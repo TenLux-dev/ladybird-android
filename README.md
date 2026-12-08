@@ -6,8 +6,15 @@ with its own HTML/CSS (LibWeb) and JavaScript (LibJS) implementations, not Chrom
 This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Khabarovsk. It is not
 an official Ladybird project and we do not speak for the Ladybird developers.
 
+[![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Product page and APK: <https://tenlux.tech/ladybird/en/>
 * License: BSD-2-Clause (same as Ladybird)
+
+## CI
+
+Every push runs the [patch series workflow](.github/workflows/patch-series.yml): it clones the
+upstream Ladybird history, checks out the pinned commit the port is based on, and applies every
+patch from `patches/` with `git am`. If the series stops applying, the badge turns red.
 
 ## What works
 
