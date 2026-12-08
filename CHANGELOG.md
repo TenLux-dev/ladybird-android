@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to the Android port. The engine itself lives upstream.
+
+## 0.1.1 — 2026-12-08
+
+- English and Russian interface with an in-app language switch (System / English / Русский).
+- Bookmarks: add, list, navigate, delete with a long press.
+- Private tabs: no history, favicons or session state are kept.
+- Ad and tracker blocking: engine content blocker with EasyList, toggle under Privacy.
+- Diagnostics screen: last crash reports, build and device info, share/copy.
+- "Default browser" row in settings (Android 10+ role request).
+- Stuck-tab watchdog: a tab that stops responding offers a reload instead of freezing the app.
+- Service lifecycle: a dead service process is unbound and reported, with a browser restart option.
+- Frame path: single-pass copy into the target bitmap with a NEON pixel swizzle. Janky frames
+  dropped from 7.3% to about 2%, the 90th percentile from 17 ms to 9–11 ms.
+
+## 0.1.0 — 2026-12-08
+
+- First alpha: bound-service process model, ALooper event loop, CPU painting, MediaCodec/AAudio
+  media stack, tabs with session restore, find in page, downloads, emoji, desktop-site mode,
+  in-app updates without a store listing.
