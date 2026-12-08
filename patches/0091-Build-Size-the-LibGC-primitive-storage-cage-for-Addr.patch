@@ -1,0 +1,53 @@
+From cb2629a77bfd194e0adbee110622f87683dc66d5 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 01:57:36 +1000
+Subject: [PATCH] Build: Size the LibGC primitive storage cage for
+ AddressSanitizer builds on Android
+
+---
+ Libraries/LibGC/PrimitiveStorage.h | 8 +++++++-
+ Libraries/LibJS/Rust/build.rs      | 9 ++++++++-
+ 2 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/Libraries/LibGC/PrimitiveStorage.h b/Libraries/LibGC/PrimitiveStorage.h
+index 1e85de9db7..30df4b5d4c 100644
+--- a/Libraries/LibGC/PrimitiveStorage.h
++++ b/Libraries/LibGC/PrimitiveStorage.h
+@@ -31,7 +31,13 @@ public:
+         Yes,
+     };
+ 
+-#if defined(AK_OS_ANDROID)
++#if defined(HAS_ADDRESS_SANITIZER) && defined(AK_OS_ANDROID)
++    // ASan занимает теневой памятью большую часть 39-битного адресного пространства
++    // Android, и mmap на 256 ГиБ + 32 ГиБ защиты возвращает ENOMEM — ensure_cage()
++    // падает в MUST ещё при создании JS VM. Для диагностических сборок берём клетку
++    // меньше; защитный интервал остаётся достаточным для JIT (см. static_assert ниже).
++    static constexpr size_t default_cage_size = 16ull * GiB;
++#elif defined(AK_OS_ANDROID)
+     // Android-приложения живут в 39-битном виртуальном пространстве (~512 ГиБ),
+     // поэтому 4 ТиБ «клетки» зарезервировать нельзя.
+     static constexpr size_t default_cage_size = 256ull * GiB;
+diff --git a/Libraries/LibJS/Rust/build.rs b/Libraries/LibJS/Rust/build.rs
+index 2ffe82685f..73ffac9c74 100644
+--- a/Libraries/LibJS/Rust/build.rs
++++ b/Libraries/LibJS/Rust/build.rs
+@@ -125,7 +125,14 @@ fn main() {
+         // Mirrors GC::PrimitiveStorage::default_cage_size.
+         // На Android виртуальное пространство 39-битное: каге 1 ГиБ, как в PrimitiveStorage.h.
+         primitive_storage_cage_offset_mask: if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+-            256 * GIB - 1
++            // AddressSanitizer занимает большую часть 39-битного VA Android, поэтому
++            // клетка в 256 ГиБ не резервируется. Значение должно совпадать с
++            // GC::PrimitiveStorage::default_cage_size в PrimitiveStorage.h.
++            if address_sanitizer {
++                16 * GIB - 1
++            } else {
++                256 * GIB - 1
++            }
+         } else {
+             4 * TIB - 1
+         },
+-- 
+2.53.0
+
