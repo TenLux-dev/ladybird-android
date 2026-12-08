@@ -1,0 +1,42 @@
+name: Patch series
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  apply:
+    name: Apply patches to the pinned Ladybird commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the base commit
+        id: base
+        run: |
+          base=$(grep -oE '58932c0cbf[a-f0-9]*' README.md | head -1)
+          if [ -z "$base" ]; then
+            base=58932c0cbf
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+          echo "base=$base"
+
+      - name: Fetch the upstream Ladybird tree
+        run: |
+          git init upstream
+          cd upstream
+          git remote add origin https://github.com/LadybirdBrowser/ladybird.git
+          git fetch --depth 1 origin "${{ steps.base.outputs.sha }}"
+          git checkout --detach FETCH_HEAD
+
+      - name: Apply the series
+        run: |
+          cd upstream
+          git config user.name "TenLux CI"
+          git config user.email "hello@tenlux.tech"
+          count=$(ls ../patches/*.patch | wc -l)
+          echo "applying $count patches"
+          git am --keep-cr ../patches/*.patch
+          echo "series applied: $count patches"
