@@ -2,6 +2,13 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.5 — 2026-12-09
+
+- Fixed a WebContent crash when a second tab was opened: every connection of the Android WebContent
+  service process now shares one storage mirror, so a write a page makes over any connection is
+  accepted instead of being treated as a bad claim and killing the process. Triggered by sites that
+  use localStorage (Yandex Metrica analytics on tenlux.tech was the reproduction).
+
 ## 0.1.4 — 2026-12-09
 
 - The update download now shows a progress window with a percentage and a verification step instead

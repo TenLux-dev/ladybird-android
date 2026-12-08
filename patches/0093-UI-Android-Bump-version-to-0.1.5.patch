@@ -1,0 +1,27 @@
+From 0d59adee1afee177c6fb4560e7b8711b946ef575 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 03:23:56 +1000
+Subject: [PATCH 93/93] UI/Android: Bump version to 0.1.5
+
+---
+ UI/Android/build.gradle.kts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 495a1c673b..0c1eb67e89 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 5
+-        versionName = "0.1.4"
++        versionCode = 6
++        versionName = "0.1.5"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         externalNativeBuild {
+-- 
+2.53.0
+

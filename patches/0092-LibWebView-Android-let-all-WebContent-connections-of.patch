@@ -1,0 +1,51 @@
+From 0e3d7ceafa55fefa6c1005fdb9ac81c613552bb5 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 03:20:46 +1000
+Subject: [PATCH 92/93] LibWebView+Android: let all WebContent connections of
+ the service process act for a storage area
+
+---
+ Libraries/LibWebView/StorageAreaRegistry.cpp | 21 +++++++++++++++++---
+ 1 file changed, 18 insertions(+), 3 deletions(-)
+
+diff --git a/Libraries/LibWebView/StorageAreaRegistry.cpp b/Libraries/LibWebView/StorageAreaRegistry.cpp
+index 0cff5615b2..985a3882d0 100644
+--- a/Libraries/LibWebView/StorageAreaRegistry.cpp
++++ b/Libraries/LibWebView/StorageAreaRegistry.cpp
+@@ -93,15 +93,30 @@ void StorageAreaRegistry::remove_listener(StorageAreaListener& listener)
+ 
+ bool StorageAreaRegistry::was_issued_to(StorageAreaListener const& listener, Web::StorageAPI::StorageAreaId id) const
+ {
+-    auto ids = m_issued_ids.get(&listener);
+-    return ids.has_value() && ids->contains(id);
++    if (auto ids = m_issued_ids.get(&listener); ids.has_value() && ids->contains(id))
++        return true;
++#if defined(AK_OS_ANDROID)
++    // Android keeps every WebContent connection inside one service process, and the storage mirror client
++    // of that process is a single pointer: a write a page makes can be sent over any of its connections.
++    // An area ID that names a live connection is therefore a valid claim for the whole process.
++    return m_live_connections.contains(id);
++#else
++    return false;
++#endif
+ }
+ 
+ StorageAreaRegistry::Area* StorageAreaRegistry::connected_area(StorageAreaListener& listener, Web::StorageAPI::StorageAreaId id)
+ {
+     auto live = m_live_connections.get(id);
+-    if (!live.has_value() || live->listener != &listener)
++    if (!live.has_value())
++        return nullptr;
++#if defined(AK_OS_ANDROID)
++    // See was_issued_to(): all WebContent connections of the app share one process and one mirror client.
++    (void)listener;
++#else
++    if (live->listener != &listener)
+         return nullptr;
++#endif
+     return area_for(*live->jar, live->location);
+ }
+ 
+-- 
+2.53.0
+

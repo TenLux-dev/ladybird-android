@@ -1,7 +1,7 @@
 {
-  "version": "0.1.4",
-  "versionCode": 5,
-  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.4-arm64.apk",
-  "sha256": "71fd8bd34b48f82afc70ffdc2dd8c776afb1036d7008cbae39e6a04832b50014",
-  "notes": "Прогресс скачивания обновления и мгновенный повтор после сетевой ошибки."
+  "version": "0.1.5",
+  "versionCode": 6,
+  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.5-arm64.apk",
+  "sha256": "2aff31eec266bce4357fa3f191f200c67bca34edec0b3ab65a59cc974660bb71",
+  "notes": "Вторая вкладка больше не роняет процесс страницы на сайтах с localStorage."
 }
