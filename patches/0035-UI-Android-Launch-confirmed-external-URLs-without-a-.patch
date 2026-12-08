@@ -1,7 +1,7 @@
 From e85d5cb799034d1dec80f66ec143e6694a3d8cf3 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 23:48:19 +1000
-Subject: [PATCH 35/86] UI/Android: Launch confirmed external URLs without a
+Subject: [PATCH 35/89] UI/Android: Launch confirmed external URLs without a
  separate prompt
 
 ---

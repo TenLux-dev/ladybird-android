@@ -2,6 +2,16 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.3 — 2026-12-09
+
+- New Downloads screen: the files the browser saved, with open, share and delete. The screen scans
+  both the engine's `Downloads` directory and the platform `Download` one.
+- Ad blocking is manageable: the settings sheet shows the filter list status (EasyList plus the
+  Russian list) and offers a manual "Refresh filter lists" action.
+- CI: every push applies the full patch series to the pinned upstream commit.
+- A device smoke test script (`tests/smoke_device.py`) checks navigation, the menu, the downloads
+  screen and the absence of fatal signals on a connected device.
+
 ## 0.1.2 — 2026-12-08
 
 - Fixed ad and tracker blocking: the app was writing the engine settings and filter lists one

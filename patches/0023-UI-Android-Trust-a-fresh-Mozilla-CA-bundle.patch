@@ -1,7 +1,7 @@
 From c06d5b7e2be4ff00541d9cf6d085b111ccb1d26a Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 19:53:18 +1000
-Subject: [PATCH 23/86] UI/Android: Trust a fresh Mozilla CA bundle
+Subject: [PATCH 23/89] UI/Android: Trust a fresh Mozilla CA bundle
 
 ---
  .../serenityos/ladybird/LadybirdActivity.kt   | 28 ++++++++++++++-----

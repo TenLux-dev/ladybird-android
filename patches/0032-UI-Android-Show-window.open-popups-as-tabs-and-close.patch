@@ -1,7 +1,7 @@
 From ff6de9a235fbc3d0ffba3a95210c702af8c97041 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 22:58:55 +1000
-Subject: [PATCH 32/86] UI/Android: Show window.open popups as tabs and close
+Subject: [PATCH 32/89] UI/Android: Show window.open popups as tabs and close
  them with window.close
 
 ---

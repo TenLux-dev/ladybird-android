@@ -1,7 +1,7 @@
 From e4b86505600a9c107bed2e5b900a1ff6d1a1f2f5 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 19:28:56 +1000
-Subject: [PATCH 81/86] UI/Android: Bump version to 0.1.1
+Subject: [PATCH 81/89] UI/Android: Bump version to 0.1.1
 
 ---
  UI/Android/build.gradle.kts | 4 ++--

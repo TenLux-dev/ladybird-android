@@ -1,7 +1,7 @@
 From 080b84750ccabd4abe016054a846cba5de3d71a5 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 18:59:31 +1000
-Subject: [PATCH 79/86] UI/Android: Add ad and tracker blocking with EasyList
+Subject: [PATCH 79/89] UI/Android: Add ad and tracker blocking with EasyList
 
 ---
  .../tech/tenlux/ladybird/SettingsActivity.kt  | 30 +++++++++++++++++++

@@ -1,7 +1,7 @@
 From e01e7f39697369eb55d12a31d6c37f313185ef8d Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 06:01:48 +1000
-Subject: [PATCH 46/86] UI/Android: Rename the application package to
+Subject: [PATCH 46/89] UI/Android: Rename the application package to
  tech.tenlux.ladybird
 
 ---

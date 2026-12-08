@@ -1,0 +1,379 @@
+From 0bac8c754028dda4b94ece1fc31e5128ab6c8a95 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 22:57:03 +1000
+Subject: [PATCH 87/89] UI/Android: Add a downloads screen with open, share and
+ delete
+
+---
+ UI/Android/src/main/AndroidManifest.xml       |   1 +
+ .../tech/tenlux/ladybird/DownloadsActivity.kt | 260 ++++++++++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  27 +-
+ UI/Android/src/main/res/values-ru/strings.xml |   8 +
+ UI/Android/src/main/res/values/strings.xml    |   8 +
+ 5 files changed, 294 insertions(+), 10 deletions(-)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index b89c608ebe..27e9ab8056 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -65,6 +65,7 @@
+             android:name=".DiagnosticsActivity"
+             android:exported="false"
+             android:label="@string/diagnostics_title" />
++        <activity android:name=".DownloadsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+ 
+         <activity
+             android:name=".SettingsActivity"
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+new file mode 100755
+index 0000000000..d92c8a4afe
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+@@ -0,0 +1,260 @@
++/*
++ * Экран «Загрузки»: список скачанных браузером файлов с открытием, отправкой
++ * и удалением. Файлы лежат в каталоге приложения (Android 10+ не даёт писать в
++ * общий Downloads без MediaStore), поэтому браузер сам показывает их список.
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.content.Context
++import android.content.Intent
++import android.graphics.Typeface
++import android.net.Uri
++import android.os.Bundle
++import android.view.Gravity
++import android.view.View
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import android.widget.Toast
++import androidx.core.content.FileProvider
++import java.io.File
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++class DownloadsActivity : Activity() {
++    private lateinit var listContainer: LinearLayout
++    private lateinit var emptyText: TextView
++
++    private val density by lazy { resources.displayMetrics.density }
++    private fun dp(value: Int) = (value * density).toInt()
++
++    private val colorBg = 0xFF0B0D10.toInt()
++    private val colorText = 0xFFE6EDF3.toInt()
++    private val colorDim = 0xFF8B98A5.toInt()
++    private val colorCard = 0xFF14181D.toInt()
++
++    override fun attachBaseContext(newBase: Context) {
++        super.attachBaseContext(LocaleHelper.wrap(newBase))
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(colorBg)
++            setPadding(dp(20), dp(18), dp(20), dp(12))
++        }
++
++        val titleRow = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        val title = TextView(this).apply {
++            text = getString(R.string.downloads_title)
++            setTextColor(colorText)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f)
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
++        }
++        titleRow.addView(title)
++        val close = TextView(this).apply {
++            text = getString(R.string.downloads_close)
++            setTextColor(0xFF3F88E4.toInt())
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
++            setPadding(dp(8), dp(6), dp(4), dp(6))
++            setOnClickListener { finish() }
++        }
++        titleRow.addView(close)
++        root.addView(titleRow)
++
++        val hint = TextView(this).apply {
++            text = getString(R.string.downloads_hint)
++            setTextColor(colorDim)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
++            setPadding(0, dp(6), 0, dp(10))
++        }
++        root.addView(hint)
++
++        emptyText = TextView(this).apply {
++            text = getString(R.string.downloads_empty)
++            setTextColor(colorDim)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
++            setPadding(0, dp(24), 0, dp(8))
++            visibility = View.GONE
++        }
++        root.addView(emptyText)
++
++        listContainer = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++        }
++        val scroll = ScrollView(this).apply {
++            addView(listContainer)
++            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
++        }
++        root.addView(scroll)
++
++        setContentView(root)
++        refresh()
++    }
++
++    override fun onResume() {
++        super.onResume()
++        if (::listContainer.isInitialized)
++            refresh()
++    }
++
++    /**
++     * Каталоги загрузок. Движок пишет в <files>/Downloads (так жёстко задано в нативном коде),
++     * а Environment.DIRECTORY_DOWNLOADS на Android исторически равен "Download" — поэтому
++     * смотрим оба, чтобы не потерять файлы при смене источника.
++     */
++    private fun downloadsDirs(): List<File> {
++        val engineDir = File(getExternalFilesDir(null) ?: filesDir, "Downloads")
++        val platformDir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: engineDir
++        return listOf(engineDir, platformDir).distinctBy { it.absolutePath }
++    }
++
++    private fun refresh() {
++        listContainer.removeAllViews()
++        val files = downloadsDirs()
++            .flatMap { dir -> dir.listFiles()?.filter { it.isFile } ?: emptyList() }
++            .distinctBy { it.absolutePath }
++            .sortedByDescending { it.lastModified() }
++        emptyText.visibility = if (files.isEmpty()) View.VISIBLE else View.GONE
++        for (file in files)
++            listContainer.addView(buildRow(file))
++    }
++
++    private fun buildRow(file: File): View {
++        val row = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(colorCard)
++            setPadding(dp(14), dp(12), dp(14), dp(12))
++            isClickable = true
++            isFocusable = true
++            setOnClickListener { openFile(file) }
++            setOnLongClickListener {
++                showActions(file)
++                true
++            }
++        }
++        val name = TextView(this).apply {
++            text = file.name
++            setTextColor(colorText)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
++            maxLines = 2
++        }
++        val meta = TextView(this).apply {
++            text = "${formatSize(file.length())} · ${formatDate(file.lastModified())}"
++            setTextColor(colorDim)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
++            setPadding(0, dp(3), 0, 0)
++        }
++        row.addView(name)
++        row.addView(meta)
++        val container = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(0, 0, 0, dp(8))
++            addView(row)
++        }
++        return container
++    }
++
++    private fun showActions(file: File) {
++        val items = listOf(
++            LucentDialogs.Item(getString(R.string.download_open), subtitle = file.name, iconRes = R.drawable.ic_download),
++            LucentDialogs.Item(getString(R.string.download_share), iconRes = R.drawable.ic_share),
++            LucentDialogs.Item(getString(R.string.download_delete), iconRes = R.drawable.ic_close),
++        )
++        LucentDialogs.sheet(this, file.name, items) { index ->
++            when (index) {
++                0 -> openFile(file)
++                1 -> shareFile(file)
++                2 -> deleteFile(file)
++            }
++        }
++    }
++
++    private fun mimeTypeFor(name: String): String {
++        return when (name.substringAfterLast('.', "").lowercase()) {
++            "apk" -> "application/vnd.android.package-archive"
++            "pdf" -> "application/pdf"
++            "jpg", "jpeg" -> "image/jpeg"
++            "png" -> "image/png"
++            "webp" -> "image/webp"
++            "gif" -> "image/gif"
++            "mp4" -> "video/mp4"
++            "mp3" -> "audio/mpeg"
++            "zip" -> "application/zip"
++            "txt" -> "text/plain"
++            "html", "htm" -> "text/html"
++            "json" -> "application/json"
++            else -> "*/*"
++        }
++    }
++
++    private fun fileUri(file: File): Uri {
++        return FileProvider.getUriForFile(this, "$packageName.files", file)
++    }
++
++    private fun openFile(file: File) {
++        try {
++            val intent = Intent(Intent.ACTION_VIEW).apply {
++                setDataAndType(fileUri(file), mimeTypeFor(file.name))
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
++            }
++            startActivity(intent)
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdDownloads", "не удалось открыть ${file.name}: ${error.message}")
++            Toast.makeText(this, getString(R.string.download_no_app), Toast.LENGTH_SHORT).show()
++        }
++    }
++
++    private fun shareFile(file: File) {
++        try {
++            val intent = Intent(Intent.ACTION_SEND).apply {
++                type = mimeTypeFor(file.name)
++                putExtra(Intent.EXTRA_STREAM, fileUri(file))
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++            }
++            startActivity(Intent.createChooser(intent, getString(R.string.download_share)))
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdDownloads", "не удалось поделиться ${file.name}: ${error.message}")
++        }
++    }
++
++    private fun deleteFile(file: File) {
++        val removed = try {
++            file.delete()
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdDownloads", "не удалось удалить ${file.name}: ${error.message}")
++            false
++        }
++        Toast.makeText(
++            this,
++            if (removed) getString(R.string.downloads_deleted) else getString(R.string.downloads_delete_failed),
++            Toast.LENGTH_SHORT,
++        ).show()
++        refresh()
++    }
++
++    private fun formatSize(bytes: Long): String {
++        if (bytes < 1024) return "$bytes B"
++        val units = arrayOf("КБ", "МБ", "ГБ")
++        var value = bytes / 1024.0
++        var index = 0
++        while (value >= 1024 && index < units.size - 1) {
++            value /= 1024
++            index++
++        }
++        return String.format(Locale.US, "%.1f %s", value, units[index])
++    }
++
++    private fun formatDate(timestamp: Long): String {
++        return SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date(timestamp))
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 9d7f924bc8..b6a8e1babd 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1246,6 +1246,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item(getString(R.string.action_forward), iconRes = R.drawable.ic_forward, enabled = tabs.getOrNull(activeIndex)?.canGoForward == true),
+                 LucentDialogs.Item(getString(R.string.action_reload), iconRes = R.drawable.ic_reload),
+                 LucentDialogs.Item(getString(R.string.menu_history), iconRes = R.drawable.ic_history),
++                LucentDialogs.Item(getString(R.string.menu_downloads), iconRes = R.drawable.ic_download),
+                 LucentDialogs.Item(
+                     if (tabs.getOrNull(activeIndex)?.isPrivate == true) getString(R.string.private_mode_exit) else getString(R.string.private_mode_enter),
+                     iconRes = R.drawable.ic_lock,
+@@ -1275,16 +1276,17 @@ class LadybirdActivity : AppCompatActivity() {
+                 0 -> view.goForward()
+                 1 -> view.reload()
+                 2 -> showHistoryDialog()
+-                3 -> togglePrivateMode()
+-                4 -> toggleBookmark()
+-                5 -> showBookmarksDialog()
+-                6 -> showFindDialog()
+-                7 -> shareCurrentPage()
+-                8 -> goToStartPageInCurrentTab()
+-                9 -> toggleDesktopMode()
+-                10 -> openNewTab()
+-                11 -> closeTab(activeIndex)
+-                12 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
++                3 -> showDownloads()
++                4 -> togglePrivateMode()
++                5 -> toggleBookmark()
++                6 -> showBookmarksDialog()
++                7 -> showFindDialog()
++                8 -> shareCurrentPage()
++                9 -> goToStartPageInCurrentTab()
++                10 -> toggleDesktopMode()
++                11 -> openNewTab()
++                12 -> closeTab(activeIndex)
++                13 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
+             }
+         }
+     }
+@@ -1373,6 +1375,11 @@ class LadybirdActivity : AppCompatActivity() {
+      * Показывает историю текущей вкладки (движок отдаёт её как JSON).
+      * Тап по записи переводит вкладку на нужный шаг истории.
+      */
++    /** Открываем список скачанных файлов. */
++    private fun showDownloads() {
++        startActivity(android.content.Intent(this, DownloadsActivity::class.java))
++    }
++
+     private fun showHistoryDialog() {
+         val raw = view.historyJson()
+         val entries = try {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 9862f3a9b3..9aff4ecc5f 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -174,4 +174,12 @@
+     <string name="hang_title">Страница не отвечает</string>
+     <string name="hang_reload">Перезагрузить вкладку</string>
+     <string name="hang_wait">Подождать</string>
++    <string name="menu_downloads">Загрузки</string>
++    <string name="downloads_title">Загрузки</string>
++    <string name="downloads_hint">Файлы, сохранённые браузером на этом устройстве.</string>
++    <string name="downloads_empty">Пока ничего не скачано.</string>
++    <string name="downloads_close">Закрыть</string>
++    <string name="downloads_deleted">Файл удалён</string>
++    <string name="downloads_delete_failed">Не удалось удалить файл</string>
++    <string name="download_delete">Удалить</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 43eb61e1be..d98b2c8057 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -186,4 +186,12 @@
+     <string name="hang_title">The page is not responding</string>
+     <string name="hang_reload">Reload this tab</string>
+     <string name="hang_wait">Keep waiting</string>
++    <string name="menu_downloads">Downloads</string>
++    <string name="downloads_title">Downloads</string>
++    <string name="downloads_hint">Files the browser saved on this device.</string>
++    <string name="downloads_empty">Nothing downloaded yet.</string>
++    <string name="downloads_close">Close</string>
++    <string name="downloads_deleted">File deleted</string>
++    <string name="downloads_delete_failed">Could not delete the file</string>
++    <string name="download_delete">Delete</string>
+ </resources>

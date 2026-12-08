@@ -1,0 +1,152 @@
+From 153779ac566f6a0826574a5047b6b34c87d7fb5e Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 23:20:21 +1000
+Subject: [PATCH 88/89] UI/Android: Show filter list status and add a manual
+ refresh action
+
+---
+ .../tech/tenlux/ladybird/ContentBlocker.kt    | 25 +++++++++--
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 44 +++++++++++++++----
+ UI/Android/src/main/res/values-ru/strings.xml |  5 +++
+ UI/Android/src/main/res/values/strings.xml    |  5 +++
+ 4 files changed, 67 insertions(+), 12 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+index 6110b29640..59479da04a 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+@@ -80,10 +80,29 @@ object ContentBlocker {
+             }, "adblock-download").start()
+     }
+ 
++
++    /** Состояние одного списка фильтров для настроек. */
++    data class FilterListInfo(val id: String, val label: String, val bytes: Long, val updatedAt: Long)
++
++    /** Какие списки лежат на диске и когда обновлялись. */
++    fun lists(context: Context): List<FilterListInfo> = buildList {
++        add(FilterListInfo(EASY_LIST_ID, "EasyList", listFile(context, EASY_LIST_ID).length(), listFile(context, EASY_LIST_ID).lastModified()))
++        add(FilterListInfo(RU_LIST_ID, "RU AdList", listFile(context, RU_LIST_ID).length(), listFile(context, RU_LIST_ID).lastModified()))
++    }
++
++    /** Перекачиваем оба списка принудительно (кнопка «Обновить списки»). */
++    fun refreshLists(context: Context, onFinished: (() -> Unit)? = null) {
++        Thread({
++            downloadListIfNeeded(context, EASY_LIST_ID, EASY_LIST_URL, force = true)
++            downloadListIfNeeded(context, RU_LIST_ID, RU_LIST_URL, force = true)
++            onFinished?.invoke()
++        }, "adblock-refresh").start()
++    }
++
+     /** Скачиваем EasyList, если файла нет: на Android движок не тянет списки сам. */
+-    private fun downloadListIfNeeded(context: Context, identifier: String, url: String) {
++    private fun downloadListIfNeeded(context: Context, identifier: String, url: String, force: Boolean = false) {
+         val target = listFile(context, identifier)
+-        if (target.isFile && target.length() > 100_000) {
++        if (!force && target.isFile && target.length() > 100_000) {
+             Log.i(TAG, "список $identifier уже есть: ${target.length()} байт")
+             return
+         }
+@@ -99,7 +118,7 @@ object ContentBlocker {
+             connection.inputStream.use { input ->
+                 target.outputStream().use { output -> input.copyTo(output) }
+             }
+-            Log.i(TAG, "список $identifier скачан: ${target.length()} байт")
++            Log.i(TAG, "список $identifier скачан: ${target.length()} байт (force=$force)")
+         } catch (error: Exception) {
+             Log.w(TAG, "не удалось скачать $identifier: $error")
+         } finally {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 963cf354af..7ef8a544a0 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -170,26 +170,52 @@ class SettingsActivity : Activity() {
+ 
+     private fun showAdblockSheet() {
+         val enabled = ContentBlocker.isEnabled(this)
++        val lists = ContentBlocker.lists(this)
++        val totalBytes = lists.sumOf { it.bytes }
++        val subtitle = if (totalBytes > 0L)
++            getString(R.string.settings_adblock_lists, formatMegabytes(totalBytes))
++        else
++            getString(R.string.settings_adblock_lists_empty)
+         LucentDialogs.sheet(
+             this,
+             getString(R.string.settings_adblock),
+             listOf(
+                 LucentDialogs.Item(getString(if (enabled) R.string.settings_adblock_disable else R.string.settings_adblock_enable), accent = !enabled),
++                LucentDialogs.Item(getString(R.string.settings_adblock_refresh), subtitle = subtitle),
+                 LucentDialogs.Item(getString(R.string.action_cancel)),
+             ),
+         ) { index ->
+-            if (index != 0)
+-                return@sheet
+-            ContentBlocker.setEnabled(this, !enabled)
+-            android.widget.Toast.makeText(
+-                this,
+-                if (enabled) getString(R.string.settings_adblock_disabled_toast) else getString(R.string.settings_adblock_enabled_toast),
+-                android.widget.Toast.LENGTH_LONG,
+-            ).show()
+-            recreate()
++            when (index) {
++                0 -> {
++                    ContentBlocker.setEnabled(this, !enabled)
++                    android.widget.Toast.makeText(
++                        this,
++                        if (enabled) getString(R.string.settings_adblock_disabled_toast) else getString(R.string.settings_adblock_enabled_toast),
++                        android.widget.Toast.LENGTH_LONG,
++                    ).show()
++                    recreate()
++                }
++                1 -> {
++                    ContentBlocker.setEnabled(this, true)
++                    ContentBlocker.refreshLists(this) {
++                        runOnUiThread {
++                            android.widget.Toast.makeText(this, getString(R.string.settings_adblock_refreshed), android.widget.Toast.LENGTH_SHORT).show()
++                            recreate()
++                        }
++                    }
++                    android.widget.Toast.makeText(this, getString(R.string.settings_adblock_refreshing), android.widget.Toast.LENGTH_SHORT).show()
++                    recreate()
++                }
++            }
+         }
+     }
+ 
++    /** Мегабайты для подписи списков: 2.9 МБ, 540 КБ и т. п. */
++    private fun formatMegabytes(bytes: Long): String {
++        return if (bytes >= 1_000_000L) String.format(java.util.Locale.US, "%.1f МБ", bytes / 1_000_000.0)
++        else String.format(java.util.Locale.US, "%d КБ", bytes / 1000)
++    }
++
+     /** Роль браузера по умолчанию (Android 10+). */
+     private fun isDefaultBrowser(): Boolean =
+         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 9aff4ecc5f..33fe43d186 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -182,4 +182,9 @@
+     <string name="downloads_deleted">Файл удалён</string>
+     <string name="downloads_delete_failed">Не удалось удалить файл</string>
+     <string name="download_delete">Удалить</string>
++    <string name="settings_adblock_refresh">Обновить списки фильтров</string>
++    <string name="settings_adblock_lists">EasyList + RU AdList, %s</string>
++    <string name="settings_adblock_lists_empty">Списки ещё не скачаны</string>
++    <string name="settings_adblock_refreshing">Обновляю списки фильтров…</string>
++    <string name="settings_adblock_refreshed">Списки фильтров обновлены</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index d98b2c8057..a8b131986c 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -194,4 +194,9 @@
+     <string name="downloads_deleted">File deleted</string>
+     <string name="downloads_delete_failed">Could not delete the file</string>
+     <string name="download_delete">Delete</string>
++    <string name="settings_adblock_refresh">Refresh filter lists</string>
++    <string name="settings_adblock_lists">EasyList + RU AdList, %s</string>
++    <string name="settings_adblock_lists_empty">Lists are not downloaded yet</string>
++    <string name="settings_adblock_refreshing">Refreshing filter lists…</string>
++    <string name="settings_adblock_refreshed">Filter lists refreshed</string>
+ </resources>
