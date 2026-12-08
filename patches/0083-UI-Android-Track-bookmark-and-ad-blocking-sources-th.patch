@@ -1,0 +1,204 @@
+From f77fc0bd4e8f5998a7d57323f73922255cb301e7 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 20:27:52 +1000
+Subject: [PATCH 83/83] UI/Android: Track bookmark and ad-blocking sources that
+ were missing from git
+
+---
+ .../tech/tenlux/ladybird/BookmarksStore.kt    | 83 +++++++++++++++++++
+ .../tech/tenlux/ladybird/ContentBlocker.kt    | 79 ++++++++++++++++++
+ UI/Android/src/main/res/drawable/ic_star.xml  |  9 ++
+ 3 files changed, 171 insertions(+)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/BookmarksStore.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+ create mode 100644 UI/Android/src/main/res/drawable/ic_star.xml
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/BookmarksStore.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/BookmarksStore.kt
+new file mode 100755
+index 0000000000..d43a7ce1f6
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/BookmarksStore.kt
+@@ -0,0 +1,83 @@
++/*
++ * Закладки: локальный список страниц (SharedPreferences + JSON), без синхронизации.
++ */
++
++package tech.tenlux.ladybird
++
++import android.content.Context
++import org.json.JSONArray
++import org.json.JSONObject
++
++class BookmarksStore(context: Context) {
++    private val prefs = context.getSharedPreferences("bookmarks", Context.MODE_PRIVATE)
++
++    data class Bookmark(
++        val url: String,
++        val title: String,
++        val addedAt: Long,
++    )
++
++    private fun load(): MutableList<Bookmark> {
++        val raw = prefs.getString(KEY, "[]") ?: "[]"
++        val result = mutableListOf<Bookmark>()
++        try {
++            val array = JSONArray(raw)
++            for (index in 0 until array.length()) {
++                val item = array.optJSONObject(index) ?: continue
++                val url = item.optString("url", "")
++                if (url.isEmpty())
++                    continue
++                result.add(
++                    Bookmark(
++                        url = url,
++                        title = item.optString("title", url),
++                        addedAt = item.optLong("addedAt", 0L),
++                    )
++                )
++            }
++        } catch (_: Exception) {
++            // Битый JSON — начинаем с чистого списка, не роняя настройки.
++        }
++        return result
++    }
++
++    private fun save(items: List<Bookmark>) {
++        val array = JSONArray()
++        for (item in items) {
++            val objectItem = JSONObject()
++            objectItem.put("url", item.url)
++            objectItem.put("title", item.title)
++            objectItem.put("addedAt", item.addedAt)
++            array.put(objectItem)
++        }
++        prefs.edit().putString(KEY, array.toString()).apply()
++    }
++
++    fun all(): List<Bookmark> = load().sortedByDescending { it.addedAt }
++
++    fun isBookmarked(url: String): Boolean = load().any { it.url == url }
++
++    /** Добавляет страницу или убирает её из закладок. Возвращает true, если добавили. */
++    fun toggle(url: String, title: String): Boolean {
++        val items = load()
++        val existing = items.firstOrNull { it.url == url }
++        if (existing != null) {
++            items.remove(existing)
++            save(items)
++            return false
++        }
++        items.add(Bookmark(url = url, title = title.ifEmpty { url }, addedAt = System.currentTimeMillis()))
++        save(items)
++        return true
++    }
++
++    fun remove(url: String) {
++        val items = load()
++        items.removeAll { it.url == url }
++        save(items)
++    }
++
++    private companion object {
++        const val KEY = "items"
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+new file mode 100755
+index 0000000000..5aab3a8046
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+@@ -0,0 +1,79 @@
++/*
++ * Блокировка рекламы: включаем встроенный в движок content blocking.
++ *
++ * Настройки движка лежат в Settings.json профиля (userDir/config/Settings.json), списки фильтров —
++ * в userDir/userdata/ContentBlocking/Lists/<id>.txt. Здесь правим JSON и скачиваем EasyList;
++ * движок подхватывает их при следующем запуске.
++ */
++
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.util.Log
++import org.json.JSONObject
++import java.io.File
++import java.net.HttpURLConnection
++import java.net.URL
++
++object ContentBlocker {
++    private const val TAG = "LadybirdAdblock"
++    private const val EASY_LIST_URL = "https://easylist.to/easylist/easylist.txt"
++    private const val EASY_LIST_ID = "easyList"
++
++    private fun userDir(context: Context): File = context.getExternalFilesDir(null)!!
++    private fun settingsFile(context: Context) = File(userDir(context), "config/Settings.json")
++
++    private fun listFile(context: Context, identifier: String) =
++        File(userDir(context), "userdata/ContentBlocking/Lists/$identifier.txt")
++
++    fun isEnabled(context: Context): Boolean = runCatching {
++        val file = settingsFile(context)
++        if (!file.isFile)
++            return false
++        val json = JSONObject(file.readText())
++        json.optJSONObject("contentBlockers")?.optBoolean("enabled", false) == true
++    }.getOrDefault(false)
++
++    fun setEnabled(context: Context, enabled: Boolean) {
++        val file = settingsFile(context)
++        file.parentFile?.mkdirs()
++        val root = if (file.isFile) runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() } else JSONObject()
++        val blockers = root.optJSONObject("contentBlockers") ?: JSONObject()
++        blockers.put("enabled", enabled)
++        val builtIn = blockers.optJSONObject("builtInLists") ?: JSONObject()
++        builtIn.put(EASY_LIST_ID, enabled)
++        blockers.put("builtInLists", builtIn)
++        root.put("contentBlockers", blockers)
++        file.writeText(root.toString(2))
++        Log.i(TAG, "content blocking enabled=$enabled, settings=${file.absolutePath}")
++        if (enabled)
++            Thread({ downloadListIfNeeded(context) }, "adblock-download").start()
++    }
++
++    /** Скачиваем EasyList, если файла нет: на Android движок не тянет списки сам. */
++    private fun downloadListIfNeeded(context: Context) {
++        val target = listFile(context, EASY_LIST_ID)
++        if (target.isFile && target.length() > 100_000) {
++            Log.i(TAG, "список уже есть: ${target.length()} байт")
++            return
++        }
++        target.parentFile?.mkdirs()
++        var connection: HttpURLConnection? = null
++        try {
++            connection = (URL(EASY_LIST_URL).openConnection() as HttpURLConnection).apply {
++                connectTimeout = 20_000
++                readTimeout = 60_000
++                instanceFollowRedirects = true
++                setRequestProperty("User-Agent", "Ladybird-Android")
++            }
++            connection.inputStream.use { input ->
++                target.outputStream().use { output -> input.copyTo(output) }
++            }
++            Log.i(TAG, "EasyList скачан: ${target.length()} байт")
++        } catch (error: Exception) {
++            Log.w(TAG, "не удалось скачать EasyList: $error")
++        } finally {
++            connection?.disconnect()
++        }
++    }
++}
+diff --git a/UI/Android/src/main/res/drawable/ic_star.xml b/UI/Android/src/main/res/drawable/ic_star.xml
+new file mode 100644
+index 0000000000..095658e59b
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_star.xml
+@@ -0,0 +1,9 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2L9.19,8.63L2,9.24l5.46,4.73L5.82,21z" />
++</vector>

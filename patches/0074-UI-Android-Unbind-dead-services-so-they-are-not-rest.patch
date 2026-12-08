@@ -1,0 +1,133 @@
+From 893090fd4d4ccdf8b3988dfa8f414289ff946eb4 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 16:47:21 +1000
+Subject: [PATCH 74/83] UI/Android: Unbind dead services so they are not
+ restarted blindly
+
+---
+ .../tenlux/ladybird/HelperServiceLauncher.kt  |  2 +-
+ .../ladybird/LadybirdServiceConnection.kt     | 27 +++++++++++++++++++
+ .../tech/tenlux/ladybird/WebContentService.kt |  4 +--
+ .../tenlux/ladybird/WebViewImplementation.kt  |  2 +-
+ 4 files changed, 31 insertions(+), 4 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+index 741f6bba48..b23e3cd737 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+@@ -43,7 +43,7 @@ object HelperServiceLauncher {
+             }
+         }
+ 
+-        val connector = LadybirdServiceConnection(ipcFd, resourceDir)
++        val connector = LadybirdServiceConnection(context.applicationContext, ipcFd, resourceDir)
+         connector.onDisconnect = {
+             Log.e("Ladybird", "Сервис $serviceName завершился")
+             onServiceDied(serviceName)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+index aa5f256081..f24a3621bf 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+@@ -14,6 +14,7 @@ import android.os.Messenger
+ import android.os.ParcelFileDescriptor
+ 
+ class LadybirdServiceConnection(
++    private val context: android.content.Context,
+     private var ipcFd: Int,
+     private var resourceDir: String
+ ) :
+@@ -22,6 +23,18 @@ class LadybirdServiceConnection(
+     var onDisconnect: () -> Unit = {}
+     /** Отменяет таймаут «сервис так и не подключился». */
+     var cancelConnectTimeout: () -> Unit = {}
++    // Сокет передаётся один раз: повторный onServiceConnected означает, что сервис перезапущен
++    // системой, и старый дескриптор уже недействителен.
++    private var socketTransferred = false
++
++    /** Отвязываемся от мёртвого сервиса, чтобы Android не перезапускал его без нужды. */
++    private fun unbindQuietly() {
++        try {
++            context.unbindService(this)
++        } catch (error: Exception) {
++            android.util.Log.w("Ladybird", "unbindService: $error")
++        }
++    }
+     private var service: Messenger? = null
+ 
+     // Значения совпадают с константами LadybirdServiceBase (1 и 2); локальные копии нужны,
+@@ -37,6 +50,17 @@ class LadybirdServiceConnection(
+         // interact with the service.  We are communicating with the
+         // service using a Messenger, so here we get a client-side
+         // representation of that from the raw IBinder object.
++        // Сервис перезапустился после смерти: сокета у нас больше нет — отвязываемся и просим UI
++        // предложить перезапуск браузера, иначе отправим мёртвый fd и упадём на fdsan.
++        if (socketTransferred) {
++            android.util.Log.w("Ladybird", "Сервис перезапущен с устаревшим сокетом, отвязываемся")
++            service = null
++            boundToService = false
++            cancelConnectTimeout()
++            unbindQuietly()
++            onDisconnect()
++            return
++        }
+         service = Messenger(svc)
+         boundToService = true
+         cancelConnectTimeout()
+@@ -53,12 +77,14 @@ class LadybirdServiceConnection(
+             msg.data.putParcelable("IPC_SOCKET", parcel)
+             service!!.send(msg)
+             parcel.detachFd()
++            socketTransferred = true
+         } catch (error: android.os.RemoteException) {
+             // Сервис мог умереть, пока шло подключение (пересоздание активити, kill процесса):
+             // не роняем процесс, а считаем соединение потерянным.
+             android.util.Log.w("Ladybird", "сервис отвалился при подключении: $error")
+             service = null
+             boundToService = false
++            unbindQuietly()
+             onDisconnect()
+         }
+     }
+@@ -68,6 +94,7 @@ class LadybirdServiceConnection(
+         // unexpectedly disconnected; that is, its process crashed.
+         service = null
+         boundToService = false
++        unbindQuietly()
+ 
+         // Notify owner that the service is dead
+         onDisconnect()
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
+index aa422ec2c1..7a72c0f4fa 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
+@@ -22,7 +22,7 @@ class WebContentService : LadybirdServiceBase("WebContentService") {
+ 
+     private fun bindRequestServer(ipcFd: Int)
+     {
+-        val connector = LadybirdServiceConnection(ipcFd, resourceDir)
++        val connector = LadybirdServiceConnection(this@WebContentService.applicationContext, ipcFd, resourceDir)
+         connector.onDisconnect = {
+             // FIXME: Notify impl that service is dead and might need restarted
+             Log.e(TAG, "RequestServer Died! :(")
+@@ -37,7 +37,7 @@ class WebContentService : LadybirdServiceBase("WebContentService") {
+ 
+     private fun bindImageDecoder(ipcFd: Int)
+     {
+-        val connector = LadybirdServiceConnection(ipcFd, resourceDir)
++        val connector = LadybirdServiceConnection(this@WebContentService.applicationContext, ipcFd, resourceDir)
+         connector.onDisconnect = {
+             // FIXME: Notify impl that service is dead and might need restarted
+             Log.e(TAG, "ImageDecoder Died! :(")
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 147587cbf7..bdb7e19d40 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -261,7 +261,7 @@ class WebViewImplementation(private val view: WebView) {
+ 
+     // Functions called from native code
+     fun bindWebContentService(ipcFd: Int) {
+-        val connector = LadybirdServiceConnection(ipcFd, resourceDir)
++        val connector = LadybirdServiceConnection(view.context.applicationContext, ipcFd, resourceDir)
+         connector.onDisconnect = {
+             // Процесс страницы умер (Android его убил или он упал). Восстановить
+             // движок на месте нельзя — предлагаем перезапустить браузер.

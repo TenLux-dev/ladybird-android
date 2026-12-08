@@ -1,0 +1,217 @@
+From b9a86f87f76d58e2b9a090bab72d96d5bae9feae Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 18:32:37 +1000
+Subject: [PATCH 77/83] UI/Android: Add bookmarks
+
+---
+ .../RequestServer/ConnectionFromClient.cpp    | 12 ++-
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 93 +++++++++++++++++--
+ UI/Android/src/main/res/values-ru/strings.xml |  9 ++
+ UI/Android/src/main/res/values/strings.xml    |  9 ++
+ 4 files changed, 114 insertions(+), 9 deletions(-)
+
+diff --git a/Services/RequestServer/ConnectionFromClient.cpp b/Services/RequestServer/ConnectionFromClient.cpp
+index 5d242807b6..88e1361dff 100644
+--- a/Services/RequestServer/ConnectionFromClient.cpp
++++ b/Services/RequestServer/ConnectionFromClient.cpp
+@@ -28,6 +28,7 @@
+ #include <RequestServer/CURL.h>
+ #include <RequestServer/ConnectionFromClient.h>
+ #include <RequestServer/ControlConnectionFromClient.h>
++#include <openssl/err.h>
+ #include <RequestServer/Request.h>
+ #include <RequestServer/Resolver.h>
+ #include <RequestServer/WebSocketImplCurl.h>
+@@ -584,8 +585,15 @@ void ConnectionFromClient::check_active_requests()
+             ++completions_drained;
+             auto* request = static_cast<Request*>(application_private);
+ #if defined(AK_OS_ANDROID)
+-            if (msg->data.result != CURLE_OK)
+-                warnln("ANDROID rs: запрос упал url={} результат={}", request->url().serialize(), static_cast<int>(msg->data.result));
++            if (msg->data.result != CURLE_OK) {
++                long verify_result = 0;
++                curl_easy_getinfo(msg->easy_handle, CURLINFO_SSL_VERIFYRESULT, &verify_result);
++                auto const* error_buffer = curl_easy_strerror(msg->data.result);
++                warnln("ANDROID rs: запрос упал url={} результат={} ({}) ssl_verify={}", request->url().serialize(), static_cast<int>(msg->data.result), error_buffer, verify_result);
++                if (auto const* ssl_errors = ERR_reason_error_string(ERR_peek_last_error()))
++                    warnln("ANDROID rs: openssl: {}", ssl_errors);
++                ERR_clear_error();
++            }
+ #endif
+             request->notify_fetch_complete({}, msg->data.result);
+         }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 34c8b5ef43..9f40af532b 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -67,6 +67,7 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     private lateinit var startPage: StartPageView
+     private lateinit var visitStore: VisitStore
++    private lateinit var bookmarksStore: BookmarksStore
+     private var lastBackPressAt = 0L
+ 
+     private val view: WebView
+@@ -169,6 +170,22 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+ 
++        // Диагностика TLS: видно, какой именно набор корней реально ушёл в curl.
++        try {
++            val certText = if (certMain.exists()) certMain.readText() else ""
++            val count = Regex("BEGIN CERTIFICATE").findAll(certText).count()
++            android.util.Log.i(
++                "Ladybird",
++                "CA bundle: size=${certMain.length()} certs=$count " +
++                    "r6=${certText.contains("GlobalSign Root CA - R6")} " +
++                    "r46=${certText.contains("GlobalSign Root R46")} " +
++                    "isrg1=${certText.contains("ISRG Root X1")} " +
++                    "alpha2025=${certText.contains("AlphaSSL CA 2025")}"
++            )
++        } catch (error: Exception) {
++            android.util.Log.w("Ladybird", "CA bundle: не прочитать: $error")
++        }
++
+         val userDir = applicationContext.getExternalFilesDir(null)!!.absolutePath;
+         initNativeCode(resourceDir, "Ladybird", timerService, userDir)
+ 
+@@ -206,6 +223,7 @@ class LadybirdActivity : AppCompatActivity() {
+         // Стартовая страница живёт поверх web-view: она нативная и показывается, когда
+         // вкладка «дома». Данные для плиток — из локального журнала посещений.
+         visitStore = VisitStore(this)
++        bookmarksStore = BookmarksStore(this)
+         startPage = StartPageView(this)
+         startPage.onSearch = { raw -> navigateToUserInput(raw) }
+         binding.webViewContainer.addView(
+@@ -1065,6 +1083,60 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    private fun currentPageUrl(): String {
++        val tab = tabs.getOrNull(activeIndex) ?: return ""
++        return tab.lastCommittedUrl.takeIf { it.isNotEmpty() } ?: tab.lastNavigatedUrl
++    }
++
++    private fun toggleBookmark() {
++        val url = currentPageUrl()
++        if (url.isEmpty() || !url.startsWith("http")) {
++            android.widget.Toast.makeText(this, getString(R.string.bookmark_need_page), android.widget.Toast.LENGTH_SHORT).show()
++            return
++        }
++        val host = try {
++            java.net.URI(url).host ?: url
++        } catch (_: Exception) {
++            url
++        }
++        val added = bookmarksStore.toggle(url, host)
++        android.widget.Toast.makeText(
++            this,
++            if (added) getString(R.string.bookmark_added) else getString(R.string.bookmark_removed),
++            android.widget.Toast.LENGTH_SHORT,
++        ).show()
++    }
++
++    private fun showBookmarksDialog() {
++        val items = bookmarksStore.all()
++        if (items.isEmpty()) {
++            android.widget.Toast.makeText(this, getString(R.string.bookmarks_empty), android.widget.Toast.LENGTH_SHORT).show()
++            return
++        }
++        val dialogItems = items.map { tablet ->
++            LucentDialogs.Item(title = tablet.title, subtitle = tablet.url)
++        }
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.menu_bookmarks),
++            dialogItems,
++            onLongPick = { index ->
++                val bookmark = items.getOrNull(index) ?: return@sheet
++                LucentDialogs.confirm(
++                    this,
++                    getString(R.string.bookmark_delete_title),
++                    bookmark.url,
++                    getString(R.string.action_delete),
++                ) {
++                    bookmarksStore.remove(bookmark.url)
++                }
++            },
++        ) { index ->
++            val bookmark = items.getOrNull(index) ?: return@sheet
++            navigateToUserInput(bookmark.url)
++        }
++    }
++
+     private fun showBrowserMenu() {
+         LucentDialogs.sheet(
+             this,
+@@ -1073,6 +1145,11 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item(getString(R.string.action_forward), iconRes = R.drawable.ic_forward, enabled = tabs.getOrNull(activeIndex)?.canGoForward == true),
+                 LucentDialogs.Item(getString(R.string.action_reload), iconRes = R.drawable.ic_reload),
+                 LucentDialogs.Item(getString(R.string.menu_history), iconRes = R.drawable.ic_history),
++                LucentDialogs.Item(
++                    if (bookmarksStore.isBookmarked(currentPageUrl())) getString(R.string.menu_bookmark_remove) else getString(R.string.menu_bookmark_add),
++                    iconRes = R.drawable.ic_star,
++                ),
++                LucentDialogs.Item(getString(R.string.menu_bookmarks), iconRes = R.drawable.ic_star),
+                 LucentDialogs.Item(getString(R.string.menu_find), iconRes = R.drawable.ic_search),
+                 LucentDialogs.Item(getString(R.string.action_share), iconRes = R.drawable.ic_share),
+                 LucentDialogs.Item(getString(R.string.menu_home), iconRes = R.drawable.ic_home),
+@@ -1093,13 +1170,15 @@ class LadybirdActivity : AppCompatActivity() {
+                 0 -> view.goForward()
+                 1 -> view.reload()
+                 2 -> showHistoryDialog()
+-                3 -> showFindDialog()
+-                4 -> shareCurrentPage()
+-                5 -> goToStartPageInCurrentTab()
+-                6 -> toggleDesktopMode()
+-                7 -> openNewTab()
+-                8 -> closeTab(activeIndex)
+-                9 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
++                3 -> toggleBookmark()
++                4 -> showBookmarksDialog()
++                5 -> showFindDialog()
++                6 -> shareCurrentPage()
++                7 -> goToStartPageInCurrentTab()
++                8 -> toggleDesktopMode()
++                9 -> openNewTab()
++                10 -> closeTab(activeIndex)
++                11 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
+             }
+         }
+     }
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index a4a7b54f26..f4c962dd65 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -145,4 +145,13 @@
+     <string name="diagnostics_copied">Отчёт скопирован</string>
+     <string name="settings_diagnostics">Диагностика</string>
+     <string name="settings_diagnostics_sub">Отчёты о падениях и сведения о сборке</string>
++    <string name="menu_bookmark_add">В закладки</string>
++    <string name="menu_bookmark_remove">Убрать из закладок</string>
++    <string name="menu_bookmarks">Закладки</string>
++    <string name="bookmark_added">Добавлено в закладки</string>
++    <string name="bookmark_removed">Убрано из закладок</string>
++    <string name="bookmark_need_page">Сначала откройте страницу</string>
++    <string name="bookmarks_empty">Закладок пока нет</string>
++    <string name="bookmark_delete_title">Удалить закладку?</string>
++    <string name="action_delete">Удалить</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index b9db921b89..4b8c51bdee 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -157,4 +157,13 @@
+     <string name="diagnostics_copied">Report copied</string>
+     <string name="settings_diagnostics">Diagnostics</string>
+     <string name="settings_diagnostics_sub">Crash reports and build info</string>
++    <string name="menu_bookmark_add">Add bookmark</string>
++    <string name="menu_bookmark_remove">Remove bookmark</string>
++    <string name="menu_bookmarks">Bookmarks</string>
++    <string name="bookmark_added">Added to bookmarks</string>
++    <string name="bookmark_removed">Removed from bookmarks</string>
++    <string name="bookmark_need_page">Open a page first</string>
++    <string name="bookmarks_empty">No bookmarks yet</string>
++    <string name="bookmark_delete_title">Delete bookmark?</string>
++    <string name="action_delete">Delete</string>
+ </resources>

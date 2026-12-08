@@ -1,0 +1,269 @@
+From 4941a1177fa0e0530344ddac301ca80bd99417ac Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 18:52:11 +1000
+Subject: [PATCH 78/83] UI/Android: Add a private tab mode
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 82 +++++++++++++------
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 40 +++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  9 ++
+ UI/Android/src/main/res/values/strings.xml    |  9 ++
+ 4 files changed, 117 insertions(+), 23 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 9f40af532b..9171b2dcb7 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -46,12 +46,17 @@ class LadybirdActivity : AppCompatActivity() {
+         var atStartPage: Boolean = false
+         /** Иконка, пришедшая до того, как стал известен адрес страницы. */
+         var pendingFaviconPng: ByteArray? = null
++        /** Приватная вкладка: ничего не пишем в журнал, фавиконки и сессию. */
++        var isPrivate: Boolean = false
+ 
+         val title: String
+-            get() = when {
+-                atStartPage -> getString(R.string.menu_new_tab)
+-                lastCommittedUrl.isNotEmpty() -> lastCommittedUrl
+-                else -> getString(R.string.menu_new_tab)
++            get() {
++                val base = when {
++                    atStartPage -> getString(R.string.menu_new_tab)
++                    lastCommittedUrl.isNotEmpty() -> lastCommittedUrl
++                    else -> getString(R.string.menu_new_tab)
++                }
++                return if (isPrivate) "${getString(R.string.private_mode_short)} · $base" else base
+             }
+     }
+ 
+@@ -292,12 +297,19 @@ class LadybirdActivity : AppCompatActivity() {
+     private fun saveSession() {
+         if (tabs.isEmpty())
+             return
++        // Приватные вкладки в сессии не сохраняем: после перезапуска их быть не должно.
++        val visibleTabs = tabs.filter { !it.isPrivate }
++        if (visibleTabs.isEmpty()) {
++            sessionPrefs.edit().remove("urls").remove("active").apply()
++            return
++        }
+         val urls = org.json.JSONArray()
+-        for (tab in tabs)
++        for (tab in visibleTabs)
+             urls.put(if (tab.atStartPage) "" else tab.lastCommittedUrl)
++        val activeVisible = visibleTabs.indexOf(tabs.getOrNull(activeIndex)).let { if (it < 0) 0 else it }
+         sessionPrefs.edit()
+             .putString("urls", urls.toString())
+-            .putInt("active", activeIndex)
++            .putInt("active", activeVisible)
+             .apply()
+     }
+ 
+@@ -362,7 +374,7 @@ class LadybirdActivity : AppCompatActivity() {
+                         urlEditText.clearFocus()
+                         hideSoftKeyboard()
+                         tab.webView.invalidate()
+-                        if (tab.lastCommittedUrl.isNotEmpty()) {
++                        if (tab.lastCommittedUrl.isNotEmpty() && !tab.isPrivate) {
+                             visitStore.record(tab.lastCommittedUrl)
+                             tab.pendingFaviconPng?.let { storeFavicon(tab, it) }
+                         }
+@@ -471,7 +483,7 @@ class LadybirdActivity : AppCompatActivity() {
+         return inflated as WebView
+     }
+ 
+-    private fun openNewTab(url: String = "") {
++    private fun openNewTab(url: String = "", private: Boolean = false) {
+         val webView = inflateTabView()
+         binding.webViewContainer.addView(webView)
+         for (tab in tabs) {
+@@ -484,6 +496,7 @@ class LadybirdActivity : AppCompatActivity() {
+         // Сначала поднимаем нативный объект вкладки: setSystemVisibility до инициализации
+         // обращается к нулевому указателю и валит процесс.
+         val newTab = TabState(webView)
++        newTab.isPrivate = private
+         bindTab(newTab, url)
+         if (!newTab.atStartPage) {
+             webView.setSystemVisibility(true)
+@@ -502,6 +515,7 @@ class LadybirdActivity : AppCompatActivity() {
+         val webView = inflateTabView()
+         binding.webViewContainer.addView(webView)
+         val tab = TabState(webView)
++        tab.isPrivate = tabs.getOrNull(activeIndex)?.isPrivate == true
+         tabs.add(tab)
+         attachTabListeners(tab)
+         webView.initializeForPopup(resourceDir, traversable)
+@@ -1083,6 +1097,19 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /** Вход в приватный режим — новая вкладка-инкогнито; выход — закрыть приватную вкладку. */
++    private fun togglePrivateMode() {
++        val tab = tabs.getOrNull(activeIndex)
++        if (tab?.isPrivate == true) {
++            closeTab(activeIndex)
++            if (tabs.isEmpty())
++                openNewTab()
++            return
++        }
++        openNewTab(private = true)
++        android.widget.Toast.makeText(this, getString(R.string.private_mode_toast), android.widget.Toast.LENGTH_SHORT).show()
++    }
++
+     private fun currentPageUrl(): String {
+         val tab = tabs.getOrNull(activeIndex) ?: return ""
+         return tab.lastCommittedUrl.takeIf { it.isNotEmpty() } ?: tab.lastNavigatedUrl
+@@ -1145,6 +1172,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item(getString(R.string.action_forward), iconRes = R.drawable.ic_forward, enabled = tabs.getOrNull(activeIndex)?.canGoForward == true),
+                 LucentDialogs.Item(getString(R.string.action_reload), iconRes = R.drawable.ic_reload),
+                 LucentDialogs.Item(getString(R.string.menu_history), iconRes = R.drawable.ic_history),
++                LucentDialogs.Item(
++                    if (tabs.getOrNull(activeIndex)?.isPrivate == true) getString(R.string.private_mode_exit) else getString(R.string.private_mode_enter),
++                    iconRes = R.drawable.ic_lock,
++                ),
+                 LucentDialogs.Item(
+                     if (bookmarksStore.isBookmarked(currentPageUrl())) getString(R.string.menu_bookmark_remove) else getString(R.string.menu_bookmark_add),
+                     iconRes = R.drawable.ic_star,
+@@ -1170,15 +1201,16 @@ class LadybirdActivity : AppCompatActivity() {
+                 0 -> view.goForward()
+                 1 -> view.reload()
+                 2 -> showHistoryDialog()
+-                3 -> toggleBookmark()
+-                4 -> showBookmarksDialog()
+-                5 -> showFindDialog()
+-                6 -> shareCurrentPage()
+-                7 -> goToStartPageInCurrentTab()
+-                8 -> toggleDesktopMode()
+-                9 -> openNewTab()
+-                10 -> closeTab(activeIndex)
+-                11 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
++                3 -> togglePrivateMode()
++                4 -> toggleBookmark()
++                5 -> showBookmarksDialog()
++                6 -> showFindDialog()
++                7 -> shareCurrentPage()
++                8 -> goToStartPageInCurrentTab()
++                9 -> toggleDesktopMode()
++                10 -> openNewTab()
++                11 -> closeTab(activeIndex)
++                12 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
+             }
+         }
+     }
+@@ -1303,13 +1335,17 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     /** Заголовок вкладки для списка: хост страницы, иначе адрес. */
+     private fun tabTitle(tab: TabState): String {
+-        if (tab.atStartPage || tab.lastCommittedUrl.isEmpty())
+-            return getString(R.string.menu_new_tab)
+-        return try {
+-            java.net.URI(tab.lastCommittedUrl).host ?: tab.lastCommittedUrl
+-        } catch (error: Exception) {
+-            tab.lastCommittedUrl
++        val base = if (tab.atStartPage || tab.lastCommittedUrl.isEmpty()) {
++            getString(R.string.menu_new_tab)
++        } else {
++            try {
++                java.net.URI(tab.lastCommittedUrl).host ?: tab.lastCommittedUrl
++            } catch (error: Exception) {
++                tab.lastCommittedUrl
++            }
+         }
++        // У приватной вкладки сразу видно, что она не попадёт в журнал и сессию.
++        return if (tab.isPrivate) "${getString(R.string.private_mode_short)} · $base" else base
+     }
+ 
+     /** Иконка сайта для строки вкладки: берём сохранённую фавиконку по хосту. */
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 408a9055d3..61f46a0f19 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -134,6 +134,12 @@ class SettingsActivity : Activity() {
+         body.addView(row(getString(R.string.settings_version), subtitle = versionName()))
+         body.addView(row(getString(R.string.settings_package), subtitle = packageName))
+         body.addView(row(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value)))
++        body.addView(
++            row(
++                title = getString(R.string.settings_default_browser),
++                subtitle = if (isDefaultBrowser()) getString(R.string.settings_default_browser_yes) else getString(R.string.settings_default_browser_no),
++            ) { requestDefaultBrowser() },
++        )
+         body.addView(
+             row(
+                 title = getString(R.string.settings_diagnostics),
+@@ -154,6 +160,40 @@ class SettingsActivity : Activity() {
+         )
+     }
+ 
++    /** Роль браузера по умолчанию (Android 10+). */
++    private fun isDefaultBrowser(): Boolean =
++        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
++            val manager = getSystemService(android.app.role.RoleManager::class.java)
++            manager?.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER) == true
++        } else {
++            false
++        }
++
++    private fun requestDefaultBrowser() {
++        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
++            android.widget.Toast.makeText(this, getString(R.string.settings_default_browser_old), android.widget.Toast.LENGTH_LONG).show()
++            return
++        }
++        val manager = getSystemService(android.app.role.RoleManager::class.java)
++        if (manager == null || !manager.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER)) {
++            android.widget.Toast.makeText(this, getString(R.string.settings_default_browser_unavailable), android.widget.Toast.LENGTH_LONG).show()
++            return
++        }
++        if (manager.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))
++            return
++        startActivityForResult(manager.createRequestRoleIntent(android.app.role.RoleManager.ROLE_BROWSER), REQUEST_DEFAULT_BROWSER)
++    }
++
++    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
++        super.onActivityResult(requestCode, resultCode, data)
++        if (requestCode == REQUEST_DEFAULT_BROWSER)
++            recreate()
++    }
++
++    private companion object {
++        const val REQUEST_DEFAULT_BROWSER = 1001
++    }
++
+     private fun section(title: String): TextView =
+         TextView(this).apply {
+             text = title.uppercase()
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index f4c962dd65..ddcbf37287 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -154,4 +154,13 @@
+     <string name="bookmarks_empty">Закладок пока нет</string>
+     <string name="bookmark_delete_title">Удалить закладку?</string>
+     <string name="action_delete">Удалить</string>
++    <string name="settings_default_browser">Браузер по умолчанию</string>
++    <string name="settings_default_browser_yes">Ссылки открываются в Ladybird</string>
++    <string name="settings_default_browser_no">Нажмите, чтобы открывать ссылки в Ladybird</string>
++    <string name="settings_default_browser_old">Роль браузера по умолчанию требует Android 10 или новее</string>
++    <string name="settings_default_browser_unavailable">На этом устройстве роль браузера недоступна</string>
++    <string name="private_mode_enter">Новая приватная вкладка</string>
++    <string name="private_mode_exit">Выйти из приватного режима</string>
++    <string name="private_mode_short">Инкогнито</string>
++    <string name="private_mode_toast">Приватная вкладка: журнал, фавиконки и сессия не сохраняются</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 4b8c51bdee..c4b187091a 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -166,4 +166,13 @@
+     <string name="bookmarks_empty">No bookmarks yet</string>
+     <string name="bookmark_delete_title">Delete bookmark?</string>
+     <string name="action_delete">Delete</string>
++    <string name="settings_default_browser">Default browser</string>
++    <string name="settings_default_browser_yes">This app opens links</string>
++    <string name="settings_default_browser_no">Tap to make Ladybird your browser</string>
++    <string name="settings_default_browser_old">Default browser role requires Android 10 or newer</string>
++    <string name="settings_default_browser_unavailable">This device does not offer the browser role</string>
++    <string name="private_mode_enter">New private tab</string>
++    <string name="private_mode_exit">Leave private mode</string>
++    <string name="private_mode_short">Private</string>
++    <string name="private_mode_toast">Private tab: history, favicons and session are not saved</string>
+ </resources>

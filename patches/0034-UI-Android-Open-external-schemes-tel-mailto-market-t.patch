@@ -1,7 +1,7 @@
 From 99797173dfc1d840cc0ec5d853aa3373ed794d07 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 23:48:12 +1000
-Subject: [PATCH 34/73] UI/Android: Open external schemes (tel, mailto, market,
+Subject: [PATCH 34/83] UI/Android: Open external schemes (tel, mailto, market,
  tg, intent) in their apps
 
 ---

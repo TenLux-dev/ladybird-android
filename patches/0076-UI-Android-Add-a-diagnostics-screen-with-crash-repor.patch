@@ -1,0 +1,272 @@
+From f014c1513bbb3c9a08fdd2ab99af076ab5e5e893 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 17:21:41 +1000
+Subject: [PATCH 76/83] UI/Android: Add a diagnostics screen with crash reports
+
+---
+ UI/Android/src/main/AndroidManifest.xml       |   5 +
+ .../java/tech/tenlux/ladybird/CrashReports.kt |  18 +++
+ .../tenlux/ladybird/DiagnosticsActivity.kt    | 147 ++++++++++++++++++
+ .../tech/tenlux/ladybird/SettingsActivity.kt  |   6 +
+ UI/Android/src/main/res/values-ru/strings.xml |  12 ++
+ UI/Android/src/main/res/values/strings.xml    |  12 ++
+ 6 files changed, 200 insertions(+)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 46b3bafd3e..b89c608ebe 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -61,6 +61,11 @@
+                 android:value="minimal" />
+         </activity>
+ 
++        <activity
++            android:name=".DiagnosticsActivity"
++            android:exported="false"
++            android:label="@string/diagnostics_title" />
++
+         <activity
+             android:name=".SettingsActivity"
+             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
+index 1583a45ea4..20b2683b4b 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
+@@ -19,6 +19,24 @@ object CrashReports {
+     private const val MAX_TRACE_BYTES = 128 * 1024
+     private const val MAX_REPORTS_SAVED = 20
+ 
++    /** Последние сохранённые отчёты: имя файла → текст. */
++    fun recent(context: Context, limit: Int = 5): List<Pair<String, String>> {
++        val dir = java.io.File(context.filesDir, "crash-reports")
++        if (!dir.isDirectory)
++            return emptyList()
++        return dir.listFiles()
++            ?.sortedByDescending { it.lastModified() }
++            ?.take(limit)
++            ?.mapNotNull { file ->
++                try {
++                    file.name to file.readText().take(MAX_TRACE_BYTES)
++                } catch (_: Exception) {
++                    null
++                }
++            }
++            ?: emptyList()
++    }
++
+     fun collect(context: Context) {
+         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+             return
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+new file mode 100755
+index 0000000000..354a9615a7
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+@@ -0,0 +1,147 @@
++/*
++ * Диагностика: показывает последние отчёты о падениях и сведения о сборке, позволяет
++ * поделиться отчётом или скопировать его. Нужна, чтобы пользователь мог прислать багрепорт
++ * без доступа к filesDir.
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
++import android.content.Intent
++import android.graphics.Typeface
++import android.os.Build
++import android.os.Bundle
++import android.widget.Button
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import android.widget.Toast
++
++class DiagnosticsActivity : Activity() {
++    private lateinit var reportText: TextView
++    private var reportBody: String = ""
++
++    override fun attachBaseContext(newBase: Context) {
++        super.attachBaseContext(LocaleHelper.wrap(newBase))
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++
++        val density = resources.displayMetrics.density
++        fun dp(value: Int) = (value * density).toInt()
++        val colorBg = 0xFF0B0D10.toInt()
++        val colorText = 0xFFE6EDF3.toInt()
++        val colorDim = 0xFF8B98A5.toInt()
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(colorBg)
++            setPadding(dp(20), dp(18), dp(20), dp(18))
++        }
++
++        val title = TextView(this).apply {
++            text = getString(R.string.diagnostics_title)
++            setTextColor(colorText)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f)
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        }
++        root.addView(title)
++
++        val hint = TextView(this).apply {
++            text = getString(R.string.diagnostics_hint)
++            setTextColor(colorDim)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
++            setPadding(0, dp(6), 0, dp(12))
++        }
++        root.addView(hint)
++
++        val scroll = ScrollView(this).apply {
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
++            )
++        }
++        reportText = TextView(this).apply {
++            text = getString(R.string.diagnostics_loading)
++            setTextColor(colorText)
++            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
++            typeface = Typeface.MONOSPACE
++            setTextIsSelectable(true)
++            setPadding(0, dp(4), 0, dp(12))
++        }
++        scroll.addView(reportText)
++        root.addView(scroll)
++
++        val buttons = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            setPadding(0, dp(10), 0, 0)
++        }
++        buttons.addView(actionButton(getString(R.string.diagnostics_share)) { shareReport() })
++        buttons.addView(actionButton(getString(R.string.diagnostics_copy)) { copyReport() })
++        buttons.addView(actionButton(getString(R.string.diagnostics_refresh)) { loadReport() })
++        root.addView(buttons)
++
++        setContentView(root)
++        loadReport()
++    }
++
++    private fun actionButton(label: String, onClick: () -> Unit): Button =
++        Button(this).apply {
++            text = label
++            setOnClickListener { onClick() }
++            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
++        }
++
++    private fun loadReport() {
++        val builder = StringBuilder()
++        builder.appendLine("Ladybird ${versionName()}")
++        builder.appendLine("package: $packageName")
++        builder.appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
++        builder.appendLine("abi: ${Build.SUPPORTED_ABIS.joinToString()}")
++        builder.appendLine()
++
++        val reports = CrashReports.recent(this, limit = 5)
++        if (reports.isEmpty()) {
++            builder.appendLine(getString(R.string.diagnostics_no_reports))
++        } else {
++            builder.appendLine(getString(R.string.diagnostics_reports_count, reports.size))
++            builder.appendLine()
++            reports.forEach { (name, text) ->
++                builder.appendLine("=== $name ===")
++                builder.appendLine(text.take(4000))
++                builder.appendLine()
++            }
++        }
++        reportBody = builder.toString()
++        reportText.text = reportBody
++    }
++
++    private fun shareReport() {
++        if (reportBody.isEmpty())
++            return
++        val intent = Intent(Intent.ACTION_SEND).apply {
++            type = "text/plain"
++            putExtra(Intent.EXTRA_SUBJECT, getString(R.string.diagnostics_share_subject))
++            putExtra(Intent.EXTRA_TEXT, reportBody)
++        }
++        startActivity(Intent.createChooser(intent, getString(R.string.diagnostics_share)))
++    }
++
++    private fun copyReport() {
++        if (reportBody.isEmpty())
++            return
++        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
++        clipboard.setPrimaryClip(ClipData.newPlainText(getString(R.string.diagnostics_title), reportBody))
++        Toast.makeText(this, getString(R.string.diagnostics_copied), Toast.LENGTH_SHORT).show()
++    }
++
++    private fun versionName(): String = try {
++        val info = packageManager.getPackageInfo(packageName, 0)
++        info.versionName ?: "?"
++    } catch (_: Exception) {
++        "?"
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 525e6e978b..408a9055d3 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -134,6 +134,12 @@ class SettingsActivity : Activity() {
+         body.addView(row(getString(R.string.settings_version), subtitle = versionName()))
+         body.addView(row(getString(R.string.settings_package), subtitle = packageName))
+         body.addView(row(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value)))
++        body.addView(
++            row(
++                title = getString(R.string.settings_diagnostics),
++                subtitle = getString(R.string.settings_diagnostics_sub),
++            ) { startActivity(android.content.Intent(this, DiagnosticsActivity::class.java)) },
++        )
+         body.addView(
+             row(
+                 title = getString(R.string.settings_updates),
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 85f64ace2b..a4a7b54f26 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -133,4 +133,16 @@
+     <string name="service_died_title">Сервис «%1$s» неожиданно завершился</string>
+     <string name="service_died_restart">Перезапустить браузер</string>
+     <string name="service_died_stay">Остаться как есть</string>
++    <string name="diagnostics_title">Диагностика</string>
++    <string name="diagnostics_hint">Последние отчёты о падениях с этого устройства. Отправьте отчёт, если браузер ведёт себя странно.</string>
++    <string name="diagnostics_loading">Загружаю…</string>
++    <string name="diagnostics_no_reports">Отчётов о падениях нет — отлично.</string>
++    <string name="diagnostics_reports_count">Отчётов: %1$d</string>
++    <string name="diagnostics_share">Поделиться</string>
++    <string name="diagnostics_share_subject">Отчёт о падении Ladybird</string>
++    <string name="diagnostics_copy">Копировать</string>
++    <string name="diagnostics_refresh">Обновить</string>
++    <string name="diagnostics_copied">Отчёт скопирован</string>
++    <string name="settings_diagnostics">Диагностика</string>
++    <string name="settings_diagnostics_sub">Отчёты о падениях и сведения о сборке</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 559a52c6ea..b9db921b89 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -145,4 +145,16 @@
+     <string name="service_died_title">%1$s stopped unexpectedly</string>
+     <string name="service_died_restart">Restart browser</string>
+     <string name="service_died_stay">Stay as is</string>
++    <string name="diagnostics_title">Diagnostics</string>
++    <string name="diagnostics_hint">Last crash reports from this device. Share the report if the browser misbehaves.</string>
++    <string name="diagnostics_loading">Loading…</string>
++    <string name="diagnostics_no_reports">No crash reports — good.</string>
++    <string name="diagnostics_reports_count">Reports: %1$d</string>
++    <string name="diagnostics_share">Share</string>
++    <string name="diagnostics_share_subject">Ladybird crash report</string>
++    <string name="diagnostics_copy">Copy</string>
++    <string name="diagnostics_refresh">Refresh</string>
++    <string name="diagnostics_copied">Report copied</string>
++    <string name="settings_diagnostics">Diagnostics</string>
++    <string name="settings_diagnostics_sub">Crash reports and build info</string>
+ </resources>

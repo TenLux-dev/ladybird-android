@@ -1,0 +1,93 @@
+From 080b84750ccabd4abe016054a846cba5de3d71a5 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 18:59:31 +1000
+Subject: [PATCH 79/83] UI/Android: Add ad and tracker blocking with EasyList
+
+---
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 30 +++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  8 +++++
+ UI/Android/src/main/res/values/strings.xml    |  8 +++++
+ 3 files changed, 46 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 61f46a0f19..963cf354af 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -122,6 +122,14 @@ class SettingsActivity : Activity() {
+             ) { showDesktopModeSheet() }
+         )
+ 
++        body.addView(section(getString(R.string.settings_section_privacy)))
++        body.addView(
++            row(
++                title = getString(R.string.settings_adblock),
++                subtitle = if (ContentBlocker.isEnabled(this)) getString(R.string.settings_adblock_on) else getString(R.string.settings_adblock_off),
++            ) { showAdblockSheet() },
++        )
++
+         body.addView(section(getString(R.string.settings_section_data)))
+         body.addView(
+             row(
+@@ -160,6 +168,28 @@ class SettingsActivity : Activity() {
+         )
+     }
+ 
++    private fun showAdblockSheet() {
++        val enabled = ContentBlocker.isEnabled(this)
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.settings_adblock),
++            listOf(
++                LucentDialogs.Item(getString(if (enabled) R.string.settings_adblock_disable else R.string.settings_adblock_enable), accent = !enabled),
++                LucentDialogs.Item(getString(R.string.action_cancel)),
++            ),
++        ) { index ->
++            if (index != 0)
++                return@sheet
++            ContentBlocker.setEnabled(this, !enabled)
++            android.widget.Toast.makeText(
++                this,
++                if (enabled) getString(R.string.settings_adblock_disabled_toast) else getString(R.string.settings_adblock_enabled_toast),
++                android.widget.Toast.LENGTH_LONG,
++            ).show()
++            recreate()
++        }
++    }
++
+     /** Роль браузера по умолчанию (Android 10+). */
+     private fun isDefaultBrowser(): Boolean =
+         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index ddcbf37287..dcc2afcbfa 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -163,4 +163,12 @@
+     <string name="private_mode_exit">Выйти из приватного режима</string>
+     <string name="private_mode_short">Инкогнито</string>
+     <string name="private_mode_toast">Приватная вкладка: журнал, фавиконки и сессия не сохраняются</string>
++    <string name="settings_section_privacy">Приватность и блокировка</string>
++    <string name="settings_adblock">Блокировка рекламы и трекеров</string>
++    <string name="settings_adblock_on">Включена (EasyList)</string>
++    <string name="settings_adblock_off">Выключена</string>
++    <string name="settings_adblock_enable">Включить блокировку</string>
++    <string name="settings_adblock_disable">Выключить блокировку</string>
++    <string name="settings_adblock_enabled_toast">Блокировка включена. Перезапустите приложение.</string>
++    <string name="settings_adblock_disabled_toast">Блокировка выключена. Перезапустите приложение.</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index c4b187091a..440fa8a15e 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -175,4 +175,12 @@
+     <string name="private_mode_exit">Leave private mode</string>
+     <string name="private_mode_short">Private</string>
+     <string name="private_mode_toast">Private tab: history, favicons and session are not saved</string>
++    <string name="settings_section_privacy">Privacy and blocking</string>
++    <string name="settings_adblock">Ad and tracker blocking</string>
++    <string name="settings_adblock_on">On (EasyList)</string>
++    <string name="settings_adblock_off">Off</string>
++    <string name="settings_adblock_enable">Enable blocking</string>
++    <string name="settings_adblock_disable">Disable blocking</string>
++    <string name="settings_adblock_enabled_toast">Blocking enabled. Restart the app to apply.</string>
++    <string name="settings_adblock_disabled_toast">Blocking disabled. Restart the app to apply.</string>
+ </resources>

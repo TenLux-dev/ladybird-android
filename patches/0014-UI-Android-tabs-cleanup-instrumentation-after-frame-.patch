@@ -1,7 +1,7 @@
 From 1e802e878b4e34c42113429120c887c9289f5587 Mon Sep 17 00:00:00 2001
 From: TenLux Agent <agent@tenlux.tech>
 Date: Mon, 7 Dec 2026 17:11:01 +1000
-Subject: [PATCH 14/73] UI/Android: tabs - cleanup instrumentation after frame
+Subject: [PATCH 14/83] UI/Android: tabs - cleanup instrumentation after frame
  investigation
 
 ---

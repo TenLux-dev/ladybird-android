@@ -1,7 +1,7 @@
 From ede35cf76886ff90ec4d0ef61012bf00965118e7 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 21:37:39 +1000
-Subject: [PATCH 30/73] UI/Android: Show real load progress from network
+Subject: [PATCH 30/83] UI/Android: Show real load progress from network
  activity
 
 ---

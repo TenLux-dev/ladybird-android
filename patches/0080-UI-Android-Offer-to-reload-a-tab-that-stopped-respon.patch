@@ -1,0 +1,156 @@
+From dc086b847a5072ba504b3d17e93ac19969e0bc3b Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 19:03:24 +1000
+Subject: [PATCH 80/83] UI/Android: Offer to reload a tab that stopped
+ responding
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 60 +++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  3 +
+ UI/Android/src/main/res/values/strings.xml    |  3 +
+ 3 files changed, 66 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 9171b2dcb7..7ca1f9d644 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -48,6 +48,10 @@ class LadybirdActivity : AppCompatActivity() {
+         var pendingFaviconPng: ByteArray? = null
+         /** Приватная вкладка: ничего не пишем в журнал, фавиконки и сессию. */
+         var isPrivate: Boolean = false
++        /** Когда вкладка последний раз подавала признаки жизни (для watchdog). */
++        var lastActivityAt: Long = System.currentTimeMillis()
++        /** Шторка «страница не отвечает» по этой вкладке уже показана. */
++        var hangSheetShown: Boolean = false
+ 
+         val title: String
+             get() {
+@@ -60,6 +64,9 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+     }
+ 
++    private val WATCHDOG_INTERVAL_MS = 5_000L
++    private val HANG_TIMEOUT_MS = 20_000L
++
+     private lateinit var binding: ActivityMainBinding
+     private lateinit var resourceDir: String
+     private lateinit var urlEditText: EditText
+@@ -198,6 +205,9 @@ class LadybirdActivity : AppCompatActivity() {
+         setContentView(binding.root)
+         appliedLocaleTag = currentLocaleTag()
+ 
++        // Watchdog: раз в 5 секунд смотрим, не зависла ли загрузка активной вкладки.
++        watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
++
+         // Разбор прошлых падений — в фоне: система отдаёт историю через binder, на main это лишние мс.
+         Thread({ CrashReports.collect(applicationContext) }, "crash-reports").start()
+         // Обновления проверяем в фоне, не чаще раза в 6 часов (если нет Google Play — это наш канал).
+@@ -368,6 +378,9 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onLoadingStateChanged = { loading ->
+             runOnUiThread {
+                 tab.isLoading = loading
++                tab.lastActivityAt = System.currentTimeMillis()
++                if (!loading)
++                    tab.hangSheetShown = false
+                 if (tab === tabs.getOrNull(activeIndex)) {
+                     if (loading) binding.progressBar.startLoading() else binding.progressBar.finishLoading()
+                     if (!loading) {
+@@ -391,6 +404,7 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onNavigationStateChanged = { _, canGoForward ->
+             runOnUiThread {
+                 tab.canGoForward = canGoForward
++                tab.lastActivityAt = System.currentTimeMillis()
+             }
+         }
+         tab.webView.onFaviconChanged = { png ->
+@@ -398,6 +412,7 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+         tab.webView.onNetworkProgress = { active, finished ->
+             runOnUiThread {
++                tab.lastActivityAt = System.currentTimeMillis()
+                 if (tab !== tabs.getOrNull(activeIndex))
+                     return@runOnUiThread
+                 val total = active + finished
+@@ -696,6 +711,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     override fun onDestroy() {
++        watchdogHandler.removeCallbacks(watchdogRunnable)
+         LucentDialogs.dismissCurrent()
+         findDialog?.dismiss()
+         findDialog = null
+@@ -1097,6 +1113,50 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    private val watchdogHandler = android.os.Handler(android.os.Looper.getMainLooper())
++    private val watchdogRunnable = object : Runnable {
++        override fun run() {
++            checkHungTab()
++            watchdogHandler.postDelayed(this, WATCHDOG_INTERVAL_MS)
++        }
++    }
++
++    /** Вкладка грузится слишком долго без событий — предлагаем перезагрузить именно её. */
++    private fun checkHungTab() {
++        if (isFinishing || isDestroyed)
++            return
++        val tab = tabs.getOrNull(activeIndex) ?: return
++        if (!tab.isLoading || tab.hangSheetShown)
++            return
++        if (System.currentTimeMillis() - tab.lastActivityAt < HANG_TIMEOUT_MS)
++            return
++        tab.hangSheetShown = true
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.hang_title),
++            listOf(
++                LucentDialogs.Item(getString(R.string.hang_reload), accent = true),
++                LucentDialogs.Item(getString(R.string.hang_wait)),
++            ),
++        ) { index ->
++            if (index == 0)
++                restartTab(tab)
++        }
++    }
++
++    /** Перезапуск одной вкладки: закрываем и открываем тот же адрес заново. */
++    private fun restartTab(tab: TabState) {
++        val url = tab.lastCommittedUrl.ifEmpty { tab.lastNavigatedUrl }
++        val index = tabs.indexOf(tab)
++        if (index < 0)
++            return
++        closeTab(index)
++        if (tabs.isEmpty())
++            openNewTab(url)
++        else if (url.isNotEmpty())
++            openNewTab(url)
++    }
++
+     /** Вход в приватный режим — новая вкладка-инкогнито; выход — закрыть приватную вкладку. */
+     private fun togglePrivateMode() {
+         val tab = tabs.getOrNull(activeIndex)
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index dcc2afcbfa..9862f3a9b3 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -171,4 +171,7 @@
+     <string name="settings_adblock_disable">Выключить блокировку</string>
+     <string name="settings_adblock_enabled_toast">Блокировка включена. Перезапустите приложение.</string>
+     <string name="settings_adblock_disabled_toast">Блокировка выключена. Перезапустите приложение.</string>
++    <string name="hang_title">Страница не отвечает</string>
++    <string name="hang_reload">Перезагрузить вкладку</string>
++    <string name="hang_wait">Подождать</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 440fa8a15e..43eb61e1be 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -183,4 +183,7 @@
+     <string name="settings_adblock_disable">Disable blocking</string>
+     <string name="settings_adblock_enabled_toast">Blocking enabled. Restart the app to apply.</string>
+     <string name="settings_adblock_disabled_toast">Blocking disabled. Restart the app to apply.</string>
++    <string name="hang_title">The page is not responding</string>
++    <string name="hang_reload">Reload this tab</string>
++    <string name="hang_wait">Keep waiting</string>
+ </resources>

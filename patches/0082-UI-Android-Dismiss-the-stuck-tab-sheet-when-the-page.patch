@@ -1,0 +1,71 @@
+From 91a53f7a54ca30eb90556260cca284cac664da5b Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 20:27:39 +1000
+Subject: [PATCH 82/83] UI/Android: Dismiss the stuck-tab sheet when the page
+ finally loads
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 20 ++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 7ca1f9d644..9d7f924bc8 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -52,6 +52,8 @@ class LadybirdActivity : AppCompatActivity() {
+         var lastActivityAt: Long = System.currentTimeMillis()
+         /** Шторка «страница не отвечает» по этой вкладке уже показана. */
+         var hangSheetShown: Boolean = false
++        /** Эта шторка сейчас открыта — её нужно закрыть, если загрузка всё-таки завершилась. */
++        var hangSheetActive: Boolean = false
+ 
+         val title: String
+             get() {
+@@ -65,7 +67,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     private val WATCHDOG_INTERVAL_MS = 5_000L
+-    private val HANG_TIMEOUT_MS = 20_000L
++    private val HANG_TIMEOUT_MS = 30_000L
+ 
+     private lateinit var binding: ActivityMainBinding
+     private lateinit var resourceDir: String
+@@ -379,8 +381,14 @@ class LadybirdActivity : AppCompatActivity() {
+             runOnUiThread {
+                 tab.isLoading = loading
+                 tab.lastActivityAt = System.currentTimeMillis()
+-                if (!loading)
++                if (!loading) {
+                     tab.hangSheetShown = false
++                    // Страница догрузилась, пока висела шторка — убираем её сами.
++                    if (tab.hangSheetActive) {
++                        tab.hangSheetActive = false
++                        LucentDialogs.dismissCurrent()
++                    }
++                }
+                 if (tab === tabs.getOrNull(activeIndex)) {
+                     if (loading) binding.progressBar.startLoading() else binding.progressBar.finishLoading()
+                     if (!loading) {
+@@ -1131,6 +1139,7 @@ class LadybirdActivity : AppCompatActivity() {
+         if (System.currentTimeMillis() - tab.lastActivityAt < HANG_TIMEOUT_MS)
+             return
+         tab.hangSheetShown = true
++        tab.hangSheetActive = true
+         LucentDialogs.sheet(
+             this,
+             getString(R.string.hang_title),
+@@ -1139,8 +1148,13 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item(getString(R.string.hang_wait)),
+             ),
+         ) { index ->
+-            if (index == 0)
++            tab.hangSheetActive = false
++            if (index == 0) {
+                 restartTab(tab)
++            } else {
++                // «Подождать» — продлеваем окно и не спрашиваем снова до завершения загрузки.
++                tab.lastActivityAt = System.currentTimeMillis()
++            }
+         }
+     }
+ 

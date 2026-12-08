@@ -1,7 +1,7 @@
 From ea95d5fa851a7488f587177d7305445fd56dcbd5 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 11:23:12 +1000
-Subject: [PATCH 63/73] AudioServer: Reopen the AAudio output after the device
+Subject: [PATCH 63/83] AudioServer: Reopen the AAudio output after the device
  is lost
 
 ---

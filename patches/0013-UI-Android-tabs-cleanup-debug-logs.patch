@@ -1,7 +1,7 @@
 From e1f0c2e110dacc507f4c7c7135e9e5915f647629 Mon Sep 17 00:00:00 2001
 From: TenLux Agent <agent@tenlux.tech>
 Date: Mon, 7 Dec 2026 16:52:21 +1000
-Subject: [PATCH 13/73] UI/Android: tabs - cleanup debug logs
+Subject: [PATCH 13/83] UI/Android: tabs - cleanup debug logs
 
 ---
  UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt | 1 -

@@ -1,0 +1,237 @@
+From 159f2d79dc94d32ef53419b1ad9be2f247b52f60 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 17:13:19 +1000
+Subject: [PATCH 75/83] UI/Android: Copy frames straight into the target bitmap
+ with a NEON swizzle
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 102 +++++++++++++++++-
+ .../main/cpp/WebViewImplementationNative.h    |   8 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  10 ++
+ .../main/java/tech/tenlux/ladybird/WebView.kt |   2 +
+ .../tenlux/ladybird/WebViewImplementation.kt  |   8 ++
+ 5 files changed, 125 insertions(+), 5 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 8720633b7d..d4b2467694 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -10,6 +10,10 @@
+ #include "WebViewImplementationNative.h"
+ #include "JNIHelpers.h"
+ #include <AK/Format.h>
++#include <AK/Time.h>
++#if defined(__aarch64__)
++#    include <arm_neon.h>
++#endif
+ #include <LibCore/EventLoop.h>
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/ImageFormats/PNGWriter.h>
+@@ -237,7 +241,64 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+     };
+ }
+ 
+-WebViewImplementationNative::~WebViewImplementationNative() = default;
++WebViewImplementationNative::~WebViewImplementationNative()
++{
++    if (m_target_bitmap_global) {
++        JavaEnvironment env(global_vm);
++        env.get()->DeleteGlobalRef(m_target_bitmap_global);
++        m_target_bitmap_global = nullptr;
++    }
++}
++
++namespace {
++
++// Пиксельный своп R<->B. NEON обрабатывает 4 пикселя за итерацию и заметно дешевле
++// скалярного цикла на кадре 1080x2285.
++ALWAYS_INLINE void swap_red_and_blue_pixels(u32* pixels, size_t count)
++{
++#if defined(__aarch64__)
++    auto const* source = pixels;
++    size_t index = 0;
++    auto const lanes = 4;
++    auto const vector_end = count > 0 ? count - (count % lanes) : 0;
++    auto const mask_00ff_00ff = vdupq_n_u32(0x00FF00FFu);
++    auto const mask_ff00_ff00 = vdupq_n_u32(0xFF00FF00u);
++    for (; index < vector_end; index += lanes) {
++        auto value = vld1q_u32(source + index);
++        auto bones = vandq_u32(value, mask_00ff_00ff);
++        auto swapped = vorrq_u32(vshlq_n_u32(bones, 16), vshrq_n_u32(bones, 16));
++        auto result = vorrq_u32(vandq_u32(value, mask_ff00_ff00), swapped);
++        vst1q_u32(pixels + index, result);
++    }
++    for (; index < count; ++index) {
++        auto value = pixels[index];
++        pixels[index] = (value & 0xFF00FF00u) | ((value & 0x000000FFu) << 16) | ((value >> 16) & 0x000000FFu);
++    }
++#else
++    for (size_t index = 0; index < count; ++index) {
++        auto value = pixels[index];
++        pixels[index] = (value & 0xFF00FF00u) | ((value & 0x000000FFu) << 16) | ((value >> 16) & 0x000000FFu);
++    }
++#endif
++}
++
++}
++
++void WebViewImplementationNative::set_frame_target(JNIEnv* env, jobject bitmap)
++{
++    if (m_target_bitmap_global)
++        env->DeleteGlobalRef(m_target_bitmap_global);
++    m_target_bitmap_global = bitmap ? env->NewGlobalRef(bitmap) : nullptr;
++    AndroidBitmapInfo info = {};
++    if (AndroidBitmap_getInfo(env, static_cast<jobject>(bitmap), &info) == ANDROID_BITMAP_RESULT_SUCCESS) {
++        m_target_width = static_cast<int>(info.width);
++        m_target_height = static_cast<int>(info.height);
++    } else {
++        m_target_width = 0;
++        m_target_height = 0;
++    }
++    m_target_frame_ready = false;
++}
+ 
+ void WebViewImplementationNative::did_accept_presented_backing_store(i32, Gfx::IntRect damage_rect)
+ {
+@@ -283,11 +344,38 @@ void WebViewImplementationNative::did_accept_presented_backing_store(i32, Gfx::I
+                     return;
+                 }
+ 
+-                // Полный кадр 1080x2285 — ~10 МБ на кадр; частичное копирование пока
+-                // отключено из-за разрывов при двойной буферизации.
++                // Полный кадр 1080x2285 — ~10 МБ на кадр.
+                 auto const swap_red_and_blue = frame_bitmap->format() == Gfx::BitmapFormat::BGRA8888;
+                 auto const row_bytes = static_cast<size_t>(m_snapshot_width) * 4;
+ 
++                // Быстрый путь: копируем кадр сразу в пиксели Android Bitmap (один проход вместо
++                // двух). Если Bitmap ещё не задан или размер не совпал — падаем на снапшот.
++                bool copied_into_target = false;
++                if (m_target_bitmap_global && m_target_width == source_size.width() && m_target_height == source_size.height()) {
++                    JavaEnvironment env(global_vm);
++                    void* target_pixels = nullptr;
++                    if (AndroidBitmap_lockPixels(env.get(), m_target_bitmap_global, &target_pixels) == ANDROID_BITMAP_RESULT_SUCCESS && target_pixels) {
++                        auto* target = static_cast<u8*>(target_pixels);
++                        auto const target_stride = static_cast<size_t>(m_target_width) * 4;
++                        for (int y = 0; y < m_target_height; ++y) {
++                            auto const* source_scanline = frame_bitmap->scanline(y);
++                            auto* target_scanline = target + static_cast<size_t>(y) * target_stride;
++                            memcpy(target_scanline, source_scanline, row_bytes);
++                            if (swap_red_and_blue)
++                                swap_red_and_blue_pixels(reinterpret_cast<u32*>(target_scanline), static_cast<size_t>(m_target_width));
++                        }
++                        AndroidBitmap_unlockPixels(env.get(), m_target_bitmap_global);
++                        copied_into_target = true;
++                        m_target_frame_ready = true;
++                        m_snapshot_valid = false;
++                    }
++                }
++                if (copied_into_target) {
++                    if (on_ready_to_paint)
++                        on_ready_to_paint();
++                    return;
++                }
++
+                 // Копируем кадр целиком: движок отдаёт кадры из двух буферов по очереди, а
+                 // частичное копирование по damage-области давало разрывы изображения на экране.
+                 (void)damage_rect;
+@@ -321,8 +409,12 @@ void WebViewImplementationNative::did_accept_presented_backing_store(i32, Gfx::I
+ 
+ void WebViewImplementationNative::paint_into_bitmap(void* android_bitmap_raw, AndroidBitmapInfo const& info)
+ {
+-    // Software bitmaps only.
+-    VERIFY((info.flags & ANDROID_BITMAP_FLAGS_IS_HARDWARE) == 0);
++    // Кадр уже скопирован прямо в этот Bitmap по приходу от композитора.
++    if (m_target_frame_ready) {
++        m_target_frame_ready = false;
++        return;
++    }
++
+ 
+     MutexLocker locker(m_snapshot_mutex);
+     if (m_snapshot.is_empty() || m_snapshot_width <= 0 || m_snapshot_height <= 0)
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index d6b97ad1e0..c46b2e5045 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -27,6 +27,7 @@ public:
+     jobject java_instance() const { return m_java_instance; }
+ 
+     void paint_into_bitmap(void* android_bitmap_raw, AndroidBitmapInfo const& info);
++    void set_frame_target(JNIEnv*, jobject bitmap);
+ 
+     void set_viewport_geometry(int width, int height);
+     void set_device_pixel_ratio(double device_pixel_ratio);
+@@ -105,6 +106,13 @@ private:
+     Vector<RefPtr<Gfx::Bitmap>> m_kept_frames;
+     ByteBuffer m_snapshot;
+     int m_snapshot_width { 0 };
++
++    // Целевой Android Bitmap: кадр копируется прямо в его пиксели, второй проход не нужен.
++    jobject m_target_bitmap_global { nullptr };
++    int m_target_width { 0 };
++    int m_target_height { 0 };
++    bool m_target_frame_ready { false };
++
+     // Снимок согласован только после копирования целого кадра.
+     bool m_snapshot_valid { false };
+     int m_snapshot_height { 0 };
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 6734f41783..b586f516b7 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -162,6 +162,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeDrawIntoBitmap(JNIEnv* env
+     AndroidBitmap_unlockPixels(env, bitmap);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetFrameTarget(JNIEnv*, jobject /* thiz */, jlong, jobject);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetFrameTarget(JNIEnv* env, jobject /* thiz */, jlong instance, jobject bitmap)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->set_frame_target(env, bitmap);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetViewportGeometry(JNIEnv*, jobject /* thiz */, jlong, jint, jint);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 4f7073c9c0..5912718e3f 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -451,6 +451,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+         super.onSizeChanged(w, h, oldw, oldh)
+         contentBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
++        // Кадр будет копироваться прямо в этот Bitmap: без второго прохода memcpy.
++        viewImpl.setFrameTarget(contentBitmap)
+ 
+         applyDevicePixelRatio()
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index bdb7e19d40..0d74f4b4aa 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -66,6 +66,12 @@ class WebViewImplementation(private val view: WebView) {
+         nativeLoadURL(nativeInstance, url)
+     }
+ 
++    fun setFrameTarget(bitmap: Bitmap) {
++        if (nativeInstance == 0L)
++            return
++        nativeSetFrameTarget(nativeInstance, bitmap)
++    }
++
+     fun drawIntoBitmap(bitmap: Bitmap) {
+         if (nativeInstance == 0L)
+             return
+@@ -325,6 +331,8 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeObjectInitForPopup(traversable: Long): Long
+     private external fun nativeObjectDispose(instance: Long)
+ 
++    private external fun nativeSetFrameTarget(instance: Long, bitmap: Bitmap)
++
+     private external fun nativeDrawIntoBitmap(instance: Long, bitmap: Bitmap)
+     private external fun nativeSetViewportGeometry(instance: Long, w: Int, h: Int)
+     private external fun nativeSetDevicePixelRatio(instance: Long, ratio: Float)
