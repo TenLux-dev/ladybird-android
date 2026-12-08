@@ -16,20 +16,25 @@ jobs:
       - name: Read the base commit
         id: base
         run: |
-          base=$(grep -oE '58932c0cbf[a-f0-9]*' README.md | head -1)
+          base=$(grep -oE '[0-9a-f]{40}' README.md | head -1)
           if [ -z "$base" ]; then
             base=58932c0cbf
           fi
           echo "sha=$base" >> "$GITHUB_OUTPUT"
           echo "base=$base"
 
-      - name: Fetch the upstream Ladybird tree
+      - name: Clone upstream history
         run: |
-          git init upstream
+          git clone --depth 600 --single-branch --branch master \
+            https://github.com/LadybirdBrowser/ladybird.git upstream || \
+          git clone --depth 600 --single-branch --branch main \
+            https://github.com/LadybirdBrowser/ladybird.git upstream
+
+      - name: Check out the pinned commit
+        run: |
           cd upstream
-          git remote add origin https://github.com/LadybirdBrowser/ladybird.git
-          git fetch --depth 1 origin "${{ steps.base.outputs.sha }}"
-          git checkout --detach FETCH_HEAD
+          git fetch --depth 600 origin "${{ steps.base.outputs.sha }}" || true
+          git checkout --detach "${{ steps.base.outputs.sha }}"
 
       - name: Apply the series
         run: |
