@@ -12,6 +12,8 @@ an official Ladybird project and we do not speak for the Ladybird developers.
 ## What works
 
 * Modern websites: GitHub, Wikipedia, Habr, Ozon, Avito, Kinopoisk, and most others we tried.
+* Bookmarks, a private tab mode (no history, favicons or session), and ad/tracker blocking with EasyList.
+* A diagnostics screen with the last crash reports, and stuck-tab recovery.
 * Video H.264/H.265 through the platform's MediaCodec decoders; AAC/MP3 audio through AAudio.
 * YouTube — video and audio — without Google Play Services.
 * Fullscreen video (Back exits), tabs with session restore, find in page, drag selection, context

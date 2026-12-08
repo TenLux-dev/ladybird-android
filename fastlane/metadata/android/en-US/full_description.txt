@@ -1,0 +1,7 @@
+Ladybird for Android is a port of the independent Ladybird browser engine — its own HTML/CSS (LibWeb) and JavaScript (LibJS), not Chromium and not WebKit.
+
+What works: modern websites, H.264/H.265 video and AAC/MP3 audio (including YouTube), tabs with session restore, find in page, downloads, pinch zoom, color emoji, dark UI, English and Russian interface with an in-app language switch, desktop-site mode, bookmarks, private tabs, ad and tracker blocking (EasyList), crash diagnostics and in-app updates without a store.
+
+Known limitations: no DRM (Netflix and subscription video will not play), rendering is CPU-only, and the APK is large because every engine service statically links the engine.
+
+The app is free and open source (BSD-2-Clause). It is not an official Ladybird project.
