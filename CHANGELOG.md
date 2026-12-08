@@ -2,6 +2,14 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.4 — 2026-12-09
+
+- The update download now shows a progress window with a percentage and a verification step instead
+  of staying silent for the 190 MB transfer. A failed download is reported and can be retried at once.
+- A failed update check no longer arms the six-hour cooldown, so a flaky network does not hide new
+  versions until the next day.
+- Incomplete downloads are detected by the byte count before the hash check runs.
+
 ## 0.1.3 — 2026-12-09
 
 - New Downloads screen: the files the browser saved, with open, share and delete. The screen scans

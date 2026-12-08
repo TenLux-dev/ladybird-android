@@ -62,8 +62,8 @@ More details: [`docs/architecture.md`](docs/architecture.md).
 * `screenshots/` — screenshots used on the product page.
 * `updates/latest.json` — the manifest the app uses to discover new versions.
 
-The binary APK is published on the product page, not in git:
-<https://tenlux.tech/ladybird/download/ladybird-0.1.0-arm64.apk>
+The binary APK is published on the product page and on GitHub Releases, not in git:
+<https://tenlux.tech/ladybird/> · <https://github.com/TenLux-dev/ladybird-site/releases>
 
 ## Building
 

@@ -1,7 +1,7 @@
 {
-  "version": "0.1.1",
-  "versionCode": 2,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.1.1/ladybird-0.1.1-arm64.apk",
-  "sha256": "4ee6fe68919f74e9cc1b2f47ce181eaef947b5a2508bf809f03af0c99a61dbfb",
-  "notes": "English/Russian UI with a language switch, bookmarks, private tabs, ad blocking, diagnostics, stuck-tab recovery, faster frame path."
+  "version": "0.1.4",
+  "versionCode": 5,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.1.4/ladybird-0.1.4-arm64.apk",
+  "sha256": "71fd8bd34b48f82afc70ffdc2dd8c776afb1036d7008cbae39e6a04832b50014",
+  "notes": "Прогресс скачивания обновления и мгновенный повтор после сетевой ошибки."
 }
