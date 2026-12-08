@@ -1,7 +1,7 @@
 {
   "version": "0.1.4",
   "versionCode": 5,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.1.4/ladybird-0.1.4-arm64.apk",
+  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.4-arm64.apk",
   "sha256": "71fd8bd34b48f82afc70ffdc2dd8c776afb1036d7008cbae39e6a04832b50014",
   "notes": "Прогресс скачивания обновления и мгновенный повтор после сетевой ошибки."
 }

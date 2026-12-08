@@ -20,14 +20,14 @@ Android всегда просит пользователя подтвердит�
 1. Поднять `versionCode` (обязательно расти!) и `versionName` в `UI/Android/build.gradle.kts`.
 2. Собрать подписанный APK.
 3. Посчитать `sha256sum`.
-4. Выложить APK в `/ladybird/download/ladybird-<version>-arm64.apk` на tenlux.tech.
+4. Выложить APK в `/ladybird/download/ladybird-<version>-arm64.apk` на tenlux.tech (это же зеркало указываем в `url`, если GitHub недоступен у части пользователей) и продублировать asset'ом в GitHub Release.
 5. Обновить `/ladybird/latest.json`:
 
 ```json
 {
-  "version": "0.1.1",
-  "versionCode": 2,
-  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.1-arm64.apk",
+  "version": "0.1.4",
+  "versionCode": 5,
+  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.4-arm64.apk",
   "sha256": "…",
   "notes": "Что нового"
 }
