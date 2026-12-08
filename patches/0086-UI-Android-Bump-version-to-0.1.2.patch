@@ -1,0 +1,24 @@
+From 3bfba4f1813694afaf2839c5160ec3494c8b908b Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 20:54:33 +1000
+Subject: [PATCH 86/86] UI/Android: Bump version to 0.1.2
+
+---
+ UI/Android/build.gradle.kts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index a9d5b01717..1ef896500f 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 2
+-        versionName = "0.1.1"
++        versionCode = 3
++        versionName = "0.1.2"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         externalNativeBuild {

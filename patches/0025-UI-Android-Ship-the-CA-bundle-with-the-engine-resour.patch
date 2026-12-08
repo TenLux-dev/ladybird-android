@@ -1,7 +1,7 @@
 From 49eccb42c9866c2440f7b76e7fb77d4fcacdf70e Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 19:57:27 +1000
-Subject: [PATCH 25/83] UI/Android: Ship the CA bundle with the engine
+Subject: [PATCH 25/86] UI/Android: Ship the CA bundle with the engine
  resources
 
 ---

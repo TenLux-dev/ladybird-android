@@ -2,6 +2,13 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.2 — 2026-12-08
+
+- Fixed ad and tracker blocking: the app was writing the engine settings and filter lists one
+  directory above the Ladybird profile, so the blocker stayed disabled. EasyList and a Russian
+  list (AdGuard Russian) are now applied — lenta.ru goes from ~31 ad requests to zero.
+- The stuck-tab watchdog waits 30 s instead of 20 s and dismisses itself when the page finally loads.
+
 ## 0.1.1 — 2026-12-08
 
 - English and Russian interface with an in-app language switch (System / English / Русский).

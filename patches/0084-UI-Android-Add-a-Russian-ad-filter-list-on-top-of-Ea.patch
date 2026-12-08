@@ -1,0 +1,89 @@
+From 73c91e075cfb9a0a5e625909364df237c5902c10 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 20:42:22 +1000
+Subject: [PATCH 84/86] UI/Android: Add a Russian ad filter list on top of
+ EasyList
+
+---
+ .../tech/tenlux/ladybird/ContentBlocker.kt    | 40 +++++++++++++++----
+ 1 file changed, 33 insertions(+), 7 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+index 5aab3a8046..daa61894bf 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+@@ -19,6 +19,10 @@ object ContentBlocker {
+     private const val TAG = "LadybirdAdblock"
+     private const val EASY_LIST_URL = "https://easylist.to/easylist/easylist.txt"
+     private const val EASY_LIST_ID = "easyList"
++    // Русские рекламные сети EasyList почти не покрывает: второй список — RU AdList.
++    // ruadlist.txt с adblockplus.org из РФ недоступен; AdGuard Russian фильтр открывается стабильно.
++    private const val RU_LIST_URL = "https://filters.adtidy.org/extension/ublock/filters/1.txt"
++    private const val RU_LIST_ID = "ruAdList"
+ 
+     private fun userDir(context: Context): File = context.getExternalFilesDir(null)!!
+     private fun settingsFile(context: Context) = File(userDir(context), "config/Settings.json")
+@@ -43,24 +47,46 @@ object ContentBlocker {
+         val builtIn = blockers.optJSONObject("builtInLists") ?: JSONObject()
+         builtIn.put(EASY_LIST_ID, enabled)
+         blockers.put("builtInLists", builtIn)
++
++        // Локальный список RU AdList: файл скачиваем сами, движок читает его из data-каталога.
++        val localLists = blockers.optJSONArray("localLists") ?: org.json.JSONArray()
++        var foundRuList = false
++        for (index in 0 until localLists.length()) {
++            val item = localLists.optJSONObject(index) ?: continue
++            if (item.optString("identifier") == RU_LIST_ID) {
++                item.put("enabled", enabled)
++                foundRuList = true
++            }
++        }
++        if (!foundRuList) {
++            val item = JSONObject()
++            item.put("identifier", RU_LIST_ID)
++            item.put("name", "RU AdList")
++            item.put("enabled", enabled)
++            localLists.put(item)
++        }
++        blockers.put("localLists", localLists)
+         root.put("contentBlockers", blockers)
+         file.writeText(root.toString(2))
+         Log.i(TAG, "content blocking enabled=$enabled, settings=${file.absolutePath}")
+         if (enabled)
+-            Thread({ downloadListIfNeeded(context) }, "adblock-download").start()
++            Thread({
++                downloadListIfNeeded(context, EASY_LIST_ID, EASY_LIST_URL)
++                downloadListIfNeeded(context, RU_LIST_ID, RU_LIST_URL)
++            }, "adblock-download").start()
+     }
+ 
+     /** Скачиваем EasyList, если файла нет: на Android движок не тянет списки сам. */
+-    private fun downloadListIfNeeded(context: Context) {
+-        val target = listFile(context, EASY_LIST_ID)
++    private fun downloadListIfNeeded(context: Context, identifier: String, url: String) {
++        val target = listFile(context, identifier)
+         if (target.isFile && target.length() > 100_000) {
+-            Log.i(TAG, "список уже есть: ${target.length()} байт")
++            Log.i(TAG, "список $identifier уже есть: ${target.length()} байт")
+             return
+         }
+         target.parentFile?.mkdirs()
+         var connection: HttpURLConnection? = null
+         try {
+-            connection = (URL(EASY_LIST_URL).openConnection() as HttpURLConnection).apply {
++            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                 connectTimeout = 20_000
+                 readTimeout = 60_000
+                 instanceFollowRedirects = true
+@@ -69,9 +95,9 @@ object ContentBlocker {
+             connection.inputStream.use { input ->
+                 target.outputStream().use { output -> input.copyTo(output) }
+             }
+-            Log.i(TAG, "EasyList скачан: ${target.length()} байт")
++            Log.i(TAG, "список $identifier скачан: ${target.length()} байт")
+         } catch (error: Exception) {
+-            Log.w(TAG, "не удалось скачать EasyList: $error")
++            Log.w(TAG, "не удалось скачать $identifier: $error")
+         } finally {
+             connection?.disconnect()
+         }

@@ -1,7 +1,7 @@
 From 91a53f7a54ca30eb90556260cca284cac664da5b Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 20:27:39 +1000
-Subject: [PATCH 82/83] UI/Android: Dismiss the stuck-tab sheet when the page
+Subject: [PATCH 82/86] UI/Android: Dismiss the stuck-tab sheet when the page
  finally loads
 
 ---
