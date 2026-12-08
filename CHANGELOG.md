@@ -2,6 +2,13 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.6 — 2026-12-09
+
+- Battery and heat: the app no longer keeps the CPU busy while idle. Every frame the engine delivered
+  called equestLayout(), which ran a full measure/layout pass; that pass asked the engine to resize
+  its viewport, which produced a new frame - an endless "frame -> layout -> frame" loop. Frames now
+  only invalidate the view, so idle CPU on the start page drops from 90-100% to 0% for both the
+  WebContent and Compositor processes.
 ## 0.1.5 — 2026-12-09
 
 - Fixed a WebContent crash when a second tab was opened: every connection of the Android WebContent

@@ -1,0 +1,28 @@
+From e4622a69bb3276ea03bcded0f792cbef803a4837 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 06:12:21 +1000
+Subject: [PATCH 94/95] UI/Android: repaint frames without forcing a layout
+ pass
+
+---
+ .../main/java/tech/tenlux/ladybird/WebViewImplementation.kt   | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 0d74f4b4aa..25526efb94 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -284,7 +284,9 @@ class WebViewImplementation(private val view: WebView) {
+     }
+ 
+     fun invalidateLayout() {
+-        view.requestLayout()
++        // Новый кадр — это повод перерисовать, а не переразметить. requestLayout() здесь вызывал
++        // полный проход measure/layout на каждый кадр, и в связке с пересчётом вьюпорта это
++        // превращалось в бесконечную петлю «кадр -> layout -> новый кадр» (CPU 100% в простое).
+         view.invalidate()
+     }
+ 
+-- 
+2.53.0
+

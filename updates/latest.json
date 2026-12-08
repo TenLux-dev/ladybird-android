@@ -1,7 +1,7 @@
 {
-  "version": "0.1.5",
-  "versionCode": 6,
-  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.5-arm64.apk",
-  "sha256": "2aff31eec266bce4357fa3f191f200c67bca34edec0b3ab65a59cc974660bb71",
-  "notes": "Вторая вкладка больше не роняет процесс страницы на сайтах с localStorage."
+  "version": "0.1.6",
+  "versionCode": 7,
+  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.6-arm64.apk",
+  "sha256": "b3b9f0fb69f1a1c6f2e9a992e0b97fca366ca90e3ed553e193ce8fa999a27771",
+  "notes": "Холостой CPU: приложение больше не греет телефон в простое (было 90-100% в сервисах)."
 }
