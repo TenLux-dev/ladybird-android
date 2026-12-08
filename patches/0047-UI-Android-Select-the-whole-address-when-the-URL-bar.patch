@@ -1,0 +1,32 @@
+From 2c5ee998c8ee006fa9d9823cf465785c04734f89 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 06:06:08 +1000
+Subject: [PATCH 47/73] UI/Android: Select the whole address when the URL bar
+ gains focus
+
+---
+ .../main/java/tech/tenlux/ladybird/LadybirdActivity.kt | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index ca6724c733..2bc76b8d7a 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -199,9 +199,15 @@ class LadybirdActivity : AppCompatActivity() {
+         binding.buttonReload.setOnClickListener { view.reload() }
+         binding.buttonTabs.setOnClickListener { showTabsDialog() }
+ 
+-        urlEditText.setOnFocusChangeListener { _, hasFocus ->
+-            if (hasFocus)
++        urlEditText.setOnFocusChangeListener { field, hasFocus ->
++            if (hasFocus) {
+                 showBottomBar()
++                // Как в обычных браузерах: фокус в адресной строке выделяет весь адрес,
++                // чтобы набор заменял его, а не дописывал в конец.
++                field.post {
++                    (field as? android.widget.EditText)?.selectAll()
++                }
++            }
+         }
+         urlEditText.setOnEditorActionListener { textView: TextView, actionId: Int, _: KeyEvent? ->
+             when (actionId) {

@@ -1,0 +1,370 @@
+From 8be633b93edb396529b0c954249c3ed6f7a34996 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 10:00:01 +1000
+Subject: [PATCH 56/73] UI/Android: Deliver core timer events correctly and
+ harden the JNI boundary
+
+---
+ .../cpp/ALooperEventLoopImplementation.cpp    | 25 +++++++++---
+ .../main/cpp/ALooperEventLoopImplementation.h |  4 ++
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  | 21 ++++++++--
+ .../src/main/cpp/TimerExecutorService.cpp     | 29 +++++++++-----
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  8 +++-
+ .../tenlux/ladybird/TimerExecutorService.kt   |  7 +++-
+ .../tenlux/ladybird/WebViewImplementation.kt  | 38 +++++++++++++++++--
+ 7 files changed, 106 insertions(+), 26 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+index df8e963bf6..c98fafb7af 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+@@ -33,6 +33,12 @@ EventLoopThreadData::~EventLoopThreadData()
+     Core::ThreadEventQueue::destroy_current();
+ }
+ 
++Mutex& EventLoopThreadData::timers_mutex()
++{
++    static Mutex s_timers_mutex;
++    return s_timers_mutex;
++}
++
+ static ALooperEventLoopImplementation& current_impl()
+ {
+     return as<ALooperEventLoopImplementation>(Core::EventLoop::current().impl());
+@@ -110,15 +116,23 @@ intptr_t ALooperEventLoopManager::register_timer(Core::EventReceiver& receiver,
+         millis = 1;
+     long timer_id = env.get()->CallLongMethod(m_timer_service, m_register_timer, timer, !should_reload, millis);
+ 
+-    // FIXME: Is there a race condition here? Maybe we should take a lock on the timers...
+-    thread_data.timers.set(timer_id, { receiver.make_weak_ptr() });
++    {
++        MutexLocker locker { EventLoopThreadData::timers_mutex() };
++        thread_data.timers.set(timer_id, TimerData { receiver.make_weak_ptr() });
++    }
+ 
+     return timer_id;
+ }
+ 
+ void ALooperEventLoopManager::unregister_timer(intptr_t timer_id)
+ {
+-    if (auto timer = EventLoopThreadData::the().timers.take(timer_id); timer.has_value()) {
++    auto& thread_data = EventLoopThreadData::the();
++    Optional<TimerData> timer;
++    {
++        MutexLocker locker { EventLoopThreadData::timers_mutex() };
++        timer = thread_data.timers.take(timer_id);
++    }
++    if (timer.has_value()) {
+         JavaEnvironment env(global_vm);
+         env.get()->CallVoidMethod(m_timer_service, m_unregister_timer, timer_id);
+     }
+@@ -192,8 +206,9 @@ size_t ALooperEventLoopImplementation::pump(Core::EventLoopImplementation::PumpM
+         ret = ALooper_pollOnce(timeout_ms, nullptr, nullptr, nullptr);
+     } while (ret == ALOOPER_POLL_CALLBACK);
+ 
+-    // We don't expect any non-callback FDs to be ready
+-    VERIFY(ret <= 0);
++    // Ожидаем только callback-события, но чужой fd без ALOOPER_POLL_CALLBACK не должен валить процесс.
++    if (ret > 0)
++        warnln("ALooperEventLoop: неожиданный fd {} в главном looper, пропускаем", ret);
+ 
+     if (ret == ALOOPER_POLL_ERROR)
+         m_exit_requested.store(true, MemoryOrder::memory_order_release);
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
+index 5d1fc99e96..8590d7a105 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
+@@ -6,6 +6,7 @@
+ 
+ #pragma once
+ 
++#include <AK/Mutex.h>
+ #include <AK/Atomic.h>
+ #include <AK/HashMap.h>
+ #include <AK/NonnullOwnPtr.h>
+@@ -59,6 +60,9 @@ struct EventLoopThreadData {
+     ~EventLoopThreadData();
+ 
+     HashMap<long, TimerData> timers;
++
++    // Пишется потоком цикла, читается Java-потоком таймера.
++    static Mutex& timers_mutex();
+     HashTable<Core::Notifier*> notifiers;
+     Core::ThreadEventQueue* thread_queue = nullptr;
+ };
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index f0064bb688..144514c270 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -32,6 +32,9 @@ static OwnPtr<WebView::Application> s_application;
+ // Слабая ссылка на главный цикл событий UI: нужна, чтобы Java scheduleEventLoop могла реально
+ // прокачивать очередь (Core::deferred_invoke из LibWebView), а не звать no-op.
+ static RefPtr<Core::WeakEventLoopReference> s_main_event_loop;
++// Нативная инициализация живёт столько же, сколько процесс: повторный onCreate не должен
++// заново ставить EventLoopManager (иначе VERIFY(did_install) и падение).
++static bool s_initialized { false };
+ static jobject s_java_instance;
+ static jmethodID s_schedule_event_loop_method;
+ // Внешние ссылки (tel:, mailto:, market:, tg:, intent://) открываем через Android Intent.
+@@ -178,6 +181,14 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv*, jobject, jstr
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject thiz, jstring resource_dir, jstring tag_name, jobject timer_service, jstring user_dir)
+ {
++    if (s_initialized) {
++        // Процесс уже инициализирован (Activity пересоздали после смерти процесса? нет — процесса).
++        // Перепривязываем активити, чтобы отложенные JNI-вызовы шли в живую Activity.
++        env->DeleteGlobalRef(s_java_instance);
++        s_java_instance = env->NewGlobalRef(thiz);
++        return;
++    }
++
+     char const* raw_resource_dir = env->GetStringUTFChars(resource_dir, nullptr);
+     WebView::s_ladybird_resource_root = raw_resource_dir;
+     env->ReleaseStringUTFChars(resource_dir, raw_resource_dir);
+@@ -272,6 +283,7 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     static_cast<Application&>(*s_application).install_download_observer();
+ 
+     s_main_event_loop = Core::EventLoop::current_weak();
++    s_initialized = true;
+ /*     warnln("ANDROID uiloop: главный цикл сохранён для execMainEventLoop"); */
+ 
+ }
+@@ -293,12 +305,13 @@ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv*, jobject /* thiz */);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv* env, jobject /* thiz */)
++Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv*, jobject /* thiz */)
+ {
++    // EventLoopManager НЕ удаляем: LibCore держит его в статическом указателе, и удаление оставило бы
++    // висячий указатель — тогда повторный init в живом процессе падает на VERIFY(did_install), а
++    // отложенные события зовут методы разрушенного менеджера. Процесс всё равно завершается вместе
++    // с приложением, так что ресурсы освободит ОС.
+     s_main_event_loop = nullptr;
+     s_schedule_event_loop_method = nullptr;
+     s_application = nullptr;
+-    env->DeleteGlobalRef(s_java_instance);
+-
+-    delete &Core::EventLoopManager::the();
+ }
+diff --git a/UI/Android/src/main/cpp/TimerExecutorService.cpp b/UI/Android/src/main/cpp/TimerExecutorService.cpp
+index d5b1216d0c..29ba5cf523 100644
+--- a/UI/Android/src/main/cpp/TimerExecutorService.cpp
++++ b/UI/Android/src/main/cpp/TimerExecutorService.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "ALooperEventLoopImplementation.h"
++#include <AK/Mutex.h>
+ #include <LibCore/EventLoop.h>
+ #include <LibCore/EventReceiver.h>
+ #include <LibCore/ThreadEventQueue.h>
+@@ -21,16 +22,26 @@ Java_tech_tenlux_ladybird_TimerExecutorService_00024Timer_nativeRun(JNIEnv*, job
+     auto& event_loop_impl = *reinterpret_cast<Ladybird::ALooperEventLoopImplementation*>(native_data);
+     auto& thread_data = event_loop_impl.thread_data();
+ 
+-    if (auto timer_data = thread_data.timers.get(id); timer_data.has_value()) {
+-        auto receiver = timer_data->receiver.strong_ref();
+-        if (!receiver)
+-            return;
+-
+-        // Кладём событие таймера в очередь того потока, которому принадлежит получатель:
+-        // сама TimerExecutorService живёт в потоке Java-таймера.
+-        if (auto* thread_queue = thread_data.thread_queue)
+-            thread_queue->post_event(receiver.ptr(), Core::Event::Type::Timer);
++    // Копируем получателя под замком: таймер может выстрелить одновременно с регистрацией/снятием.
++    RefPtr<Core::EventReceiver> receiver;
++    u64 generation = 0;
++    {
++        MutexLocker locker { Ladybird::EventLoopThreadData::timers_mutex() };
++        if (auto timer_data = thread_data.timers.get(id); timer_data.has_value()) {
++            receiver = timer_data->receiver.strong_ref();
++            if (receiver)
++                generation = receiver->timer_generation();
++        }
+     }
++
++    if (!receiver)
++        return;
++
++    // Кладём событие таймера в очередь того потока, которому принадлежит получатель: сама
++    // TimerExecutorService живёт в потоке Java-таймера. Generation обязателен: EventReceiver
++    // отбрасывает таймерные события с чужой/устаревшей generation (иначе они все игнорируются).
++    if (auto* thread_queue = thread_data.thread_queue)
++        thread_queue->post_timer_event(receiver.ptr(), generation);
+     // Flush the event loop on this thread to keep any garbage from building up
+     if (auto num_events = s_event_loop.pump(Core::EventLoop::WaitMode::PollForEvents); num_events != 0) {
+         dbgln("BUG: Processed {} events on Timer thread!", num_events);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index c979cc4ad2..8bbf918e10 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -137,8 +137,11 @@ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv* env, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+-    env->DeleteGlobalRef(impl->java_instance());
++    // Сначала разрушаем view (снимая колбэки), и только потом удаляем global ref: иначе
++    // колбэк из деструктора получит уже удалённую JNI-ссылку и процесс упадёт.
++    auto java_instance = impl->java_instance();
+     delete impl;
++    env->DeleteGlobalRef(java_instance);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -177,7 +180,8 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jobje
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     char const* raw_url = env->GetStringUTFChars(url, nullptr);
+-    auto raw_url_string = StringView { raw_url, strlen(raw_url) };
++    // Копируем строку: ReleaseStringUTFChars освобождает буфер JVM, дальше смотреть в него нельзя.
++    auto raw_url_string = ByteString { raw_url, strlen(raw_url) };
+     warnln("Android load(): входная строка '{}'", raw_url_string);
+     auto ak_url = URL::create_with_url_or_path(raw_url_string);
+     env->ReleaseStringUTFChars(url, raw_url);
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
+index 39d92449d3..2839f85163 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
+@@ -6,6 +6,7 @@
+ 
+ package tech.tenlux.ladybird
+ 
++import java.util.concurrent.ConcurrentHashMap
+ import java.util.concurrent.Executors
+ import java.util.concurrent.ScheduledFuture
+ import java.util.concurrent.TimeUnit
+@@ -41,11 +42,13 @@ class TimerExecutorService {
+     }
+ 
+     fun unregisterTimer(id: Long) {
+-        val timer = timers[id] ?: return
++        // Удаляем запись: иначе карта растёт на каждом JS-таймере.
++        val timer = timers.remove(id) ?: return
+         timer.cancel(false)
+     }
+ 
+     private var nextId: Long = 0
+-    private val timers: HashMap<Long, ScheduledFuture<*>> = hashMapOf()
++    // Пишется из native-потока таймера, читается из потока цикла — нужна потокобезопасная карта.
++    private val timers: ConcurrentHashMap<Long, ScheduledFuture<*>> = ConcurrentHashMap()
+ 
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 2727c62dff..cd64a630ca 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -67,52 +67,70 @@ class WebViewImplementation(private val view: WebView) {
+     }
+ 
+     fun drawIntoBitmap(bitmap: Bitmap) {
++        if (nativeInstance == 0L)
++            return
+         nativeDrawIntoBitmap(nativeInstance, bitmap)
+     }
+ 
+     fun setViewportGeometry(w: Int, h: Int) {
++        if (nativeInstance == 0L)
++            return
+         nativeSetViewportGeometry(nativeInstance, w, h)
+     }
+ 
+     fun setDevicePixelRatio(ratio: Float) {
++        if (nativeInstance == 0L)
++            return
+         nativeSetDevicePixelRatio(nativeInstance, ratio)
+     }
+ 
+     fun mouseEvent(eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int = 1) {
++        if (nativeInstance == 0L)
++            return
+         nativeMouseEvent(nativeInstance, eventType, x, y, rawX, rawY, clickCount)
+     }
+ 
+     /** Выход из полноэкранного видео (по кнопке Back). */
+     fun exitFullscreen() {
++        if (nativeInstance == 0L)
++            return
+         nativeExitFullscreen(nativeInstance)
+     }
+ 
+     /** Движение с зажатой кнопкой: расширяет выделение текста. */
+     fun mouseMove(x: Float, y: Float, rawX: Float, rawY: Float) {
++        if (nativeInstance == 0L)
++            return
+         nativeMouseEvent(nativeInstance, 2, x, y, rawX, rawY, 1)
+     }
+ 
+     fun wheelEvent(x: Float, y: Float, deltaX: Float, deltaY: Float) {
++        if (nativeInstance == 0L)
++            return
+         nativeWheelEvent(nativeInstance, x, y, deltaX, deltaY)
+     }
+ 
+-    fun canGoBack(): Boolean = nativeCanGoBack(nativeInstance)
++    fun canGoBack(): Boolean = nativeInstance != 0L && nativeCanGoBack(nativeInstance)
+ 
+-    fun canGoForward(): Boolean = nativeCanGoForward(nativeInstance)
++    fun canGoForward(): Boolean = nativeInstance != 0L && nativeCanGoForward(nativeInstance)
+ 
+     // Список шагов истории текущей вкладки в виде JSON: [{"step":N,"url":"..."}]
+-    fun historyJson(): String = nativeHistoryJson(nativeInstance) ?: "[]"
++    fun historyJson(): String = if (nativeInstance == 0L) "[]" else nativeHistoryJson(nativeInstance) ?: "[]"
+ 
+     fun traverseToStep(step: Int) {
++        if (nativeInstance == 0L)
++            return
+         nativeTraverseToStep(nativeInstance, step)
+     }
+ 
+     fun goForward() {
++        if (nativeInstance == 0L)
++            return
+         nativeGoForward(nativeInstance)
+     }
+ 
+     // Состояние IME по данным движка: true — сфокусировано поле ввода.
+-    fun isImeEnabled(): Boolean = nativeIsImeEnabled(nativeInstance)
++    fun isImeEnabled(): Boolean = nativeInstance != 0L && nativeIsImeEnabled(nativeInstance)
+ 
+     fun reload() {
+         nativeReload(nativeInstance)
+@@ -167,26 +185,38 @@ class WebViewImplementation(private val view: WebView) {
+     // --- выделение, копирование, поиск по странице ---
+ 
+     fun selectAll() {
++        if (nativeInstance == 0L)
++            return
+         nativeSelectAll(nativeInstance)
+     }
+ 
+     fun copySelectedText() {
++        if (nativeInstance == 0L)
++            return
+         nativeCopySelectedText(nativeInstance)
+     }
+ 
+     fun findInPage(query: String) {
++        if (nativeInstance == 0L)
++            return
+         nativeFindInPage(nativeInstance, query)
+     }
+ 
+     fun findNext() {
++        if (nativeInstance == 0L)
++            return
+         nativeFindInPageNext(nativeInstance)
+     }
+ 
+     fun findPrevious() {
++        if (nativeInstance == 0L)
++            return
+         nativeFindInPagePrevious(nativeInstance)
+     }
+ 
+     fun endFindInPage() {
++        if (nativeInstance == 0L)
++            return
+         nativeFindInPageEnd(nativeInstance)
+     }
+ 

@@ -1,0 +1,217 @@
+From 0849dd8889bf2f75bef4d19dc91cdcd6cadbc4f1 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 13:44:52 +1000
+Subject: [PATCH 03/73] UI/Android: loading indicator, visibility state, deep
+ links
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  |  5 ++++
+ .../main/cpp/WebViewImplementationNative.h    |  1 +
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 16 +++++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 27 +++++++++++++++++++
+ .../java/org/serenityos/ladybird/WebView.kt   |  5 ++++
+ .../ladybird/WebViewImplementation.kt         | 11 ++++++++
+ .../src/main/res/layout/activity_main.xml     |  8 ++++++
+ 7 files changed, 73 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 32a3397a97..6e173e6d18 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -62,6 +62,11 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->DeleteLocalRef(after);
+     };
+ 
++    on_loading_state_change = [this](bool is_loading) {
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_loading_state_method, is_loading ? JNI_TRUE : JNI_FALSE);
++    };
++
+     on_load_start = [this]() {
+         JavaEnvironment env(global_vm);
+         auto url_string = env.jstring_from_ak_string(url().serialize());
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index a35faba477..e0992239d8 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -41,6 +41,7 @@ public:
+     static jmethodID invalidate_layout_method;
+     static jmethodID on_load_start_method;
+     static jmethodID on_ime_state_method;
++    static jmethodID on_loading_state_method;
+ 
+ private:
+     WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index bc73a3ec05..fd900e7f6e 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -13,6 +13,7 @@ jclass WebViewImplementationNative::global_class_reference;
+ jmethodID WebViewImplementationNative::invalidate_layout_method;
+ jmethodID WebViewImplementationNative::on_load_start_method;
+ jmethodID WebViewImplementationNative::on_ime_state_method;
++jmethodID WebViewImplementationNative::on_loading_state_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -40,6 +41,11 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_ime_state_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onLoadingStateChanged", "(Z)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_loading_state_method = method;
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+@@ -200,6 +206,16 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, j
+     return impl->input_method_state().is_enabled ? JNI_TRUE : JNI_FALSE;
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSetSystemVisibility(JNIEnv*, jobject /* thiz */, jlong, jboolean);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSetSystemVisibility(JNIEnv*, jobject /* thiz */, jlong instance, jboolean visible)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->set_system_visibility_state(visible == JNI_TRUE ? Web::HTML::VisibilityState::Visible : Web::HTML::VisibilityState::Hidden);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong);
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 4953fdaf0f..6fcb97cc00 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -7,8 +7,10 @@
+ package org.serenityos.ladybird
+ 
+ import androidx.appcompat.app.AppCompatActivity
++import android.content.Intent
+ import android.os.Bundle
+ import android.view.KeyEvent
++import android.view.View
+ import android.view.inputmethod.EditorInfo
+ import android.widget.EditText
+ import android.widget.TextView
+@@ -89,6 +91,11 @@ class LadybirdActivity : AppCompatActivity() {
+         urlEditText = binding.urlEditText
+         view = binding.webView
+         binding.buttonBack.setOnClickListener { view.goBack() }
++        view.onLoadingStateChanged = { isLoading ->
++            runOnUiThread {
++                binding.progressBar.visibility = if (isLoading) View.VISIBLE else View.GONE
++            }
++        }
+         binding.buttonReload.setOnClickListener { view.reload() }
+         view.onLoadStart = { url: String, _ ->
+             // Колбэк приходит из нативного потока движка: трогать UI можно только в main.
+@@ -132,6 +139,26 @@ class LadybirdActivity : AppCompatActivity() {
+         super.onStart()
+     }
+ 
++    override fun onNewIntent(intent: Intent) {
++        super.onNewIntent(intent)
++        setIntent(intent)
++        // Ссылка из другого приложения должна открыться в уже запущенном браузере.
++        val url = intent.dataString ?: return
++        urlEditText.setText(url, TextView.BufferType.EDITABLE)
++        view.loadURL(url)
++    }
++
++    override fun onResume() {
++        super.onResume()
++        view.setSystemVisibility(true)
++    }
++
++    override fun onPause() {
++        // Скрытый браузер не должен тратить CPU на таймеры и отрисовку.
++        view.setSystemVisibility(false)
++        super.onPause()
++    }
++
+     override fun onDestroy() {
+         view.dispose()
+         disposeNativeCode()
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index fc2e39b481..4b1359d06c 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -40,6 +40,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         isFocusableInTouchMode = true
+     }
+     var onLoadStart: (url: String, isRedirect: Boolean) -> Unit = { _, _ -> }
++    var onLoadingStateChanged: (isLoading: Boolean) -> Unit = { }
+ 
+     fun initialize(resourceDir: String) {
+         viewImpl.initialize(resourceDir)
+@@ -63,6 +64,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.reload()
+     }
+ 
++    fun setSystemVisibility(visible: Boolean) {
++        viewImpl.setSystemVisibility(visible)
++    }
++
+     // --- IME ---
+ 
+     override fun onCheckIsTextEditor(): Boolean = true
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index c9f3bc7006..6c51dd2ca4 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -67,6 +67,11 @@ class WebViewImplementation(private val view: WebView) {
+         nativeReload(nativeInstance)
+     }
+ 
++    // Сообщает движку, виден ли браузер: при скрытии страница перестаёт тратить CPU.
++    fun setSystemVisibility(visible: Boolean) {
++        nativeSetSystemVisibility(nativeInstance, visible)
++    }
++
+     // --- ввод текста (IME) ---
+ 
+     fun commitText(text: String, replacementStart: Int, replacementLength: Int) {
+@@ -129,6 +134,11 @@ class WebViewImplementation(private val view: WebView) {
+         view.onLoadStart(url, isRedirect)
+     }
+ 
++    // Вызывается из native при смене состояния загрузки страницы.
++    fun onLoadingStateChanged(isLoading: Boolean) {
++        view.onLoadingStateChanged(isLoading)
++    }
++
+     // Functions implemented in native code
+     private external fun nativeObjectInit(): Long
+     private external fun nativeObjectDispose(instance: Long)
+@@ -142,6 +152,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeCanGoBack(instance: Long): Boolean
+     private external fun nativeIsImeEnabled(instance: Long): Boolean
+     private external fun nativeReload(instance: Long)
++    private external fun nativeSetSystemVisibility(instance: Long, visible: Boolean)
+     private external fun nativeCommitText(instance: Long, text: String, replacementStart: Int, replacementLength: Int)
+     private external fun nativeSetMarkedText(instance: Long, text: String)
+     private external fun nativeUnmarkText(instance: Long)
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index aa8e567378..6844af2b32 100644
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -54,6 +54,14 @@
+                     android:singleLine="true" />
+             </LinearLayout>
+         </androidx.appcompat.widget.Toolbar>
++
++        <ProgressBar
++            android:id="@+id/progress_bar"
++            style="?android:attr/progressBarStyleHorizontal"
++            android:layout_width="match_parent"
++            android:layout_height="3dp"
++            android:indeterminate="true"
++            android:visibility="gone" />
+     </com.google.android.material.appbar.AppBarLayout>
+ 
+     <FrameLayout

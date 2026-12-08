@@ -1,0 +1,116 @@
+From 99797173dfc1d840cc0ec5d853aa3373ed794d07 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 23:48:12 +1000
+Subject: [PATCH 34/73] UI/Android: Open external schemes (tel, mailto, market,
+ tg, intent) in their apps
+
+---
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  | 37 +++++++++++++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 32 ++++++++++++++++
+ 2 files changed, 69 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 54f3f40b94..456f152674 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -33,6 +33,28 @@ static OwnPtr<WebView::Application> s_application;
+ static RefPtr<Core::WeakEventLoopReference> s_main_event_loop;
+ static jobject s_java_instance;
+ static jmethodID s_schedule_event_loop_method;
++// Внешние ссылки (tel:, mailto:, market:, tg:, intent://) открываем через Android Intent.
++static jmethodID s_open_external_url_method;
++
++// Внешняя ссылка: единственное, что нужно движку — знать, открылось ли приложение.
++class AndroidExternalURLHandler final : public WebView::ExternalURLHandler {
++public:
++    AndroidExternalURLHandler()
++        : ExternalURLHandler("Android"_string, false)
++    {
++    }
++
++    virtual void launch(URL::URL const& url, LaunchCallback callback) const override
++    {
++        Ladybird::JavaEnvironment env(global_vm);
++        auto* jni_env = env.get();
++        auto jstring = env.jstring_from_ak_string(url.serialize());
++        auto opened = jni_env->CallBooleanMethod(s_java_instance, s_open_external_url_method, jstring);
++        jni_env->DeleteLocalRef(jstring);
++        warnln("ANDROID external: открываю через систему url={} получилось={}", url.serialize(), opened == JNI_TRUE);
++        callback(opened == JNI_TRUE);
++    }
++};
+ 
+ class Application : public WebView::Application {
+     WEB_VIEW_APPLICATION(Application);
+@@ -42,6 +64,18 @@ public:
+ 
+ private:
+     virtual bool should_coordinate_browser_process() const override { return false; }
++
++    // Схемы вроде tel:, mailto:, market:, tg:, intent:// отдаём системе.
++    virtual void resolve_external_url_handler(URL::URL const& url, WebView::ExternalURLHandlerCallback callback) const override
++    {
++        (void)url;
++        callback(adopt_ref(*new AndroidExternalURLHandler()));
++    }
++
++    virtual void display_error_dialog(StringView message) const override
++    {
++        warnln("ANDROID external: {}", message);
++    }
+ };
+ 
+ Application::Application() = default;
+@@ -96,6 +130,9 @@ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobjec
+     VERIFY(clazz);
+     s_schedule_event_loop_method = env->GetMethodID(clazz, "scheduleEventLoop", "()V");
+     VERIFY(s_schedule_event_loop_method);
++
++    s_open_external_url_method = env->GetMethodID(clazz, "openExternalUrl", "(Ljava/lang/String;)Z");
++    VERIFY(s_open_external_url_method);
+     env->DeleteLocalRef(clazz);
+ 
+     jobject timer_service_ref = env->NewGlobalRef(timer_service);
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 4d8584a572..534621c73c 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -897,6 +897,38 @@ class LadybirdActivity : AppCompatActivity() {
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+     }
+ 
++    /**
++     * Внешняя ссылка (tel:, mailto:, market:, tg:, intent://) — отдаём системе.
++     * Возвращаем true, если какое-то приложение согласилось её открыть.
++     */
++    fun openExternalUrl(url: String): Boolean {
++        return try {
++            val intent = if (url.startsWith("intent:", ignoreCase = true)) {
++                Intent.parseUri(url, Intent.URI_INTENT_SCHEME)
++            } else {
++                Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url))
++            }
++            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++            startActivity(intent)
++            true
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdNav", "внешняя ссылка не открылась: $url (${error.message})")
++            // Для intent:// с fallback-адресом пробуем открыть его как обычную ссылку.
++            if (url.startsWith("intent:", ignoreCase = true)) {
++                val fallback = try {
++                    Intent.parseUri(url, Intent.URI_INTENT_SCHEME)?.getStringExtra("browser_fallback_url")
++                } catch (inner: Exception) {
++                    null
++                }
++                if (!fallback.isNullOrEmpty()) {
++                    navigateToUserInput(fallback)
++                    return true
++                }
++            }
++            false
++        }
++    }
++
+     private fun scheduleEventLoop() {
+         mainExecutor.execute {
+             execMainEventLoop()

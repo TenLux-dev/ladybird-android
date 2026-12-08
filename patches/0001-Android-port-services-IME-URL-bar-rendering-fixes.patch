@@ -1,0 +1,3853 @@
+From 46063163182e3cda447e045169abbc66282139a8 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 13:02:39 +1000
+Subject: [PATCH 01/73] Android port: services, IME, URL bar, rendering fixes
+
+---
+ AK/Platform.h                                 |   2 +-
+ AK/StackInfo.cpp                              |   6 +-
+ AK/ThreadID.cpp                               |   4 +-
+ .../LibCore/EventLoopImplementationUnix.cpp   |   2 +-
+ Libraries/LibCore/Process.h                   |   5 +
+ Libraries/LibCore/StandardPaths.cpp           |  12 +
+ Libraries/LibCore/System.cpp                  |   4 +-
+ Libraries/LibGC/PrimitiveStorage.h            |   6 +
+ Libraries/LibGfx/Font/FontDatabase.cpp        |   7 +
+ Libraries/LibGfx/Font/SharedFontProvider.cpp  |  23 +-
+ Libraries/LibIPC/Connection.cpp               |  11 +-
+ Libraries/LibIPC/Rust/src/shared_memory.rs    |   4 +-
+ Libraries/LibIPC/StartupTransport.cpp         |   2 +-
+ Libraries/LibIPC/StartupTransport.h           |  14 +
+ Libraries/LibJS/Rust/build.rs                 |   7 +-
+ Libraries/LibRequests/RequestClient.cpp       |   6 +
+ .../LibRequests/RequestControlClient.cpp      |   3 +
+ Libraries/LibSandbox/CMakeLists.txt           |   3 +
+ Libraries/LibSandbox/SandboxAndroidStubs.cpp  |  23 ++
+ .../LibWasm/Engine/src/runtime/interpreter.rs |   4 +-
+ Libraries/LibWasm/Engine/src/runtime/jit.rs   |   2 +
+ Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp |   9 +
+ Libraries/LibWeb/HTML/EventLoop/TaskQueue.cpp |  18 +
+ Libraries/LibWeb/HTML/HistoryExecutor.cpp     |   6 +
+ Libraries/LibWeb/HTML/LocalNavigable.cpp      |  51 +++
+ Libraries/LibWeb/Platform/FontPlugin.cpp      |   7 +
+ Libraries/LibWebView/CanonicalNavigable.cpp   |  11 +
+ Libraries/LibWebView/CanonicalTraversable.cpp |  56 ++-
+ Libraries/LibWebView/HelperProcess.h          |   1 +
+ Libraries/LibWebView/NavigationLoader.cpp     |  32 ++
+ Libraries/LibWebView/Process.cpp              |  29 ++
+ Libraries/LibWebView/Process.h                |   7 +
+ Libraries/LibWebView/RequestServerManager.h   |  11 +-
+ .../SessionHistoryTraversalQueue.cpp          |  14 +
+ Libraries/LibWebView/ViewImplementation.cpp   |  10 +
+ Libraries/LibWebView/WebContentPage.cpp       |  27 ++
+ Meta/CMake/audio.cmake                        |   6 +
+ Meta/CMake/ladybird_helper_processes.cmake    |   6 +
+ .../vcpkg/overlay-ports/libpsl/portfile.cmake |   3 +
+ .../vcpkg/overlay-ports/skia/portfile.cmake   |   2 +
+ .../CMake/vcpkg/overlay-ports/skia/vcpkg.json |   2 +-
+ Services/AudioServer/CMakeLists.txt           |   3 +
+ Services/Compositor/CMakeLists.txt            |  32 +-
+ Services/Compositor/ConnectionFromClient.cpp  |  13 +
+ Services/ImageDecoder/CMakeLists.txt          |  14 +
+ Services/RequestServer/CMakeLists.txt         |  10 +
+ .../RequestServer/ConnectionFromClient.cpp    |   6 +
+ Services/RequestServer/ConnectionFromClient.h |   2 +
+ .../ControlConnectionFromClient.cpp           |   3 +
+ Services/WebContent/CMakeLists.txt            |  14 +
+ Services/WebContent/ConnectionFromClient.cpp  |  31 ++
+ Services/WebContent/PageClient.cpp            |  16 +
+ UI/Android/CMakeLists.txt                     |   3 +-
+ UI/Android/build.gradle.kts                   |  27 +-
+ UI/Android/src/main/AndroidManifest.xml       |   6 +
+ .../cpp/ALooperEventLoopImplementation.cpp    |  19 +-
+ .../main/cpp/ALooperEventLoopImplementation.h |   2 +
+ .../src/main/cpp/AndroidHelperServices.cpp    | 121 +++++++
+ UI/Android/src/main/cpp/CompositorService.cpp |  40 +++
+ .../src/main/cpp/ImageDecoderService.cpp      |   2 +-
+ UI/Android/src/main/cpp/JNIHelpers.cpp        |  11 +-
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  47 ++-
+ .../src/main/cpp/LadybirdServiceBaseJNI.cpp   |  21 +-
+ .../src/main/cpp/RequestServerService.cpp     |  38 +-
+ .../src/main/cpp/TimerExecutorService.cpp     |   6 +-
+ UI/Android/src/main/cpp/WebContentService.cpp | 128 ++++---
+ .../main/cpp/WebViewImplementationNative.cpp  | 336 +++++++++++++-----
+ .../main/cpp/WebViewImplementationNative.h    |  53 ++-
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 156 ++++++--
+ .../serenityos/ladybird/CompositorService.kt  |  27 ++
+ .../ladybird/HelperServiceLauncher.kt         |  53 +++
+ .../serenityos/ladybird/LadybirdActivity.kt   |  39 +-
+ .../ladybird/LadybirdServiceBase.kt           |  25 +-
+ .../java/org/serenityos/ladybird/WebView.kt   | 200 ++++++++++-
+ .../ladybird/WebViewImplementation.kt         |  55 +++
+ UI/CMakeLists.txt                             |   8 +-
+ vcpkg.json                                    |   5 +-
+ 77 files changed, 1775 insertions(+), 255 deletions(-)
+ create mode 100644 Libraries/LibSandbox/SandboxAndroidStubs.cpp
+ create mode 100755 UI/Android/src/main/cpp/AndroidHelperServices.cpp
+ create mode 100755 UI/Android/src/main/cpp/CompositorService.cpp
+ create mode 100644 UI/Android/src/main/java/org/serenityos/ladybird/CompositorService.kt
+ create mode 100755 UI/Android/src/main/java/org/serenityos/ladybird/HelperServiceLauncher.kt
+
+diff --git a/AK/Platform.h b/AK/Platform.h
+index 1e740de9e0..4b5c453b8b 100644
+--- a/AK/Platform.h
++++ b/AK/Platform.h
+@@ -83,7 +83,7 @@
+ #    define AK_OS_SERENITY
+ #endif
+ 
+-#if defined(__linux__)
++#if defined(__linux__) && !defined(__ANDROID__)
+ #    define AK_OS_LINUX
+ #endif
+ 
+diff --git a/AK/StackInfo.cpp b/AK/StackInfo.cpp
+index ff868b229e..681f0e73f2 100644
+--- a/AK/StackInfo.cpp
++++ b/AK/StackInfo.cpp
+@@ -12,7 +12,7 @@
+ 
+ #ifdef AK_OS_SERENITY
+ #    include <serenity.h>
+-#elif defined(AK_OS_LINUX) || defined(AK_LIBC_GLIBC) || defined(AK_OS_MACOS) || defined(AK_OS_IOS) || defined(AK_OS_NETBSD) || defined(AK_OS_SOLARIS) || defined(AK_OS_HAIKU)
++#elif defined(AK_OS_LINUX) || defined(AK_OS_ANDROID) || defined(AK_LIBC_GLIBC) || defined(AK_OS_MACOS) || defined(AK_OS_IOS) || defined(AK_OS_NETBSD) || defined(AK_OS_SOLARIS) || defined(AK_OS_HAIKU)
+ #    include <pthread.h>
+ #    include <sys/resource.h>
+ #elif defined(AK_OS_FREEBSD) || defined(AK_OS_OPENBSD)
+@@ -46,12 +46,12 @@ StackInfo::StackInfo()
+         perror("get_stack_bounds");
+         VERIFY_NOT_REACHED();
+     }
+-#elif defined(AK_OS_LINUX) or defined(AK_LIBC_GLIBC) or defined(AK_OS_FREEBSD) or defined(AK_OS_NETBSD) or defined(AK_OS_SOLARIS) or defined(AK_OS_HAIKU)
++#elif defined(AK_OS_LINUX) or defined(AK_OS_ANDROID) or defined(AK_LIBC_GLIBC) or defined(AK_OS_FREEBSD) or defined(AK_OS_NETBSD) or defined(AK_OS_SOLARIS) or defined(AK_OS_HAIKU)
+     int rc;
+     pthread_attr_t attr;
+     pthread_attr_init(&attr);
+ 
+-#    if defined(AK_OS_LINUX) or defined(AK_LIBC_GLIBC) or defined(AK_OS_HAIKU)
++#    if defined(AK_OS_LINUX) or defined(AK_OS_ANDROID) or defined(AK_LIBC_GLIBC) or defined(AK_OS_HAIKU)
+     if ((rc = pthread_getattr_np(pthread_self(), &attr)) != 0) {
+         fprintf(stderr, "pthread_getattr_np: %s\n", strerror(rc));
+         VERIFY_NOT_REACHED();
+diff --git a/AK/ThreadID.cpp b/AK/ThreadID.cpp
+index 505594cd9b..093b7b7d3b 100644
+--- a/AK/ThreadID.cpp
++++ b/AK/ThreadID.cpp
+@@ -10,6 +10,8 @@
+ #    include <windows.h>
+ #else
+ #    include <pthread.h>
++#    include <sys/syscall.h>
++#    include <unistd.h>
+ #    include <unistd.h>
+ #endif
+ #if defined(AK_OS_FREEBSD)
+@@ -20,7 +22,7 @@ namespace AK {
+ 
+ static u64 query_current_thread_id()
+ {
+-#if defined(AK_OS_LINUX)
++#if defined(AK_OS_LINUX) || defined(AK_OS_ANDROID)
+     return static_cast<u64>(gettid());
+ #elif defined(AK_OS_WINDOWS)
+     return GetCurrentThreadId();
+diff --git a/Libraries/LibCore/EventLoopImplementationUnix.cpp b/Libraries/LibCore/EventLoopImplementationUnix.cpp
+index fae4658ff6..24fab0acdf 100644
+--- a/Libraries/LibCore/EventLoopImplementationUnix.cpp
++++ b/Libraries/LibCore/EventLoopImplementationUnix.cpp
+@@ -338,7 +338,7 @@ try_select_again:
+ 
+ #ifdef AK_OS_ANDROID
+             // FIXME: Make the check work under Android, perhaps use ALooper.
+-            ThreadEventQueue::current().post_event(notifier, Core::Event::Type::NotifierActivation);
++            ThreadEventQueue::current().post_event(&notifier, Core::Event::Type::NotifierActivation);
+ #else
+             auto revents = thread_data.poll_fds[i].revents;
+ 
+diff --git a/Libraries/LibCore/Process.h b/Libraries/LibCore/Process.h
+index 08790cbff0..4de651fb9e 100644
+--- a/Libraries/LibCore/Process.h
++++ b/Libraries/LibCore/Process.h
+@@ -84,6 +84,11 @@ public:
+     static void wait_for_debugger_and_break();
+     static ErrorOr<bool> is_being_debugged();
+ 
++#if defined(AK_OS_ANDROID)
++    // На Android хелперы Ladybird живут потоками внутри процесса приложения, отдельного pid у них нет.
++    static Process for_android_helper(pid_t pid) { return Process(pid); }
++#endif
++
+     pid_t pid() const;
+ 
+     ErrorOr<int> wait_for_termination() const;
+diff --git a/Libraries/LibCore/StandardPaths.cpp b/Libraries/LibCore/StandardPaths.cpp
+index 0a295e4d83..5983a592b1 100644
+--- a/Libraries/LibCore/StandardPaths.cpp
++++ b/Libraries/LibCore/StandardPaths.cpp
+@@ -305,6 +305,18 @@ ErrorOr<ByteString> StandardPaths::runtime_directory()
+ #elif defined(AK_OS_LINUX)
+     auto uid = getuid();
+     builder.appendff("/run/user/{}", uid);
++#elif defined(AK_OS_ANDROID)
++    // На Android каталога /tmp нет. Берём XDG_RUNTIME_DIR, который выставляет Activity,
++    // иначе — каталог, доступный приложению.
++    if (auto const* runtime_dir = getenv("XDG_RUNTIME_DIR"); runtime_dir && *runtime_dir) {
++        builder.appendff("{}", runtime_dir);
++    } else {
++        builder.appendff("/data/local/tmp/runtime_{}", getuid());
++        auto error_or_stat = System::stat(builder.string_view());
++        if (error_or_stat.is_error()) {
++            MUST(System::mkdir(builder.string_view(), 0700));
++        }
++    }
+ #elif defined(AK_OS_WINDOWS)
+     builder.appendff("{}", getenv("TEMP"));
+ #else
+diff --git a/Libraries/LibCore/System.cpp b/Libraries/LibCore/System.cpp
+index 9480ba04c5..1dd3e30a8f 100644
+--- a/Libraries/LibCore/System.cpp
++++ b/Libraries/LibCore/System.cpp
+@@ -25,7 +25,7 @@
+ #include <termios.h>
+ #include <unistd.h>
+ 
+-#if defined(AK_OS_LINUX) && !defined(MFD_CLOEXEC)
++#if (defined(AK_OS_LINUX) || defined(AK_OS_ANDROID)) && !defined(MFD_CLOEXEC)
+ #    include <linux/memfd.h>
+ #    include <sys/syscall.h>
+ 
+@@ -236,7 +236,7 @@ ErrorOr<void> release_address_space(void* address, size_t size)
+ ErrorOr<int> anon_create([[maybe_unused]] size_t size, [[maybe_unused]] int options, [[maybe_unused]] AllowSealing allow_sealing)
+ {
+     int fd = -1;
+-#if defined(AK_OS_LINUX) || defined(AK_OS_FREEBSD)
++#if defined(AK_OS_LINUX) || defined(AK_OS_FREEBSD) || defined(AK_OS_ANDROID)
+     auto linux_options = ((options & O_CLOEXEC) > 0) ? MFD_CLOEXEC : 0;
+ #    ifdef MFD_ALLOW_SEALING
+     if (allow_sealing == AllowSealing::Yes)
+diff --git a/Libraries/LibGC/PrimitiveStorage.h b/Libraries/LibGC/PrimitiveStorage.h
+index c14d6cfc8d..1e85de9db7 100644
+--- a/Libraries/LibGC/PrimitiveStorage.h
++++ b/Libraries/LibGC/PrimitiveStorage.h
+@@ -31,7 +31,13 @@ public:
+         Yes,
+     };
+ 
++#if defined(AK_OS_ANDROID)
++    // Android-приложения живут в 39-битном виртуальном пространстве (~512 ГиБ),
++    // поэтому 4 ТиБ «клетки» зарезервировать нельзя.
++    static constexpr size_t default_cage_size = 256ull * GiB;
++#else
+     static constexpr size_t default_cage_size = 4ull * TiB;
++#endif
+     static_assert(is_power_of_two(default_cage_size));
+     static constexpr size_t cage_offset_mask = default_cage_size - 1;
+     // NB: JIT code accesses typed array elements at a masked offset plus a
+diff --git a/Libraries/LibGfx/Font/FontDatabase.cpp b/Libraries/LibGfx/Font/FontDatabase.cpp
+index 6117455f47..c7cb08c96f 100644
+--- a/Libraries/LibGfx/Font/FontDatabase.cpp
++++ b/Libraries/LibGfx/Font/FontDatabase.cpp
+@@ -64,7 +64,14 @@ FontDatabase& FontDatabase::the()
+ 
+ SystemFontProvider& FontDatabase::install_system_font_provider(NonnullOwnPtr<SystemFontProvider> provider)
+ {
++#if defined(AK_OS_ANDROID)
++    // На Android FontPlugin успевает поставить провайдера раньше, чем придёт сервис шрифтов
++    // от UI, поэтому здесь провайдера заменяем, а не падаем.
++    if (m_system_font_provider)
++        m_system_font_provider = nullptr;
++#else
+     VERIFY(!m_system_font_provider);
++#endif
+     clear_system_fallback_font_cache();
+     m_system_font_provider = move(provider);
+     return *m_system_font_provider;
+diff --git a/Libraries/LibGfx/Font/SharedFontProvider.cpp b/Libraries/LibGfx/Font/SharedFontProvider.cpp
+index 5a8ba4c292..11c444f6ea 100644
+--- a/Libraries/LibGfx/Font/SharedFontProvider.cpp
++++ b/Libraries/LibGfx/Font/SharedFontProvider.cpp
+@@ -6,6 +6,8 @@
+ 
+ #include <AK/NumericLimits.h>
+ #include <LibCore/AnonymousBuffer.h>
++#include <LibCore/System.h>
++#include <sys/stat.h>
+ #include <LibGfx/Font/Font.h>
+ #include <LibGfx/Font/SharedFontProvider.h>
+ #ifdef AK_OS_MACOS
+@@ -38,11 +40,30 @@ ErrorOr<NonnullOwnPtr<SharedFontProvider>> SharedFontProvider::create_from_catal
+         return create_empty(generation, move(callbacks));
+     }
+ 
+-    auto mapping = Core::MappedFile::map_from_fd_range_and_close(file.take_fd(), "font catalog"sv, 0, static_cast<size_t>(size));
++    int catalog_fd = file.take_fd();
++#if defined(AK_OS_ANDROID)
++    {
++        auto fstat_result = Core::System::fstat(catalog_fd);
++        if (fstat_result.is_error()) {
++            dbgln("ANDROID fonts: fstat каталога не удался: {}", fstat_result.error());
++        } else {
++            auto const& st = fstat_result.value();
++            dbgln("ANDROID fonts: каталог size={} (заявлено {}), mode={:#o}, S_ISREG={}, S_ISDIR={}",
++                st.st_size, size, st.st_mode, S_ISREG(st.st_mode), S_ISDIR(st.st_mode));
++        }
++    }
++#endif
++    auto mapping = Core::MappedFile::map_from_fd_range_and_close(catalog_fd, "font catalog"sv, 0, static_cast<size_t>(size));
+     if (mapping.is_error()) {
++#if defined(AK_OS_ANDROID)
++        dbgln("ANDROID fonts: mmap каталога не удался: {} — остаёмся с пустым каталогом", mapping.error());
++#endif
+         dbgln("SharedFontProvider: Unable to map font catalog: {}. Using an empty catalog.", mapping.error());
+         return create_empty(generation, move(callbacks));
+     }
++#if defined(AK_OS_ANDROID)
++    dbgln("ANDROID fonts: каталог замаплен, {} байт", size);
++#endif
+ 
+     auto provider = create(mapping.release_value(), generation, move(callbacks));
+     if (provider.is_error()) {
+diff --git a/Libraries/LibIPC/Connection.cpp b/Libraries/LibIPC/Connection.cpp
+index f958f14c44..009b6773d7 100644
+--- a/Libraries/LibIPC/Connection.cpp
++++ b/Libraries/LibIPC/Connection.cpp
+@@ -10,6 +10,7 @@
+ #include <AK/ScopeGuard.h>
+ #include <AK/TemporaryChange.h>
+ #include <AK/Vector.h>
++#include <AK/Assertions.h>
+ #include <LibIPC/Connection.h>
+ #include <LibIPC/Message.h>
+ #include <LibIPC/Stub.h>
+@@ -58,6 +59,10 @@ ConnectionBase::ConnectionBase(IPC::Stub& local_stub, NonnullOwnPtr<Transport> t
+         drain_messages_from_peer();
+         handle_messages();
+     });
++
++#if defined(AK_OS_ANDROID)
++    warnln("IPC: соединение {} создано в потоке {} (endpoint={:#x})", (void*)this, m_owner_thread_id.value(), local_endpoint_magic);
++#endif
+ }
+ 
+ ConnectionBase::~ConnectionBase() = default;
+@@ -245,7 +250,11 @@ ConnectionBase::PeerEOF ConnectionBase::drain_messages_from_peer()
+ 
+ OwnPtr<IPC::Message> ConnectionBase::wait_for_specific_endpoint_message_impl(u32 endpoint_magic, int message_id, MayCancel may_cancel, Optional<MonotonicTime> deadline)
+ {
+-    VERIFY(m_owner_thread_id.is_current_thread());
++    if (!m_owner_thread_id.is_current_thread()) {
++        warnln("IPC: чужой поток — соединение {} owner={} now={} endpoint={:#x} msg={}", (void*)this, m_owner_thread_id.value(), AK::ThreadID::current().value(), endpoint_magic, message_id);
++        dump_backtrace(1, 24);
++        VERIFY(m_owner_thread_id.is_current_thread());
++    }
+     TemporaryChange waiting_for_sync_response { m_is_waiting_for_sync_response, true };
+     bool peer_disconnected_during_wait = false;
+ 
+diff --git a/Libraries/LibIPC/Rust/src/shared_memory.rs b/Libraries/LibIPC/Rust/src/shared_memory.rs
+index 27491aa47a..32b6a204ed 100644
+--- a/Libraries/LibIPC/Rust/src/shared_memory.rs
++++ b/Libraries/LibIPC/Rust/src/shared_memory.rs
+@@ -11,7 +11,7 @@
+ use std::io;
+ use std::os::fd::{FromRawFd, OwnedFd};
+ 
+-#[cfg(target_os = "linux")]
++#[cfg(any(target_os = "linux", target_os = "android"))]
+ pub(crate) fn create_anonymous_file() -> io::Result<OwnedFd> {
+     // NB: memfd_create() reads a NUL-terminated name and returns a new descriptor.
+     let fd = unsafe { libc::memfd_create(c"".as_ptr(), libc::MFD_CLOEXEC) };
+@@ -22,7 +22,7 @@ pub(crate) fn create_anonymous_file() -> io::Result<OwnedFd> {
+     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+ }
+ 
+-#[cfg(not(target_os = "linux"))]
++#[cfg(not(any(target_os = "linux", target_os = "android")))]
+ pub(crate) fn create_anonymous_file() -> io::Result<OwnedFd> {
+     use std::hash::{BuildHasher, RandomState};
+     use std::os::fd::AsRawFd;
+diff --git a/Libraries/LibIPC/StartupTransport.cpp b/Libraries/LibIPC/StartupTransport.cpp
+index c0fddf7b64..abef65907e 100644
+--- a/Libraries/LibIPC/StartupTransport.cpp
++++ b/Libraries/LibIPC/StartupTransport.cpp
+@@ -27,7 +27,7 @@ ErrorOr<NonnullOwnPtr<Transport>> take_over_startup_transport(StringView mach_se
+     return make<Transport>(move(ports.receive_right), move(ports.send_right));
+ }
+ 
+-#else
++#elif !defined(AK_OS_ANDROID)
+ 
+ ErrorOr<NonnullOwnPtr<Transport>> take_over_startup_transport(StringView)
+ {
+diff --git a/Libraries/LibIPC/StartupTransport.h b/Libraries/LibIPC/StartupTransport.h
+index 80003421e3..66c0166a1c 100644
+--- a/Libraries/LibIPC/StartupTransport.h
++++ b/Libraries/LibIPC/StartupTransport.h
+@@ -11,6 +11,20 @@
+ #include <AK/StringView.h>
+ #include <LibIPC/Forward.h>
+ 
++#if defined(AK_OS_ANDROID)
++// На Android сервисы получают файловый дескриптор через JNI (LadybirdServiceBase),
++// поэтому захват стартового транспорта из системного сервера не используется.
++// Определяем inline, чтобы символ был виден любому target'у без отдельного объекта.
++namespace IPC {
++
++inline ErrorOr<NonnullOwnPtr<Transport>> take_over_startup_transport(StringView)
++{
++    return Error::from_string_literal("IPC startup transport takeover is not supported on Android");
++}
++
++}
++#endif
++
+ namespace IPC {
+ 
+ // Takes over the connection to the Browser that this process was spawned with. On Windows, this also takes over the
+diff --git a/Libraries/LibJS/Rust/build.rs b/Libraries/LibJS/Rust/build.rs
+index e9cd2b73fa..2ffe82685f 100644
+--- a/Libraries/LibJS/Rust/build.rs
++++ b/Libraries/LibJS/Rust/build.rs
+@@ -123,7 +123,12 @@ fn main() {
+     let configuration = layout_table::LayoutConfiguration {
+         heap_region_offset_mask: HEAP_REGION_SIZE - 1,
+         // Mirrors GC::PrimitiveStorage::default_cage_size.
+-        primitive_storage_cage_offset_mask: 4 * TIB - 1,
++        // На Android виртуальное пространство 39-битное: каге 1 ГиБ, как в PrimitiveStorage.h.
++        primitive_storage_cage_offset_mask: if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
++            256 * GIB - 1
++        } else {
++            4 * TIB - 1
++        },
+         // Instrumented frames need more room before the stack is considered exhausted.
+         vm_stack_space_limit: if address_sanitizer { 96 * KIB } else { 32 * KIB },
+     };
+diff --git a/Libraries/LibRequests/RequestClient.cpp b/Libraries/LibRequests/RequestClient.cpp
+index 9719cc7d37..2935770975 100644
+--- a/Libraries/LibRequests/RequestClient.cpp
++++ b/Libraries/LibRequests/RequestClient.cpp
+@@ -182,6 +182,9 @@ void RequestClient::request_upload_progress(u64 request_id, u64 bytes_sent)
+ 
+ void RequestClient::request_started(u64 request_id, IPC::File response_file)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID rc: request_started request={} файл_валиден={}", request_id, response_file.fd() >= 0);
++#endif
+     auto request = m_requests.get(request_id);
+     if (!request.has_value()) {
+         warnln("Received response for non-existent request {}", request_id);
+@@ -218,6 +221,9 @@ void RequestClient::request_cached_body_file_available(u64 request_id, IPC::File
+ 
+ void RequestClient::request_finished(u64 request_id, u64 total_size, RequestTimingInfo timing_info, Optional<NetworkError> network_error)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID rc: request_finished request={} size={} ошибка={}", request_id, total_size, network_error.has_value());
++#endif
+     RefPtr<Request> request = m_requests.get(request_id).value_or(nullptr);
+     if (!request)
+         return;
+diff --git a/Libraries/LibRequests/RequestControlClient.cpp b/Libraries/LibRequests/RequestControlClient.cpp
+index 3bb2bfc17d..9b7a781cd9 100644
+--- a/Libraries/LibRequests/RequestControlClient.cpp
++++ b/Libraries/LibRequests/RequestControlClient.cpp
+@@ -178,6 +178,9 @@ NonnullRefPtr<Core::Promise<Empty>> RequestControlClient::designate_request_adop
+ 
+ void RequestControlClient::request_adopter_designated(u64 designation_id)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID ctrl: adopter подтверждён (ответ дошёл до UI)");
++#endif
+     if (auto promise = m_pending_adopter_designations.take(designation_id); promise.has_value())
+         (*promise)->resolve({});
+ }
+diff --git a/Libraries/LibSandbox/CMakeLists.txt b/Libraries/LibSandbox/CMakeLists.txt
+index 71e5859df0..6278e8e904 100644
+--- a/Libraries/LibSandbox/CMakeLists.txt
++++ b/Libraries/LibSandbox/CMakeLists.txt
+@@ -9,6 +9,9 @@ if (LINUX)
+         GpuDriverPaths.cpp
+         Seccomp.cpp
+     )
++elseif (ANDROID)
++    # Seccomp/FileBroker используют linux/-заголовки и на Android не собираются.
++    list(APPEND SOURCES SandboxAndroidStubs.cpp)
+ endif()
+ 
+ ladybird_lib(LibSandbox sandbox)
+diff --git a/Libraries/LibSandbox/SandboxAndroidStubs.cpp b/Libraries/LibSandbox/SandboxAndroidStubs.cpp
+new file mode 100644
+index 0000000000..ce86382417
+--- /dev/null
++++ b/Libraries/LibSandbox/SandboxAndroidStubs.cpp
+@@ -0,0 +1,23 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android-заглушки для символов, которые на Linux живут в Seccomp.cpp/FileBroker.cpp.
++// Порт Android пока не умеет включать seccomp-песочницу, поэтому вызовы должны быть no-op,
++// иначе линковка сервисов (AudioServer, Compositor, WebContent) падает.
++
++#include <LibSandbox/ConnectBroker.h>
++#include <LibSandbox/Sandbox.h>
++
++namespace Sandbox {
++
++// прототип нужен, чтобы -Wmissing-prototypes не ронял сборку
++void set_connect_broker_fd(int);
++
++void set_connect_broker_fd(int)
++{
++}
++
++}
+diff --git a/Libraries/LibWasm/Engine/src/runtime/interpreter.rs b/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
+index fcbccbe5cd..0c8048c555 100644
+--- a/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
++++ b/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
+@@ -220,7 +220,7 @@ mod fault {
+     static mut PREVIOUS_SIGSEGV: libc::sigaction = unsafe { std::mem::zeroed() };
+     static mut PREVIOUS_SIGBUS: libc::sigaction = unsafe { std::mem::zeroed() };
+ 
+-    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
++    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "x86_64"))]
+     unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {
+         unsafe {
+             let context = context.cast::<libc::ucontext_t>();
+@@ -228,7 +228,7 @@ mod fault {
+         }
+     }
+ 
+-    #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
++    #[cfg(all(any(target_os = "linux", target_os = "android"), target_arch = "aarch64"))]
+     unsafe fn instruction_pointer(context: *mut libc::c_void) -> *mut usize {
+         unsafe {
+             let context = context.cast::<libc::ucontext_t>();
+diff --git a/Libraries/LibWasm/Engine/src/runtime/jit.rs b/Libraries/LibWasm/Engine/src/runtime/jit.rs
+index 53973e8c65..18dcc80ec4 100644
+--- a/Libraries/LibWasm/Engine/src/runtime/jit.rs
++++ b/Libraries/LibWasm/Engine/src/runtime/jit.rs
+@@ -683,6 +683,7 @@ mod native {
+ 
+     /// The code the process's stores share.
+     pub struct Stubs {
++        #[cfg_attr(target_os = "android", allow(dead_code))]
+         pub trap_exit: u64,
+         pub entry: u64,
+         /// Where the entry trampoline's call of compiled code returns to.
+@@ -1898,6 +1899,7 @@ mod native {
+     use crate::runtime::{InstanceAddress, Store};
+ 
+     pub struct Stubs {
++        #[cfg_attr(target_os = "android", allow(dead_code))]
+         pub trap_exit: u64,
+         pub adapter: u64,
+     }
+diff --git a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
+index 2b4297a19a..b40d544840 100644
+--- a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
++++ b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
+@@ -132,6 +132,9 @@ void EventLoop::schedule()
+ 
+ void EventLoop::schedule_for_queued_task()
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID evl: schedule_for_queued_task очередь={}", m_task_queue ? m_task_queue->size_slow() : 0); */
++#endif
+     if (!m_system_event_loop_timer) {
+         m_system_event_loop_timer = Platform::Timer::create_single_shot(GC::Heap::the(), AK::Duration::from_milliseconds(0), GC::create_function(GC::Heap::the(), GC::captures(*this), [](EventLoop& self) {
+             self.process();
+@@ -261,6 +264,9 @@ void EventLoop::process()
+ // Answers whether the event loop has a runnable task after this turn.
+ bool EventLoop::run_one_turn_of_the_processing_model()
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID evl: turn старт очередь={} paused={}", m_task_queue ? m_task_queue->size_slow() : 0, execution_paused()); */
++#endif
+     if (Core::StatsLog::the())
+         begin_rendering_pending_task();
+     ScopeGuard pending_task = [] {
+@@ -515,6 +521,9 @@ static InputRoutingDecision input_routing_decision_for_finished_input_event(Even
+ 
+ void EventLoop::process_input_events() const
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID input: process_input_events"); */
++#endif
+     auto process_input_events_queue = [&](Page& page) {
+         auto& page_client = page.client();
+         auto& input_events_queue = page_client.input_event_queue();
+diff --git a/Libraries/LibWeb/HTML/EventLoop/TaskQueue.cpp b/Libraries/LibWeb/HTML/EventLoop/TaskQueue.cpp
+index 511144df72..5986ffd915 100644
+--- a/Libraries/LibWeb/HTML/EventLoop/TaskQueue.cpp
++++ b/Libraries/LibWeb/HTML/EventLoop/TaskQueue.cpp
+@@ -36,6 +36,9 @@ void TaskQueue::visit_edges(Visitor& visitor)
+ 
+ void TaskQueue::add(GC::Ref<Task> task)
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID tq: add source={} doc={}", static_cast<int>(task->source()), task->document() != nullptr); */
++#endif
+     // https://html.spec.whatwg.org/multipage/workers.html#dom-workerglobalscope-closing
+     // Once the WorkerGlobalScope's closing flag is set to true, the event loop's task queues must discard any further
+     // tasks that would be added to them (tasks already on the queue are unaffected except where otherwise specified).
+@@ -76,6 +79,12 @@ bool TaskQueue::is_runnable_now(Task const& task) const
+ 
+ GC::Ptr<Task> TaskQueue::take_first_runnable()
+ {
++#if defined(AK_OS_ANDROID)
++    if (!m_tasks.is_empty() || !m_idle_tasks.is_empty()) {
++/*         warnln("ANDROID tq2: попытка взять задачу, очередь={} paused={} rendering_task={} holds_opportunity={}",
++            size_slow(), m_event_loop->execution_paused(), m_event_loop->running_rendering_task(), m_event_loop->holds_rendering_opportunity()); */
++    }
++#endif
+     if (m_event_loop->execution_paused())
+         return nullptr;
+ 
+@@ -102,11 +111,20 @@ GC::Ptr<Task> TaskQueue::take_first_runnable()
+         }
+ 
+         if (is_runnable_now(task)) {
++#if defined(AK_OS_ANDROID)
++/*             warnln("ANDROID tq2: ВЗЯТА задача source={} id={}", static_cast<int>(task.source()), task.id()); */
++#endif
+             if (m_last_added_task.ptr() == &task)
+                 m_last_added_task = {};
+             it.erase();
+             return &task;
+         }
++#if defined(AK_OS_ANDROID)
++/*         warnln("ANDROID tq2: задача source={} НЕ runnable: is_runnable={} permanently={} holds_tasks={} doc_fully_active={}",
++            static_cast<int>(task.source()), task.is_runnable(), task.is_permanently_unrunnable(),
++            m_event_loop->holds_tasks_of(task.document()),
++            task.document() ? task.document()->is_fully_active() : false); */
++#endif
+ 
+         if (task.is_permanently_unrunnable()) {
+             ++it;
+diff --git a/Libraries/LibWeb/HTML/HistoryExecutor.cpp b/Libraries/LibWeb/HTML/HistoryExecutor.cpp
+index fdded13ebd..c462fe3caf 100644
+--- a/Libraries/LibWeb/HTML/HistoryExecutor.cpp
++++ b/Libraries/LibWeb/HTML/HistoryExecutor.cpp
+@@ -108,7 +108,13 @@ CrossProcessId HistoryExecutor::request_history_operation(HistoryOperationParame
+ {
+     auto operation_id = m_page->client().allocate_cross_process_id();
+     m_history_operations.set(operation_id, move(state));
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID hist: отправляем page_did_request_history_operation id={}", operation_id);
++#endif
+     m_page->client().page_did_request_history_operation(operation_id, move(parameters));
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID hist: операция отправлена");
++#endif
+     return operation_id;
+ }
+ 
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+index 794895e628..6379226228 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
++++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+@@ -968,6 +968,9 @@ void LocalNavigable::set_current_session_history_entry(RefPtr<SessionHistoryEntr
+ //         algorithm's queued-global-task boundary instead of restarting the algorithm in this process.
+ void LocalNavigable::continue_navigation_at_population(NavigationPopulationRequest request, NavigationPopulationResult result)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID ctxpop: continue_navigation_at_population");
++#endif
+     if (!active_document() || !active_window()) {
+         page().client().navigation_population_failed(request.navigable_id, request.navigation_id);
+         return;
+@@ -1055,6 +1058,9 @@ void LocalNavigable::continue_navigation_at_population(NavigationPopulationReque
+                 return;
+             }
+ 
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID finalize: completion_steps дошёл до финализации, документ={}", output && output->document_to_create);
++#endif
+             if (output)
+                 output->apply_to(*history_entry);
+             auto pending_document = output ? output->document_to_create : GC::Ptr<DocumentToCreate> {};
+@@ -1065,6 +1071,9 @@ void LocalNavigable::continue_navigation_at_population(NavigationPopulationReque
+             if (!pending_document)
+                 navigable->set_ongoing_navigation({});
+ 
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID finalize: вызываем finalize_a_cross_document_navigation");
++#endif
+             finalize_a_cross_document_navigation(navigable, to_history_handling_behavior(history_handling), user_involvement, history_entry, pending_document, navigation_id);
+         }));
+ }
+@@ -3075,6 +3084,9 @@ static void create_navigation_population_result(Window& window, GC::Ref<Internal
+ //     document from them.
+ void LocalNavigable::populate_session_history_entry_document(NavigationPopulationRequest const& request, GC::Ref<SourceSnapshotParams> source_snapshot_params, bool allow_POST, GC::Ref<GC::Function<void(NavigationPopulationResult)>> response_steps)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID poptask: populate_session_history_entry_document стартовал");
++#endif
+     // AD-HOC: Not in the spec but subsequent steps will fail if the navigable doesn't have an active window.
+     auto respond_without_an_active_window = GC::create_function(heap(), GC::captures(response_steps), [](auto& response_steps) {
+         response_steps->function()({
+@@ -3300,7 +3312,13 @@ static void load_document_or_handle_download(GC::Ref<NavigationParams> navigatio
+         return;
+     }
+ 
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID loadd: создаём документ, байт={} статус={}", sniff_bytes.size(), navigation_params->response->status());
++#endif
+     output.document_to_create = load_document(navigation_params, sniff_bytes);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID loadd: документ создан={}", output.document_to_create != nullptr);
++#endif
+ 
+     if (!output.document_to_create) {
+         output.download_handled = handle_navigation_response_as_download(navigation_params, source_allows_downloading, source_interface_origin);
+@@ -3320,6 +3338,9 @@ void LocalNavigable::queue_navigation_and_traversal_task_for_session_history_ent
+     GC::Ref<PopulateSessionHistoryEntryDocumentOutput> output,
+     GC::Ptr<GC::Function<void(GC::Ptr<PopulateSessionHistoryEntryDocumentOutput>)>> completion_steps)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID poptask: задача на population поставлена в очередь");
++#endif
+     if (!active_window()) {
+         stop_response_body_delivery(navigation_params);
+         return;
+@@ -3331,8 +3352,14 @@ void LocalNavigable::queue_navigation_and_traversal_task_for_session_history_ent
+     queue_global_task(Task::Source::NavigationAndTraversal, HTML::relevant_global_object(*active_window()), GC::create_function<void()>(heap(), GC::captures(*this, url, source_allows_downloading, source_interface_origin, user_involvement, navigation_id, navigation_params, csp_navigation_type, navigation_timing_type, output, completion_steps), [](LocalNavigable& self, auto& url, auto& source_allows_downloading, auto& source_interface_origin, auto& user_involvement, auto& navigation_id, NavigationParamsVariant& navigation_params, auto& csp_navigation_type, auto& navigation_timing_type, auto& output, auto& completion_steps) {
+         // 1. If navigable's ongoing navigation no longer equals navigationId, then run completionSteps and abort these steps.
+         // NB: A reload history job keeps the traversal marker while its document is populated.
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID poptask2: лямбда population-задачи стартовала, url={}", url.serialize());
++#endif
+         auto is_reload_traversal = navigation_timing_type == Bindings::NavigationTimingType::Reload && self.ongoing_navigation().has<Traversal>();
+         if (navigation_id.has_value() && self.ongoing_navigation() != navigation_id && !is_reload_traversal) {
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID poptask2: ОТМЕНА — ongoing_navigation не совпал с navigation_id");
++#endif
+             stop_response_body_delivery(navigation_params);
+             if (completion_steps)
+                 completion_steps->function()(nullptr);
+@@ -3434,6 +3461,9 @@ void LocalNavigable::queue_navigation_and_traversal_task_for_session_history_ent
+             // haven't arrived yet, we must wait asynchronously.
+             auto sniff_bytes = body ? body->sniff_bytes_if_available() : Optional<Fetch::Infrastructure::Body::SniffBytes> { Fetch::Infrastructure::Body::SniffBytes {} };
+             if (!sniff_bytes.has_value()) {
++#if defined(AK_OS_ANDROID)
++                warnln("ANDROID sniff: байтов ещё нет, ждём асинхронно (status={})", response->status());
++#endif
+                 // Async path: bytes not yet available, wait for them
+                 nav_params->response->release_navigation_hold_up_to(*surrounding_agent().fetch_executor, Fetch::Infrastructure::MAX_SNIFF_BYTES);
+                 body->wait_for_sniff_bytes(GC::create_function(self.heap(), GC::captures(output, nav_params, navigation_params, completion_steps, source_allows_downloading, source_interface_origin, url, navigation_id, is_reload_traversal), [](auto& output, auto& nav_params, auto& navigation_params, auto& completion_steps, auto& source_allows_downloading, auto& source_interface_origin, auto& url, auto& navigation_id, auto& is_reload_traversal, Fetch::Infrastructure::Body::SniffBytes sniff_bytes) {
+@@ -3442,6 +3472,9 @@ void LocalNavigable::queue_navigation_and_traversal_task_for_session_history_ent
+                     //         off its partial bytes either.
+                     // AD-HOC: A navigation that a newer one superseded during the wait does not act on its
+                     //         response either, which would otherwise start a download the user replaced.
++#if defined(AK_OS_ANDROID)
++                    warnln("ANDROID sniff: колбэк сработал, outcome={} байт={}", static_cast<int>(sniff_bytes.outcome), sniff_bytes.bytes.size());
++#endif
+                     auto is_superseded = navigation_id.has_value() && nav_params->navigable->ongoing_navigation() != navigation_id && !is_reload_traversal;
+                     if (!is_superseded && nav_params->navigable->active_browsing_context() && sniff_bytes.outcome == Fetch::Infrastructure::Body::SniffOutcome::Complete) {
+                         load_document_or_handle_download(nav_params, sniff_bytes.bytes, url, source_allows_downloading, source_interface_origin, *output);
+@@ -3451,6 +3484,9 @@ void LocalNavigable::queue_navigation_and_traversal_task_for_session_history_ent
+                             output->save_extra_document_state = false;
+                     }
+                     output->navigation_params = navigation_params;
++#if defined(AK_OS_ANDROID)
++                    warnln("ANDROID loadd: вызываем completion_steps (async), документ={}", output->document_to_create != nullptr);
++#endif
+                     report_a_document_with_an_origin_of_its_own(*nav_params->navigable, output);
+                     if (completion_steps)
+                         completion_steps->function()(output);
+@@ -3459,6 +3495,9 @@ void LocalNavigable::queue_navigation_and_traversal_task_for_session_history_ent
+             }
+ 
+             // Sync path: bytes available immediately
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID sniff: байты есть сразу, outcome={} байт={}", static_cast<int>(sniff_bytes->outcome), sniff_bytes->bytes.size());
++#endif
+             if (sniff_bytes->outcome == Fetch::Infrastructure::Body::SniffOutcome::Complete) {
+                 load_document_or_handle_download(nav_params, sniff_bytes->bytes, url, source_allows_downloading, source_interface_origin, *output);
+             } else {
+@@ -3758,6 +3797,9 @@ void LocalNavigable::deliver_posted_message_from_another_process(MessageDescript
+ // Continue the navigate algorithm at step 9 with the values prepared by steps 1-7 in navigate().
+ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID wcnav: begin_navigation url={} destroyed={} has_window={}", navigation.url.serialize(), has_been_destroyed(), active_window() ? "да" : "нет");
++#endif
+     // AD-HOC: Not in the spec but we should not navigate a navigable that has been destroyed.
+     //         This can happen when a session history traversal step for creating a child navigable
+     //         runs after the navigable has been destroyed (e.g. an iframe is removed before its
+@@ -4015,6 +4057,9 @@ void LocalNavigable::begin_navigation(PreparedNavigation navigation)
+ 
+ void LocalNavigable::run_navigation_unload_check(Utf16String const& navigation_id, UnloadPromptShown unload_prompt_shown, GC::Ref<GC::Function<void(bool)>> completion_steps)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID wcunload: id={} destroyed={} window={} parked={}", navigation_id.to_utf8(), has_been_destroyed(), active_window() ? "да" : "нет", has_navigation_parked_for_population(navigation_id));
++#endif
+     if (has_been_destroyed() || !active_window()) {
+         completion_steps->function()(false);
+         return;
+@@ -4030,6 +4075,9 @@ void LocalNavigable::run_navigation_unload_check(Utf16String const& navigation_i
+     //     pages hosting the others first, and whether one of them showed the prompt comes with the request.
+     check_if_unloading_is_canceled(page(), hosted_inclusive_descendant_navigables(), as_if<LocalTraversableNavigable>(this), {}, {}, {}, unload_prompt_shown,
+         GC::create_function(heap(), GC::captures(*this, navigation_id, completion_steps), [](auto& self, auto& navigation_id, auto& completion_steps, CheckIfUnloadingIsCanceledResult unload_prompt_canceled, UnloadPromptShown) {
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID ucb: результат={} ongoing_matches={}", static_cast<int>(unload_prompt_canceled), self.ongoing_navigation() == navigation_id);
++#endif
+             if (self.has_been_destroyed() || !self.active_window()) {
+                 completion_steps->function()(false);
+                 return;
+@@ -4076,6 +4124,9 @@ void LocalNavigable::run_navigation_unload_check(Utf16String const& navigation_i
+ bool LocalNavigable::resume_navigation_params_creation(Utf16String const& navigation_id, Optional<NavigationPopulationRequest> request)
+ {
+     auto pending = take_navigation_parked_for_population(navigation_id);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID resume: id={} parked={} request={}", navigation_id.to_utf8(), pending.has_value(), request.has_value());
++#endif
+     if (!pending.has_value())
+         return false;
+ 
+diff --git a/Libraries/LibWeb/Platform/FontPlugin.cpp b/Libraries/LibWeb/Platform/FontPlugin.cpp
+index 4af0feb6e6..7d94a57cfd 100644
+--- a/Libraries/LibWeb/Platform/FontPlugin.cpp
++++ b/Libraries/LibWeb/Platform/FontPlugin.cpp
+@@ -28,7 +28,14 @@ FontPlugin& FontPlugin::the()
+ 
+ void FontPlugin::install(FontPlugin& plugin)
+ {
++#if defined(AK_OS_ANDROID)
++    // На Android плагин шрифтов ставится дважды: локальный при старте сервиса и
++    // плагин поверх сервиса шрифтов, который присылает UI. Второй должен победить.
++    if (s_the)
++        s_the = nullptr;
++#else
+     VERIFY(!s_the);
++#endif
+     s_the = &plugin;
+ }
+ 
+diff --git a/Libraries/LibWebView/CanonicalNavigable.cpp b/Libraries/LibWebView/CanonicalNavigable.cpp
+index a3c3ad9cf3..4bcaf6d5a1 100644
+--- a/Libraries/LibWebView/CanonicalNavigable.cpp
++++ b/Libraries/LibWebView/CanonicalNavigable.cpp
+@@ -185,6 +185,11 @@ Web::HTML::PreparedNavigationDescriptor CanonicalNavigable::prepare_navigation(U
+ // Continue the navigate algorithm at step 9 with the values prepared by steps 1-7.
+ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescriptor navigation, RefPtr<WebContentPage> source_page)
+ {
++#if defined(AK_OS_ANDROID)
++    auto& debug_host = active_document().host();
++    warnln("ANDROID navc: begin_navigation url={} host={} active_url={} unload_counter={}",
++        navigation.url.serialize(), debug_host ? "есть" : "нет", active_document_url().serialize(), active_document().unload_counter());
++#endif
+     auto& traversable = top_level_traversable();
+     auto const& url = navigation.url;
+     auto user_involvement = navigation.user_involvement;
+@@ -302,6 +307,9 @@ void CanonicalNavigable::begin_navigation(Web::HTML::PreparedNavigationDescripto
+     // NB: The page hosting navigable's active document, or standing in for it, runs the unload check and population's
+     //     first steps.
+     auto worker = traversable.page_hosting(*this);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID navc: worker={} open={}", worker ? "есть" : "нет", (worker && worker->is_open()) ? "да" : "нет");
++#endif
+     if (!worker || !worker->is_open()) {
+         clear_ongoing_navigation();
+         if (auto* webdriver_bidi = WebDriverBiDi::the())
+@@ -1570,6 +1578,9 @@ void CanonicalNavigable::apply_populated_history_entry(CanonicalSessionHistoryEn
+ 
+ void CanonicalNavigable::did_commit_navigation(CanonicalSessionHistoryEntry& entry, Web::HTML::HostedNavigableState hosted_state, u64 operation_sequence_number, Optional<Utf16String const&> navigation_id, RefPtr<WebContentPage> host)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID commit: url={} host={}", entry.url.serialize(), host ? "есть" : "нет");
++#endif
+     // A navigation admitted after the operation, such as one admitted during a same-document traversal, is newer than it.
+     auto ongoing_navigation_id = this->ongoing_navigation_id();
+     auto ongoing_navigation = ongoing_navigation_id.has_value() ? navigation_with_id(*ongoing_navigation_id) : nullptr;
+diff --git a/Libraries/LibWebView/CanonicalTraversable.cpp b/Libraries/LibWebView/CanonicalTraversable.cpp
+index 01b560e191..1f08d59838 100644
+--- a/Libraries/LibWebView/CanonicalTraversable.cpp
++++ b/Libraries/LibWebView/CanonicalTraversable.cpp
+@@ -1488,9 +1488,20 @@ void CanonicalTraversable::continue_history_navigation_population(HistoryOperati
+     add_history_operation_completion_endpoint(operation, *endpoint);
+     changing_navigable.population = ChangingNavigable::Populating { loader };
+     auto finish_handoff = [this, operation_id, navigable_id, weak_loader = loader->make_weak_ptr(), endpoint, job_page = move(job_page)](bool succeeded) {
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID handoff: succeeded={} endpoint_open={}", succeeded, endpoint->is_open());
++#endif
+         auto* operation = find_history_operation(operation_id);
+         auto* changing_navigable = operation ? operation->pending_changing_job(navigable_id) : nullptr;
+         auto* populating = changing_navigable ? changing_navigable->population.get_pointer<ChangingNavigable::Populating>() : nullptr;
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID handoff-check: operation={} navigable_state={} populating={} loader_ok={} endpoint_open={}",
++            operation != nullptr, changing_navigable != nullptr, populating != nullptr,
++            static_cast<bool>(weak_loader) && populating && populating->loader.ptr() == weak_loader.ptr(), endpoint->is_open());
++#endif
++        #if defined(AK_OS_ANDROID)
++        warnln("ANDROID handoff-outer: operation_ok={} changing_ok={} populating_ok={}", operation != nullptr, changing_navigable != nullptr, populating != nullptr);
++        #endif
+         if (!populating || !weak_loader || populating->loader.ptr() != weak_loader.ptr())
+             return;
+         if (!succeeded || !endpoint->is_open()) {
+@@ -1501,6 +1512,9 @@ void CanonicalTraversable::continue_history_navigation_population(HistoryOperati
+             auto* operation = find_history_operation(operation_id);
+             auto* changing_navigable = operation ? operation->pending_changing_job(navigable_id) : nullptr;
+             auto* populating = changing_navigable ? changing_navigable->population.get_pointer<ChangingNavigable::Populating>() : nullptr;
++            #if defined(AK_OS_ANDROID)
++            warnln("ANDROID handoff-inner: operation_ok={} changing_ok={} populating_ok={}", operation != nullptr, changing_navigable != nullptr, populating != nullptr);
++            #endif
+             if (!populating || !weak_loader || populating->loader.ptr() != weak_loader.ptr())
+                 return;
+             if (!endpoint->is_open()) {
+@@ -1508,6 +1522,9 @@ void CanonicalTraversable::continue_history_navigation_population(HistoryOperati
+                 return;
+             }
+             auto& loader = *populating->loader;
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID handoff: adopt завершён, отправляем population в {}", endpoint == job_page ? "тот же процесс" : "другой процесс");
++#endif
+             Web::HTML::HistoryNavigationPopulation population { loader.request(), loader.take_result() };
+             endpoint->owe_reply({ OwedReply::Kind::ChangingJob, operation_id, navigable_id });
+             if (endpoint == job_page) {
+@@ -1708,6 +1725,9 @@ void CanonicalTraversable::deactivate_a_document_for_cross_document_navigation(H
+ // remaining steps.
+ void CanonicalTraversable::did_activate_history_entry(HistoryOperation& operation, ChangingNavigable& changing_navigable, NonnullRefPtr<WebContentPage> source_page, Web::HTML::HostedNavigableState activated_navigable_state, Optional<Web::HTML::PendingSessionHistoryEntryDescriptor> populated_history_entry)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID activate: история активирована, документ будет закоммичен");
++#endif
+     auto& navigable = changing_navigable.navigable();
+     auto& target_entry = *changing_navigable.target_entry;
+ 
+@@ -2019,6 +2039,9 @@ bool CanonicalTraversable::update_nonchanging_navigable_history_step_state(Apply
+ 
+ void CanonicalTraversable::run_history_operation_at_queue_position(Web::HTML::CrossProcessId operation_id, Web::HistoryOperationParameters request, RefPtr<WebContentPage> requesting_page, u64 sequence_number, RefPtr<CanonicalSessionHistoryEntry> target_entry, NonnullRefPtr<Core::Promise<Empty>> promise)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID q: операция дошла до своей позиции в очереди id={}", operation_id);
++#endif
+     // The traversal queue can outlive an embedded page which appended work to it. Such a page cannot receive
+     // completion, so discard its queued operation instead of waiting forever.
+     if (requesting_page && !requesting_page->is_open()) {
+@@ -2089,10 +2112,25 @@ NonnullRefPtr<CanonicalSessionHistoryEntry> CanonicalTraversable::session_histor
+ //     completion steps, which append the steps finalizing the navigation, run here.
+ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(WebContentPage& source_page, Web::FinalizeCrossDocumentNavigationHistoryOperationParameters const& parameters)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID dap: вход, navigable={} navigation_id={}", parameters.navigable_id, parameters.navigation_id);
++#endif
+     auto navigable = find(parameters.navigable_id);
+-    if (!navigable.has_value())
++    if (!navigable.has_value()) {
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID dap: ВЫХОД — navigable не найден");
++#endif
+         return;
++    }
+     auto navigation = navigable->navigation_with_id(parameters.navigation_id);
++#if defined(AK_OS_ANDROID)
++    if (!navigation)
++        warnln("ANDROID dap: ВЫХОД — navigation не найдена");
++    else if (navigation->is_finalizing())
++        warnln("ANDROID dap: ВЫХОД — navigation уже finalizing");
++    else if (navigation->host() != &source_page)
++        warnln("ANDROID dap: ВЫХОД — host не совпадает с source_page");
++#endif
+     if (!navigation || navigation->is_finalizing() || navigation->host() != &source_page)
+         return;
+ 
+@@ -2112,6 +2150,9 @@ void CanonicalTraversable::did_attempt_to_populate_the_history_entry_document(We
+             return;
+         }
+         navigation->history_entry->document_state->save_the_state_of_the_populated_document();
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID dap: состояние документа сохранено (не-JS ветка)");
++#endif
+         return;
+     }
+ 
+@@ -2223,10 +2264,16 @@ void CanonicalTraversable::enqueue_history_operation(Web::HTML::CrossProcessId o
+         run_history_operation_at_queue_position(operation_id, move(request), move(requesting_page), sequence_number, move(target_entry), move(promise));
+     };
+ 
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID q: ставим шаги операции в очередь обхода (synchronous={})", synchronous_navigation_target.has_value());
++#endif
+     if (synchronous_navigation_target.has_value())
+         m_history_traversal_queue.append_session_history_synchronous_navigation_steps(*synchronous_navigation_target, move(target_entry), move(steps));
+     else
+         m_history_traversal_queue.append_session_history_traversal_steps(move(steps), revocable_operation);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID q: шаги поставлены");
++#endif
+ }
+ 
+ void CanonicalTraversable::revoke_history_operation(WebContentPage& source_page, Web::HTML::CrossProcessId operation_id)
+@@ -2992,9 +3039,12 @@ void CanonicalTraversable::did_receive_changing_navigable_continuation_applied(W
+             populated_history_entry = population_loader->request().history_entry;
+         // The job ends first, so that activating its document does not end it as one for the document it replaces.
+         operation->algorithm->end_changing_navigable_job(*changing_navigable);
+-        if (activated_navigable_state.has_value())
++        if (activated_navigable_state.has_value()) {
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID traverse: активируем историю (перед коммитом)");
++#endif
+             did_activate_history_entry(*operation, *changing_navigable, source_page, activated_navigable_state.release_value(), move(populated_history_entry));
+-        else if (document)
++        } else if (document)
+             navigable.abandon_populated_document(changing_navigable->target_entry->document_state, *document);
+         if (previous_entry_persisted_state.has_value())
+             update_session_history_entry_persisted_state(navigable, *previous_entry_persisted_state);
+diff --git a/Libraries/LibWebView/HelperProcess.h b/Libraries/LibWebView/HelperProcess.h
+index c972048fc0..cfdd82744e 100644
+--- a/Libraries/LibWebView/HelperProcess.h
++++ b/Libraries/LibWebView/HelperProcess.h
+@@ -17,6 +17,7 @@
+ #include <LibWebCommon/HTML/CrossProcessId.h>
+ #include <LibWebCommon/Page/PageId.h>
+ #include <LibWebView/BrowsingSession.h>
++#include <LibWebView/Options.h>
+ #include <LibWebView/Forward.h>
+ #include <LibWebView/WebContentClient.h>
+ #include <RequestServer/SiteBinding.h>
+diff --git a/Libraries/LibWebView/NavigationLoader.cpp b/Libraries/LibWebView/NavigationLoader.cpp
+index e8c2ab27b3..4d8299ad24 100644
+--- a/Libraries/LibWebView/NavigationLoader.cpp
++++ b/Libraries/LibWebView/NavigationLoader.cpp
+@@ -201,6 +201,9 @@ void NavigationLoader::refuse_made_up_local_file_urls(WebContentClient const& po
+ 
+ void NavigationLoader::did_finish_navigation_params_creation(Web::HTML::NavigationPopulationResult result)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID loader: did_finish_navigation_params_creation");
++#endif
+     VERIFY(!m_result.has_value());
+     VERIFY(!m_response_body_request);
+     VERIFY(!m_completion_steps);
+@@ -411,10 +414,16 @@ void NavigationLoader::acquire_response_body(WebContentClient const& population_
+         }
+     }
+     if (!body_handle) {
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID acquire: тело ответа не названо, отчёт_об_http={}", reports_an_http_response_of_its_own());
++#endif
+         did_acquire(!reports_an_http_response_of_its_own());
+         return;
+     }
+     if (!response_body_was_fetched_by(*body_handle, population_worker)) {
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID acquire: тело ответа принадлежит другому процессу");
++#endif
+         did_acquire(false);
+         return;
+     }
+@@ -422,11 +431,17 @@ void NavigationLoader::acquire_response_body(WebContentClient const& population_
+     // The response lives in the RequestServer of the client that fetched it.
+     auto owner_client_id = body_handle->request_server_client_id;
+     auto request_server = RequestServerManager::the().instance_for_client(owner_client_id);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID acquire: client_id={} request_server={}", owner_client_id, request_server ? "найден" : "НЕ найден");
++#endif
+     if (!request_server) {
+         did_acquire(false);
+         return;
+     }
+     auto request = request_server->ui_client().adopt_request(owner_client_id, body_handle->request_server_request_id, Requests::RequestClient::TransferLease::Yes, owner_client_id);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID acquire: adopt_request={}", request ? "ок" : "null");
++#endif
+     if (!request) {
+         did_acquire(false);
+         return;
+@@ -577,6 +592,14 @@ void NavigationLoader::move_response_body_to(RequestServerSiteBindings const& ho
+     VERIFY(!m_completion_steps);
+     m_completion_steps = move(completion_steps);
+ 
++#if defined(AK_OS_ANDROID)
++    // site-bound инстансов RequestServer на Android нет: тело уже принадлежит единственному инстансу,
++    // поэтому передавать его между серверами не нужно — продолжаем навигацию.
++    warnln("ANDROID move_body: bindings client={} top_site_client={}", host_bindings.client_id().has_value(), host_bindings.client_id_for(m_top_level_site).has_value());
++    did_acquire(true);
++    return;
++#endif
++
+     // The host adopts the response through its client of the RequestServer of the document's top-level site.
+     auto top_level_site = m_top_level_site;
+     auto client_id = host_bindings.client_id_for(top_level_site);
+@@ -643,6 +666,9 @@ void NavigationLoader::let_host_adopt_response_body(WebContentPage const& host,
+     Optional<int> host_client_id;
+     if (auto const* body_handle = response_body_handle(*m_result); body_handle && host_process)
+         host_client_id = host_process->request_server_site_bindings().client_id_for(body_handle->request_server_top_level_site);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID adopt: request={} server={} host_client={}", m_response_body_request != nullptr, m_response_body_request_server != nullptr, host_client_id.has_value());
++#endif
+     if (!m_response_body_request || !m_response_body_request_server || m_response_body_request_server->is_retired() || !host_client_id.has_value()) {
+         steps();
+         return;
+@@ -664,6 +690,9 @@ void NavigationLoader::let_host_adopt_response_body(WebContentPage const& host,
+ 
+ void NavigationLoader::did_designate_response_body_adopter()
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID designate_done: steps={}", static_cast<bool>(m_steps_after_adopter_designation));
++#endif
+     if (auto steps = move(m_steps_after_adopter_designation))
+         steps();
+ }
+@@ -750,6 +779,9 @@ void NavigationLoader::discard(WebContentClient const& population_worker, Web::H
+ 
+ void NavigationLoader::did_acquire(bool succeeded)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID did_acquire: succeeded={} есть_completion={}", succeeded, static_cast<bool>(m_completion_steps));
++#endif
+     if (!m_completion_steps)
+         return;
+ 
+diff --git a/Libraries/LibWebView/Process.cpp b/Libraries/LibWebView/Process.cpp
+index 9d19a4fafa..a105bd3c7b 100644
+--- a/Libraries/LibWebView/Process.cpp
++++ b/Libraries/LibWebView/Process.cpp
+@@ -228,8 +228,37 @@ ErrorOr<Core::Process> Process::spawn_without_transport(ProcessType type, Core::
+     return process;
+ }
+ 
++#if defined(AK_OS_ANDROID)
++static Process::InProcessHelperLauncher& android_helper_launcher()
++{
++    static Process::InProcessHelperLauncher launcher;
++    return launcher;
++}
++
++void Process::set_in_process_helper_launcher(InProcessHelperLauncher launcher)
++{
++    android_helper_launcher() = move(launcher);
++}
++#endif
++
+ ErrorOr<Process::ProcessAndIPCTransport> Process::spawn_and_connect_to_process(ProcessType type, Core::ProcessSpawnOptions const& options, bool capture_output)
+ {
++#if defined(AK_OS_ANDROID)
++    (void)options;
++    (void)capture_output;
++    auto& launcher = android_helper_launcher();
++    if (!launcher)
++        return Error::from_string_literal("Android: лончер сервисов не зарегистрирован");
++    {
++        auto transport = TRY(launcher(type));
++        // У хелперов на Android нет своего pid в этом процессе, но менеджер процессов
++        // требует уникальный идентификатор — выдаём синтетические.
++        static Atomic<pid_t> s_next_android_helper_pid { 100000 };
++        auto synthetic_pid = s_next_android_helper_pid.fetch_add(1);
++        return ProcessAndIPCTransport { Core::Process::for_android_helper(synthetic_pid), move(transport), {} };
++    }
++#endif
++
+     // Set up pipes for stdout/stderr capture if requested
+     ProcessOutputCapture output_capture;
+     Array<int, 2> stdout_pipe {};
+diff --git a/Libraries/LibWebView/Process.h b/Libraries/LibWebView/Process.h
+index 5333087dd4..f7a5edf999 100644
+--- a/Libraries/LibWebView/Process.h
++++ b/Libraries/LibWebView/Process.h
+@@ -98,6 +98,13 @@ public:
+     // Helper processes receive only debugging, sanitizer, locale and basic environment variables; others may hold
+     // secrets.
+     static Vector<ByteString> helper_process_environment(ProcessType);
++#if defined(AK_OS_ANDROID)
++    // На Android процессы-хелперы не запускаются через exec. UI/Android регистрирует здесь свой лончер,
++    // который поднимает сервис внутри процесса приложения и возвращает транспорт для IPC.
++    using InProcessHelperLauncher = Function<ErrorOr<NonnullOwnPtr<IPC::Transport>>(ProcessType)>;
++    static void set_in_process_helper_launcher(InProcessHelperLauncher);
++#endif
++
+     static ErrorOr<Optional<pid_t>> get_process_pid(StringView process_name, StringView pid_path);
+     static ErrorOr<int> create_ipc_socket(ByteString const& socket_path);
+ 
+diff --git a/Libraries/LibWebView/RequestServerManager.h b/Libraries/LibWebView/RequestServerManager.h
+index 6e2c5d99ac..f4ab97217d 100644
+--- a/Libraries/LibWebView/RequestServerManager.h
++++ b/Libraries/LibWebView/RequestServerManager.h
+@@ -100,7 +100,16 @@ public:
+     NonnullRefPtr<Core::Promise<Requests::CacheSizes>> estimate_cache_size_accessed_since(UnixDateTime since);
+     NonnullRefPtr<Core::Promise<Empty>> clear_cache(UnixDateTime since);
+ 
+-    bool uses_site_request_servers() const { return m_maximum_site_instances > 0; }
++    bool uses_site_request_servers() const
++    {
++#if defined(AK_OS_ANDROID)
++        // Android-сервис живёт одним процессом на все инстансы, поэтому site-bound инстансы
++        // создать нельзя: второй управляющий сокет никто не обслужит.
++        return false;
++#else
++        return m_maximum_site_instances > 0;
++#endif
++    }
+ 
+     // The process of the client is about to exit for good, such as for a discarded tab. If no other client of its
+     // RequestServer is left then, nothing is likely to need that server soon, so it is retired right away.
+diff --git a/Libraries/LibWebView/SessionHistoryTraversalQueue.cpp b/Libraries/LibWebView/SessionHistoryTraversalQueue.cpp
+index 45b9f3299a..eef784d49e 100644
+--- a/Libraries/LibWebView/SessionHistoryTraversalQueue.cpp
++++ b/Libraries/LibWebView/SessionHistoryTraversalQueue.cpp
+@@ -13,6 +13,9 @@ namespace WebView {
+ void SessionHistoryTraversalQueue::append_session_history_traversal_steps(SessionHistoryTraversalSteps steps, Optional<RevocableOperation> revocable_operation)
+ {
+     m_algorithm_set.append({ {}, move(steps), ++m_last_enqueued_sequence_number, {}, revocable_operation });
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID shq: добавлены шаги seq={} в очередь (в очереди {})", m_last_enqueued_sequence_number, m_algorithm_set.size());
++#endif
+     schedule_processing();
+ }
+ 
+@@ -57,8 +60,16 @@ Optional<SessionHistoryTraversalQueue::Item> SessionHistoryTraversalQueue::take_
+ void SessionHistoryTraversalQueue::process_queue()
+ {
+     for (;;) {
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID shq: process_queue, в очереди={} running_steps={} resolved={} rejected={}",
++            m_algorithm_set.size(), m_running_steps != nullptr,
++            m_running_steps && m_running_steps->is_resolved(), m_running_steps && m_running_steps->is_rejected());
++#endif
+         if (m_running_steps && !m_running_steps->is_resolved() && !m_running_steps->is_rejected()) {
+             m_running_steps->when_resolved([weak_this = make_weak_ptr()](Empty) {
++#if defined(AK_OS_ANDROID)
++                warnln("ANDROID shq: предыдущие шаги завершились, продолжаем очередь");
++#endif
+                 if (weak_this)
+                     weak_this->process_queue();
+             });
+@@ -70,6 +81,9 @@ void SessionHistoryTraversalQueue::process_queue()
+             return;
+ 
+         auto item = m_algorithm_set.take_first();
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID shq: запускаем шаги seq={}", item.sequence_number);
++#endif
+         m_current_item_is_synchronous_navigation_steps = item.target_navigable.has_value();
+         m_running_steps = Core::Promise<Empty>::construct();
+         item.steps(*m_running_steps);
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 7819bc1fd6..06d4e116fe 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -888,6 +888,9 @@ void ViewImplementation::set_has_system_focus(bool has_system_focus)
+ 
+ void ViewImplementation::load(URL::URL const& url, Web::Bindings::NavigationHistoryBehavior history_handling)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID nav: load({}) url={} has_traversable={}", view_id(), url.serialize(), has_traversable());
++#endif
+     load(traversable().prepare_navigation(url, {}, history_handling));
+ }
+ 
+@@ -905,9 +908,16 @@ void ViewImplementation::load(Web::HTML::PreparedNavigationDescriptor navigation
+             m_text_fragment_indication_is_visible = true;
+         m_browser_ui_load = BrowserUILoad { navigation.navigation_id, navigation.url };
+     }
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID nav: begin_navigation для '{}'", navigation.url.serialize());
++#endif
+     traversable().begin_navigation(move(navigation));
+     if (traversable().has_uncommitted_navigation())
+         set_loading_state(true);
++#if defined(AK_OS_ANDROID)
++    else
++        warnln("ANDROID nav: навигация не стала uncommitted (ничего не произошло)");
++#endif
+     dump_session_history("load"sv);
+ }
+ 
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+index 35137efc5b..6869dfe0f3 100644
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -354,6 +354,9 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
+     navigation->page = host;
+ 
+     auto finish_handoff = [host, navigable_id, navigation_id, weak_loader](bool succeeded) {
++#if defined(AK_OS_ANDROID)
++        warnln("ANDROID wcp: finish_handoff succeeded={} loader={} host_open={}", succeeded, static_cast<bool>(weak_loader), host->is_open());
++#endif
+         if (!weak_loader || !host->is_open())
+             return;
+         auto navigable = host->traversable().top_level_traversable().find(navigable_id);
+@@ -380,6 +383,9 @@ bool WebContentPage::continue_navigation_population_in_selected_process(Web::HTM
+             // 5. Queue a global task on the navigation and traversal task source, given navigable's active window, to run
+             //    these steps:
+             // NB: The page to host the document runs the task.
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID wcp: отправляем populate_navigation в процесс страницы");
++#endif
+             host->async_populate_navigation(weak_loader->request(), weak_loader->take_result());
+         });
+     };
+@@ -1351,6 +1357,9 @@ void WebContentPage::did_block_resource(URL::URL url, String kind)
+ 
+ void WebContentPage::did_start_network_request(u64 request_id, URL::URL url, ByteString method, Vector<HTTP::Header> request_headers, ByteBuffer request_body, Optional<String> initiator_type, String referrer_policy, bool is_navigation_request, Web::Fetch::Infrastructure::RequestPriority priority)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID fetch: старт запроса {} {}", method, url.serialize());
++#endif
+     if (displays_tab()) {
+         if (view().on_network_request_started)
+             view().on_network_request_started(request_id, url, method, request_headers, move(request_body), move(initiator_type), move(referrer_policy), is_navigation_request, priority);
+@@ -2308,6 +2317,9 @@ void WebContentPage::did_request_key_event_for_testing(Web::KeyEvent event)
+ 
+ void WebContentPage::request_history_operation(Web::HTML::CrossProcessId operation_id, Web::HistoryOperationParameters parameters)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID histop: UI получил запрос истории id={}", operation_id);
++#endif
+     // Only the process hosting a navigable's active document appends its synchronous navigation steps.
+     if (auto const* same_document = parameters.get_pointer<Web::FinalizeSameDocumentNavigationHistoryOperationParameters>(); same_document && !hosted_navigable(same_document->navigable_id).has_value()) {
+         async_complete_history_operation(operation_id, {}, traversable().session_history().size());
+@@ -2317,6 +2329,9 @@ void WebContentPage::request_history_operation(Web::HTML::CrossProcessId operati
+         client().did_misbehave("request_history_operation"sv, "resumed traversal to a step before every used step"sv);
+         return;
+     }
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID histop: ставим операцию истории в очередь");
++#endif
+     traversable().enqueue_history_operation(operation_id, move(parameters), *this);
+ }
+ 
+@@ -2739,6 +2754,12 @@ void WebContentPage::begin_navigation_unload_check(CanonicalNavigable& target_na
+ void WebContentPage::did_complete_navigation_unload_check(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id)
+ {
+     auto navigable = population_worker_navigable(navigable_id);
++#if defined(AK_OS_ANDROID)
++    auto const debug_ongoing = navigable.has_value() ? navigable->navigation_with_id(navigation_id) : nullptr;
++    warnln("ANDROID uidone: пришёл результат unload-check navigable={} navigation={} навигация_найдена={} в_состоянии_проверки={}",
++        navigable_id, navigation_id.to_utf8(), debug_ongoing != nullptr,
++        debug_ongoing && debug_ongoing->state.has<CanonicalNavigation::CheckingIfUnloadingIsCanceled>());
++#endif
+     if (!navigable.has_value())
+         return;
+ 
+@@ -2766,6 +2787,9 @@ void WebContentPage::did_complete_navigation_unload_check(Web::HTML::CrossProces
+ 
+ void WebContentPage::did_finish_navigation_params_creation(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id, Optional<Web::HTML::NavigationPopulationResult> result)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID uiparams: пришли параметры навигации navigable={} результат={}", navigable_id, result.has_value());
++#endif
+     if (result.has_value() && NavigationLoader::response_body_belongs_to_another_process(*result, client())) {
+         client().did_misbehave("did_finish_navigation_params_creation"sv, "response body fetched by another process"sv);
+         return;
+@@ -3060,6 +3084,9 @@ void WebContentPage::did_fail_download(u64 download_id, String error)
+ 
+ void WebContentPage::did_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID page-load: did_finish_loading page={}", id().value());
++#endif
+     // NB: Only the page hosting the active document finishes loading it. A page standing in for a document the
+     //     navigable lost, as the page displaying the tab after its process crashed does, finishes loading the stand-in;
+     //     that must not surface in the view.
+diff --git a/Meta/CMake/audio.cmake b/Meta/CMake/audio.cmake
+index 2fa79829ad..3d96f77199 100644
+--- a/Meta/CMake/audio.cmake
++++ b/Meta/CMake/audio.cmake
+@@ -1,5 +1,11 @@
+ include_guard()
+ 
++# Android: собственного аудиобэкенда в Ladybird пока нет.
++if (ANDROID)
++    set(LADYBIRD_AUDIO_BACKEND "")
++    return()
++endif()
++
+ # Audio backend -- how we output audio to the speakers.
+ if (APPLE AND NOT IOS)
+     set(LADYBIRD_AUDIO_BACKEND "AUDIO_UNIT")
+diff --git a/Meta/CMake/ladybird_helper_processes.cmake b/Meta/CMake/ladybird_helper_processes.cmake
+index 76fc4789f9..d7be9e976e 100644
+--- a/Meta/CMake/ladybird_helper_processes.cmake
++++ b/Meta/CMake/ladybird_helper_processes.cmake
+@@ -11,6 +11,12 @@ set(ladybird_helper_processes
+     WebRTCClient
+ )
+ 
++# На Android отдельных исполняемых файлов-хелперов нет: сервисы живут .so-библиотеками,
++# которые запускает Java. Поэтому список пуст.
++if (ANDROID)
++    set(ladybird_helper_processes)
++endif()
++
+ # Kills the helpers when the Browser is gone, which the kernel cannot do on macOS.
+ if (APPLE)
+     list(APPEND ladybird_helper_processes ProcessReaper)
+diff --git a/Meta/CMake/vcpkg/overlay-ports/libpsl/portfile.cmake b/Meta/CMake/vcpkg/overlay-ports/libpsl/portfile.cmake
+index 9524783c98..3320739b85 100644
+--- a/Meta/CMake/vcpkg/overlay-ports/libpsl/portfile.cmake
++++ b/Meta/CMake/vcpkg/overlay-ports/libpsl/portfile.cmake
+@@ -27,6 +27,9 @@ if(RUNTIME_OPTIONS STREQUAL "")
+     message(FATAL_ERROR "At least one of libidn2 and libicu should be selected.")
+ endif()
+ 
++# Linux-хост: meson 1.9 требует компилятор для build machine — задаём native-файл.
++set(VCPKG_MESON_NATIVE_FILE "/root/lb/native.ini")
++
+ vcpkg_configure_meson(
+     SOURCE_PATH "${SOURCE_PATH}"
+     OPTIONS
+diff --git a/Meta/CMake/vcpkg/overlay-ports/skia/portfile.cmake b/Meta/CMake/vcpkg/overlay-ports/skia/portfile.cmake
+index c9c32662bb..34453bce83 100644
+--- a/Meta/CMake/vcpkg/overlay-ports/skia/portfile.cmake
++++ b/Meta/CMake/vcpkg/overlay-ports/skia/portfile.cmake
+@@ -116,6 +116,8 @@ vcpkg_list(SET SKIA_TARGETS :skia :modules)
+ 
+ if(VCPKG_TARGET_IS_ANDROID)
+     string(APPEND OPTIONS " target_os=\"android\"")
++    # Ladybird использует SkFontMgr_New_Custom_Empty — включаем пустой менеджер шрифтов.
++    string(APPEND OPTIONS " skia_enable_fontmgr_custom_empty=true")
+ elseif(VCPKG_TARGET_IS_IOS)
+     string(APPEND OPTIONS " target_os=\"ios\"")
+ elseif(VCPKG_TARGET_IS_EMSCRIPTEN)
+diff --git a/Meta/CMake/vcpkg/overlay-ports/skia/vcpkg.json b/Meta/CMake/vcpkg/overlay-ports/skia/vcpkg.json
+index 00aee8729b..5b9f7baad6 100644
+--- a/Meta/CMake/vcpkg/overlay-ports/skia/vcpkg.json
++++ b/Meta/CMake/vcpkg/overlay-ports/skia/vcpkg.json
+@@ -1,7 +1,7 @@
+ {
+   "name": "skia",
+   "version": "148",
+-  "port-version": 1,
++  "port-version": 2,
+   "description": [
+     "Skia is an open source 2D graphics library which provides common APIs that work across a variety of hardware and software platforms.",
+     "It serves as the graphics engine for Google Chrome and Chrome OS, Android, Mozilla Firefox and Firefox OS, and many other products.",
+diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
+index 040ba8bb04..f4ac7add02 100644
+--- a/Services/AudioServer/CMakeLists.txt
++++ b/Services/AudioServer/CMakeLists.txt
+@@ -58,6 +58,9 @@ elseif (LADYBIRD_AUDIO_BACKEND STREQUAL "WASAPI")
+     target_sources(audioserverservice PRIVATE PlaybackStreamWasapi.cpp)
+     target_compile_definitions(audioserverservice PRIVATE AUDIOSERVER_PLAYBACK_BACKEND=1)
+     target_link_libraries(audioserverservice PRIVATE ole32 avrt winmm)
++elseif (ANDROID)
++    # На Android своего аудиобэкенда нет — PlatformAudio.cpp работает без него.
++    message(STATUS "AudioServer: сборка без платформенного аудиобэкенда (Android)")
+ elseif (DEFINED LADYBIRD_AUDIO_BACKEND)
+     message(FATAL_ERROR "Please update ${CMAKE_CURRENT_LIST_FILE} for audio backend ${LADYBIRD_AUDIO_BACKEND}")
+ endif()
+diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
+index 11833a423d..e55b1bab2a 100644
+--- a/Services/Compositor/CMakeLists.txt
++++ b/Services/Compositor/CMakeLists.txt
+@@ -56,7 +56,18 @@ import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME compositor_core FEATU
+ target_link_libraries(compositor_core INTERFACE LibGfx)
+ test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME compositor_core)
+ 
+-add_library(compositorservice STATIC ${SOURCES} ${GENERATED_SOURCES})
++set(COMPOSITOR_LIB_TYPE STATIC)
++if (ANDROID)
++    list(APPEND SOURCES
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/CompositorService.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    )
++    set(COMPOSITOR_LIB_TYPE SHARED)
++endif()
++
++add_library(compositorservice ${COMPOSITOR_LIB_TYPE} ${SOURCES} ${GENERATED_SOURCES})
+ ladybird_generated_sources(compositorservice)
+ 
+ add_executable(Compositor main.cpp)
+@@ -75,6 +86,17 @@ target_include_directories(compositorservice PRIVATE ${LADYBIRD_SOURCE_DIR}/Serv
+ target_link_libraries(Compositor PRIVATE compositorservice LibCore LibGfx LibMain LibPlatformFeatures LibSandbox)
+ # ANGLE must precede Skia so macOS GLES symbols bind to ANGLE rather than the
+ # OpenGL framework pulled in by Skia.
++if (ANDROID)
++    # Include-пути ANGLE и каталог сгенерированных заголовков: GLFunctions.h включает
++    # GLES2/gl2ext_angle.h, а CompositorCoreHost.h — CompositorCoreRustFFI.h.
++    foreach(angle_target IN ITEMS unofficial::angle::libEGL unofficial::angle::libGLESv2)
++        if (TARGET ${angle_target})
++            target_include_directories(compositorservice PRIVATE $<TARGET_PROPERTY:${angle_target},INTERFACE_INCLUDE_DIRECTORIES>)
++        endif()
++    endforeach()
++    add_dependencies(compositorservice compositor_core)
++endif()
++
+ target_link_libraries(compositorservice PRIVATE LibCore LibGfx LibImageDecoderClient LibIPC LibMedia LibCompositing compositor_core ${ANGLE_TARGETS} skia)
+ 
+ if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
+@@ -110,3 +132,11 @@ if (WIN32)
+ endif()
+ 
+ ladybird_sign_helper_process(Compositor)
++
++# Файл ALooperEventLoopImplementation.cpp использует thread_local со статическим объектом;
++# в сервисных таргетах это ловится -Werror=exit-time-destructors.
++set_source_files_properties(
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
++)
+diff --git a/Services/Compositor/ConnectionFromClient.cpp b/Services/Compositor/ConnectionFromClient.cpp
+index 761ea3f054..6666e58068 100644
+--- a/Services/Compositor/ConnectionFromClient.cpp
++++ b/Services/Compositor/ConnectionFromClient.cpp
+@@ -11,6 +11,8 @@
+ #include <Compositor/ConnectionFromWebContent.h>
+ #include <LibCompositing/FontServiceClient.h>
+ #include <LibCompositing/UIOverlays.h>
++#include <LibGfx/Font/FontDatabase.h>
++#include <LibGfx/Font/PathFontProvider.h>
+ #include <LibCore/Process.h>
+ #include <LibIPC/Transport.h>
+ 
+@@ -33,7 +35,18 @@ void ConnectionFromClient::die()
+ 
+ void ConnectionFromClient::set_font_service(IPC::TransportHandle handle, IPC::File catalog, u64 catalog_size, u64 generation)
+ {
++#if defined(AK_OS_ANDROID)
++    // На Android IPC-каталог шрифтов не мапится (mmap EPERM), поэтому Compositor берёт
++    // системные шрифты из /system/fonts через локальный провайдер.
++    (void)handle;
++    (void)catalog;
++    (void)catalog_size;
++    (void)generation;
++    if (!Gfx::FontDatabase::the().has_system_font_provider())
++        Gfx::FontDatabase::the().install_system_font_provider(make<Gfx::PathFontProvider>());
++#else
+     MUST(Compositing::install_font_service(move(handle), move(catalog), catalog_size, generation));
++#endif
+ }
+ 
+ Messages::CompositorControlServer::ConnectWebContentResponse ConnectionFromClient::connect_web_content()
+diff --git a/Services/ImageDecoder/CMakeLists.txt b/Services/ImageDecoder/CMakeLists.txt
+index 5fbb3723a0..92cd6a1d62 100644
+--- a/Services/ImageDecoder/CMakeLists.txt
++++ b/Services/ImageDecoder/CMakeLists.txt
+@@ -11,6 +11,8 @@ if (ANDROID)
+     add_library(imagedecoderservice SHARED
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ImageDecoderService.cpp
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
+         ${SOURCES}
+     )
+     target_link_libraries(imagedecoderservice PRIVATE LibWebView)
+@@ -39,3 +41,15 @@ if (WIN32)
+ endif()
+ 
+ ladybird_sign_helper_process(ImageDecoder)
++
++if (ANDROID AND TARGET imagedecoderservice)
++    set_target_properties(imagedecoderservice PROPERTIES CXX_VISIBILITY_PRESET default VISIBILITY_INLINES_HIDDEN OFF)
++endif()
++
++# Файл ALooperEventLoopImplementation.cpp использует thread_local со статическим объектом;
++# в сервисных таргетах это ловится -Werror=exit-time-destructors.
++set_source_files_properties(
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
++)
+diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
+index c206faca3e..bf338cbbc5 100644
+--- a/Services/RequestServer/CMakeLists.txt
++++ b/Services/RequestServer/CMakeLists.txt
+@@ -31,6 +31,8 @@ if (ANDROID)
+     list(APPEND SOURCES
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/RequestServerService.cpp
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
+     )
+     set(RS_LIB_TYPE SHARED)
+ endif()
+@@ -65,3 +67,11 @@ if (ANDROID)
+ endif()
+ 
+ ladybird_sign_helper_process(RequestServer)
++
++# Файл ALooperEventLoopImplementation.cpp использует thread_local со статическим объектом;
++# в сервисных таргетах это ловится -Werror=exit-time-destructors.
++set_source_files_properties(
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
++)
+diff --git a/Services/RequestServer/ConnectionFromClient.cpp b/Services/RequestServer/ConnectionFromClient.cpp
+index 822c16bdb5..d5003b8e8b 100644
+--- a/Services/RequestServer/ConnectionFromClient.cpp
++++ b/Services/RequestServer/ConnectionFromClient.cpp
+@@ -311,6 +311,9 @@ void ConnectionFromClient::start_request(u64 request_id, ByteString method, URL:
+ {
+     note_event_tick("ipc-start-request"sv);
+     dbgln_if(REQUESTSERVER_DEBUG, "RequestServer: start_request({}, {})", request_id, url);
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID rs: start_request {} {} {}", request_id, method, url.serialize());
++#endif
+ 
+     if (is_live_request_id(request_id)) {
+         did_misbehave("reused live request ID");
+@@ -580,6 +583,9 @@ void ConnectionFromClient::check_active_requests()
+ 
+             ++completions_drained;
+             auto* request = static_cast<Request*>(application_private);
++#if defined(AK_OS_ANDROID)
++            warnln("ANDROID rs: curl завершил запрос, результат={}", static_cast<int>(msg->data.result));
++#endif
+             request->notify_fetch_complete({}, msg->data.result);
+         }
+     }
+diff --git a/Services/RequestServer/ConnectionFromClient.h b/Services/RequestServer/ConnectionFromClient.h
+index 7b700b7750..bb3103a89c 100644
+--- a/Services/RequestServer/ConnectionFromClient.h
++++ b/Services/RequestServer/ConnectionFromClient.h
+@@ -6,6 +6,8 @@
+ 
+ #pragma once
+ 
++#include <curl/curl.h>
++
+ #include <AK/Badge.h>
+ #include <AK/ByteBuffer.h>
+ #include <AK/HashMap.h>
+diff --git a/Services/RequestServer/ControlConnectionFromClient.cpp b/Services/RequestServer/ControlConnectionFromClient.cpp
+index 0986357e6b..b8632a84cc 100644
+--- a/Services/RequestServer/ControlConnectionFromClient.cpp
++++ b/Services/RequestServer/ControlConnectionFromClient.cpp
+@@ -151,6 +151,9 @@ void ControlConnectionFromClient::bind_client_to_site(int client_id, Utf16String
+ 
+ void ControlConnectionFromClient::designate_request_adopter(u64 designation_id, int source_client_id, u64 source_request_id, int adopter_client_id)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID rs: designate_request_adopter designation={} source_client={} adopter={}", designation_id, source_client_id, adopter_client_id);
++#endif
+     auto lease_key = Requests::RequestTransferLeaseKey { source_client_id, source_request_id };
+     if (auto lease = m_request_transfer_leases.get(lease_key); lease.has_value() && m_connections.contains(adopter_client_id))
+         lease->adopter_client_id = adopter_client_id;
+diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
+index dab5f55697..3c0e9708fb 100644
+--- a/Services/WebContent/CMakeLists.txt
++++ b/Services/WebContent/CMakeLists.txt
+@@ -25,6 +25,8 @@ if (ANDROID)
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/WebContentService.cpp
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/WebContentServiceJNI.cpp
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/JNIHelpers.cpp
+         ${SOURCES}
+     )
+@@ -74,3 +76,15 @@ target_sources(webcontentservice PUBLIC FILE_SET server TYPE HEADERS
+ )
+ 
+ ladybird_sign_helper_process(WebContent ALLOW_JIT)
++
++if (ANDROID AND TARGET webcontentservice)
++    set_target_properties(webcontentservice PROPERTIES CXX_VISIBILITY_PRESET default VISIBILITY_INLINES_HIDDEN OFF)
++endif()
++
++# Файл ALooperEventLoopImplementation.cpp использует thread_local со статическим объектом;
++# в сервисных таргетах это ловится -Werror=exit-time-destructors.
++set_source_files_properties(
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
++)
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 6ee4b083ee..f8636588c1 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -182,8 +182,18 @@ void ConnectionFromClient::release_memory()
+ 
+ void ConnectionFromClient::set_font_service(IPC::TransportHandle handle, IPC::File catalog, u64 catalog_size, u64 generation)
+ {
++#if defined(AK_OS_ANDROID)
++    // На Android IPC-файл каталога шрифтов не мапится (mmap даёт EPERM), поэтому остаёмся
++    // на локальном провайдере шрифтов, который читает /system/fonts.
++    (void)handle;
++    (void)catalog;
++    (void)catalog_size;
++    (void)generation;
++    return;
++#else
+     auto* font_provider = MUST(Compositing::install_font_service(move(handle), move(catalog), catalog_size, generation));
+     Web::Platform::FontPlugin::install(*new Web::Platform::FontPlugin(m_enable_test_mode, font_provider));
++#endif
+ }
+ 
+ void ConnectionFromClient::initialize(Web::PageId initial_page_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::CrossProcessIdAllocator cross_process_id_allocator, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId initial_document_id, Web::HTML::VisibilityState system_visibility_state)
+@@ -322,6 +332,9 @@ void ConnectionFromClient::navigate_to_a_javascript_url(Web::PageId page_id, Web
+ 
+ void ConnectionFromClient::run_navigation_unload_check(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id, Web::HTML::UnloadPromptShown unload_prompt_shown)
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID unload: run_navigation_unload_check page={} navigable={} есть_страница={}", page_id.value(), navigable_id, page(page_id).has_value()); */
++#endif
+     if (auto page = this->page(page_id); page.has_value()) {
+         page->run_navigation_unload_check(navigable_id, navigation_id, unload_prompt_shown);
+         return;
+@@ -331,6 +344,9 @@ void ConnectionFromClient::run_navigation_unload_check(Web::PageId page_id, Web:
+ 
+ void ConnectionFromClient::create_navigation_params(Web::PageId page_id, Web::HTML::NavigationPopulationRequest request)
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID params: create_navigation_params page={} есть_страница={}", page_id.value(), page(page_id).has_value()); */
++#endif
+     if (auto page = this->page(page_id); page.has_value()) {
+         page->create_navigation_params(move(request));
+         return;
+@@ -634,6 +650,9 @@ void ConnectionFromClient::update_screen_rects(Web::PageId page_id, Vector<Web::
+ 
+ void ConnectionFromClient::populate_navigation(Web::PageId page_id, Web::HTML::NavigationPopulationRequest request, Web::HTML::NavigationPopulationResult result)
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID wc: populate_navigation page={} есть_страница={}", page_id.value(), page(page_id).has_value()); */
++#endif
+     auto page = this->page(page_id);
+     if (!page.has_value()) {
+         async_did_fail_navigation_population(page_id, request.navigable_id, move(request.navigation_id));
+@@ -657,6 +676,9 @@ void ConnectionFromClient::cancel_download(Web::PageId page_id, u64 download_id)
+ 
+ void ConnectionFromClient::run_beforeunload_check(Web::PageId page_id, Web::HTML::CrossProcessId check_id, Vector<Web::HTML::CrossProcessId> navigable_ids, Optional<Web::HTML::SessionHistoryEntryDescriptor> target_entry, Optional<Web::HTML::UserNavigationInvolvement> user_involvement_for_navigate_event, Web::HTML::UnloadPromptShown unload_prompt_shown)
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID unload: run_beforeunload_check page={} navigables={} есть_страница={}", page_id.value(), navigable_ids.size(), page(page_id).has_value()); */
++#endif
+     auto page = this->page(page_id);
+     if (!page.has_value()) {
+         async_beforeunload_check_result(page_id, check_id, Web::HTML::CheckIfUnloadingIsCanceledResult::Continue, unload_prompt_shown);
+@@ -713,6 +735,9 @@ void ConnectionFromClient::queue_navigation_api_state_clear_task(Web::PageId pag
+ 
+ void ConnectionFromClient::continue_history_navigation_population(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HTML::HistoryNavigationPopulation population)
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID continue_population: пришло population в WebContent"); */
++#endif
+     auto navigable_id = population.request.navigable_id;
+     if (auto page = this->page(page_id); page.has_value() && page->page().history_executor().resume_history_navigation_population(operation_id, move(population)))
+         return;
+@@ -989,6 +1014,9 @@ void ConnectionFromClient::key_event(Web::PageId page_id, Web::KeyEvent event)
+ 
+ void ConnectionFromClient::mouse_event(Web::PageId page_id, Web::MouseEvent event)
+ {
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID input: wc получил mouse_event"); */
++#endif
+     enqueue_mouse_event(page_id, {}, move(event));
+ }
+ 
+@@ -1131,6 +1159,9 @@ void ConnectionFromClient::enqueue_input_event(Web::QueuedInputEvent event)
+ 
+     auto is_discrete = is_discrete_input_event(event.event);
+     m_input_event_queue.enqueue(move(event));
++#if defined(AK_OS_ANDROID)
++/*     warnln("ANDROID input: очередь ввода размер={} discrete={}", m_input_event_queue.size(), is_discrete); */
++#endif
+     page->page().client().request_frame();
+     if (is_discrete)
+         Web::HTML::main_thread_event_loop().queue_task_to_process_input_events();
+diff --git a/Services/WebContent/PageClient.cpp b/Services/WebContent/PageClient.cpp
+index f5f5bc0db0..95795e1a72 100644
+--- a/Services/WebContent/PageClient.cpp
++++ b/Services/WebContent/PageClient.cpp
+@@ -355,6 +355,9 @@ void PageClient::report_violation_of_environment(Web::HTML::EnvironmentId const&
+ 
+ void PageClient::navigation_params_creation_finished(Web::HTML::LocalNavigable& navigable, Web::HTML::NavigationPopulationRequest request, Web::HTML::NavigationPopulationResult result)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID pcparams: параметры навигации готовы");
++#endif
+     client().async_did_finish_navigation_params_creation(m_id, navigable.id(), request.navigation_id, move(result));
+ }
+ 
+@@ -376,11 +379,17 @@ void PageClient::navigation_population_failed(Web::HTML::CrossProcessId navigabl
+ void PageClient::populate_navigation(Web::HTML::NavigationPopulationRequest request, Web::HTML::NavigationPopulationResult result)
+ {
+     auto* navigable = as_if<Web::HTML::LocalNavigable>(page().navigable_with_id(request.navigable_id).ptr());
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID pcnav: navigable={} найден={}", request.navigable_id, navigable != nullptr);
++#endif
+     if (!navigable) {
+         navigation_population_failed(request.navigable_id, request.navigation_id);
+         return;
+     }
+     navigable->continue_navigation_at_population(move(request), move(result));
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID pcnav: continue_navigation_at_population вызван");
++#endif
+ }
+ 
+ void PageClient::create_navigation_params(Web::HTML::NavigationPopulationRequest request)
+@@ -583,6 +592,9 @@ Queue<Web::QueuedInputEvent>& PageClient::input_event_queue()
+ 
+ void PageClient::did_handle_input_event(Web::PageId page_id, Web::InputEvent const& event)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID input: событие обработано page={}", page_id.value());
++#endif
+     auto should_update_input_method_state = event.visit(
+         [](Web::KeyEvent const&) {
+             return true;
+@@ -1088,6 +1100,7 @@ GC::Ptr<WebContentConsoleClient> PageClient::attach_js_console(Web::DOM::Documen
+ 
+ void PageClient::page_did_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id)
+ {
++    warnln("ANDROID page: загрузка завершена, page={}", m_id.value());
+     client().async_did_finish_loading(m_id, navigable_id, document_id);
+ }
+ 
+@@ -2684,6 +2697,9 @@ void PageClient::for_each_devtools_console_client(Function<void(DevToolsConsoleC
+ 
+ void PageClient::page_did_finish_network_request(u64 request_id, u64 body_size, Requests::RequestTimingInfo const& timing_info, Optional<Requests::NetworkError> const& network_error)
+ {
++#if defined(AK_OS_ANDROID)
++    warnln("ANDROID fetchdone: request={} body={} ошибка={}", request_id, body_size, network_error.has_value());
++#endif
+     client().async_did_finish_network_request(m_id, request_id, body_size, timing_info, network_error);
+ }
+ 
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index 8287330eab..1d087ce7fb 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -5,8 +5,9 @@ add_library(ladybird SHARED
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+     src/main/cpp/JNIHelpers.cpp
++    src/main/cpp/AndroidHelperServices.cpp
+ )
+-target_link_libraries(ladybird PRIVATE LibFileSystem jnigraphics android)
++target_link_libraries(ladybird PRIVATE LibFileSystem jnigraphics android LibWebView LibIPC LibCore )
+ 
+ include(../cmake/AndroidExtras.cmake)
+ create_ladybird_bundle(ladybird)
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index dc012741ea..ac72932958 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -23,19 +23,42 @@ android {
+                 arguments += listOf(
+                     "-DANDROID_STL=c++_shared",
+                     "-DLADYBIRD_VCPKG_TYPE=release",
+-                    "-DVCPKG_TARGET_ANDROID=ON"
++                    "-DVCPKG_TARGET_ANDROID=ON",
++                    // Rust-крейты (LibTextCodec/LibURL/LibUnicode/LibRegex) должны собираться
++                    // под Android-триплет, иначе в линковку попадают x86_64-объекты.
++                    "-DRUST_TARGET_TRIPLE=aarch64-linux-android",
++                    // без -g: debug-сборка Ladybird иначе занимает десятки ГБ
++                    "-DCMAKE_C_FLAGS=-g0",
++                    "-DCMAKE_CXX_FLAGS=-g0",
++                    // на Android-сборке vcpkg кладёт brotli под arm64 — исполнять его на хосте нельзя
++                    "-DBROTLI_EXECUTABLE=/usr/bin/brotli",
++                    // Android-сборка статическая: Rust-архивы попадают в несколько C++ библиотек,
++                    // что даёт дубли символов при линковке. Для спайка разрешаем дубликаты.
++                    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--allow-multiple-definition -Wl,--strip-debug",
++                    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-multiple-definition"
+                 )
+             }
+         }
+         ndk {
+             // Specifies the ABI configurations of your native
+             // libraries Gradle should build and package with your app.
+-            abiFilters += listOf("x86_64", "arm64-v8a")
++            abiFilters += listOf("arm64-v8a")
++        }
++    }
++
++    packaging {
++        jniLibs {
++            // Тестовая сборка: не сжимаем .so в APK (упаковка и установка в разы быстрее),
++            // символы уже вырезаны линкером (--strip-debug), полные .so лежат в build-каталоге.
++            useLegacyPackaging = false
+         }
+     }
+ 
+     buildTypes {
+         release {
++            // Подписываем release debug-ключом, чтобы APK можно было ставить на тестовый телефон.
++            // Release-вариант включает оптимизацию: -O2 для C++ и release-профиль для Rust.
++            signingConfig = signingConfigs.getByName("debug")
+             isMinifyEnabled = false
+             proguardFiles(
+                 getDefaultProguardFile("proguard-android-optimize.txt"),
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 0bb6360f63..034870db0b 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -35,6 +35,7 @@
+             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+             android:exported="true"
+             android:launchMode="singleTop"
++            android:windowSoftInputMode="adjustResize"
+             android:screenOrientation="unspecified">
+             <intent-filter>
+                 <action android:name="android.intent.action.MAIN" />
+@@ -56,6 +57,11 @@
+             android:enabled="true"
+             android:exported="false"
+             android:process=":RequestServer" />
++        <service
++            android:name=".CompositorService"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":Compositor" />
+         <service
+             android:name=".ImageDecoderService"
+             android:enabled="true"
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+index e2846dbd20..866472ddef 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+@@ -17,6 +17,11 @@
+ 
+ namespace Ladybird {
+ 
++// В сервисных процессах нет Java-планировщика (TimerExecutorService), который будит ALooper:
++// поэтому в режиме сервиса используем короткий таймаут, чтобы ThreadEventQueue регулярно обрабатывал таймеры.
++static Atomic<bool> s_service_mode { false };
++void set_service_pump_mode(bool enabled) { s_service_mode.store(enabled, MemoryOrder::memory_order_release); }
++
+ EventLoopThreadData& EventLoopThreadData::the()
+ {
+     static thread_local EventLoopThreadData s_thread_data { {}, {}, &Core::ThreadEventQueue::current() };
+@@ -99,6 +104,10 @@ intptr_t ALooperEventLoopManager::register_timer(Core::EventReceiver& receiver,
+     auto timer = env.get()->NewObject(m_timer_class, m_timer_constructor, reinterpret_cast<long>(&current_impl()));
+ 
+     long millis = interval.to_ceiled_milliseconds();
++    // Java ScheduledExecutorService бросает IllegalArgumentException при нулевой задержке,
++    // а HTML-цикл событий планирует задачи с интервалом 0 — поднимаем до 1 мс.
++    if (millis < 1)
++        millis = 1;
+     long timer_id = env.get()->CallLongMethod(m_timer_service, m_register_timer, timer, !should_reload, millis);
+ 
+     // FIXME: Is there a race condition here? Maybe we should take a lock on the timers...
+@@ -176,6 +185,8 @@ size_t ALooperEventLoopImplementation::pump(Core::EventLoopImplementation::PumpM
+     auto num_events = Core::ThreadEventQueue::current().process();
+ 
+     int timeout_ms = mode == Core::EventLoopImplementation::PumpMode::WaitForEvents ? -1 : 0;
++    if (timeout_ms < 0 && s_service_mode.load(MemoryOrder::memory_order_acquire))
++        timeout_ms = 10;
+     int ret;
+     do {
+         ret = ALooper_pollOnce(timeout_ms, nullptr, nullptr, nullptr);
+@@ -203,14 +214,6 @@ void ALooperEventLoopImplementation::wake()
+     ALooper_wake(m_event_loop);
+ }
+ 
+-void ALooperEventLoopImplementation::post_event(Core::EventReceiver& receiver, NonnullOwnPtr<Core::Event>&& event)
+-{
+-    m_thread_event_queue.post_event(receiver, move(event));
+-
+-    if (&m_thread_event_queue != &Core::ThreadEventQueue::current())
+-        wake();
+-}
+-
+ static int notifier_callback(int fd, int events, void* data)
+ {
+     auto& notifier = *static_cast<Core::Notifier*>(data);
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
+index fc868c38fd..5d1fc99e96 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
+@@ -17,6 +17,8 @@ extern "C" struct ALooper;
+ 
+ namespace Ladybird {
+ 
++void set_service_pump_mode(bool);
++
+ class ALooperEventLoopManager : public Core::EventLoopManager {
+ public:
+     ALooperEventLoopManager(jobject timer_service);
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+new file mode 100755
+index 0000000000..e0d2fd5450
+--- /dev/null
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -0,0 +1,121 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: сервисы Ladybird (WebContent, RequestServer, ImageDecoder) — это настоящие отдельные
++// процессы. UI-процесс создаёт socketpair и просит Java привязать нужный сервис, передав ему
++// второй конец сокета. Транспорт возвращается в LibWebView через хук Process.
++
++#include <AK/Error.h>
++#include <AK/Format.h>
++#include <LibCore/Socket.h>
++#include <LibCore/System.h>
++#include <LibIPC/Transport.h>
++#include <LibWebView/Process.h>
++#include <jni.h>
++#include <unistd.h>
++
++extern JavaVM* global_vm;
++
++namespace Ladybird {
++
++static jobject s_activity { nullptr };
++static jclass s_launcher_class { nullptr };
++static jmethodID s_bind_method { nullptr };
++static jstring s_resource_dir { nullptr };
++
++void install_android_helper_launcher(JNIEnv* env, jobject activity, jstring resource_dir);
++
++static char const* service_name_for_process_type(WebView::ProcessType type)
++{
++    switch (type) {
++    case WebView::ProcessType::WebContent:
++        return "WebContent";
++    case WebView::ProcessType::RequestServer:
++        return "RequestServer";
++    case WebView::ProcessType::ImageDecoder:
++        return "ImageDecoder";
++    case WebView::ProcessType::Compositor:
++        return "Compositor";
++    default:
++        return nullptr;
++    }
++}
++
++static ErrorOr<NonnullOwnPtr<IPC::Transport>> launch_helper_service(WebView::ProcessType type)
++{
++    if (!s_activity || !s_launcher_class || !s_bind_method)
++        return Error::from_string_literal("Android: лончер сервисов не инициализирован");
++
++    auto const* service_name = service_name_for_process_type(type);
++    if (!service_name)
++        return Error::from_string_literal("Android: этот сервис пока не поддерживается");
++
++    int socket_fds[2] {};
++    TRY(Core::System::socketpair(AF_LOCAL, SOCK_STREAM, 0, socket_fds));
++
++    {
++        JavaVM* vm = global_vm;
++        if (!vm)
++            return Error::from_string_literal("Android: нет JavaVM");
++        JNIEnv* env = nullptr;
++        if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK)
++            return Error::from_string_literal("Android: не удалось получить JNIEnv");
++
++        auto j_service_name = env->NewStringUTF(service_name);
++        // Java забирает свою КОПИЮ fd через ParcelFileDescriptor.adoptFd, наш экземпляр
++        // закрываем сами — иначе fdsan ругается на двойное владение.
++        int java_fd = dup(socket_fds[1]);
++        if (java_fd < 0) {
++            env->DeleteLocalRef(j_service_name);
++            MUST(Core::System::close(socket_fds[0]));
++            MUST(Core::System::close(socket_fds[1]));
++            return Error::from_errno(errno);
++        }
++        env->CallStaticVoidMethod(s_launcher_class, s_bind_method, s_activity, j_service_name, java_fd, s_resource_dir);
++        env->DeleteLocalRef(j_service_name);
++
++        if (env->ExceptionCheck()) {
++            env->ExceptionDescribe();
++            env->ExceptionClear();
++            MUST(Core::System::close(socket_fds[0]));
++            MUST(Core::System::close(socket_fds[1]));
++            return Error::from_string_literal("Android: Java не смогла привязать сервис");
++        }
++    }
++
++    // ВАЖНО: второй конец сокета НЕ закрываем — его забирает Java-сторона через
++    // ParcelFileDescriptor.adoptFd() уже после onServiceConnected, то есть асинхронно.
++
++    auto socket = TRY(Core::LocalSocket::adopt_fd(socket_fds[0]));
++    TRY(socket->set_blocking(true));
++    return make<IPC::Transport>(move(socket));
++}
++
++void install_android_helper_launcher(JNIEnv* env, jobject activity, jstring resource_dir)
++{
++    s_activity = env->NewGlobalRef(activity);
++    s_resource_dir = reinterpret_cast<jstring>(env->NewGlobalRef(resource_dir));
++
++    auto local_class = env->FindClass("org/serenityos/ladybird/HelperServiceLauncher");
++    if (!local_class) {
++        warnln("Android: не найден HelperServiceLauncher");
++        return;
++    }
++    s_launcher_class = reinterpret_cast<jclass>(env->NewGlobalRef(local_class));
++    env->DeleteLocalRef(local_class);
++
++    s_bind_method = env->GetStaticMethodID(s_launcher_class, "bind", "(Landroid/content/Context;Ljava/lang/String;ILjava/lang/String;)V");
++    if (!s_bind_method) {
++        warnln("Android: не найден HelperServiceLauncher.bind");
++        return;
++    }
++
++    WebView::Process::set_in_process_helper_launcher([](WebView::ProcessType type) {
++        return launch_helper_service(type);
++    });
++}
++
++}
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+new file mode 100755
+index 0000000000..5cf67fbfa7
+--- /dev/null
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android-сервис Compositor: получает сокет управляющего соединения (как апстримный main.cpp),
++// но без аргументов командной строки и без sandbox. GPU-бэкенд не поднимаем — рисуем в CPU.
++
++#include "LadybirdServiceBase.h"
++#include <jni.h>
++#include <Compositor/ConnectionFromClient.h>
++#include <LibCore/EventLoop.h>
++#include <Compositor/SkiaBackendContext.h>
++#include <LibIPC/SingleServer.h>
++
++ErrorOr<int> service_main(int ipc_socket)
++{
++    auto& event_loop = Core::EventLoop::initialize_for_current_thread();
++
++    auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
++    auto client = IPC::new_client_connection<Compositor::ConnectionFromClient>(
++        make<IPC::Transport>(move(socket)),
++        nullptr,
++        false);
++
++    return event_loop.exec();
++}
++
++// Kotlin-класс CompositorService в конструкторе зовёт nativeInit(); реализация нужна,
++// иначе dlopen проходит, а сервис падает с UnsatisfiedLinkError.
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_CompositorService_nativeInit(JNIEnv*, jobject);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_CompositorService_nativeInit(JNIEnv*, jobject)
++{
++    // Всё нужное делает LadybirdServiceBase::initNativeCode по сообщению MSG_SET_RESOURCE_ROOT.
++}
++
+diff --git a/UI/Android/src/main/cpp/ImageDecoderService.cpp b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+index b8cc06f9ac..babd87cfc7 100644
+--- a/UI/Android/src/main/cpp/ImageDecoderService.cpp
++++ b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+@@ -16,7 +16,7 @@ ErrorOr<int> service_main(int ipc_socket)
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+-    auto client = TRY(ImageDecoder::ConnectionFromClient::try_create(make<IPC::Transport>(move(socket))));
++    auto client = IPC::new_client_connection<ImageDecoder::ConnectionFromClient>(make<IPC::Transport>(move(socket)));
+ 
+     return event_loop.exec();
+ }
+diff --git a/UI/Android/src/main/cpp/JNIHelpers.cpp b/UI/Android/src/main/cpp/JNIHelpers.cpp
+index dc90215a41..dd27231590 100644
+--- a/UI/Android/src/main/cpp/JNIHelpers.cpp
++++ b/UI/Android/src/main/cpp/JNIHelpers.cpp
+@@ -5,14 +5,21 @@
+  */
+ 
+ #include "JNIHelpers.h"
++#include <AK/Utf16String.h>
++#include <AK/Vector.h>
+ #include <AK/Utf16View.h>
+ 
+ namespace Ladybird {
+ 
+ jstring JavaEnvironment::jstring_from_ak_string(String const& str)
+ {
+-    auto as_utf16 = MUST(AK::utf8_to_utf16(str.code_points()));
+-    return m_env->NewString(reinterpret_cast<jchar const*>(as_utf16.data.data()), as_utf16.data.size());
++    auto as_utf16 = AK::Utf16String::from_utf8(str);
++    auto view = as_utf16.utf16_view();
++    Vector<u16> code_units;
++    code_units.ensure_capacity(view.length_in_code_units());
++    for (size_t i = 0; i < view.length_in_code_units(); ++i)
++        code_units.unchecked_append(static_cast<u16>(view.code_unit_at(i)));
++    return m_env->NewString(reinterpret_cast<jchar const*>(code_units.data()), static_cast<jsize>(code_units.size()));
+ }
+ 
+ }
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 77d5f21820..54f3f40b94 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -19,11 +19,18 @@
+ #include <LibFileSystem/FileSystem.h>
+ #include <LibWebView/Application.h>
+ #include <LibWebView/Utilities.h>
++
++namespace Ladybird {
++void install_android_helper_launcher(JNIEnv*, jobject activity, jstring resource_dir);
++}
+ #include <jni.h>
++#include <sys/stat.h>
+ 
+ JavaVM* global_vm;
+ static OwnPtr<WebView::Application> s_application;
+-static OwnPtr<Core::EventLoop> s_main_event_loop;
++// Слабая ссылка на главный цикл событий UI: нужна, чтобы Java scheduleEventLoop могла реально
++// прокачивать очередь (Core::deferred_invoke из LibWebView), а не звать no-op.
++static RefPtr<Core::WeakEventLoopReference> s_main_event_loop;
+ static jobject s_java_instance;
+ static jmethodID s_schedule_event_loop_method;
+ 
+@@ -54,6 +61,17 @@ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobjec
+     char const* raw_user_dir = env->GetStringUTFChars(user_dir, nullptr);
+     setenv("XDG_CONFIG_HOME", ByteString::formatted("{}/config", raw_user_dir).characters(), 1);
+     setenv("XDG_DATA_HOME", ByteString::formatted("{}/userdata", raw_user_dir).characters(), 1);
++    // Android: /tmp и /run недоступны, поэтому runtime-каталог и TMPDIR держим в данных приложения.
++    auto runtime_dir = ByteString::formatted("{}/runtime", raw_user_dir);
++    (void)mkdir(runtime_dir.characters(), 0700);
++    setenv("XDG_RUNTIME_DIR", runtime_dir.characters(), 1);
++    setenv("TMPDIR", runtime_dir.characters(), 1);
++
++    // Android: у процесса нет нормального HOME, а StandardPaths строит от него кэш и профиль.
++    setenv("HOME", raw_user_dir, 1);
++    auto cache_dir = ByteString::formatted("{}/cache", raw_user_dir);
++    (void)mkdir(cache_dir.characters(), 0700);
++    setenv("XDG_CACHE_HOME", cache_dir.characters(), 1);
+     env->ReleaseStringUTFChars(user_dir, raw_user_dir);
+ 
+     char const* raw_tag_name = env->GetStringUTFChars(tag_name, nullptr);
+@@ -88,19 +106,34 @@ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobjec
+         env.get()->CallVoidMethod(s_java_instance, s_schedule_event_loop_method);
+     };
+     Core::EventLoopManager::install(*event_loop_manager);
+-    s_main_event_loop = make<Core::EventLoop>();
++    // Application::create сам создаёт главный цикл событий (и проверяет, что текущего ещё нет),
++    // поэтому свой EventLoop здесь не заводим.
+ 
+     // The strings cannot be empty
++    // На Android GPU-путь ещё не готов: просим CPU-отрисовку, иначе браузер ждёт GPU-кадры.
++    static StringView s_arguments[] = { "ladybird"sv, "--force-cpu-painting"sv };
+     Main::Arguments arguments = {
+-        .argc = 0,
++        .argc = 2,
+         .argv = nullptr,
+-        .strings = Span<StringView> { new StringView("ladybird"sv), 1 }
++        .strings = Span<StringView> { s_arguments }
+     };
+ 
+     // FIXME: We are not making use of this Application object to track our processes.
+     // So, right now, the Application's ProcessManager is constantly empty.
+     // (However, LibWebView depends on an Application object existing, so we do have to actually create one.)
+-    s_application = Application::create(arguments).release_value_but_fixme_should_propagate_errors();
++    // Лончер хелперов нужен ДО Application::create: оно само запускает RequestServer и ImageDecoder.
++    Ladybird::install_android_helper_launcher(env, s_java_instance, resource_dir);
++
++    auto application_or_error = Application::create(arguments);
++    if (application_or_error.is_error()) {
++        warnln("Android: не удалось создать Application: {}", application_or_error.error());
++        return;
++    }
++    s_application = application_or_error.release_value();
++
++    s_main_event_loop = Core::EventLoop::current_weak();
++/*     warnln("ANDROID uiloop: главный цикл сохранён для execMainEventLoop"); */
++
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -110,7 +143,9 @@ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */)
+ {
+     if (s_main_event_loop) {
+-        s_main_event_loop->pump(Core::EventLoop::WaitMode::PollForEvents);
++        if (auto strong_loop = s_main_event_loop->take()) {
++            Core::EventLoop::current().pump(Core::EventLoop::WaitMode::PollForEvents);
++        }
+     }
+ }
+ 
+diff --git a/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp b/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
+index 190bb38936..ca944f77af 100644
+--- a/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++++ b/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
+@@ -4,11 +4,14 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include "ALooperEventLoopImplementation.h"
+ #include "LadybirdServiceBase.h"
++#include <LibCore/EventLoop.h>
+ #include <AK/Atomic.h>
+ #include <AK/Format.h>
+ #include <LibCore/ResourceImplementationFile.h>
+ #include <LibWebView/Utilities.h>
++#include <cstdio>
+ #include <jni.h>
+ 
+ JavaVM* global_vm;
+@@ -28,10 +31,10 @@ Java_org_serenityos_ladybird_LadybirdServiceBase_nativeThreadLoop(JNIEnv*, jobje
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv*, jobject /* thiz */, jstring, jstring);
++Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv*, jobject /* thiz */, jstring, jstring, jobject);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv* env, jobject /* thiz */, jstring resource_dir, jstring tag_name)
++Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv* env, jobject /* thiz */, jstring resource_dir, jstring tag_name, jobject timer_service)
+ {
+     static Atomic<bool> s_initialized_flag { false };
+     if (s_initialized_flag.exchange(true) == true) {
+@@ -41,6 +44,13 @@ Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv* env, job
+ 
+     env->GetJavaVM(&global_vm);
+ 
++    // В сервисах нет Qt/Java-планировщика: без ALooperEventLoopManager таймеры Core::Timer не срабатывают,
++    // из-за чего не прокручиваются задачи HTML-цикла событий (навигация «висит» после population).
++    // Менеджер цикла в сервисах НЕ ставим (он ломает прокрутку: цикл перестаёт обрабатывать
++    // notifier'ы). Вместо этого включаем «самопрокрутку»: короткий таймаут в ALooper-pump.
++    (void)timer_service;
++    Ladybird::set_service_pump_mode(true);
++
+     char const* raw_resource_dir = env->GetStringUTFChars(resource_dir, nullptr);
+     // FIXME: Don't set s_ladybird_resource_root on every service in order not to link with LibWebView.
+     WebView::s_ladybird_resource_root = raw_resource_dir;
+@@ -51,4 +61,11 @@ Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv* env, job
+     char const* raw_tag_name = env->GetStringUTFChars(tag_name, nullptr);
+     AK::set_log_tag_name(raw_tag_name);
+     env->ReleaseStringUTFChars(tag_name, raw_tag_name);
++
++    // Android не показывает нам stderr дочерних процессов, а паники Rust пишутся туда.
++    // Перенаправляем в файл рядом с ресурсами, чтобы потом прочитать через adb.
++    auto log_path = ByteString::formatted("{}/service-stderr.log", WebView::s_ladybird_resource_root);
++    if (auto* file = freopen(log_path.characters(), "a", stderr))
++        (void)file;
++    (void)freopen(log_path.characters(), "a", stdout);
+ }
+diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
+index ca36b1a8b1..9e952d36bf 100644
+--- a/UI/Android/src/main/cpp/RequestServerService.cpp
++++ b/UI/Android/src/main/cpp/RequestServerService.cpp
+@@ -8,31 +8,53 @@
+ #include "LadybirdServiceBase.h"
+ #include <AK/LexicalPath.h>
+ #include <AK/OwnPtr.h>
+-#include <LibCore/ArgsParser.h>
+ #include <LibCore/EventLoop.h>
+-#include <LibCore/LocalServer.h>
+ #include <LibCore/System.h>
+-#include <LibFileSystem/FileSystem.h>
++#include <LibHTTP/Cache/DiskCache.h>
+ #include <LibIPC/SingleServer.h>
+-#include <LibTLS/TLSv12.h>
+ #include <LibWebView/Utilities.h>
++#include <RequestServer/CURL.h>
++#include <RequestServer/Resolver.h>
+ #include <RequestServer/ConnectionFromClient.h>
++#include <RequestServer/ControlConnectionFromClient.h>
++#include <RequestServer/ResourceSubstitutionMap.h>
++#include <RequestServer/SiteBinding.h>
+ 
+ namespace RequestServer {
+ 
+-extern ByteString g_default_certificate_path;
++// На Android сервис собирается без main.cpp, где этот глобал объявлен в апстриме,
++// а Request.cpp на него ссылается — даём определение здесь.
++OwnPtr<ResourceSubstitutionMap> g_resource_substitution_map;
+ 
+ }
+ 
++// Android-сервис RequestServer: на вход получает сокет управляющего соединения (так же,
++// как апстримный main.cpp), дальше UI просит его создать клиентов через ConnectNewClient.
+ ErrorOr<int> service_main(int ipc_socket)
+ {
+-
+-    RequestServer::g_default_certificate_path = ByteString::formatted("{}/cacert.pem", WebView::s_ladybird_resource_root);
++    RequestServer::set_default_certificate_path(ByteString::formatted("{}/cacert.pem", WebView::s_ladybird_resource_root));
+ 
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
++    TRY(RequestServer::initialize_libcurl());
++
++    // Соединения держим на стеке, чтобы они умерли до разрушения статиков.
++    RequestServer::ConnectionFromClient::ConnectionMap connections;
++    RequestServer::ConnectionFromClient::RequestTransferLeaseMap request_transfer_leases;
++
++    // На Android сервис может быть поднят повторно (перезапуск процесса системой):
++    // второе управляющее соединение создавать нельзя, иначе срабатывает VERIFY.
++    if (RequestServer::ControlConnectionFromClient::the().has_value()) {
++        warnln("RequestServer уже обслуживает управляющее соединение, второй сокет игнорируем");
++        return event_loop.exec();
++    }
++
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+-    auto client = TRY(RequestServer::ConnectionFromClient::try_create(make<IPC::Transport>(move(socket))));
++    auto client = IPC::new_client_connection<RequestServer::ControlConnectionFromClient>(
++        make<IPC::Transport>(move(socket)),
++        connections,
++        request_transfer_leases,
++        Optional<HTTP::DiskCache&> {});
+ 
+     return event_loop.exec();
+ }
+diff --git a/UI/Android/src/main/cpp/TimerExecutorService.cpp b/UI/Android/src/main/cpp/TimerExecutorService.cpp
+index 5559a3f053..054bab6518 100644
+--- a/UI/Android/src/main/cpp/TimerExecutorService.cpp
++++ b/UI/Android/src/main/cpp/TimerExecutorService.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "ALooperEventLoopImplementation.h"
+ #include <LibCore/EventLoop.h>
++#include <LibCore/EventReceiver.h>
+ #include <LibCore/ThreadEventQueue.h>
+ #include <jni.h>
+ 
+@@ -25,7 +26,10 @@ Java_org_serenityos_ladybird_TimerExecutorService_00024Timer_nativeRun(JNIEnv*,
+         if (!receiver)
+             return;
+ 
+-        event_loop_impl.post_event(*receiver, Core::Event::Type::Timer);
++        // Кладём событие таймера в очередь того потока, которому принадлежит получатель:
++        // сама TimerExecutorService живёт в потоке Java-таймера.
++        if (auto* thread_queue = thread_data.thread_queue)
++            thread_queue->post_event(receiver.ptr(), Core::Event::Type::Timer);
+     }
+     // Flush the event loop on this thread to keep any garbage from building up
+     if (auto num_events = s_event_loop.pump(Core::EventLoop::WaitMode::PollForEvents); num_events != 0) {
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index a8500fca7c..0b52e18012 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -9,12 +9,14 @@
+ #include <AK/LexicalPath.h>
+ #include <LibCore/ArgsParser.h>
+ #include <LibCore/EventLoop.h>
++#include <LibCore/Timer.h>
++#include <unistd.h>
++#include "ALooperEventLoopImplementation.h"
+ #include <LibCore/LocalServer.h>
+ #include <LibCore/System.h>
+ #include <LibIPC/ConnectionFromClient.h>
+ #include <LibImageDecoderClient/Client.h>
+-#include <LibMedia/Audio/Loader.h>
+-#include <LibRequests/RequestClient.h>
++#include <LibJS/Runtime/VM.h>
+ #include <LibWeb/Bindings/MainThreadVM.h>
+ #include <LibWeb/Fetch/Fetching/FetchEngine.h>
+ #include <LibWeb/HTML/Scripting/Agent.h>
+@@ -29,59 +31,99 @@
+ #include <WebContent/ConnectionFromClient.h>
+ #include <WebContent/PageHost.h>
+ 
+-static ErrorOr<NonnullRefPtr<Requests::RequestClient>> bind_request_server_service()
++namespace {
++
++// Подключает RequestServer-клиента, которого UI передаёт этому процессу по IPC.
++ErrorOr<void> connect_to_resource_loader(GC::Heap& heap, IPC::TransportHandle const& handle, Optional<int> client_id, Optional<Utf16String> const& top_level_site)
+ {
+-    return bind_service<Requests::RequestClient>(&bind_request_server_java);
++    auto transport = TRY(handle.create_transport());
++    auto request_client = client_id.has_value()
++        ? TRY(try_make_ref_counted<Requests::RequestClient>(move(transport), *client_id))
++        : TRY(try_make_ref_counted<Requests::RequestClient>(move(transport)));
++    if (!Web::ResourceLoader::is_initialized())
++        Web::ResourceLoader::initialize(heap);
++    Web::ResourceLoader::the().set_client(top_level_site, move(request_client));
++    return {};
+ }
+ 
+-static ErrorOr<NonnullRefPtr<ImageDecoderClient::Client>> bind_image_decoder_service()
++// Слабая ссылка на цикл событий первого соединения: через неё второе и последующие
++// подключения принимаются на том же потоке (LibWeb привязан к потоку агента).
++static NeverDestroyed<RefPtr<Core::WeakEventLoopReference>> s_loop_weak;
++
++// Подключает очередной клиент (UI-процесс) к этому WebContent-процессу.
++static void setup_client_connection(int ipc_socket)
+ {
+-    return bind_service<ImageDecoderClient::Client>(&bind_image_decoder_java);
++    auto webcontent_socket = MUST(Core::LocalSocket::adopt_fd(ipc_socket));
++    auto webcontent_client = IPC::new_client_connection<WebContent::ConnectionFromClient>(make<IPC::Transport>(move(webcontent_socket)), true);
++
++    auto& heap = Web::Bindings::main_thread_vm().heap();
++
++    // Сервисы (RequestServer, ImageDecoder, Media, Audio, WebRTC) запускает UI-процесс
++    // и передаёт этому процессу готовые соединения — сам он их не поднимает.
++    webcontent_client->on_request_server_connection = [&heap](auto const& handle, auto client_id, auto const& top_level_site) {
++        if (auto result = connect_to_resource_loader(heap, handle, client_id, top_level_site); result.is_error())
++            warnln("Не удалось подключить ResourceLoader: {}", result.error());
++    };
++
++    static Atomic<bool> s_codec_plugin_installed { false };
++    if (!s_codec_plugin_installed.exchange(true)) {
++        Web::Platform::ImageCodecPlugin::install(*new Web::Platform::RemoteImageCodecPlugin(
++            [webcontent_client] -> ErrorOr<NonnullRefPtr<ImageDecoderClient::Client>> {
++                return try_make_ref_counted<ImageDecoderClient::Client>(TRY(webcontent_client->request_image_decoder_transport()));
++            },
++            [webcontent_client] { webcontent_client->async_did_release_image_decoder(); }));
++    }
+ }
+ 
+-ErrorOr<int> service_main(int ipc_socket)
++int run_web_content_process(int ipc_socket)
+ {
++    // Инициализацию агента/плагинов делаем один раз на процесс: повторный bindService приходит вторым
++    // соединением и падал бы на VERIFY(!main_thread_vm_ptr()). Но само соединение обслуживаем всегда —
++    // иначе повторный сокет «съедает» навигацию нового UI-процесса.
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+-    Web::Platform::EventLoopPlugin::install(*new Web::Platform::EventLoopPlugin);
+-
+-    Web::Platform::ImageCodecPlugin::install(*new Web::Platform::RemoteImageCodecPlugin(bind_image_decoder_service));
+-
+-    Web::Bindings::initialize_agent(Web::HTML::AgentType::SimilarOriginWindow);
+-    auto& agent = Web::HTML::surrounding_agent();
+-    agent.fetch_executor = Web::Fetch::Fetching::create_inline_fetch_executor(agent.network_activity_observers);
+-
+-    auto request_server_client = TRY(bind_request_server_service());
+-    Web::ResourceLoader::initialize(Web::Bindings::main_thread_vm().heap());
+-    Web::ResourceLoader::the().set_client({}, move(request_server_client));
+-
+-    bool is_test_mode = false;
+-
+-    Web::HTML::Window::set_internals_object_exposed(is_test_mode);
+-    Web::Platform::FontPlugin::install(*new Web::Platform::FontPlugin(is_test_mode));
+-
+-    auto webcontent_socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+-    auto webcontent_client = TRY(WebContent::ConnectionFromClient::try_create(make<IPC::Transport>(move(webcontent_socket))));
++    static Atomic<bool> s_globals_initialized { false };
++    auto const first_run_in_process = !s_globals_initialized.exchange(true);
++
++    // Идемпотентно: при повторном bindService/повторном вызове service_main в том же процессе
++    // повторная установка падает на VERIFY(!s_the) в EventLoopPlugin.cpp.
++    if (first_run_in_process) {
++        Web::Platform::EventLoopPlugin::install(*new Web::Platform::EventLoopPlugin);
++
++        Web::HTML::Window::set_enable_test_mode(false);
++        Web::Bindings::initialize_agent(Web::HTML::AgentType::SimilarOriginWindow);
++        auto& agent = Web::HTML::surrounding_agent();
++        agent.fetch_executor = Web::Fetch::Fetching::create_inline_fetch_executor(agent.network_activity_observers);
++    } else {
++        // Второе подключение принимаем на потоке первого соединения: LibWeb/агент живут именно там,
++        // и любой LibWeb-вызов с чужого потока падает на VERIFY(vm) в MainThreadVM.cpp.
++/*         warnln("ANDROID loop: второе подключение — передаём на поток цикла (fd={})", ipc_socket); */
++        {
++            auto loop_ref = *s_loop_weak;
++            if (!loop_ref) {
++/*                 warnln("ANDROID loop: цикла ещё нет — соединение fd={} пропускаем", ipc_socket); */
++                return 0;
++            }
++            if (auto strong_loop = loop_ref->take())
++                strong_loop->deferred_invoke([fd = ipc_socket] { setup_client_connection(fd); });
++        }
++        return 0;
++    }
++
++    // Диагностический таймер (2 с) убран: он шумел в logcat и тратил батарею.
++    // Event loop сервиса по-прежнему прокачивается через ALooperEventLoopImplementation.
++
++*s_loop_weak = Core::EventLoop::current_weak();
++    setup_client_connection(ipc_socket);
++
++    Web::Platform::FontPlugin::install(*new Web::Platform::FontPlugin(false));
+ 
+     return event_loop.exec();
+ }
+ 
+-template<typename Client>
+-ErrorOr<NonnullRefPtr<Client>> bind_service(void (*bind_method)(int))
+-{
+-    int socket_fds[2] {};
+-    TRY(Core::System::socketpair(AF_LOCAL, SOCK_STREAM, 0, socket_fds));
+-
+-    int ui_fd = socket_fds[0];
+-    int server_fd = socket_fds[1];
+-
+-    // NOTE: The java object takes ownership of the socket fds
+-    (*bind_method)(server_fd);
+-
+-    auto socket = TRY(Core::LocalSocket::adopt_fd(ui_fd));
+-    TRY(socket->set_blocking(true));
+-
+-    auto new_client = TRY(try_make_ref_counted<Client>(make<IPC::Transport>(move(socket))));
++}
+ 
+-    return new_client;
++ErrorOr<int> service_main(int ipc_socket)
++{
++    return run_web_content_process(ipc_socket);
+ }
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 4dc604879a..32a3397a97 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -6,143 +6,317 @@
+ 
+ #include "WebViewImplementationNative.h"
+ #include "JNIHelpers.h"
+-#include <AK/Random.h>
++#include <AK/Format.h>
++#include <LibCore/EventLoop.h>
+ #include <LibGfx/Bitmap.h>
+-#include <LibGfx/DecodedImageFrame.h>
+-#include <LibGfx/Painter.h>
++#include <LibGfx/SharedImageBuffer.h>
++#include <LibWebCommon/Page/InputEvent.h>
++#include <LibWebView/PageBackingStores.h>
+ #include <LibWebView/ViewImplementation.h>
+-#include <LibWebView/WebContentClient.h>
+ #include <android/bitmap.h>
++#include <sys/mman.h>
++#include <unistd.h>
+ #include <jni.h>
+ 
+ namespace Ladybird {
+ 
+-static Gfx::BitmapFormat to_gfx_bitmap_format(i32 f)
++NonnullOwnPtr<WebViewImplementationNative> WebViewImplementationNative::create(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+ {
+-    switch (f) {
+-    case ANDROID_BITMAP_FORMAT_RGBA_8888:
+-        return Gfx::BitmapFormat::RGBA8888;
+-    default:
+-        VERIFY_NOT_REACHED();
+-    }
++    auto view = adopt_own(*new WebViewImplementationNative(thiz, move(theme), viewport_size));
++    view->initialize_tab(Web::HTML::VisibilityState::Visible);
++    // На Android процесса Compositor нет: кадры должны приходить в CPU-память
++    // (backing store), иначе рисовать нечего.
++    view->set_presents_from_cpu_memory(true);
++    return view;
+ }
+ 
+-WebViewImplementationNative::WebViewImplementationNative(jobject thiz)
+-    : m_java_instance(thiz)
++WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
++    : HeadlessWebView(move(theme), viewport_size, WebView::IsPrivate::No)
++    , m_java_instance(thiz)
+ {
+-    // NOTE: m_java_instance's global ref is controlled by the JNI bindings
+-    initialize_client(CreateNewClient::Yes);
+-
+     on_ready_to_paint = [this]() {
+         JavaEnvironment env(global_vm);
+         env.get()->CallVoidMethod(m_java_instance, invalidate_layout_method);
+     };
+ 
+-    on_load_start = [this](URL::URL const& url, bool is_redirect) {
++    // Адресная строка: обновляем её по on_url_change (в момент on_load_start url() ещё старый).
++    on_url_change = [this](URL::URL const& url) {
+         JavaEnvironment env(global_vm);
+-        auto url_string = env.jstring_from_ak_string(url.to_string());
+-        env.get()->CallVoidMethod(m_java_instance, on_load_start_method, url_string, is_redirect);
++        auto url_string = env.jstring_from_ak_string(url.serialize());
++        env.get()->CallVoidMethod(m_java_instance, on_load_start_method, url_string, false);
+         env.get()->DeleteLocalRef(url_string);
+     };
+-}
+-
+-void WebViewImplementationNative::initialize_client(WebView::ViewImplementation::CreateNewClient)
+-{
+-    m_client_state = {};
+ 
+-    auto new_client = bind_web_content_client();
++    on_input_method_state_change = [this]() {
++        JavaEnvironment env(global_vm);
++        auto const& state = input_method_state();
++/*         warnln("ANDROID ime: state enabled={} cursor={} anchor={} before_len={} after_len={}",
++            state.is_enabled, state.cursor_position, state.anchor_position,
++            state.text_before_cursor.length_in_code_units(),
++            state.text_after_cursor.length_in_code_units()); */
++        auto before = env.jstring_from_ak_string(state.text_before_cursor.to_utf8());
++        auto after = env.jstring_from_ak_string(state.text_after_cursor.to_utf8());
++        env.get()->CallVoidMethod(m_java_instance, on_ime_state_method, state.is_enabled,
++            static_cast<jint>(state.cursor_position), static_cast<jint>(state.anchor_position), before, after);
++        env.get()->DeleteLocalRef(before);
++        env.get()->DeleteLocalRef(after);
++    };
+ 
+-    new_client->on_web_content_process_crash = [] {
+-        warnln("WebContent crashed!");
+-        // FIXME: launch a new client
++    on_load_start = [this]() {
++        JavaEnvironment env(global_vm);
++        auto url_string = env.jstring_from_ak_string(url().serialize());
++        env.get()->CallVoidMethod(m_java_instance, on_load_start_method, url_string, false);
++        env.get()->DeleteLocalRef(url_string);
+     };
+-    new_client->register_view(0, *this);
++}
+ 
+-    m_client_state.client_handle = generate_random_uuid();
+-    client().async_set_window_handle(0, m_client_state.client_handle);
++WebViewImplementationNative::~WebViewImplementationNative() = default;
++
++void WebViewImplementationNative::did_accept_presented_backing_store(i32, Gfx::IntRect damage_rect)
++{
++    // Сразу забираем пиксели в собственный буфер: shared image buffer может быть отозван
++    // до того, как Java попросит отрисовать кадр.
++    if (auto frame = backing_stores().displayed_frame(); frame.has_value() && frame->shared_image_buffer && frame->bitmap_id.has_value()) {
++        if (auto frame_bitmap = frame->shared_image_buffer->bitmap_if_present(); frame_bitmap) {
++            // Держим ссылки на последние кадры: если падение связано с деструктором Bitmap (двойной unmap),
++            // то при удержании ссылок оно сдвинется/исчезнет.
++            static Vector<RefPtr<Gfx::Bitmap>> s_kept_frames;
++            if (s_kept_frames.size() >= 8)
++                (void)s_kept_frames.take_first();
++            s_kept_frames.append(frame_bitmap);
++            auto const source_size = frame_bitmap->size();
++            if (!source_size.is_empty()) {
++                MutexLocker locker(m_snapshot_mutex);
++                auto const needed_size = static_cast<size_t>(source_size.width()) * static_cast<size_t>(source_size.height()) * 4;
++                if (m_snapshot.size() != needed_size) {
++                    m_snapshot = MUST(ByteBuffer::create_uninitialized(needed_size));
++                    m_snapshot_width = source_size.width();
++                    m_snapshot_height = source_size.height();
++                    m_snapshot_valid = false;
++                }
++                // Проверяем, что память кадра целиком отображена: Compositor может отозвать буфер
++                // в любой момент, и чтение из него даёт SEGV_ACCERR.
++                bool mapping_is_valid = true;
++                {
++                    auto const* data = reinterpret_cast<char const*>(frame_bitmap->scanline(0));
++                    auto const bytes = frame_bitmap->size_in_bytes();
++                    auto const page_size = static_cast<size_t>(sysconf(_SC_PAGESIZE));
++                    auto const aligned = reinterpret_cast<uintptr_t>(data) & ~(static_cast<uintptr_t>(page_size) - 1);
++                    auto const offset = reinterpret_cast<uintptr_t>(data) - aligned;
++                    auto const check_len = ((offset + bytes + page_size - 1) / page_size) * page_size;
++                    auto vec = ByteBuffer::create_uninitialized(check_len / page_size);
++                    if (vec.is_error() || mincore(reinterpret_cast<void*>(aligned), check_len, vec.value().data()) != 0)
++                        mapping_is_valid = false;
++                }
++                if (!mapping_is_valid) {
++/*                     warnln("ANDROID paint: буфер кадра уже отозван, кадр пропускаем"); */
++                    if (on_ready_to_paint)
++                        on_ready_to_paint();
++                    return;
++                }
+ 
+-    client().async_set_viewport(0, viewport_size(), m_device_pixel_ratio, Web::ViewportIsFullscreen::No);
+-    client().async_set_zoom_level(0, m_zoom_level);
++                // Полный кадр 1080x2285 — ~10 МБ на кадр; частичное копирование пока
++                // отключено из-за разрывов при двойной буферизации.
++                auto const swap_red_and_blue = frame_bitmap->format() == Gfx::BitmapFormat::BGRA8888;
++                auto const row_bytes = static_cast<size_t>(m_snapshot_width) * 4;
+ 
+-    set_system_visibility_state(Web::HTML::VisibilityState::Visible);
++                // Копируем кадр целиком: движок отдаёт кадры из двух буферов по очереди, а
++                // частичное копирование по damage-области давало разрывы изображения на экране.
++                (void)damage_rect;
++                auto damage = Gfx::IntRect { 0, 0, static_cast<int>(m_snapshot_width), static_cast<int>(m_snapshot_height) };
+ 
+-    // FIXME: update_palette, update system fonts
++                for (int y = damage.y(); y < damage.y() + damage.height(); ++y) {
++                    auto const* source_scanline = frame_bitmap->scanline(y);
++                    auto* target_scanline = m_snapshot.data() + static_cast<size_t>(y) * row_bytes;
++                    auto const offset = static_cast<size_t>(damage.x()) * 4;
++                    auto const length = static_cast<size_t>(damage.width()) * 4;
++                    memcpy(target_scanline + offset, source_scanline + offset, length);
++                    if (swap_red_and_blue) {
++                        // BGRA -> RGBA через 32-битные маски: три операции на пиксель вместо
++                        // трёх обращений к памяти.
++                        auto* pixels = reinterpret_cast<u32*>(target_scanline + offset);
++                        auto const count = static_cast<size_t>(damage.width());
++                        for (size_t index = 0; index < count; ++index) {
++                            auto value = pixels[index];
++                            pixels[index] = (value & 0xFF00FF00u) | ((value & 0x000000FFu) << 16) | ((value >> 16) & 0x000000FFu);
++                        }
++                    }
++                }
++                m_snapshot_valid = true;
++            }
++        }
++    }
++
++    if (on_ready_to_paint)
++        on_ready_to_paint();
+ }
+ 
+ void WebViewImplementationNative::paint_into_bitmap(void* android_bitmap_raw, AndroidBitmapInfo const& info)
+ {
+-    // Software bitmaps only for now!
++    // Software bitmaps only.
+     VERIFY((info.flags & ANDROID_BITMAP_FLAGS_IS_HARDWARE) == 0);
+ 
+-    auto android_bitmap = MUST(Gfx::Bitmap::create_wrapper(to_gfx_bitmap_format(info.format), Gfx::AlphaType::Premultiplied, { info.width, info.height }, info.stride, android_bitmap_raw));
+-    auto painter = Gfx::Painter::create(android_bitmap);
+-    if (auto* bitmap = m_client_state.has_usable_bitmap ? m_client_state.front_bitmap.bitmap.ptr() : m_backup_bitmap.ptr())
+-        painter->draw_bitmap(android_bitmap->rect().to_type<float>(), MUST(Gfx::DecodedImageFrame::create(*MUST(bitmap->clone()))), bitmap->rect(), Gfx::ScalingMode::NearestNeighbor, {}, 1.0f, Gfx::CompositingAndBlendingOperator::Copy);
+-    else
+-        painter->fill_rect(android_bitmap->rect().to_type<float>(), Gfx::Color::Magenta);
++    MutexLocker locker(m_snapshot_mutex);
++    if (m_snapshot.is_empty() || m_snapshot_width <= 0 || m_snapshot_height <= 0)
++        return;
++
++    auto target = MUST(Gfx::Bitmap::create_wrapper(Gfx::BitmapFormat::RGBA8888, Gfx::AlphaType::Premultiplied, { static_cast<int>(info.width), static_cast<int>(info.height) }, info.stride, android_bitmap_raw));
++
++    auto const copy_width = min(m_snapshot_width, target->size().width());
++    auto const copy_height = min(m_snapshot_height, target->size().height());
++
++    for (int y = 0; y < copy_height; ++y) {
++        auto const* source_scanline = m_snapshot.data() + static_cast<size_t>(y) * static_cast<size_t>(m_snapshot_width) * 4;
++        auto* target_scanline = target->scanline(y);
++        memcpy(target_scanline, source_scanline, static_cast<size_t>(copy_width) * 4);
++    }
+ }
+ 
+-void WebViewImplementationNative::set_viewport_geometry(int w, int h)
++void WebViewImplementationNative::set_viewport_geometry(int width, int height)
+ {
+-    m_viewport_size = { w, h };
++    reset_viewport_size({ width, height });
++    m_bitmap_size = { width, height };
++    // Без handle_resize() движок не пересоздаёт backing store под новый размер,
++    // не присылает кадр, и после появления клавиатуры остаётся чёрный экран.
+     handle_resize();
+ }
+ 
+-void WebViewImplementationNative::set_device_pixel_ratio(double f)
++void WebViewImplementationNative::set_device_pixel_ratio(double device_pixel_ratio)
+ {
+-    m_device_pixel_ratio = f;
++    m_device_pixel_ratio = device_pixel_ratio;
+     handle_resize();
+ }
+ 
+-void WebViewImplementationNative::set_zoom_level(double f)
++void WebViewImplementationNative::set_zoom_level(double zoom_level)
+ {
+-    m_zoom_level = f;
+-    client().async_set_zoom_level(0, m_zoom_level);
++    set_zoom(zoom_level);
+ }
+ 
+-void WebViewImplementationNative::mouse_event(Web::MouseEvent::Type event_type, float x, float y, float raw_x, float raw_y)
++void WebViewImplementationNative::mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y)
+ {
+-    Gfx::IntPoint position = { x, y };
+-    Gfx::IntPoint screen_position = { raw_x, raw_y };
+-    auto event = Web::MouseEvent {
+-        event_type,
+-        position.to_type<Web::DevicePixels>(),
+-        screen_position.to_type<Web::DevicePixels>(),
+-        Web::UIEvents::MouseButton::Primary,
+-        Web::UIEvents::MouseButton::Primary,
+-        Web::UIEvents::KeyModifier::Mod_None,
+-        0,
+-        0,
+-        0,
+-        0,
+-        Web::WheelDeltaPrecision::Discrete,
+-        Web::ScrollGesturePhase::None,
+-        0,
+-        nullptr
+-    };
++/*     warnln("ANDROID input: mouse_event x={} y={} pressed={}", x, y, pressed); */
++    Web::MouseEvent event {};
++    event.type = pressed ? Web::MouseEvent::Type::MouseDown : Web::MouseEvent::Type::MouseUp;
++    event.position = Gfx::IntPoint { static_cast<int>(x), static_cast<int>(y) }.to_type<Web::DevicePixels>();
++    event.screen_position = Gfx::IntPoint { static_cast<int>(raw_x), static_cast<int>(raw_y) }.to_type<Web::DevicePixels>();
++    event.button = button;
++    event.buttons = pressed ? static_cast<Web::UIEvents::MouseButton>(static_cast<u32>(button)) : Web::UIEvents::MouseButton::None;
++    event.modifiers = Web::UIEvents::KeyModifier::Mod_None;
++    event.wheel_delta_x = 0;
++    event.wheel_delta_y = 0;
++    event.wheel_delta_precision = Web::WheelDeltaPrecision::Discrete;
++    // NB: LibWeb в handle_mouseup отбрасывает событие, если click_count <= 0
++    //     (m_mousedown_click_count), поэтому без этого клик никогда не синтезируется.
++    event.click_count = 1;
+ 
+     enqueue_input_event(move(event));
+ }
+ 
+-NonnullRefPtr<WebView::WebContentClient> WebViewImplementationNative::bind_web_content_client()
++static Web::UIEvents::KeyCode key_code_from_android(int android_key_code)
+ {
+-    JavaEnvironment env(global_vm);
+-
+-    int socket_fds[2] {};
+-    MUST(Core::System::socketpair(AF_LOCAL, SOCK_STREAM, 0, socket_fds));
++    using KeyCode = Web::UIEvents::KeyCode;
++    switch (android_key_code) {
++    // Буквы A-Z: 29..54
++    case 29: return KeyCode::Key_A;
++    case 30: return KeyCode::Key_B;
++    case 31: return KeyCode::Key_C;
++    case 32: return KeyCode::Key_D;
++    case 33: return KeyCode::Key_E;
++    case 34: return KeyCode::Key_F;
++    case 35: return KeyCode::Key_G;
++    case 36: return KeyCode::Key_H;
++    case 37: return KeyCode::Key_I;
++    case 38: return KeyCode::Key_J;
++    case 39: return KeyCode::Key_K;
++    case 40: return KeyCode::Key_L;
++    case 41: return KeyCode::Key_M;
++    case 42: return KeyCode::Key_N;
++    case 43: return KeyCode::Key_O;
++    case 44: return KeyCode::Key_P;
++    case 45: return KeyCode::Key_Q;
++    case 46: return KeyCode::Key_R;
++    case 47: return KeyCode::Key_S;
++    case 48: return KeyCode::Key_T;
++    case 49: return KeyCode::Key_U;
++    case 50: return KeyCode::Key_V;
++    case 51: return KeyCode::Key_W;
++    case 52: return KeyCode::Key_X;
++    case 53: return KeyCode::Key_Y;
++    case 54: return KeyCode::Key_Z;
++    // Цифры 0-9: 7..16
++    case 7: return KeyCode::Key_0;
++    case 8: return KeyCode::Key_1;
++    case 9: return KeyCode::Key_2;
++    case 10: return KeyCode::Key_3;
++    case 11: return KeyCode::Key_4;
++    case 12: return KeyCode::Key_5;
++    case 13: return KeyCode::Key_6;
++    case 14: return KeyCode::Key_7;
++    case 15: return KeyCode::Key_8;
++    case 16: return KeyCode::Key_9;
++    case 62: return KeyCode::Key_Space;
++    case 66: return KeyCode::Key_Return;
++    case 67: return KeyCode::Key_Backspace;
++    case 61: return KeyCode::Key_Tab;
++    case 111: return KeyCode::Key_Escape;
++    case 19: return KeyCode::Key_Up;
++    case 20: return KeyCode::Key_Down;
++    case 21: return KeyCode::Key_Left;
++    case 22: return KeyCode::Key_Right;
++    case 122: return KeyCode::Key_Home;
++    case 123: return KeyCode::Key_End;
++    case 92: return KeyCode::Key_PageUp;
++    case 93: return KeyCode::Key_PageDown;
++    case 112: return KeyCode::Key_Delete;
++    default: return KeyCode::Key_Invalid;
++    }
++}
+ 
+-    int ui_fd = socket_fds[0];
+-    int wc_fd = socket_fds[1];
++void WebViewImplementationNative::key_event(int android_key_code, u32 code_point, u32 modifier_state, bool pressed)
++{
++    Web::KeyEvent event {};
++    event.type = pressed ? Web::KeyEvent::Type::KeyDown : Web::KeyEvent::Type::KeyUp;
++    event.key = key_code_from_android(android_key_code);
++    event.code_point = code_point;
++    // Печатный символ без управляющих модификаторов должен вставляться в поле.
++    auto modifiers = static_cast<u32>(modifier_state);
++    constexpr u32 ctrl_mask = 0x1000 | 0x2000; // META_CTRL_ON | META_ALT_ON в Android
++    event.should_insert_text = pressed && code_point != 0 && (modifiers & ctrl_mask) == 0;
++/*     warnln("ANDROID key: android_code={} web_key={} code_point={} pressed={} insert={}",
++        android_key_code, static_cast<int>(event.key), code_point, pressed, event.should_insert_text); */
++    if (pressed)
++        event.modifiers = Web::UIEvents::Mod_None;
++    enqueue_input_event(move(event));
++}
+ 
+-    // NOTE: The java object takes ownership of the socket fds
+-    env.get()->CallVoidMethod(m_java_instance, bind_webcontent_method, wc_fd);
++void WebViewImplementationNative::send_backspace()
++{
++    Web::KeyEvent down {};
++    down.type = Web::KeyEvent::Type::KeyDown;
++    down.key = Web::UIEvents::KeyCode::Key_Backspace;
++    down.code_point = 8;
++    enqueue_input_event(move(down));
+ 
+-    auto socket = MUST(Core::LocalSocket::adopt_fd(ui_fd));
+-    MUST(socket->set_blocking(true));
++    Web::KeyEvent up {};
++    up.type = Web::KeyEvent::Type::KeyUp;
++    up.key = Web::UIEvents::KeyCode::Key_Backspace;
++    enqueue_input_event(move(up));
++}
+ 
+-    auto new_client = make_ref_counted<WebView::WebContentClient>(make<IPC::Transport>(move(socket)), *this);
++void WebViewImplementationNative::wheel_event(float x, float y, double delta_x, double delta_y, int)
++{
++    Web::MouseEvent event {};
++    event.type = Web::MouseEvent::Type::MouseWheel;
++    event.position = Gfx::IntPoint { static_cast<int>(x), static_cast<int>(y) }.to_type<Web::DevicePixels>();
++    event.screen_position = event.position;
++    event.button = Web::UIEvents::MouseButton::None;
++    event.buttons = Web::UIEvents::MouseButton::None;
++    event.modifiers = Web::UIEvents::KeyModifier::Mod_None;
++    event.wheel_delta_x = static_cast<int>(delta_x);
++    event.wheel_delta_y = static_cast<int>(delta_y);
++    event.wheel_delta_precision = Web::WheelDeltaPrecision::Precise;
+ 
+-    return new_client;
++    enqueue_input_event(move(event));
+ }
+ 
+ }
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index c5833714fe..a35faba477 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -6,43 +6,58 @@
+ 
+ #pragma once
+ 
+-#include <LibWebView/ViewImplementation.h>
++#include <AK/Mutex.h>
++#include <LibGfx/Forward.h>
++#include <LibWebView/HeadlessWebView.h>
+ #include <android/bitmap.h>
+ #include <jni.h>
+ 
+ namespace Ladybird {
+ 
+-class WebViewImplementationNative : public WebView::ViewImplementation {
++// A view that shows its page in an Android Bitmap. Frames arrive in the view's backing stores, which the Compositor
++// paints into in CPU memory while the view is not showing frames in a remote layer.
++class WebViewImplementationNative final : public WebView::HeadlessWebView {
+ public:
+-    WebViewImplementationNative(jobject thiz);
++    static NonnullOwnPtr<WebViewImplementationNative> create(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
++    virtual ~WebViewImplementationNative() override;
+ 
+-    virtual Web::DevicePixelSize viewport_size() const override { return m_viewport_size; }
+-    virtual Gfx::IntPoint to_content_position(Gfx::IntPoint p) const override { return p; }
+-    virtual Gfx::IntPoint to_widget_position(Gfx::IntPoint p) const override { return p; }
+-    virtual void update_zoom() override { }
+-
+-    NonnullRefPtr<WebView::WebContentClient> bind_web_content_client();
+-
+-    virtual void initialize_client(CreateNewClient) override;
++    jobject java_instance() const { return m_java_instance; }
+ 
+     void paint_into_bitmap(void* android_bitmap_raw, AndroidBitmapInfo const& info);
+ 
+-    void set_viewport_geometry(int w, int h);
++    void set_viewport_geometry(int width, int height);
++    void set_device_pixel_ratio(double device_pixel_ratio);
+     void set_zoom_level(double zoom_level);
+-    void set_device_pixel_ratio(double f);
+ 
+-    void mouse_event(Web::MouseEvent::Type event_type, float x, float y, float raw_x, float raw_y);
++    void mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y);
++    // Отправляет Backspace в движок (нужен IME для удаления символов).
++    void send_backspace();
++    // Клавиатурное событие из Android: key_code — android.view.KeyEvent.KEYCODE_*,
++    // code_point — печатный символ (event.unicodeChar), pressed — true для down.
++    void key_event(int android_key_code, u32 code_point, u32 modifier_state, bool pressed);
++    void wheel_event(float x, float y, double delta_x, double delta_y, int modifiers);
+ 
+     static jclass global_class_reference;
+-    static jmethodID bind_webcontent_method;
+     static jmethodID invalidate_layout_method;
+     static jmethodID on_load_start_method;
+-
+-    jobject java_instance() const { return m_java_instance; }
++    static jmethodID on_ime_state_method;
+ 
+ private:
+-    jobject m_java_instance = nullptr;
+-    Web::DevicePixelSize m_viewport_size;
++    WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
++
++    // ^WebView::ViewImplementation
++    virtual void did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage_rect) override;
++
++    jobject m_java_instance;
++    Gfx::IntSize m_bitmap_size;
++    // Собственная копия последнего кадра (RGBA8888): читать буфер кадра в момент Java-отрисовки небезопасно.
++    ByteBuffer m_snapshot;
++    int m_snapshot_width { 0 };
++    // Снимок согласован только после копирования целого кадра.
++    bool m_snapshot_valid { false };
++    int m_snapshot_height { 0 };
++    // Кадр копируется в потоке IPC/EventLoop, а читается в Java-потоке при отрисовке.
++    Mutex m_snapshot_mutex;
+ };
+ 
+ }
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index b4ab29e634..862db95105 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -10,9 +10,9 @@
+ using namespace Ladybird;
+ 
+ jclass WebViewImplementationNative::global_class_reference;
+-jmethodID WebViewImplementationNative::bind_webcontent_method;
+ jmethodID WebViewImplementationNative::invalidate_layout_method;
+ jmethodID WebViewImplementationNative::on_load_start_method;
++jmethodID WebViewImplementationNative::on_ime_state_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -26,12 +26,7 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     WebViewImplementationNative::global_class_reference = reinterpret_cast<jclass>(env->NewGlobalRef(local_class));
+     env->DeleteLocalRef(local_class);
+ 
+-    auto method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "bindWebContentService", "(I)V");
+-    if (!method)
+-        TODO();
+-    WebViewImplementationNative::bind_webcontent_method = method;
+-
+-    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "invalidateLayout", "()V");
++    auto method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "invalidateLayout", "()V");
+     if (!method)
+         TODO();
+     WebViewImplementationNative::invalidate_layout_method = method;
+@@ -40,6 +35,11 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_load_start_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onImeStateChanged", "(ZIILjava/lang/String;Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_ime_state_method = method;
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+@@ -49,8 +49,9 @@ extern "C" JNIEXPORT jlong JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env, jobject thiz)
+ {
+     auto ref = env->NewGlobalRef(thiz);
+-    auto instance = reinterpret_cast<jlong>(new WebViewImplementationNative(ref));
+-    return instance;
++    // Пустая тема: Android-вью использует системные цвета по умолчанию.
++    auto view = WebViewImplementationNative::create(ref, {}, { 1, 1 }).leak_ptr();
++    return reinterpret_cast<jlong>(view);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -100,8 +101,15 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jo
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     char const* raw_url = env->GetStringUTFChars(url, nullptr);
+-    auto ak_url = URL::create_with_url_or_path(StringView { raw_url, strlen(raw_url) });
++    auto raw_url_string = StringView { raw_url, strlen(raw_url) };
++    warnln("Android load(): входная строка '{}'", raw_url_string);
++    auto ak_url = URL::create_with_url_or_path(raw_url_string);
+     env->ReleaseStringUTFChars(url, raw_url);
++    if (!ak_url.has_value()) {
++        warnln("Android load(): не удалось разобрать URL из '{}'", raw_url_string);
++        return;
++    }
++    warnln("Android load(): итоговый URL '{}'", ak_url.value().serialize());
+     impl->load(ak_url.release_value());
+ }
+ 
+@@ -115,6 +123,113 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeSetDevicePixelRatio(JNI
+     impl->set_device_pixel_ratio(ratio);
+ }
+ 
++static Utf16String utf16_from_jstring(JNIEnv* env, jstring value)
++{
++    if (value == nullptr)
++        return {};
++    auto const* chars = env->GetStringUTFChars(value, nullptr);
++    if (chars == nullptr)
++        return {};
++    auto result = Utf16String::from_utf8(StringView { chars, strlen(chars) });
++    env->ReleaseStringUTFChars(value, chars);
++    return result;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCommitText(JNIEnv*, jobject /* thiz */, jlong, jstring, jint, jint);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCommitText(JNIEnv* env, jobject /* thiz */, jlong instance, jstring text, jint replacement_start, jint replacement_length)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    auto value = utf16_from_jstring(env, text);
++/*     warnln("ANDROID ime: commit_text len={} replace_start={} replace_len={}", value.length_in_code_units(), replacement_start, replacement_length); */
++    impl->commit_text_from_input_method(value, replacement_start, replacement_length);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv*, jobject /* thiz */, jlong, jstring);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv* env, jobject /* thiz */, jlong instance, jstring text)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    auto value = utf16_from_jstring(env, text);
++/*     warnln("ANDROID ime: set_marked len={}", value.length_in_code_units()); */
++    impl->set_marked_text_from_input_method(value);
++}
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeKeyEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jint, jint, jboolean);
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeKeyEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint key_code, jint code_point, jint modifier_state, jboolean pressed)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->key_event(key_code, static_cast<u32>(code_point), static_cast<u32>(modifier_state), pressed == JNI_TRUE);
++    return JNI_TRUE;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeDeleteBackward(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeDeleteBackward(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->send_backspace();
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeUnmarkText(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeUnmarkText(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->unmark_text_from_input_method();
++}
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    return impl->input_method_state().is_enabled ? JNI_TRUE : JNI_FALSE;
++}
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    return impl->can_navigate_back() ? JNI_TRUE : JNI_FALSE;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->traverse_the_history_by_delta(-1);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong, jfloat, jfloat, jfloat, jfloat);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong instance, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->wheel_event(x, y, delta_x, delta_y, 0);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat);
+ 
+@@ -123,23 +238,12 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, job
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+ 
+-    Web::MouseEvent::Type web_event_type;
+-
+     // These integers are defined in Android's MotionEvent.
+     // See https://developer.android.com/reference/android/view/MotionEvent#constants_1
+-    if (event_type == 0) {
+-        // MotionEvent.ACTION_DOWN
+-        web_event_type = Web::MouseEvent::Type::MouseDown;
+-    } else if (event_type == 1) {
+-        // MotionEvent.ACTION_UP
+-        web_event_type = Web::MouseEvent::Type::MouseUp;
+-    } else if (event_type == 2) {
+-        // MotionEvent.ACTION_MOVE
+-        web_event_type = Web::MouseEvent::Type::MouseMove;
+-    } else {
+-        // Unknown event type, default to MouseUp
+-        web_event_type = Web::MouseEvent::Type::MouseUp;
+-    }
++    bool pressed = event_type == 0;
++    // ACTION_MOVE тоже означает «палец прижат», но для веба это движение без нажатия.
++    if (event_type == 2)
++        return;
+ 
+-    impl->mouse_event(web_event_type, x, y, raw_x, raw_y);
++    impl->mouse_event(Web::UIEvents::MouseButton::Primary, pressed, x, y, raw_x, raw_y);
+ }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/CompositorService.kt b/UI/Android/src/main/java/org/serenityos/ladybird/CompositorService.kt
+new file mode 100644
+index 0000000000..64396a24f0
+--- /dev/null
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/CompositorService.kt
+@@ -0,0 +1,27 @@
++/**
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package org.serenityos.ladybird
++
++import android.os.Message
++
++class CompositorService : LadybirdServiceBase("CompositorService") {
++    override fun handleServiceSpecificMessage(msg: Message): Boolean {
++        return false
++    }
++
++    init {
++        nativeInit()
++    }
++
++    external fun nativeInit()
++
++    companion object {
++        init {
++            System.loadLibrary("compositorservice")
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/org/serenityos/ladybird/HelperServiceLauncher.kt
+new file mode 100755
+index 0000000000..f0bcada270
+--- /dev/null
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/HelperServiceLauncher.kt
+@@ -0,0 +1,53 @@
++/**
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package org.serenityos.ladybird
++
++import android.content.Context
++import android.content.Intent
++import android.os.ParcelFileDescriptor
++import android.util.Log
++import java.util.concurrent.Executors
++
++/**
++ * Поднимает сервисы Ladybird (WebContent, RequestServer, ImageDecoder) отдельными процессами.
++ *
++ * Через Intent файловый дескриптор передать нельзя («Not allowed to write file descriptors here»),
++ * поэтому используем bindService + Messenger. Важно: колбэк привязки выполняем на отдельном
++ * executor'е — нативный код запускает сервис синхронно из главного потока и сразу ждёт первый
++ * IPC-ответ, поэтому главный поток занят и колбэк на нём выполниться не успеет.
++ */
++object HelperServiceLauncher {
++    private val connectionExecutor = Executors.newSingleThreadExecutor()
++    private val connections = mutableListOf<LadybirdServiceConnection>()
++
++    @JvmStatic
++    fun bind(context: Context, serviceName: String, ipcFd: Int, resourceDir: String) {
++        val serviceClass = when (serviceName) {
++            "WebContent" -> WebContentService::class.java
++            "RequestServer" -> RequestServerService::class.java
++            "ImageDecoder" -> ImageDecoderService::class.java
++            "Compositor" -> CompositorService::class.java
++            else -> {
++                Log.e("Ladybird", "Неизвестный сервис: $serviceName")
++                return
++            }
++        }
++
++        val connector = LadybirdServiceConnection(ipcFd, resourceDir)
++        connector.onDisconnect = {
++            Log.e("Ladybird", "Сервис $serviceName завершился")
++        }
++
++        context.bindService(
++            Intent(context, serviceClass),
++            Context.BIND_AUTO_CREATE,
++            connectionExecutor,
++            connector
++        )
++        connections.add(connector)
++    }
++}
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 48892475b8..d3717283f8 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -25,6 +25,16 @@ import kotlin.io.path.isDirectory
+ import kotlin.io.path.outputStream
+ 
+ class LadybirdActivity : AppCompatActivity() {
++    @Deprecated("Deprecated in Java")
++    override fun onBackPressed() {
++        if (view.canGoBack()) {
++            view.goBack()
++            return
++        }
++        @Suppress("DEPRECATION")
++        super.onBackPressed()
++    }
++
+ 
+     private lateinit var binding: ActivityMainBinding
+     private lateinit var resourceDir: String
+@@ -79,7 +89,12 @@ class LadybirdActivity : AppCompatActivity() {
+         urlEditText = binding.urlEditText
+         view = binding.webView
+         view.onLoadStart = { url: String, _ ->
+-            urlEditText.setText(url, TextView.BufferType.EDITABLE)
++            // Колбэк приходит из нативного потока движка: трогать UI можно только в main.
++            runOnUiThread {
++                // about:blank прилетает как промежуточное состояние и затирает реальный адрес.
++                if (url.isNotEmpty() && !url.startsWith("about:"))
++                    urlEditText.setText(url, TextView.BufferType.EDITABLE)
++            }
+         }
+         urlEditText.setOnEditorActionListener { textView: TextView, actionId: Int, _: KeyEvent? ->
+             when (actionId) {
+@@ -87,8 +102,28 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+             false
+         }
++
++        // Аппаратная клавиша Enter (и часть клавиатур) не приходит как IME-действие,
++        // поэтому переход по адресу вешаем ещё и на обычный key listener.
++        urlEditText.setOnKeyListener { v, keyCode, event ->
++            if (event.action == KeyEvent.ACTION_DOWN && (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
++                (v as EditText).clearFocus()
++                view.loadURL(urlEditText.text.toString())
++                true
++            } else {
++                false
++            }
++        }
+         view.initialize(resourceDir)
+-        view.loadURL(intent.dataString ?: "https://ladybird.dev")
++        // WebContent-процесс стартует асинхронно: если позвать load() сразу, навигация
++        // теряется (клиент ещё не готов). Даём процессу подняться и грузим после layout.
++        val startUrl = intent.dataString ?: "https://ladybird.dev"
++        binding.webView.postDelayed({
++            // Сразу показываем адрес в строке: колбэк on_url_change может прийти позже
++            // (или не прийти при первом переходе), и тогда там остаётся about:blank.
++            urlEditText.setText(startUrl, TextView.BufferType.EDITABLE)
++            view.loadURL(startUrl)
++        }, 1500)
+     }
+ 
+     override fun onStart() {
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
+index c4c5cc1b5d..5200a27778 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
+@@ -24,42 +24,35 @@ const val MSG_TRANSFER_SOCKET = 2
+ abstract class LadybirdServiceBase(protected val TAG: String) : Service() {
+     private val threadPool = Executors.newCachedThreadPool()
+     protected lateinit var resourceDir: String
++    private val timerService = TimerExecutorService()
+ 
+     override fun onCreate() {
+         super.onCreate()
+         Log.i(TAG, "Creating Service")
+     }
+ 
+-    override fun onDestroy() {
+-        super.onDestroy()
+-        Log.i(TAG, "Destroying Service")
+-    }
+-
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+         Log.i(TAG, "Start command received")
+         return super.onStartCommand(intent, flags, startId)
+     }
+ 
++    override fun onBind(p0: Intent?): IBinder? {
++        // FIXME: Check the intent to make sure it's legit
++        return Messenger(IncomingHandler(WeakReference(this))).binder
++    }
++
++
+     private fun handleTransferSockets(msg: Message) {
+         val bundle = msg.data
+-        // FIXME: Handle garbage messages from wierd clients
+         val ipcSocket = bundle.getParcelable<ParcelFileDescriptor>("IPC_SOCKET")!!
+         createThread(ipcSocket)
+     }
+ 
+     private fun handleSetResourceRoot(msg: Message) {
+-        // FIXME: Handle this being already set, not being present, etc
+         resourceDir = msg.data.getString("PATH")!!
+-
+-        initNativeCode(resourceDir, TAG)
++        initNativeCode(resourceDir, TAG, timerService)
+     }
+ 
+-    override fun onBind(p0: Intent?): IBinder? {
+-        // FIXME: Check the intent to make sure it's legit
+-        return Messenger(IncomingHandler(WeakReference(this))).binder
+-    }
+-
+-
+     private fun createThread(ipcSocket: ParcelFileDescriptor) {
+         threadPool.execute {
+             nativeThreadLoop(ipcSocket.detachFd())
+@@ -67,7 +60,7 @@ abstract class LadybirdServiceBase(protected val TAG: String) : Service() {
+     }
+ 
+     private external fun nativeThreadLoop(ipcSocket: Int)
+-    private external fun initNativeCode(resourceDir: String, tagName: String);
++    private external fun initNativeCode(resourceDir: String, tagName: String, timerService: TimerExecutorService);
+ 
+     abstract fun handleServiceSpecificMessage(msg: Message): Boolean
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index d1ed3a2698..4189f027b8 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -7,16 +7,38 @@
+ package org.serenityos.ladybird
+ 
+ import android.content.Context
++import kotlin.math.abs
+ import android.graphics.Bitmap
+ import android.graphics.Canvas
+ import android.util.AttributeSet
++import android.text.InputType
++import android.view.KeyEvent
+ import android.view.MotionEvent
++import android.view.inputmethod.BaseInputConnection
++import android.view.inputmethod.EditorInfo
++import android.view.inputmethod.InputConnection
++import android.os.Handler
++import android.os.Looper
++import android.view.inputmethod.InputMethodManager
+ import android.view.View
+ 
+ // FIXME: This should (eventually) implement NestedScrollingChild3 and ScrollingView
+ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attributeSet) {
+     private val viewImpl = WebViewImplementation(this)
+     private lateinit var contentBitmap: Bitmap
++
++    // Состояние IME, которое сообщает движок.
++    private var imeEnabled: Boolean = false
++    private var imeCursor: Int = 0
++    private var imeAnchor: Int = 0
++    private var imeTextBefore: String = ""
++    private var imeTextAfter: String = ""
++    private var inputConnection: ImeInputConnection? = null
++
++    init {
++        isFocusable = true
++        isFocusableInTouchMode = true
++    }
+     var onLoadStart: (url: String, isRedirect: Boolean) -> Unit = { _, _ -> }
+ 
+     fun initialize(resourceDir: String) {
+@@ -31,23 +53,175 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.loadURL(url)
+     }
+ 
+-    override fun onTouchEvent(event: MotionEvent): Boolean {
+-        // The native side only supports down, move, and up events.
+-        // So, ignore any other MotionEvents.
+-        if (event.action != MotionEvent.ACTION_DOWN &&
+-            event.action != MotionEvent.ACTION_MOVE &&
+-            event.action != MotionEvent.ACTION_UP) {
+-            return super.onTouchEvent(event);
+-        }
++    fun canGoBack(): Boolean = viewImpl.canGoBack()
+ 
+-        // FIXME: We are passing these through as mouse events.
+-        // We should really be handling them as touch events.
+-        // (And we should handle scrolling - right now you have tap and drag the scrollbar!)
+-        viewImpl.mouseEvent(event.action, event.x, event.y, event.rawX, event.rawY)
++    fun goBack() {
++        viewImpl.goBack()
++    }
++
++    // --- IME ---
++
++    override fun onCheckIsTextEditor(): Boolean = true
++
++    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
++        val codePoint = event.unicodeChar
++        viewImpl.keyEvent(keyCode, codePoint, event.metaState, true)
++        return true
++    }
+ 
++    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
++        viewImpl.keyEvent(keyCode, 0, event.metaState, false)
+         return true
+     }
+ 
++    override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
++        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or
++            InputType.TYPE_TEXT_FLAG_MULTI_LINE or
++            InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
++        outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE or EditorInfo.IME_FLAG_NO_FULLSCREEN
++        outAttrs.initialSelStart = imeCursor
++        outAttrs.initialSelEnd = imeAnchor
++        if (inputConnection == null)
++            inputConnection = ImeInputConnection()
++        return inputConnection
++    }
++
++    // Движок сообщает о фокусе на поле ввода через onImeStateChanged, но на Android этот
++    // колбэк приходит не всегда. Как фолбэк: после тапа спрашиваем состояние IME у движка.
++    private fun scheduleImeCheck() {
++        Handler(Looper.getMainLooper()).postDelayed({
++            if (!isAttachedToWindow || !viewImpl.isImeEnabled())
++                return@postDelayed
++            if (!hasFocus())
++                requestFocus()
++            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return@postDelayed
++            imm.restartInput(this)
++            imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
++        }, 250)
++    }
++
++    // Вызывается из native: движок сменил состояние ввода (фокус на поле).
++    fun onImeStateChanged(
++        enabled: Boolean,
++        cursorPosition: Int,
++        anchorPosition: Int,
++        textBeforeCursor: String,
++        textAfterCursor: String,
++    ) {
++        val wasEnabled = imeEnabled
++        imeEnabled = enabled
++        imeCursor = cursorPosition
++        imeAnchor = anchorPosition
++        imeTextBefore = textBeforeCursor
++        imeTextAfter = textAfterCursor
++
++        // Колбэк приходит на каждое изменение состояния (каретка, текст, выделение), а не только
++        // на переход фокуса. Реагируем ТОЛЬКО на смену "поле в фокусе / не в фокусе", иначе
++        // restartInput вызывается бесконечно и ввод теряется.
++        if (wasEnabled == enabled)
++            return
++
++
++        // Показ/скрытие клавиатуры нельзя делать синхронно из нативного колбэка —
++        // откладываем на следующий тик UI-потока.
++        Handler(Looper.getMainLooper()).post {
++            val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return@post
++            if (!enabled) {
++                imm.hideSoftInputFromWindow(windowToken, 0)
++                return@post
++            }
++            if (!hasFocus())
++                requestFocus()
++            imm.restartInput(this)
++            imm.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
++        }
++    }
++
++    private inner class ImeInputConnection : BaseInputConnection(this@WebView, false) {
++        override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
++            val value = text?.toString() ?: return true
++            viewImpl.commitText(value, 0, 0)
++            return true
++        }
++
++        override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
++            viewImpl.setMarkedText(text?.toString() ?: "")
++            return true
++        }
++
++        override fun finishComposingText(): Boolean {
++            viewImpl.unmarkText()
++            return true
++        }
++
++        override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
++            // Движок сам применит удаление к композиции; для простых правок шлём backspace.
++            if (beforeLength > 0 && afterLength == 0) {
++                repeat(beforeLength) { viewImpl.deleteBackward() }
++                return true
++            }
++            return super.deleteSurroundingText(beforeLength, afterLength)
++        }
++
++        override fun getTextBeforeCursor(length: Int, flags: Int): CharSequence {
++            val text = imeTextBefore
++            return if (length >= text.length) text else text.takeLast(length)
++        }
++
++        override fun getTextAfterCursor(length: Int, flags: Int): CharSequence {
++            val text = imeTextAfter
++            return if (length >= text.length) text else text.take(length)
++        }
++    }
++
++    // Последняя позиция пальца: нужна, чтобы превращать drag в прокрутку колесом.
++    private var lastTouchY: Float = 0f
++    private var lastTouchX: Float = 0f
++    private var touchSlopReached: Boolean = false
++
++    override fun onTouchEvent(event: MotionEvent): Boolean {
++        when (event.action) {
++            MotionEvent.ACTION_DOWN -> {
++                // Ключевой момент: мы перехватываем touch и не вызываем super.onTouchEvent(),
++                // поэтому View сам не забирает фокус. Без Android-фокуса IME вообще не подключается
++                // к нашему InputConnection (mServedView = null в dumpsys input_method).
++                if (!hasFocus())
++                    requestFocus()
++                lastTouchY = event.y
++                lastTouchX = event.x
++                touchSlopReached = false
++                viewImpl.mouseEvent(event.action, event.x, event.y, event.rawX, event.rawY)
++                return true
++            }
++
++            MotionEvent.ACTION_MOVE -> {
++                val dy = event.y - lastTouchY
++                val dx = event.x - lastTouchX
++                lastTouchY = event.y
++                lastTouchX = event.x
++
++                if (!touchSlopReached) {
++                    if (abs(dy) < 8f && abs(dx) < 8f)
++                        return true
++                    touchSlopReached = true
++                }
++
++                // Прокрутка: положительная дельта колеса прокручивает вниз.
++                viewImpl.wheelEvent(event.x, event.y, -dx, -dy)
++                return true
++            }
++
++            MotionEvent.ACTION_UP -> {
++                viewImpl.mouseEvent(event.action, event.x, event.y, event.rawX, event.rawY)
++                if (!touchSlopReached)
++                    scheduleImeCheck()
++                return true
++            }
++
++            else -> return super.onTouchEvent(event)
++        }
++    }
++
+     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+         super.onSizeChanged(w, h, oldw, oldh)
+         contentBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+@@ -57,6 +231,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+         // FIXME: Account for scroll offset when view supports scrolling
+         viewImpl.setViewportGeometry(w, h)
++        // Перерисовываем, когда движок пришлёт кадр нового размера.
++        invalidate()
+     }
+ 
+     override fun onDraw(canvas: Canvas) {
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index 9de762dcbe..876fd86b93 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -54,6 +54,52 @@ class WebViewImplementation(private val view: WebView) {
+         nativeMouseEvent(nativeInstance, eventType, x, y, rawX, rawY)
+     }
+ 
++    fun wheelEvent(x: Float, y: Float, deltaX: Float, deltaY: Float) {
++        nativeWheelEvent(nativeInstance, x, y, deltaX, deltaY)
++    }
++
++    fun canGoBack(): Boolean = nativeCanGoBack(nativeInstance)
++
++    // Состояние IME по данным движка: true — сфокусировано поле ввода.
++    fun isImeEnabled(): Boolean = nativeIsImeEnabled(nativeInstance)
++
++    // --- ввод текста (IME) ---
++
++    fun commitText(text: String, replacementStart: Int, replacementLength: Int) {
++        nativeCommitText(nativeInstance, text, replacementStart, replacementLength)
++    }
++
++    fun setMarkedText(text: String) {
++        nativeSetMarkedText(nativeInstance, text)
++    }
++
++    fun unmarkText() {
++        nativeUnmarkText(nativeInstance)
++    }
++
++    fun deleteBackward() {
++        nativeDeleteBackward(nativeInstance)
++    }
++
++    fun keyEvent(keyCode: Int, codePoint: Int, modifierState: Int, pressed: Boolean) {
++        nativeKeyEvent(nativeInstance, keyCode, codePoint, modifierState, pressed)
++    }
++
++    // Вызывается из native при изменении состояния IME (фокус на поле ввода).
++    fun onImeStateChanged(
++        enabled: Boolean,
++        cursorPosition: Int,
++        anchorPosition: Int,
++        textBeforeCursor: String,
++        textAfterCursor: String,
++    ) {
++        view.onImeStateChanged(enabled, cursorPosition, anchorPosition, textBeforeCursor, textAfterCursor)
++    }
++
++    fun goBack() {
++        nativeGoBack(nativeInstance)
++    }
++
+     // Functions called from native code
+     fun bindWebContentService(ipcFd: Int) {
+         val connector = LadybirdServiceConnection(ipcFd, resourceDir)
+@@ -88,6 +134,15 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeSetDevicePixelRatio(instance: Long, ratio: Float)
+     private external fun nativeLoadURL(instance: Long, url: String)
+     private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float)
++    private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float)
++    private external fun nativeCanGoBack(instance: Long): Boolean
++    private external fun nativeIsImeEnabled(instance: Long): Boolean
++    private external fun nativeCommitText(instance: Long, text: String, replacementStart: Int, replacementLength: Int)
++    private external fun nativeSetMarkedText(instance: Long, text: String)
++    private external fun nativeUnmarkText(instance: Long)
++    private external fun nativeDeleteBackward(instance: Long)
++    private external fun nativeKeyEvent(instance: Long, keyCode: Int, codePoint: Int, modifierState: Int, pressed: Boolean)
++    private external fun nativeGoBack(instance: Long)
+ 
+     companion object {
+         /*
+diff --git a/UI/CMakeLists.txt b/UI/CMakeLists.txt
+index 61bef23f27..94c0089931 100644
+--- a/UI/CMakeLists.txt
++++ b/UI/CMakeLists.txt
+@@ -157,7 +157,11 @@ else()
+     set(LADYBIRD_TARGET ladybird PRIVATE)
+ endif()
+ 
+-set(LADYBIRD_LIBS AK LibCore LibGfx LibIPC LibMain LibThreading LibWebView LibURL LibWakeLock LibGamepad hubipc)
++set(LADYBIRD_LIBS AK LibCore LibGfx LibIPC LibMain LibThreading LibWebView LibURL LibWakeLock hubipc)
++if (NOT ANDROID)
++    # На Android SDL3 тянет за собой SDLActivity из Java-слоя SDL, которого в APK нет.
++    list(APPEND LADYBIRD_LIBS LibGamepad)
++endif()
+ # NB: Where the Hub is a process of its own, the UI must not be able to reach into it.
+ if (LINUX OR APPLE)
+     target_compile_definitions(${LADYBIRD_TARGET} LADYBIRD_HUB_IN_OWN_PROCESS)
+@@ -228,6 +232,6 @@ if (APPLE)
+     add_custom_target(sign_ladybird_bundle ALL DEPENDS "${bundle_signed_stamp}")
+ endif()
+ 
+-if(NOT CMAKE_SKIP_INSTALL_RULES)
++if(NOT CMAKE_SKIP_INSTALL_RULES AND NOT ANDROID)
+     include(cmake/InstallRules.cmake)
+ endif()
+diff --git a/vcpkg.json b/vcpkg.json
+index 8cd73935f8..105319ea9a 100644
+--- a/vcpkg.json
++++ b/vcpkg.json
+@@ -61,7 +61,7 @@
+     },
+     {
+       "name": "harfbuzz",
+-      "platform": "linux | bsd | windows",
++      "platform": "linux | bsd | windows | android",
+       "features": [
+         "freetype",
+         "icu"
+@@ -244,6 +244,9 @@
+       "platform": "android",
+       "default-features": false,
+       "features": [
++        "freetype",
++        "harfbuzz",
++        "icu",
+         "vulkan"
+       ]
+     },

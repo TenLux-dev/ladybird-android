@@ -1,0 +1,93 @@
+From 465dc4e68c1f4ea1d2c313806c3d4700af0944f4 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Tue, 8 Dec 2026 01:06:20 +1000
+Subject: [PATCH 42/73] UI/Android: Offer a restart when the page process dies
+
+---
+ .../serenityos/ladybird/LadybirdActivity.kt   | 34 +++++++++++++++++++
+ .../java/org/serenityos/ladybird/WebView.kt   |  3 ++
+ .../ladybird/WebViewImplementation.kt         |  4 ++-
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 95d39b8089..60b854d009 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -358,6 +358,9 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onSelectedText = { text ->
+             runOnUiThread { copyToClipboard(text) }
+         }
++        tab.webView.onProcessDied = {
++            runOnUiThread { handlePageProcessDied() }
++        }
+         tab.webView.onContextMenu = { kind, linkUrl, pageUrl, selectedText ->
+             runOnUiThread { showContextMenu(kind, linkUrl, pageUrl, selectedText) }
+         }
+@@ -941,6 +944,37 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+ 
++    /**
++     * Процесс страницы умер (нехватка памяти или падение). Движок нельзя поднять
++     * заново в том же процессе, поэтому предлагаем перезапуск: вкладки вернутся
++     * из сохранённой сессии.
++     */
++    private fun handlePageProcessDied() {
++        if (isFinishing || isDestroyed)
++            return
++        LucentDialogs.sheet(
++            this,
++            "Страница упала",
++            listOf(
++                LucentDialogs.Item("Перезапустить браузер", subtitle = "вкладки восстановятся", accent = true),
++                LucentDialogs.Item("Остаться как есть"),
++            ),
++            onPick = { index ->
++                if (index == 0)
++                    restartBrowser()
++            },
++        )
++    }
++
++    private fun restartBrowser() {
++        saveSession()
++        val intent = Intent(this, LadybirdActivity::class.java).apply {
++            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
++        }
++        startActivity(intent)
++        android.os.Process.killProcess(android.os.Process.myPid())
++    }
++
+     /** Возвращаем текущую вкладку на стартовую страницу, не создавая новую. */
+     private fun goToStartPageInCurrentTab() {
+         val tab = tabs.getOrNull(activeIndex) ?: return
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index a99637d5cd..67c86fd4c6 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -57,6 +57,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     /** Движок отдал выделенный текст (после запроса копирования). */
+     var onSelectedText: (text: String) -> Unit = { }
+ 
++    /** Процесс страницы умер — восстановить движок на месте нельзя. */
++    var onProcessDied: () -> Unit = { }
++
+     /** Контекстное меню: (вид, адрес ссылки, адрес страницы, выделенный текст). */
+     var onContextMenu: (kind: Int, linkUrl: String, pageUrl: String, selectedText: String) -> Unit =
+         { _, _, _, _ -> }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index 625a5212f5..ad47aa0479 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -210,8 +210,10 @@ class WebViewImplementation(private val view: WebView) {
+     fun bindWebContentService(ipcFd: Int) {
+         val connector = LadybirdServiceConnection(ipcFd, resourceDir)
+         connector.onDisconnect = {
+-            // FIXME: Notify impl that service is dead and might need restarted
++            // Процесс страницы умер (Android его убил или он упал). Восстановить
++            // движок на месте нельзя — предлагаем перезапустить браузер.
+             Log.e("WebContentView", "WebContent Died! :(")
++            view.onProcessDied()
+         }
+         // FIXME: Unbind this at some point maybe
+         view.context.bindService(

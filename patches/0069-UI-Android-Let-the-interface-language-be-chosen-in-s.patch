@@ -1,0 +1,264 @@
+From 31a1efaec5e1e08a0144754ac86ce96ebc878dfe Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 14:38:31 +1000
+Subject: [PATCH 69/73] UI/Android: Let the interface language be chosen in
+ settings
+
+---
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  | 12 +++---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 16 ++++++++
+ .../ladybird/LadybirdServiceConnection.kt     | 30 +++++++++-----
+ .../java/tech/tenlux/ladybird/LocaleHelper.kt | 40 ++++++++++++++++++
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 41 +++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  4 ++
+ UI/Android/src/main/res/values/strings.xml    |  4 ++
+ 7 files changed, 129 insertions(+), 18 deletions(-)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/LocaleHelper.kt
+
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 144514c270..24a26aa5f0 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -307,11 +307,9 @@ Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv*, jobject /*
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv*, jobject /* thiz */)
+ {
+-    // EventLoopManager НЕ удаляем: LibCore держит его в статическом указателе, и удаление оставило бы
+-    // висячий указатель — тогда повторный init в живом процессе падает на VERIFY(did_install), а
+-    // отложенные события зовут методы разрушенного менеджера. Процесс всё равно завершается вместе
+-    // с приложением, так что ресурсы освободит ОС.
+-    s_main_event_loop = nullptr;
+-    s_schedule_event_loop_method = nullptr;
+-    s_application = nullptr;
++    // Ничего не сбрасываем: нативное состояние (Application, EventLoopManager, main event loop, JNI
++    // ссылки) живёт столько же, сколько процесс. Если активити пересоздаётся (смена языка, поворот,
++    // ночная тема), initNativeCode выходит рано и только перепривязывает Activity — иначе новый
++    // WebViewImplementationNative падает на обнулённых указателях.
++    // EventLoopManager не удаляем по той же причине: LibCore держит его в статическом указателе.
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 34a08a5e72..af21d6e0eb 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -111,6 +111,10 @@ class LadybirdActivity : AppCompatActivity() {
+         android.widget.Toast.makeText(this, getString(R.string.press_back_again_to_exit), android.widget.Toast.LENGTH_SHORT).show()
+     }
+ 
++    override fun attachBaseContext(newBase: android.content.Context) {
++        super.attachBaseContext(LocaleHelper.wrap(newBase))
++    }
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+ 
+@@ -170,6 +174,7 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)
++        appliedLocaleTag = currentLocaleTag()
+ 
+         // Разбор прошлых падений — в фоне: система отдаёт историю через binder, на main это лишние мс.
+         Thread({ CrashReports.collect(applicationContext) }, "crash-reports").start()
+@@ -630,11 +635,22 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     override fun onResume() {
+         super.onResume()
++        // Язык могли сменить в настройках, пока мы были в фоне: пересоздаёмся, чтобы строки обновились.
++        if (appliedLocaleTag != null && appliedLocaleTag != currentLocaleTag()) {
++            recreate()
++            return
++        }
+         view.setSystemVisibility(true)
+         // Если обновление ждало разрешения «установка из этого приложения» — продолжаем установку.
+         UpdateInstaller.retryIfReady(this)
+     }
+ 
++    /** Режим языка + фактическая локаль: меняются — пересоздаём активити. */
++    private fun currentLocaleTag(): String =
++        LocaleHelper.mode(this) + "/" + resources.configuration.locales[0].toLanguageTag()
++
++    private var appliedLocaleTag: String? = null
++
+     override fun onPause() {
+         saveSession()
+         // Скрытый браузер не должен тратить CPU на таймеры и отрисовку.
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+index 72d2c50460..aeca900b30 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+@@ -38,18 +38,26 @@ class LadybirdServiceConnection(
+         service = Messenger(svc)
+         boundToService = true
+ 
+-        val init = Message.obtain(null, MSG_SET_RESOURCE_ROOT_LOCAL)
+-        init.data.putString("PATH", resourceDir)
+-        service!!.send(init)
++        try {            val init = Message.obtain(null, MSG_SET_RESOURCE_ROOT_LOCAL)
++            init.data.putString("PATH", resourceDir)
++            service!!.send(init)
+ 
+-        // NB: detachFd(), а не close(): запись fd в Message меняет владельца под fdsan, и закрытие
+-        // ParcelFileDescriptor после send() роняет процесс (exchange_owner_tag). Утечку fd здесь
+-        // пока не закрываем — см. задачу в tasks/ladybird-android-tech-debt.md.
+-        val parcel = ParcelFileDescriptor.adoptFd(ipcFd)
+-        val msg = Message.obtain(null, MSG_TRANSFER_SOCKET_LOCAL)
+-        msg.data.putParcelable("IPC_SOCKET", parcel)
+-        service!!.send(msg)
+-        parcel.detachFd()
++            // NB: detachFd(), а не close(): запись fd в Message меняет владельца под fdsan, и закрытие
++            // ParcelFileDescriptor после send() роняет процесс (exchange_owner_tag). Утечку fd здесь
++            // пока не закрываем — см. задачу в tasks/ladybird-android-tech-debt.md.
++            val parcel = ParcelFileDescriptor.adoptFd(ipcFd)
++            val msg = Message.obtain(null, MSG_TRANSFER_SOCKET_LOCAL)
++            msg.data.putParcelable("IPC_SOCKET", parcel)
++            service!!.send(msg)
++            parcel.detachFd()
++        } catch (error: android.os.RemoteException) {
++            // Сервис мог умереть, пока шло подключение (пересоздание активити, kill процесса):
++            // не роняем процесс, а считаем соединение потерянным.
++            android.util.Log.w("Ladybird", "сервис отвалился при подключении: $error")
++            service = null
++            boundToService = false
++            onDisconnect()
++        }
+     }
+ 
+     override fun onServiceDisconnected(className: ComponentName) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LocaleHelper.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LocaleHelper.kt
+new file mode 100755
+index 0000000000..7b245c5a56
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LocaleHelper.kt
+@@ -0,0 +1,40 @@
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.content.res.Configuration
++import android.os.LocaleList
++import java.util.Locale
++
++/**
++ * Язык интерфейса: системный (по умолчанию) или принудительно выбранный.
++ *
++ * Переопределяем конфигурацию в attachBaseContext, поэтому выбор действует и на ресурсы, и на
++ * форматирование дат/чисел, а не только на строки.
++ */
++object LocaleHelper {
++    private const val PREFS = "language"
++    private const val KEY_MODE = "mode"
++
++    const val MODE_SYSTEM = "system"
++    const val MODE_EN = "en"
++    const val MODE_RU = "ru"
++
++    fun mode(context: Context): String =
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, MODE_SYSTEM) ?: MODE_SYSTEM
++
++    fun setMode(context: Context, mode: String) {
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, mode).apply()
++    }
++
++    fun wrap(base: Context): Context {
++        val mode = mode(base)
++        if (mode == MODE_SYSTEM)
++            return base
++        val locale = Locale(mode)
++        Locale.setDefault(locale)
++        val configuration = Configuration(base.resources.configuration)
++        configuration.setLocale(locale)
++        configuration.setLocales(LocaleList(locale))
++        return base.createConfigurationContext(configuration)
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 9f7e765ca4..525e6e978b 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -35,6 +35,10 @@ class SettingsActivity : Activity() {
+     private val colorDim = Color.parseColor("#8A8A8A")
+     private val colorAccent = Color.parseColor("#3F88E4")
+ 
++    override fun attachBaseContext(newBase: android.content.Context) {
++        super.attachBaseContext(LocaleHelper.wrap(newBase))
++    }
++
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+         window.statusBarColor = colorBg
+@@ -105,6 +109,12 @@ class SettingsActivity : Activity() {
+             ) { showStartPageSheet() }
+         )
+ 
++        body.addView(
++            row(
++                title = getString(R.string.settings_language),
++                subtitle = languageSubtitle(),
++            ) { showLanguageSheet() }
++        )
+         body.addView(
+             row(
+                 title = getString(R.string.settings_site_version),
+@@ -218,6 +228,37 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
++    private fun languageSubtitle(): String = when (LocaleHelper.mode(this)) {
++        LocaleHelper.MODE_EN -> "English"
++        LocaleHelper.MODE_RU -> "Русский"
++        else -> getString(R.string.settings_language_system)
++    }
++
++    private fun showLanguageSheet() {
++        val mode = LocaleHelper.mode(this)
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.settings_language_title),
++            listOf(
++                LucentDialogs.Item(
++                    getString(R.string.settings_language_system),
++                    subtitle = getString(R.string.settings_language_system_sub),
++                    checked = mode == LocaleHelper.MODE_SYSTEM,
++                ),
++                LucentDialogs.Item("English", checked = mode == LocaleHelper.MODE_EN),
++                LucentDialogs.Item("Русский", checked = mode == LocaleHelper.MODE_RU),
++            ),
++        ) { index ->
++            val chosen = when (index) {
++                1 -> LocaleHelper.MODE_EN
++                2 -> LocaleHelper.MODE_RU
++                else -> LocaleHelper.MODE_SYSTEM
++            }
++            LocaleHelper.setMode(this, chosen)
++            recreate()
++        }
++    }
++
+     private fun showDesktopModeSheet() {
+         val desktop = BrowserPrefs.isDesktopMode(this)
+         LucentDialogs.sheet(
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index cea9d9c330..6b23ea23e2 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -126,4 +126,8 @@
+ 
+     <string name="start_frequent">ЧАСТЫЕ САЙТЫ</string>
+     <string name="start_recent">НЕДАВНО</string>
++    <string name="settings_language">Язык</string>
++    <string name="settings_language_system">Системный</string>
++    <string name="settings_language_system_sub">как в телефоне</string>
++    <string name="settings_language_title">Язык интерфейса</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 392bbdbe4a..4e72c2f37d 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -138,4 +138,8 @@
+     <!-- Start page -->
+     <string name="start_frequent">FREQUENT SITES</string>
+     <string name="start_recent">RECENT</string>
++    <string name="settings_language">Language</string>
++    <string name="settings_language_system">System</string>
++    <string name="settings_language_system_sub">follow the phone language</string>
++    <string name="settings_language_title">Interface language</string>
+ </resources>

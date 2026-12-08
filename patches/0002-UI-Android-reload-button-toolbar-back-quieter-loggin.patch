@@ -1,0 +1,153 @@
+From 33d57094ed1e0c8b986a67e7fc8abad7ff02cfdb Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 13:36:06 +1000
+Subject: [PATCH 02/73] UI/Android: reload button, toolbar back, quieter
+ logging
+
+---
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 10 +++++
+ .../serenityos/ladybird/LadybirdActivity.kt   |  2 +
+ .../java/org/serenityos/ladybird/WebView.kt   |  4 ++
+ .../ladybird/WebViewImplementation.kt         |  5 +++
+ .../src/main/res/layout/activity_main.xml     | 42 +++++++++++++++----
+ UI/Android/src/main/res/values/strings.xml    |  2 +
+ 6 files changed, 56 insertions(+), 9 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 862db95105..bc73a3ec05 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -200,6 +200,16 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, j
+     return impl->input_method_state().is_enabled ? JNI_TRUE : JNI_FALSE;
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->reload();
++}
++
+ extern "C" JNIEXPORT jboolean JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobject /* thiz */, jlong);
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index d3717283f8..4953fdaf0f 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -88,6 +88,8 @@ class LadybirdActivity : AppCompatActivity() {
+         setSupportActionBar(binding.toolbar)
+         urlEditText = binding.urlEditText
+         view = binding.webView
++        binding.buttonBack.setOnClickListener { view.goBack() }
++        binding.buttonReload.setOnClickListener { view.reload() }
+         view.onLoadStart = { url: String, _ ->
+             // Колбэк приходит из нативного потока движка: трогать UI можно только в main.
+             runOnUiThread {
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 4189f027b8..fc2e39b481 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -59,6 +59,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.goBack()
+     }
+ 
++    fun reload() {
++        viewImpl.reload()
++    }
++
+     // --- IME ---
+ 
+     override fun onCheckIsTextEditor(): Boolean = true
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index 876fd86b93..c9f3bc7006 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -63,6 +63,10 @@ class WebViewImplementation(private val view: WebView) {
+     // Состояние IME по данным движка: true — сфокусировано поле ввода.
+     fun isImeEnabled(): Boolean = nativeIsImeEnabled(nativeInstance)
+ 
++    fun reload() {
++        nativeReload(nativeInstance)
++    }
++
+     // --- ввод текста (IME) ---
+ 
+     fun commitText(text: String, replacementStart: Int, replacementLength: Int) {
+@@ -137,6 +141,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float)
+     private external fun nativeCanGoBack(instance: Long): Boolean
+     private external fun nativeIsImeEnabled(instance: Long): Boolean
++    private external fun nativeReload(instance: Long)
+     private external fun nativeCommitText(instance: Long, text: String, replacementStart: Int, replacementLength: Int)
+     private external fun nativeSetMarkedText(instance: Long, text: String)
+     private external fun nativeUnmarkText(instance: Long)
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index ab08123dc2..aa8e567378 100644
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -18,17 +18,41 @@
+             android:layout_height="match_parent"
+             app:layout_scrollFlags="scroll|snap|enterAlways">
+ 
+-            <EditText
+-                android:id="@+id/urlEditText"
+-                style="@style/Widget.AppCompat.EditText"
++            <LinearLayout
+                 android:layout_width="match_parent"
+                 android:layout_height="wrap_content"
+-                android:autofillHints="url"
+-                android:ems="10"
+-                android:hint="@string/url_edit_default"
+-                android:imeOptions="actionGo|actionSearch"
+-                android:inputType="textUri"
+-                android:singleLine="true" />
++                android:orientation="horizontal"
++                android:gravity="center_vertical">
++
++                <ImageButton
++                    android:id="@+id/button_back"
++                    android:layout_width="40dp"
++                    android:layout_height="40dp"
++                    android:background="?attr/selectableItemBackgroundBorderless"
++                    android:contentDescription="@string/action_back"
++                    android:src="@android:drawable/ic_media_previous" />
++
++                <ImageButton
++                    android:id="@+id/button_reload"
++                    android:layout_width="40dp"
++                    android:layout_height="40dp"
++                    android:background="?attr/selectableItemBackgroundBorderless"
++                    android:contentDescription="@string/action_reload"
++                    android:src="@android:drawable/ic_menu_rotate" />
++
++                <EditText
++                    android:id="@+id/urlEditText"
++                    style="@style/Widget.AppCompat.EditText"
++                    android:layout_width="0dp"
++                    android:layout_height="wrap_content"
++                    android:layout_weight="1"
++                    android:autofillHints="url"
++                    android:ems="10"
++                    android:hint="@string/url_edit_default"
++                    android:imeOptions="actionGo|actionSearch"
++                    android:inputType="textUri"
++                    android:singleLine="true" />
++            </LinearLayout>
+         </androidx.appcompat.widget.Toolbar>
+     </com.google.android.material.appbar.AppBarLayout>
+ 
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index f5b02a618a..076c248a54 100644
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -1,4 +1,6 @@
+ <resources>
+     <string name="app_name">Ladybird</string>
+     <string name="url_edit_default">Enter URL...</string>
++    <string name="action_back">Back</string>
++    <string name="action_reload">Reload</string>
+ </resources>

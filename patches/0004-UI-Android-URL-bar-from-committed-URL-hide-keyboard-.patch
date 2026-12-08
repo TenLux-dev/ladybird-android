@@ -1,0 +1,87 @@
+From e0c25709630a3524fd0f204fafd1131da306e892 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 13:51:57 +1000
+Subject: [PATCH 04/73] UI/Android: URL bar from committed URL, hide keyboard
+ after load
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  |  7 +++----
+ .../serenityos/ladybird/LadybirdActivity.kt   | 19 +++++++++++++++++++
+ 2 files changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 6e173e6d18..eb93a8670d 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -68,10 +68,9 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+     };
+ 
+     on_load_start = [this]() {
+-        JavaEnvironment env(global_vm);
+-        auto url_string = env.jstring_from_ak_string(url().serialize());
+-        env.get()->CallVoidMethod(m_java_instance, on_load_start_method, url_string, false);
+-        env.get()->DeleteLocalRef(url_string);
++        // NB: url() на старте загрузки — это ещё СТАРЫЙ адрес. Обновлять адресную строку здесь
++        // нельзя: она будет показывать предыдущую страницу. Источник истины — on_url_change.
++        (void)this;
+     };
+ }
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 6fcb97cc00..804dcc1fa6 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -11,6 +11,7 @@ import android.content.Intent
+ import android.os.Bundle
+ import android.view.KeyEvent
+ import android.view.View
++import android.view.inputmethod.InputMethodManager
+ import android.view.inputmethod.EditorInfo
+ import android.widget.EditText
+ import android.widget.TextView
+@@ -97,6 +98,15 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+         binding.buttonReload.setOnClickListener { view.reload() }
++        view.onLoadingStateChanged = { isLoading ->
++            runOnUiThread {
++                binding.progressBar.visibility = if (isLoading) View.VISIBLE else View.GONE
++                if (!isLoading) {
++                    urlEditText.clearFocus()
++                    hideSoftKeyboard()
++                }
++            }
++        }
+         view.onLoadStart = { url: String, _ ->
+             // Колбэк приходит из нативного потока движка: трогать UI можно только в main.
+             runOnUiThread {
+@@ -131,6 +141,8 @@ class LadybirdActivity : AppCompatActivity() {
+             // Сразу показываем адрес в строке: колбэк on_url_change может прийти позже
+             // (или не прийти при первом переходе), и тогда там остаётся about:blank.
+             urlEditText.setText(startUrl, TextView.BufferType.EDITABLE)
++            // Без clearFocus() строка адреса остаётся в фокусе и клавиатура выезжает сразу.
++            urlEditText.clearFocus()
+             view.loadURL(startUrl)
+         }, 1500)
+     }
+@@ -145,6 +157,8 @@ class LadybirdActivity : AppCompatActivity() {
+         // Ссылка из другого приложения должна открыться в уже запущенном браузере.
+         val url = intent.dataString ?: return
+         urlEditText.setText(url, TextView.BufferType.EDITABLE)
++        urlEditText.clearFocus()
++        hideSoftKeyboard()
+         view.loadURL(url)
+     }
+ 
+@@ -165,6 +179,11 @@ class LadybirdActivity : AppCompatActivity() {
+         super.onDestroy()
+     }
+ 
++    private fun hideSoftKeyboard() {
++        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
++        imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
++    }
++
+     private fun scheduleEventLoop() {
+         mainExecutor.execute {
+             execMainEventLoop()

@@ -1,0 +1,59 @@
+From 1e802e878b4e34c42113429120c887c9289f5587 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 17:11:01 +1000
+Subject: [PATCH 14/73] UI/Android: tabs - cleanup instrumentation after frame
+ investigation
+
+---
+ .../org/serenityos/ladybird/LadybirdActivity.kt    | 14 +++++++++-----
+ .../main/java/org/serenityos/ladybird/WebView.kt   | 12 ++++++++++++
+ 2 files changed, 21 insertions(+), 5 deletions(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index dce1cd8e6f..2f5e47c1b5 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -289,11 +289,15 @@ class LadybirdActivity : AppCompatActivity() {
+         for (delay in longArrayOf(200L, 900L, 1800L)) {
+             binding.webView.postDelayed({
+                 if (tabView === tabs.getOrNull(activeIndex)?.webView) {
+-                    // Повторно объявляем вкладку видимой для движка: это запускает
+-                    // пересчёт размеров и отдачу нового кадра.
+-                    tabView.setSystemVisibility(true)
+-                    tabView.requestLayout()
+-                    tabView.invalidate()
++                    // Снимаем и возвращаем видимость именно у движка — это то же действие,
++                    // которое делает ручное переключение вкладок и после которого кадр появляется.
++                    tabView.setSystemVisibility(false)
++                    tabView.postDelayed({
++                        if (tabView === tabs.getOrNull(activeIndex)?.webView) {
++                            tabView.setSystemVisibility(true)
++                            tabView.nudgeViewport()
++                        }
++                    }, 120L)
+                 }
+             }, delay)
+         }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 4d7a0a928b..92acc93b1e 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -252,6 +252,18 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         }
+     }
+ 
++    /**
++     * Заставляет движок пересчитать вьюпорт: после создания новой вкладки он иногда
++     * рисует пустой кадр, пока размер не изменится хотя бы на пиксель.
++     */
++    fun nudgeViewport() {
++        if (width <= 0 || height <= 0)
++            return
++        viewImpl.setViewportGeometry(width, height + 1)
++        viewImpl.setViewportGeometry(width, height)
++        invalidate()
++    }
++
+     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+         super.onSizeChanged(w, h, oldw, oldh)
+         contentBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

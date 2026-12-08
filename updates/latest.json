@@ -1,0 +1,7 @@
+{
+  "version": "0.1.0",
+  "versionCode": 1,
+  "url": "https://tenlux.tech/ladybird/download/ladybird-0.1.0-arm64.apk",
+  "sha256": "eafaf36c74ac99f1775b73e78e512b935b975241207bb83595a6fe8caa40dc98",
+  "notes": "Первая альфа-сборка порта Ladybird для Android"
+}

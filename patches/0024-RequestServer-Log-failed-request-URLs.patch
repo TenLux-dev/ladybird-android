@@ -1,0 +1,23 @@
+From 0f42e65fd0a3d29b1b96daea07d557a79effb6ef Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 19:53:18 +1000
+Subject: [PATCH 24/73] RequestServer: Log failed request URLs
+
+---
+ Services/RequestServer/ConnectionFromClient.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/Services/RequestServer/ConnectionFromClient.cpp b/Services/RequestServer/ConnectionFromClient.cpp
+index d5003b8e8b..5d242807b6 100644
+--- a/Services/RequestServer/ConnectionFromClient.cpp
++++ b/Services/RequestServer/ConnectionFromClient.cpp
+@@ -584,7 +584,8 @@ void ConnectionFromClient::check_active_requests()
+             ++completions_drained;
+             auto* request = static_cast<Request*>(application_private);
+ #if defined(AK_OS_ANDROID)
+-            warnln("ANDROID rs: curl завершил запрос, результат={}", static_cast<int>(msg->data.result));
++            if (msg->data.result != CURLE_OK)
++                warnln("ANDROID rs: запрос упал url={} результат={}", request->url().serialize(), static_cast<int>(msg->data.result));
+ #endif
+             request->notify_fetch_complete({}, msg->data.result);
+         }

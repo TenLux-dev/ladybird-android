@@ -1,0 +1,158 @@
+From 8c710a7714754576cb18f3d34b9c65f9a5034383 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Tue, 8 Dec 2026 00:44:10 +1000
+Subject: [PATCH 40/73] UI/Android: Use proper menu icons and handle http links
+ from other apps
+
+---
+ UI/Android/src/main/AndroidManifest.xml        | 11 +++++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt    | 18 +++++++++---------
+ UI/Android/src/main/res/drawable/ic_copy.xml   | 11 +++++++++++
+ .../src/main/res/drawable/ic_download.xml      | 11 +++++++++++
+ UI/Android/src/main/res/drawable/ic_select.xml | 11 +++++++++++
+ UI/Android/src/main/res/drawable/ic_share.xml  | 11 +++++++++++
+ 6 files changed, 64 insertions(+), 9 deletions(-)
+ create mode 100755 UI/Android/src/main/res/drawable/ic_copy.xml
+ create mode 100755 UI/Android/src/main/res/drawable/ic_download.xml
+ create mode 100755 UI/Android/src/main/res/drawable/ic_select.xml
+ create mode 100755 UI/Android/src/main/res/drawable/ic_share.xml
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 55ffe6e370..2fac7d2f00 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -44,6 +44,17 @@
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
+ 
++            <!-- Ссылки http/https из других приложений открываются в Ladybird. -->
++            <intent-filter>
++                <action android:name="android.intent.action.VIEW" />
++
++                <category android:name="android.intent.category.DEFAULT" />
++                <category android:name="android.intent.category.BROWSABLE" />
++
++                <data android:scheme="http" />
++                <data android:scheme="https" />
++            </intent-filter>
++
+             <meta-data
+                 android:name="android.app.extract_android_style"
+                 android:value="minimal" />
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 63dd389dd2..a4bf0d476a 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -762,16 +762,16 @@ class LadybirdActivity : AppCompatActivity() {
+         if (linkUrl.isNotEmpty()) {
+             items += LucentDialogs.Item("Открыть в новой вкладке", iconRes = R.drawable.ic_plus)
+             actions += { openNewTab(linkUrl) }
+-            items += LucentDialogs.Item("Копировать адрес ссылки", iconRes = R.drawable.ic_plus)
++            items += LucentDialogs.Item("Копировать адрес ссылки", iconRes = R.drawable.ic_copy)
+             actions += { copyToClipboard(linkUrl) }
+         }
+         if (selectedText.isNotEmpty()) {
+-            items += LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_plus)
++            items += LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_copy)
+             actions += { copyToClipboard(selectedText) }
+         }
+-        items += LucentDialogs.Item("Копировать адрес страницы", iconRes = R.drawable.ic_plus)
++        items += LucentDialogs.Item("Копировать адрес страницы", iconRes = R.drawable.ic_copy)
+         actions += { copyToClipboard(pageUrl) }
+-        items += LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_plus)
++        items += LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share)
+         actions += { shareCurrentPage() }
+         items += LucentDialogs.Item("Обновить", iconRes = R.drawable.ic_reload)
+         actions += { view.reload() }
+@@ -899,9 +899,9 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item("Обновить", iconRes = R.drawable.ic_reload),
+                 LucentDialogs.Item("История", iconRes = R.drawable.ic_history),
+                 LucentDialogs.Item("Найти на странице", iconRes = R.drawable.ic_search),
+-                LucentDialogs.Item("Выделить всё", iconRes = R.drawable.ic_plus),
+-                LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_plus),
+-                LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_plus),
++                LucentDialogs.Item("Выделить всё", iconRes = R.drawable.ic_select),
++                LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_copy),
++                LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share),
+                 LucentDialogs.Item("Новая вкладка", iconRes = R.drawable.ic_plus),
+                 LucentDialogs.Item("Настройки", iconRes = R.drawable.ic_settings),
+             )
+@@ -1092,8 +1092,8 @@ class LadybirdActivity : AppCompatActivity() {
+     fun onDownloadFinished(name: String, path: String) {
+         android.util.Log.i("LadybirdDownload", "скачан $name -> $path")
+         val items = listOf(
+-            LucentDialogs.Item("Открыть файл", subtitle = name, iconRes = R.drawable.ic_plus),
+-            LucentDialogs.Item("Поделиться файлом", iconRes = R.drawable.ic_plus),
++            LucentDialogs.Item("Открыть файл", subtitle = name, iconRes = R.drawable.ic_download),
++            LucentDialogs.Item("Поделиться файлом", iconRes = R.drawable.ic_share),
+         )
+         LucentDialogs.sheet(this, "Скачано", items) { index ->
+             when (index) {
+diff --git a/UI/Android/src/main/res/drawable/ic_copy.xml b/UI/Android/src/main/res/drawable/ic_copy.xml
+new file mode 100755
+index 0000000000..5dda64b7ee
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_copy.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Phosphor Icons (MIT), Copy -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V192h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_download.xml b/UI/Android/src/main/res/drawable/ic_download.xml
+new file mode 100755
+index 0000000000..35c27f99e8
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_download.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Phosphor Icons (MIT), Download simple -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M224,144v64a8,8,0,0,1-8,8H40a8,8,0,0,1-8-8V144a8,8,0,0,1,16,0v56H208V144a8,8,0,0,1,16,0ZM93.66,122.34a8,8,0,0,0,11.32,0L120,107.31V32a8,8,0,0,1,16,0v75.31l15-15a8,8,0,0,1,11.32,11.32l-32,32a8,8,0,0,1-11.32,0l-32-32A8,8,0,0,0,93.66,122.34Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_select.xml b/UI/Android/src/main/res/drawable/ic_select.xml
+new file mode 100755
+index 0000000000..773adbdb58
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_select.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Phosphor Icons (MIT), Selection -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM48,208V48H208V208ZM104,72H72v32h16V88h16ZM120,88h40v16H120Zm64,0h8v8h16V72H184v16Zm0,16h16v40H184Zm0,56h8v24h16V168H184ZM160,168H120v-16h40Zm-72,0H72V144h16Zm-16,48h32V200H88v8H72V184h16ZM120,200h40v16H120Zm64,0h8v8h-8v8H176V184h16Zm0-48h16v16H184Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_share.xml b/UI/Android/src/main/res/drawable/ic_share.xml
+new file mode 100755
+index 0000000000..e18a781475
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_share.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Phosphor Icons (MIT), Share network -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M176,160a39.9,39.9,0,0,0-28.62,12.09l-46.1-29.63a39.8,39.8,0,0,0,0-28.92l46.1-29.63a40,40,0,1,0-8.66-13.45L92.62,100a40,40,0,1,0,0,56l46.1,29.63A40,40,0,1,0,176,160Zm0-96a24,24,0,1,1-24,24A24,24,0,0,1,176,64ZM56,152a24,24,0,1,1,24-24A24,24,0,0,1,56,152Zm120,64a24,24,0,1,1,24-24A24,24,0,0,1,176,216Z" />
++</vector>

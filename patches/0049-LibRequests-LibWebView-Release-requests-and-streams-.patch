@@ -1,0 +1,123 @@
+From df1cb739da2088c862159a28569a92cbc0b86f7e Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 06:47:06 +1000
+Subject: [PATCH 49/73] LibRequests+LibWebView: Release requests and streams
+ outside their own callbacks
+
+---
+ Libraries/LibRequests/Request.cpp            | 10 ++++-
+ Libraries/LibWebView/FileDownloader.cpp      |  5 ++-
+ UI/Android/src/main/cpp/LadybirdActivity.cpp | 41 ++++++++++++++------
+ 3 files changed, 42 insertions(+), 14 deletions(-)
+
+diff --git a/Libraries/LibRequests/Request.cpp b/Libraries/LibRequests/Request.cpp
+index 17aa94ac65..53877611da 100644
+--- a/Libraries/LibRequests/Request.cpp
++++ b/Libraries/LibRequests/Request.cpp
+@@ -403,8 +403,14 @@ void Request::set_up_internal_stream_data(DataReceived on_data_available)
+         if (!m_internal_stream_data->user_finish_called && !has_undelivered_file_backed_bytes() && (!m_internal_stream_data->read_stream || m_internal_stream_data->read_stream->is_eof() || has_received_all_reported_bytes)) {
+             m_internal_stream_data->user_finish_called = true;
+             m_internal_stream_data->read_notifier->close();
+-            m_internal_stream_data->read_notifier = nullptr;
+-            m_internal_stream_data->read_stream = nullptr;
++            // NB: notifier и read_stream разрушаем отложенно: этот колбэк может выполняться изнутри
++            //     их же Function, а AK::Function не переживает собственное разрушение во время вызова.
++            auto released_notifier = move(m_internal_stream_data->read_notifier);
++            auto released_stream = move(m_internal_stream_data->read_stream);
++            Core::deferred_invoke([released_notifier = move(released_notifier), released_stream = move(released_stream)]() mutable {
++                released_notifier = nullptr;
++                released_stream = nullptr;
++            });
+             // The request has finished for its owner, so a stop or transfer that follows has nothing left to report.
+             m_on_stop = nullptr;
+             on_teardown = nullptr;
+diff --git a/Libraries/LibWebView/FileDownloader.cpp b/Libraries/LibWebView/FileDownloader.cpp
+index e8f3b23a6a..e5ddc0fe8b 100644
+--- a/Libraries/LibWebView/FileDownloader.cpp
++++ b/Libraries/LibWebView/FileDownloader.cpp
+@@ -522,7 +522,10 @@ void FileDownloader::handle_segment_finished(u64 download_id, size_t segment_ind
+         return;
+ 
+     auto is_segmented = active->segments.size() > 1 || active->segments[segment_index].request_is_ranged;
+-    active->segments[segment_index].request = nullptr;
++    // NB: запрос уничтожаем отложенно: этот код выполняется внутри его же finished-колбэка,
++    //     а AK::Function не переживает собственное разрушение во время вызова.
++    if (auto released_request = move(active->segments[segment_index].request))
++        Core::deferred_invoke([released_request = move(released_request)] { (void)released_request; });
+ 
+     if (!is_segmented) {
+         download->total_size = delivered_size;
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index eeb5ddbaad..f0064bb688 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -62,6 +62,27 @@ public:
+ 
+ // Движок сообщает о прогрессе загрузок; нас интересует момент, когда файл готов,
+ // чтобы показать пользователю «Открыть/Поделиться».
++
++// Уведомляем Java о готовом файле на следующем витке цикла: показывать шторку синхронно внутри
++// колбэка FileDownloader нельзя — движок разрушает Function, внутри которого мы находимся.
++static void notify_java_download_finished(String name, String path)
++{
++    Ladybird::JavaEnvironment env(global_vm);
++    auto jname = env.jstring_from_ak_string(name);
++    auto jpath = env.jstring_from_ak_string(path);
++    jstring global_name = static_cast<jstring>(env.get()->NewGlobalRef(jname));
++    jstring global_path = static_cast<jstring>(env.get()->NewGlobalRef(jpath));
++    env.get()->DeleteLocalRef(jname);
++    env.get()->DeleteLocalRef(jpath);
++
++    Core::deferred_invoke([global_name, global_path] {
++        Ladybird::JavaEnvironment lambda_env(global_vm);
++        lambda_env.get()->CallVoidMethod(s_java_instance, s_download_finished_method, global_name, global_path);
++        lambda_env.get()->DeleteGlobalRef(global_name);
++        lambda_env.get()->DeleteGlobalRef(global_path);
++    });
++}
++
+ class AndroidDownloadObserver final : public WebView::FileDownloaderObserver {
+ public:
+     AndroidDownloadObserver() = default;
+@@ -75,12 +96,8 @@ public:
+         auto path = String::from_utf8(StringView { download.destination.string() });
+         if (name.is_error() || path.is_error())
+             return;
+-        auto jname = env.jstring_from_ak_string(name.value());
+-        auto jpath = env.jstring_from_ak_string(path.value());
+         warnln("ANDROID download: готов файл {} ({})", path.value(), name.value());
+-        env.get()->CallVoidMethod(s_java_instance, s_download_finished_method, jname, jpath);
+-        env.get()->DeleteLocalRef(jname);
+-        env.get()->DeleteLocalRef(jpath);
++        notify_java_download_finished(name.value(), path.value());
+     }
+ };
+ 
+@@ -129,7 +146,13 @@ private:
+             env.get()->ReleaseStringUTFChars(string, chars);
+         env.get()->DeleteLocalRef(result);
+         warnln("ANDROID download: сохраняю в {}", path);
+-        return Core::Promise<ByteString>::resolved(path);
++        // NB: промис резолвим отложенно: если резолвить синхронно, движок разрушает Function,
++        //     внутри которого мы ещё находимся, и падает с may_defer || !called_from_inside_function.
++        auto promise = Core::Promise<ByteString>::construct();
++        Core::deferred_invoke([promise, path] {
++            promise->resolve(path);
++        });
++        return promise;
+     }
+ 
+     virtual void display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const override
+@@ -138,11 +161,7 @@ private:
+         auto name = String::from_utf8(download_name);
+         if (name.is_error())
+             return;
+-        auto jname = env.jstring_from_ak_string(name.value());
+-        auto jpath = env.jstring_from_ak_string(MUST(String::from_utf8(StringView { path.string() })));
+-        env.get()->CallVoidMethod(s_java_instance, s_download_finished_method, jname, jpath);
+-        env.get()->DeleteLocalRef(jname);
+-        env.get()->DeleteLocalRef(jpath);
++        notify_java_download_finished(name.value(), MUST(String::from_utf8(StringView { path.string() })));
+     }
+ };
+ 

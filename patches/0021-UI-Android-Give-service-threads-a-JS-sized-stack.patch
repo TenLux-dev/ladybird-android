@@ -1,0 +1,36 @@
+From 10368492ba12e11ac142478f563efe298eae2803 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 19:22:35 +1000
+Subject: [PATCH 21/73] UI/Android: Give service threads a JS-sized stack
+
+---
+ .../java/org/serenityos/ladybird/LadybirdServiceBase.kt  | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
+index 5200a27778..5e4b063231 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
+@@ -22,7 +22,12 @@ const val MSG_SET_RESOURCE_ROOT = 1
+ const val MSG_TRANSFER_SOCKET = 2
+ 
+ abstract class LadybirdServiceBase(protected val TAG: String) : Service() {
+-    private val threadPool = Executors.newCachedThreadPool()
++    // Поток, в котором живёт нативный сервис и исполняется JS страницы, обязан иметь
++    // стек не меньше 8 МиБ (JS::VM::MINIMUM_THREAD_STACK_SIZE), иначе рекурсивные скрипты
++    // падают с RangeError: Call stack size limit exceeded.
++    private val threadPool = Executors.newCachedThreadPool { runnable ->
++        Thread(null, runnable, "ladybird-service", NATIVE_THREAD_STACK_SIZE)
++    }
+     protected lateinit var resourceDir: String
+     private val timerService = TimerExecutorService()
+ 
+@@ -65,6 +70,8 @@ abstract class LadybirdServiceBase(protected val TAG: String) : Service() {
+     abstract fun handleServiceSpecificMessage(msg: Message): Boolean
+ 
+     companion object {
++        /** 16 МиБ: с запасом к минимальным 8 МиБ, которые требует JS-движок. */
++        private const val NATIVE_THREAD_STACK_SIZE = 16L * 1024 * 1024
+ 
+         class IncomingHandler(private val service: WeakReference<LadybirdServiceBase>) :
+             Handler(Looper.getMainLooper()) {

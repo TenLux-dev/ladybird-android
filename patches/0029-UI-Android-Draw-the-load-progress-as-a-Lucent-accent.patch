@@ -1,0 +1,197 @@
+From d1727081b73ec3eac50275f0f8cf8ff8e5e38264 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 21:30:23 +1000
+Subject: [PATCH 29/73] UI/Android: Draw the load progress as a Lucent accent
+ line
+
+---
+ .../serenityos/ladybird/LadybirdActivity.kt   | 14 ++--
+ .../org/serenityos/ladybird/ProgressLine.kt   | 80 +++++++++++++++++++
+ .../src/main/res/layout/activity_main.xml     | 15 ++--
+ 3 files changed, 93 insertions(+), 16 deletions(-)
+ create mode 100644 UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 557fd2d2da..3bcd0e8535 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -245,7 +245,7 @@ class LadybirdActivity : AppCompatActivity() {
+             runOnUiThread {
+                 tab.isLoading = loading
+                 if (tab === tabs.getOrNull(activeIndex)) {
+-                    binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
++                    binding.progressBar.setLoading(loading)
+                     if (!loading) {
+                         urlEditText.clearFocus()
+                         hideSoftKeyboard()
+@@ -285,7 +285,7 @@ class LadybirdActivity : AppCompatActivity() {
+             tab.atStartPage = true
+             tab.webView.visibility = View.GONE
+             urlEditText.setText("", TextView.BufferType.EDITABLE)
+-            binding.progressBar.visibility = View.GONE
++            binding.progressBar.setLoading(false)
+             if (tab === tabs.getOrNull(activeIndex)) {
+                 showStartPage(tab)
+                 urlEditText.clearFocus()
+@@ -324,7 +324,7 @@ class LadybirdActivity : AppCompatActivity() {
+         bindTab(newTab, url)
+         if (!newTab.atStartPage) {
+             webView.setSystemVisibility(true)
+-            binding.progressBar.visibility = View.VISIBLE
++            binding.progressBar.setLoading(true)
+         }
+         urlEditText.setText("", TextView.BufferType.EDITABLE)
+         updateTabsButton()
+@@ -341,7 +341,7 @@ class LadybirdActivity : AppCompatActivity() {
+         if (tab.atStartPage) {
+             showStartPage(tab)
+             updateTabsButton()
+-            binding.progressBar.visibility = View.GONE
++            binding.progressBar.setLoading(false)
+             return
+         }
+         startPage.visibility = View.GONE
+@@ -350,7 +350,7 @@ class LadybirdActivity : AppCompatActivity() {
+         urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
+         urlEditText.clearFocus()
+         hideSoftKeyboard()
+-        binding.progressBar.visibility = if (tab.isLoading) View.VISIBLE else View.GONE
++        binding.progressBar.setLoading(tab.isLoading)
+         updateTabsButton()
+         showBottomBar()
+         scheduleTabRefresh(tab.webView)
+@@ -383,7 +383,7 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.visibility = View.VISIBLE
+         tab.webView.setSystemVisibility(true)
+         urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
+-        binding.progressBar.visibility = if (tab.isLoading) View.VISIBLE else View.GONE
++        binding.progressBar.setLoading(tab.isLoading)
+         updateTabsButton()
+     }
+ 
+@@ -565,7 +565,7 @@ class LadybirdActivity : AppCompatActivity() {
+         startPage.refresh(visitStore)
+         urlEditText.setText("", TextView.BufferType.EDITABLE)
+         urlEditText.clearFocus()
+-        binding.progressBar.visibility = View.GONE
++        binding.progressBar.setLoading(false)
+         startPage.clearSearchFocus()
+         hideSoftKeyboard()
+         binding.root.requestFocus()
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt b/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
+new file mode 100644
+index 0000000000..796c6316a4
+--- /dev/null
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
+@@ -0,0 +1,80 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package org.serenityos.ladybird
++
++import android.animation.ValueAnimator
++import android.content.Context
++import android.graphics.Canvas
++import android.graphics.Color
++import android.graphics.Paint
++import android.util.AttributeSet
++import android.view.View
++import android.view.animation.LinearInterpolator
++
++/**
++ * Тонкая полоска загрузки в стиле Lucent: вместо системного «бегунка» —
++ * плавный акцентный сегмент, который едет по полосе, пока страница грузится.
++ */
++class ProgressLine @JvmOverloads constructor(
++    context: Context,
++    attrs: AttributeSet? = null,
++) : View(context, attrs) {
++
++    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
++        color = Color.parseColor("#3F88E4")
++    }
++    private var phase = 0f
++    private var running = false
++    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
++        duration = 1100L
++        interpolator = LinearInterpolator()
++        repeatCount = ValueAnimator.INFINITE
++        addUpdateListener {
++            phase = it.animatedValue as Float
++            invalidate()
++        }
++    }
++
++    fun setLoading(loading: Boolean) {
++        if (loading == running)
++            return
++        running = loading
++        if (loading) {
++            animator.start()
++            animate().alpha(1f).setDuration(120L).start()
++        } else {
++            animator.cancel()
++            phase = 0f
++            animate().alpha(0f).setDuration(200L).start()
++        }
++        invalidate()
++    }
++
++    override fun onDraw(canvas: Canvas) {
++        super.onDraw(canvas)
++        if (!running)
++            return
++        val height = height.toFloat().coerceAtLeast(1f)
++        val segment = width * 0.32f
++        // Едем слева направо, начиная за краем, чтобы не было резкого появления.
++        val offset = -segment + (width + segment) * phase
++        canvas.drawRoundRect(
++            offset,
++            0f,
++            offset + segment,
++            height,
++            height / 2f,
++            height / 2f,
++            paint
++        )
++    }
++
++    override fun onDetachedFromWindow() {
++        animator.cancel()
++        super.onDetachedFromWindow()
++    }
++}
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index e57722ea4b..a2140fa725 100644
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -30,20 +30,17 @@
+         android:orientation="vertical"
+         android:background="@color/lucent_surface">
+ 
++        <org.serenityos.ladybird.ProgressLine
++            android:id="@+id/progress_bar"
++            android:layout_width="match_parent"
++            android:layout_height="3dp"
++            android:alpha="0" />
++
+         <View
+             android:layout_width="match_parent"
+             android:layout_height="1dp"
+             android:background="@color/lucent_line" />
+ 
+-        <ProgressBar
+-            android:id="@+id/progress_bar"
+-            style="?android:attr/progressBarStyleHorizontal"
+-            android:layout_width="match_parent"
+-            android:layout_height="2dp"
+-            android:indeterminate="true"
+-            android:indeterminateTint="@color/lucent_accent"
+-            android:visibility="gone" />
+-
+         <LinearLayout
+             android:layout_width="match_parent"
+             android:layout_height="56dp"

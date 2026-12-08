@@ -1,0 +1,250 @@
+From d3b94db59a2f9d1f50ba4f3184e401fc875b8bcc Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 14:53:07 +1000
+Subject: [PATCH 06/73] LibWebView+UI/Android: disable site isolation, URL bar
+ navigation, search engine
+
+---
+ Libraries/LibWebView/Application.cpp          |  6 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 10 ++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 99 ++++++++++++++++---
+ .../java/org/serenityos/ladybird/WebView.kt   |  4 +
+ .../ladybird/WebViewImplementation.kt         |  7 ++
+ 5 files changed, 114 insertions(+), 12 deletions(-)
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index dc069e2db0..f5b2cfa005 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -1708,6 +1708,12 @@ void Application::crash_compositor_process()
+ 
+ TabProcesses Application::tab_processes() const
+ {
++#if defined(AK_OS_ANDROID)
++    // Android-порт пока не умеет переселять вкладку в другой WebContent-процесс:
++    // кросс-доменный переход (например, с tenlux.tech на google.com) стартует навигацию,
++    // но коммит никогда не приходит. Без site isolation документ остаётся в текущем процессе.
++    return TabProcesses::PerTabWithoutSiteIsolation;
++#endif
+     // Disable site isolation when debugging WebContent. Otherwise, the process swap may interfere with the gdb session.
+     if (browser_options().debug_helper_processes.contains_slow(ProcessType::WebContent))
+         return TabProcesses::PerTabWithoutSiteIsolation;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index fd900e7f6e..fddc3e575c 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -216,6 +216,16 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeSetSystemVisibility(JNI
+     impl->set_system_visibility_state(visible == JNI_TRUE ? Web::HTML::VisibilityState::Visible : Web::HTML::VisibilityState::Hidden);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeStopLoading(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeStopLoading(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->stop_loading();
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong);
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 804dcc1fa6..124ef89223 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -44,6 +44,15 @@ class LadybirdActivity : AppCompatActivity() {
+     private lateinit var view: WebView
+     private lateinit var urlEditText: EditText
+     private var timerService = TimerExecutorService()
++    // Защита от двойного запуска навигации: Enter приходит и как IME-действие,
++    // и как обычное нажатие клавиши.
++    private var lastNavigatedUrl: String = ""
++    private var lastNavigatedAt: Long = 0L
++    // Последний адрес, который движок реально закоммитил (из on_url_change).
++    private var lastCommittedUrl: String = ""
++    // Адрес, который нужно открыть, как только движок освободится.
++    private var pendingNavigationUrl: String? = null
++    private var isLoading: Boolean = false
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+@@ -92,18 +101,21 @@ class LadybirdActivity : AppCompatActivity() {
+         urlEditText = binding.urlEditText
+         view = binding.webView
+         binding.buttonBack.setOnClickListener { view.goBack() }
+-        view.onLoadingStateChanged = { isLoading ->
+-            runOnUiThread {
+-                binding.progressBar.visibility = if (isLoading) View.VISIBLE else View.GONE
+-            }
+-        }
+         binding.buttonReload.setOnClickListener { view.reload() }
+-        view.onLoadingStateChanged = { isLoading ->
++        view.onLoadingStateChanged = { loading ->
+             runOnUiThread {
+-                binding.progressBar.visibility = if (isLoading) View.VISIBLE else View.GONE
+-                if (!isLoading) {
++                binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
++                isLoading = loading
++                if (!loading) {
+                     urlEditText.clearFocus()
+                     hideSoftKeyboard()
++                    // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
++                    // Теперь он свободен — открываем отложенный переход.
++                    pendingNavigationUrl?.let { pending ->
++                        pendingNavigationUrl = null
++                        if (lastCommittedUrl != pending)
++                            doNavigate(pending)
++                    }
+                 }
+             }
+         }
+@@ -111,13 +123,15 @@ class LadybirdActivity : AppCompatActivity() {
+             // Колбэк приходит из нативного потока движка: трогать UI можно только в main.
+             runOnUiThread {
+                 // about:blank прилетает как промежуточное состояние и затирает реальный адрес.
+-                if (url.isNotEmpty() && !url.startsWith("about:"))
++                if (url.isNotEmpty() && !url.startsWith("about:")) {
++                    lastCommittedUrl = url
+                     urlEditText.setText(url, TextView.BufferType.EDITABLE)
++                }
+             }
+         }
+         urlEditText.setOnEditorActionListener { textView: TextView, actionId: Int, _: KeyEvent? ->
+             when (actionId) {
+-                EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEARCH -> view.loadURL(textView.text.toString())
++                EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEARCH -> navigateToUserInput(textView.text.toString())
+             }
+             false
+         }
+@@ -127,7 +141,7 @@ class LadybirdActivity : AppCompatActivity() {
+         urlEditText.setOnKeyListener { v, keyCode, event ->
+             if (event.action == KeyEvent.ACTION_DOWN && (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)) {
+                 (v as EditText).clearFocus()
+-                view.loadURL(urlEditText.text.toString())
++                navigateToUserInput(urlEditText.text.toString())
+                 true
+             } else {
+                 false
+@@ -155,11 +169,19 @@ class LadybirdActivity : AppCompatActivity() {
+         super.onNewIntent(intent)
+         setIntent(intent)
+         // Ссылка из другого приложения должна открыться в уже запущенном браузере.
+-        val url = intent.dataString ?: return
++        val url = resolveUserInput(intent.dataString ?: return)
+         urlEditText.setText(url, TextView.BufferType.EDITABLE)
+         urlEditText.clearFocus()
+         hideSoftKeyboard()
++        android.util.Log.i("LadybirdNav", "вызываем loadURL('$url')")
+         view.loadURL(url)
++        android.util.Log.i("LadybirdNav", "loadURL вернулся")
++        // Движок может проигнорировать переход, если предыдущая загрузка ещё не закоммичена.
++        // Проверяем через 1.5 секунды: если адрес так и не сменился — повторяем запрос.
++        binding.webView.postDelayed({
++            if (lastCommittedUrl != url && urlEditText.text.toString() == url)
++                view.loadURL(url)
++        }, 1500)
+     }
+ 
+     override fun onResume() {
+@@ -179,6 +201,59 @@ class LadybirdActivity : AppCompatActivity() {
+         super.onDestroy()
+     }
+ 
++    /**
++     * Превращает то, что ввёл пользователь, в URL.
++     * - полный URL со схемой — как есть;
++     * - похоже на домен («tenlux.tech», «example.com/path») — добавляем https://;
++     * - всё остальное — поисковый запрос в Яндексе.
++     */
++    private fun navigateToUserInput(raw: String) {
++        val url = resolveUserInput(raw)
++        android.util.Log.i("LadybirdNav", "навигация: ввод='$raw' url='$url'")
++        if (url.isEmpty())
++            return
++        val now = System.currentTimeMillis()
++        if (url == lastNavigatedUrl && now - lastNavigatedAt < 700)
++            return
++        lastNavigatedUrl = url
++        lastNavigatedAt = now
++
++        urlEditText.setText(url, TextView.BufferType.EDITABLE)
++        urlEditText.clearFocus()
++        hideSoftKeyboard()
++
++        // Движок не принимает browser-UI-навигацию, пока предыдущая загрузка не завершена:
++        // begin_navigation уходит в никуда, а повторные вызовы отменяют уже начатый запрос.
++        // Поэтому либо грузим сразу, либо ждём окончания текущей загрузки.
++        if (isLoading) {
++            pendingNavigationUrl = url
++            android.util.Log.i("LadybirdNav", "страница грузится — переход отложен")
++            return
++        }
++        doNavigate(url)
++    }
++
++    private fun doNavigate(url: String) {
++        android.util.Log.i("LadybirdNav", "loadURL($url)")
++        lastNavigatedUrl = url
++        lastNavigatedAt = System.currentTimeMillis()
++        view.loadURL(url)
++    }
++
++    private fun resolveUserInput(raw: String): String {
++        val input = raw.trim()
++        if (input.isEmpty())
++            return input
++        if (input.startsWith("http://") || input.startsWith("https://") || input.startsWith("about:") || input.startsWith("file:"))
++            return input
++        val looksLikeDomain = input.contains('.') && !input.contains(' ') &&
++            Regex("^[A-Za-z0-9.-]+(?::[0-9]+)?(/.*)?$").matches(input)
++        if (looksLikeDomain)
++            return "https://$input"
++        // Лёгкая версия DuckDuckGo отдаёт готовый HTML (без JS), поэтому стабильно рендерится.
++        return "https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(input, "UTF-8")
++    }
++
+     private fun hideSoftKeyboard() {
+         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 4b1359d06c..e5b82d668e 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -64,6 +64,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.reload()
+     }
+ 
++    fun stopLoading() {
++        viewImpl.stopLoading()
++    }
++
+     fun setSystemVisibility(visible: Boolean) {
+         viewImpl.setSystemVisibility(visible)
+     }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index 6c51dd2ca4..6619a30cd3 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -67,6 +67,12 @@ class WebViewImplementation(private val view: WebView) {
+         nativeReload(nativeInstance)
+     }
+ 
++    // Отменяет текущую загрузку: без этого движок игнорирует новый переход,
++    // если предыдущая навигация ещё не закоммичена.
++    fun stopLoading() {
++        nativeStopLoading(nativeInstance)
++    }
++
+     // Сообщает движку, виден ли браузер: при скрытии страница перестаёт тратить CPU.
+     fun setSystemVisibility(visible: Boolean) {
+         nativeSetSystemVisibility(nativeInstance, visible)
+@@ -152,6 +158,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeCanGoBack(instance: Long): Boolean
+     private external fun nativeIsImeEnabled(instance: Long): Boolean
+     private external fun nativeReload(instance: Long)
++    private external fun nativeStopLoading(instance: Long)
+     private external fun nativeSetSystemVisibility(instance: Long, visible: Boolean)
+     private external fun nativeCommitText(instance: Long, text: String, replacementStart: Int, replacementLength: Int)
+     private external fun nativeSetMarkedText(instance: Long, text: String)

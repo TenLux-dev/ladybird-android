@@ -1,0 +1,31 @@
+From 8676ba1bb6ed2bfc142103f3df7cd7b1839a454f Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 05:19:59 +1000
+Subject: [PATCH 43/73] LibWeb: Do not crash when media errors arrive before
+ the playback handler is installed
+
+---
+ Libraries/LibWeb/HTML/HTMLMediaElement.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/Libraries/LibWeb/HTML/HTMLMediaElement.cpp b/Libraries/LibWeb/HTML/HTMLMediaElement.cpp
+index d659ef10c2..13fcfdaec2 100644
+--- a/Libraries/LibWeb/HTML/HTMLMediaElement.cpp
++++ b/Libraries/LibWeb/HTML/HTMLMediaElement.cpp
+@@ -2698,6 +2698,16 @@ void HTMLMediaElement::handle_playback_manager_error(Media::DecoderError&& error
+         }
+ 
+         // -> If the media data can be fetched but is found by inspection to be in an unsupported format, or can otherwise not be rendered at all
++#if defined(AK_OS_ANDROID)
++        // NB: На Android медиа-сервера пока нет, поэтому менеджер воспроизведения может сообщить об ошибке раньше,
++        //     чем элемент установит обработчик. Ресурс считаем непригодным, но процесс страницы не роняем.
++        if (!self.m_playback_manager_failure_callback) {
++            self.cancel_the_fetching_process();
++            self.set_network_state(NetworkState::Idle);
++            self.set_delaying_the_load_event(false);
++            return;
++        }
++#endif
+         VERIFY(self.m_playback_manager_failure_callback);
+         auto failure_callback = exchange(self.m_playback_manager_failure_callback, nullptr);
+         failure_callback->function()(move(error_description));

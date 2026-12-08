@@ -1,0 +1,89 @@
+From 3b96eb243996b370633986cd4f775a6d0a184bcb Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 15:58:46 +1000
+Subject: [PATCH 70/73] Build: Add an opt-in AddressSanitizer configuration
+
+---
+ AK/CMakeLists.txt           |  8 +++++++-
+ CMakeLists.txt              |  8 ++++++++
+ UI/Android/build.gradle.kts | 15 +++++++++++++++
+ 3 files changed, 30 insertions(+), 1 deletion(-)
+
+diff --git a/AK/CMakeLists.txt b/AK/CMakeLists.txt
+index 68d63f9e1f..f0f805f26a 100644
+--- a/AK/CMakeLists.txt
++++ b/AK/CMakeLists.txt
+@@ -85,7 +85,13 @@ set(MIMALLOC_VISIBILITY PRIVATE)
+ if (NOT BUILD_SHARED_LIBS)
+     set(MIMALLOC_VISIBILITY PUBLIC)
+ endif()
+-target_link_libraries(AK ${MIMALLOC_VISIBILITY} mimalloc)
++# Под AddressSanitizer kmalloc использует системный аллокатор, а mimalloc своими malloc/free
++# перекрыл бы ASan-перехватчики — поэтому в диагностической сборке его не линкуем.
++if (DEFINED ENV{LB_ASAN})
++    message(STATUS "LB_ASAN: skip mimalloc for AddressSanitizer")
++else()
++    target_link_libraries(AK ${MIMALLOC_VISIBILITY} mimalloc)
++endif()
+ 
+ # FIXME: Make this generic for all imported shared library dependencies and apply globally
+ if (BUILD_SHARED_LIBS AND NOT CMAKE_SKIP_INSTALL_RULES AND NOT "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f56f070f1d..3130ec3f99 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -38,6 +38,14 @@ endif()
+ 
+ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+ 
++# Diagnostic ASan build: run the build with LB_ASAN=1. The NDK toolchain's ANDROID_SANITIZE is
++# overridden by our explicit -DCMAKE_CXX_FLAGS=-g0, so the flags are added here instead.
++if (DEFINED ENV{LB_ASAN})
++    message(STATUS "LB_ASAN: building with AddressSanitizer")
++    add_compile_options(-fsanitize=address -fno-omit-frame-pointer -fno-sanitize-recover=address)
++    add_link_options(-fsanitize=address)
++endif()
++
+ # Ensure that when single-value arguments are passed to `cmake_parse_arguments()`
+ # with no or empty string arguments, they are still defined.
+ if (POLICY CMP0174)
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index abff715fc1..7da2baef8d 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -37,6 +37,10 @@ android {
+                     "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--allow-multiple-definition -Wl,--strip-debug",
+                     "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-multiple-definition"
+                 )
++                // Адресный санитайзер — только для диагностических сборок (LB_ASAN=1).
++                if (System.getenv("LB_ASAN") == "1") {
++                    arguments += "-DANDROID_SANITIZE=address"
++                }
+             }
+         }
+         ndk {
+@@ -46,6 +50,15 @@ android {
+         }
+     }
+ 
++    sourceSets {
++        getByName("main") {
++            if (System.getenv("LB_ASAN") == "1") {
++                // ASan-runtime нужно упаковать в APK рядом с остальными .so.
++                jniLibs.srcDir("src/asan/jniLibs")
++            }
++        }
++    }
++
+     packaging {
+         jniLibs {
+             // .so сжимаем в APK: релизный файл получается в разы меньше (для скачивания),
+@@ -79,6 +92,8 @@ android {
+             // С ключом TenLux подписываем им (так APK пойдёт в релиз), без ключа — debug-ключом,
+             // чтобы сборка оставалась рабочей для тестового телефона.
+             signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
++            // ASan-сборке нужен debuggable, обычному релизу — нет.
++            isDebuggable = System.getenv("LB_ASAN") == "1"
+             isMinifyEnabled = false
+             proguardFiles(
+                 getDefaultProguardFile("proguard-android-optimize.txt"),

@@ -1,0 +1,82 @@
+From 45491aafba4827e1dbd88bd58912a1c134af5c32 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 10:30:46 +1000
+Subject: [PATCH 60/73] Android: Degrade gracefully where the event loop used
+ to abort
+
+---
+ .../cpp/ALooperEventLoopImplementation.cpp    | 24 ++++++++++++-------
+ 1 file changed, 16 insertions(+), 8 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+index c98fafb7af..b7d8960d56 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+@@ -52,24 +52,26 @@ ALooperEventLoopManager::ALooperEventLoopManager(jobject timer_service)
+     JavaEnvironment env(global_vm);
+ 
+     jclass timer_class = env.get()->FindClass("tech/tenlux/ladybird/TimerExecutorService$Timer");
+-    if (!timer_class)
+-        TODO();
++    if (!timer_class) {
++        warnln("ALooperEventLoop: не найден класс Timer (Java-исключение?), таймеры отключаем");
++        return;
++    }
+     m_timer_class = reinterpret_cast<jclass>(env.get()->NewGlobalRef(timer_class));
+     env.get()->DeleteLocalRef(timer_class);
+ 
+     m_timer_constructor = env.get()->GetMethodID(m_timer_class, "<init>", "(J)V");
+     if (!m_timer_constructor)
+-        TODO();
++        warnln("ALooperEventLoop: нет конструктора Timer, таймеры отключаем");
+ 
+     jclass timer_service_class = env.get()->GetObjectClass(m_timer_service);
+ 
+     m_register_timer = env.get()->GetMethodID(timer_service_class, "registerTimer", "(Ltech/tenlux/ladybird/TimerExecutorService$Timer;ZJ)J");
+     if (!m_register_timer)
+-        TODO();
++        warnln("ALooperEventLoop: нет registerTimer, таймеры отключаем");
+ 
+     m_unregister_timer = env.get()->GetMethodID(timer_service_class, "unregisterTimer", "(J)V");
+     if (!m_unregister_timer)
+-        TODO();
++        warnln("ALooperEventLoop: нет unregisterTimer");
+     env.get()->DeleteLocalRef(timer_service_class);
+ 
+     auto ret = pipe2(m_pipe, O_CLOEXEC | O_NONBLOCK);
+@@ -104,6 +106,9 @@ NonnullOwnPtr<Core::EventLoopImplementation> ALooperEventLoopManager::make_imple
+ 
+ intptr_t ALooperEventLoopManager::register_timer(Core::EventReceiver& receiver, AK::Duration interval, bool should_reload)
+ {
++    if (!m_register_timer || !m_timer_constructor || !m_timer_class)
++        return -1;
++
+     JavaEnvironment env(global_vm);
+     auto& thread_data = EventLoopThreadData::the();
+ 
+@@ -132,7 +137,7 @@ void ALooperEventLoopManager::unregister_timer(intptr_t timer_id)
+         MutexLocker locker { EventLoopThreadData::timers_mutex() };
+         timer = thread_data.timers.take(timer_id);
+     }
+-    if (timer.has_value()) {
++    if (timer.has_value() && m_unregister_timer) {
+         JavaEnvironment env(global_vm);
+         env.get()->CallVoidMethod(m_timer_service, m_unregister_timer, timer_id);
+     }
+@@ -273,11 +278,14 @@ void ALooperEventLoopImplementation::register_notifier(Core::Notifier& notifier)
+         event_flags = ALOOPER_EVENT_HANGUP;
+         break;
+     case Core::Notifier::Type::None:
+-        TODO();
++        // Неизвестный тип — не повод падать: слушаем только сигнал ошибки.
++        event_flags = ALOOPER_EVENT_ERROR;
++        break;
+     }
+ 
+     auto ret = ALooper_addFd(m_event_loop, notifier.fd(), ALOOPER_POLL_CALLBACK, event_flags, &notifier_callback, &notifier);
+-    VERIFY(ret == 1);
++    if (ret != 1)
++        warnln("ALooperEventLoop: не удалось добавить fd {} в looper (ret={})", notifier.fd(), ret);
+ }
+ 
+ void ALooperEventLoopImplementation::unregister_notifier(Core::Notifier& notifier)

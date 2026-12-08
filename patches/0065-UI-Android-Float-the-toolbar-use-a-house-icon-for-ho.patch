@@ -1,0 +1,202 @@
+From 4873faa0ce4c4325fd2981f2d754fe21c4100e4d Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 12:25:39 +1000
+Subject: [PATCH 65/73] UI/Android: Float the toolbar, use a house icon for
+ home, show the connection security
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 49 ++++++++++++++++++-
+ UI/Android/src/main/res/drawable/ic_home.xml  | 11 +++++
+ UI/Android/src/main/res/drawable/ic_lock.xml  | 11 +++++
+ .../src/main/res/drawable/ic_warning.xml      | 11 +++++
+ .../src/main/res/layout/activity_main.xml     | 19 +++----
+ 5 files changed, 91 insertions(+), 10 deletions(-)
+ create mode 100755 UI/Android/src/main/res/drawable/ic_home.xml
+ create mode 100755 UI/Android/src/main/res/drawable/ic_lock.xml
+ create mode 100755 UI/Android/src/main/res/drawable/ic_warning.xml
+ mode change 100644 => 100755 UI/Android/src/main/res/layout/activity_main.xml
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 39651c2492..46a021c0b1 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -318,6 +318,7 @@ class LadybirdActivity : AppCompatActivity() {
+                     saveSession()
+                     if (tab === tabs.getOrNull(activeIndex)) {
+                         urlEditText.setText(loadedUrl, TextView.BufferType.EDITABLE)
++                        refreshSecurityIndicator()
+                         showBottomBar()
+                     }
+                 }
+@@ -788,6 +789,52 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /**
++     * Индикатор соединения: движок не отдаёт содержимое сайта, пока RequestServer не проверит
++     * цепочку сертификатов, поэтому загруженный https — это проверенный https.
++     */
++    private fun refreshSecurityIndicator() {
++        val icon = binding.securityIcon
++        val url = tabs.getOrNull(activeIndex)?.lastCommittedUrl.orEmpty()
++        val (image, tint, description) = when {
++            url.startsWith("https://") -> Triple(R.drawable.ic_lock, 0xFF3F88E4.toInt(), "Соединение защищено")
++            url.startsWith("http://") -> Triple(R.drawable.ic_warning, 0xFFFFA94D.toInt(), "Соединение не защищено")
++            else -> Triple(R.drawable.ic_globe, 0xFF8A8A8A.toInt(), "Локальная страница")
++        }
++        icon.setImageResource(image)
++        icon.imageTintList = android.content.res.ColorStateList.valueOf(tint)
++        icon.contentDescription = description
++        icon.setOnClickListener { showSecuritySheet(url, description) }
++    }
++
++    private fun showSecuritySheet(url: String, description: String) {
++        val host = try {
++            java.net.URI(url).host ?: url
++        } catch (error: Exception) {
++            url
++        }
++        val details = when {
++            url.startsWith("https://") ->
++                listOf(
++                    LucentDialogs.Item("Соединение защищено", subtitle = host),
++                    LucentDialogs.Item("Сертификат проверен по доверенным корням (Mozilla + система)", subtitle = "шифрование TLS"),
++                    LucentDialogs.Item("Закрыть"),
++                )
++            url.startsWith("http://") ->
++                listOf(
++                    LucentDialogs.Item("Соединение не защищено", subtitle = host),
++                    LucentDialogs.Item("Сайт открыт по HTTP: трафик не шифруется", accent = true),
++                    LucentDialogs.Item("Закрыть"),
++                )
++            else ->
++                listOf(
++                    LucentDialogs.Item(description),
++                    LucentDialogs.Item("Закрыть"),
++                )
++        }
++        LucentDialogs.sheet(this, "Соединение", details) { _ -> }
++    }
++
+     private fun showBottomBar() {
+         val bar = binding.bottomBar
+         if (bar.translationY != 0f)
+@@ -970,7 +1017,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item("История", iconRes = R.drawable.ic_history),
+                 LucentDialogs.Item("Найти на странице", iconRes = R.drawable.ic_search),
+                 LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share),
+-                LucentDialogs.Item("На главную", iconRes = R.drawable.ic_globe),
++                LucentDialogs.Item("На главную", iconRes = R.drawable.ic_home),
+                 LucentDialogs.Item(
+                     if (BrowserPrefs.isDesktopMode(this)) "Версия для телефона" else "Версия для ПК",
+                     iconRes = R.drawable.ic_globe,
+diff --git a/UI/Android/src/main/res/drawable/ic_home.xml b/UI/Android/src/main/res/drawable/ic_home.xml
+new file mode 100755
+index 0000000000..65be59f3e7
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_home.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Иконка «домой»: крыша + корпус с дверью, в стиле Phosphor (MIT). -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M218.83,103.77l-80,-80a8,8,0,0,0,-11.32,0l-80,80A8,8,0,0,0,45,106.2V208a16,16,0,0,0,16,16H195a16,16,0,0,0,16,-16V106.2A8,8,0,0,0,218.83,103.77ZM136,208H120V152h16ZM195,208H152V144a8,8,0,0,0,-8,-8H112a8,8,0,0,0,-8,8v64H61V110.63l67,-67,67,67Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_lock.xml b/UI/Android/src/main/res/drawable/ic_lock.xml
+new file mode 100755
+index 0000000000..df0f0e888b
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_lock.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Замок: соединение защищено, сертификат проверен. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M208,80H176V56a48,48,0,0,0,-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16,-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96ZM208,208H48V96H208ZM152,152a24,24,0,1,1,-40,-18.65V120a16,16,0,0,1,32,0v13.35A23.93,23.93,0,0,1,152,152Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_warning.xml b/UI/Android/src/main/res/drawable/ic_warning.xml
+new file mode 100755
+index 0000000000..a603c1f440
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_warning.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Предупреждение: страница открыта по HTTP, шифрования нет. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M236.8,188.09,149.35,36.22h0a24.76,24.76,0,0,0,-42.7,0L19.2,188.09a23.51,23.51,0,0,0,0,23.72A24.35,24.35,0,0,0,40.55,224h174.9a24.35,24.35,0,0,0,21.33,-12.19A23.51,23.51,0,0,0,236.8,188.09ZM222.93,203.8a8.5,8.5,0,0,1,-7.48,4.2H40.55a8.5,8.5,0,0,1,-7.48,-4.2,7.41,7.41,0,0,1,0,-7.72L120.52,44.21a8.74,8.74,0,0,1,15,0l87.4,151.86A7.41,7.41,0,0,1,222.93,203.8ZM120,152V104a8,8,0,0,1,16,0v48a8,8,0,0,1,-16,0Zm20,36a12,12,0,1,1,-12,-12A12,12,0,0,1,140,188Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+old mode 100644
+new mode 100755
+index 14f614de7f..1bc1468cb9
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -1,18 +1,17 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="match_parent"
+     android:layout_height="match_parent"
+-    android:orientation="vertical"
+     android:fitsSystemWindows="true"
+     tools:context=".LadybirdActivity">
+ 
+-    <!-- Контент занимает всё место над панелью навигации -->
++    <!-- Контент занимает весь экран: панель навигации лежит поверх, чтобы при сворачивании
++         страница была видна под ней, а не чёрная полоса. -->
+     <FrameLayout
+         android:id="@+id/web_view_container"
+         android:layout_width="match_parent"
+-        android:layout_height="0dp"
+-        android:layout_weight="1"
++        android:layout_height="match_parent"
+         android:background="@color/lucent_bg">
+ 
+         <tech.tenlux.ladybird.WebView
+@@ -27,8 +26,9 @@
+         android:id="@+id/bottom_bar"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:orientation="vertical"
+-        android:background="@color/lucent_surface">
++        android:layout_gravity="bottom"
++        android:background="@color/lucent_surface"
++        android:orientation="vertical">
+ 
+         <tech.tenlux.ladybird.ProgressLine
+             android:id="@+id/progress_bar"
+@@ -74,9 +74,10 @@
+                 android:paddingEnd="8dp">
+ 
+                 <ImageView
++                    android:id="@+id/security_icon"
+                     android:layout_width="16dp"
+                     android:layout_height="16dp"
+-                    android:contentDescription="@null"
++                    android:contentDescription="Соединение"
+                     android:src="@drawable/ic_globe"
+                     android:tint="@color/lucent_dim" />
+ 
+@@ -140,4 +141,4 @@
+                 android:tint="@color/lucent_text" />
+         </LinearLayout>
+     </LinearLayout>
+-</LinearLayout>
++</FrameLayout>

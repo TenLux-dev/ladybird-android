@@ -1,0 +1,242 @@
+From 2a8ff75549bc1f7c57435e7ebccffce909ab6c4e Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 15:23:18 +1000
+Subject: [PATCH 08/73] UI/Android: bottom navigation bar, browser menu
+
+---
+ .../serenityos/ladybird/LadybirdActivity.kt   |  31 +++--
+ .../src/main/res/layout/activity_main.xml     | 123 ++++++++----------
+ UI/Android/src/main/res/values/strings.xml    |   1 +
+ 3 files changed, 76 insertions(+), 79 deletions(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 16bce32d6e..cde15c0e50 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -53,6 +53,8 @@ class LadybirdActivity : AppCompatActivity() {
+     // Адрес, который нужно открыть, как только движок освободится.
+     private var pendingNavigationUrl: String? = null
+     private var isLoading: Boolean = false
++    // Доступен ли переход вперёд (для пункта меню).
++    private var canGoForwardNow: Boolean = false
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+@@ -97,17 +99,12 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)
+-        setSupportActionBar(binding.toolbar)
+         urlEditText = binding.urlEditText
+         view = binding.webView
+-        view.onNavigationStateChanged = { canGoBack, canGoForward ->
+-            runOnUiThread {
+-                binding.buttonBack.isEnabled = canGoBack
+-                binding.buttonForward.isEnabled = canGoForward
+-            }
++        view.onNavigationStateChanged = { _, canGoForward ->
++            runOnUiThread { canGoForwardNow = canGoForward }
+         }
+-        binding.buttonBack.setOnClickListener { view.goBack() }
+-        binding.buttonForward.setOnClickListener { view.goForward() }
++        binding.buttonMenu.setOnClickListener { showBrowserMenu() }
+         binding.buttonReload.setOnClickListener { view.reload() }
+         view.onLoadingStateChanged = { loading ->
+             runOnUiThread {
+@@ -116,7 +113,6 @@ class LadybirdActivity : AppCompatActivity() {
+                 if (!loading) {
+                     urlEditText.clearFocus()
+                     hideSoftKeyboard()
+-                    updateNavigationButtons()
+                     // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
+                     // Теперь он свободен — открываем отложенный переход.
+                     pendingNavigationUrl?.let { pending ->
+@@ -134,7 +130,6 @@ class LadybirdActivity : AppCompatActivity() {
+                 if (url.isNotEmpty() && !url.startsWith("about:")) {
+                     lastCommittedUrl = url
+                     urlEditText.setText(url, TextView.BufferType.EDITABLE)
+-                    updateNavigationButtons()
+                 }
+             }
+         }
+@@ -263,9 +258,19 @@ class LadybirdActivity : AppCompatActivity() {
+         return "https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(input, "UTF-8")
+     }
+ 
+-    private fun updateNavigationButtons() {
+-        binding.buttonBack.isEnabled = view.canGoBack()
+-        binding.buttonForward.isEnabled = view.canGoForward()
++    private fun showBrowserMenu() {
++        val popup = androidx.appcompat.widget.PopupMenu(this, binding.buttonMenu)
++        val forward = popup.menu.add(0, 1, 0, getString(R.string.action_forward))
++        forward.isEnabled = canGoForwardNow
++        popup.menu.add(0, 2, 1, getString(R.string.action_reload))
++        popup.setOnMenuItemClickListener { item ->
++            when (item.itemId) {
++                1 -> view.goForward()
++                2 -> view.reload()
++            }
++            true
++        }
++        popup.show()
+     }
+ 
+     private fun hideSoftKeyboard() {
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index 58698ccb3a..7879d40935 100644
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -1,67 +1,33 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+-    xmlns:app="http://schemas.android.com/apk/res-auto"
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+     xmlns:tools="http://schemas.android.com/tools"
+     android:layout_width="match_parent"
+     android:layout_height="match_parent"
++    android:orientation="vertical"
+     android:fitsSystemWindows="true"
+     tools:context=".LadybirdActivity">
+ 
+-    <com.google.android.material.appbar.AppBarLayout
+-        android:id="@+id/app_bar"
++    <!-- Контент занимает всё место над панелью навигации -->
++    <FrameLayout
++        android:id="@+id/web_view_container"
+         android:layout_width="match_parent"
+-        android:layout_height="?attr/actionBarSize">
+-        <!-- FIXME: Add Navigation, URL bar, Tab interactions, etc -->
+-        <androidx.appcompat.widget.Toolbar
+-            android:id="@+id/toolbar"
++        android:layout_height="0dp"
++        android:layout_weight="1">
++
++        <org.serenityos.ladybird.WebView
++            android:id="@+id/web_view"
+             android:layout_width="match_parent"
+             android:layout_height="match_parent"
+-            app:layout_scrollFlags="scroll|snap|enterAlways">
+-
+-            <LinearLayout
+-                android:layout_width="match_parent"
+-                android:layout_height="wrap_content"
+-                android:orientation="horizontal"
+-                android:gravity="center_vertical">
+-
+-                <ImageButton
+-                    android:id="@+id/button_back"
+-                    android:layout_width="40dp"
+-                    android:layout_height="40dp"
+-                    android:background="?attr/selectableItemBackgroundBorderless"
+-                    android:contentDescription="@string/action_back"
+-                    android:src="@android:drawable/ic_media_previous" />
+-
+-                <ImageButton
+-                    android:id="@+id/button_forward"
+-                    android:layout_width="40dp"
+-                    android:layout_height="40dp"
+-                    android:background="?attr/selectableItemBackgroundBorderless"
+-                    android:contentDescription="@string/action_forward"
+-                    android:src="@android:drawable/ic_media_next" />
+-
+-                <ImageButton
+-                    android:id="@+id/button_reload"
+-                    android:layout_width="40dp"
+-                    android:layout_height="40dp"
+-                    android:background="?attr/selectableItemBackgroundBorderless"
+-                    android:contentDescription="@string/action_reload"
+-                    android:src="@android:drawable/ic_menu_rotate" />
++            tools:context=".LadybirdActivity" />
++    </FrameLayout>
+ 
+-                <EditText
+-                    android:id="@+id/urlEditText"
+-                    style="@style/Widget.AppCompat.EditText"
+-                    android:layout_width="0dp"
+-                    android:layout_height="wrap_content"
+-                    android:layout_weight="1"
+-                    android:autofillHints="url"
+-                    android:ems="10"
+-                    android:hint="@string/url_edit_default"
+-                    android:imeOptions="actionGo|actionSearch"
+-                    android:inputType="textUri"
+-                    android:singleLine="true" />
+-            </LinearLayout>
+-        </androidx.appcompat.widget.Toolbar>
++    <!-- Нижняя панель: так адресная строка достижима одной рукой (как в Яндекс.Браузере) -->
++    <LinearLayout
++        android:id="@+id/bottom_bar"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="vertical"
++        android:background="?attr/colorSurface">
+ 
+         <ProgressBar
+             android:id="@+id/progress_bar"
+@@ -70,18 +36,43 @@
+             android:layout_height="3dp"
+             android:indeterminate="true"
+             android:visibility="gone" />
+-    </com.google.android.material.appbar.AppBarLayout>
+ 
+-    <FrameLayout
+-        android:id="@+id/web_view_container"
+-        android:layout_width="match_parent"
+-        android:layout_height="match_parent"
+-        app:layout_behavior="@string/appbar_scrolling_view_behavior">
+-
+-        <org.serenityos.ladybird.WebView
+-            android:id="@+id/web_view"
++        <LinearLayout
+             android:layout_width="match_parent"
+-            android:layout_height="match_parent"
+-            tools:context=".LadybirdActivity" />
+-    </FrameLayout>
+-</androidx.coordinatorlayout.widget.CoordinatorLayout>
++            android:layout_height="?attr/actionBarSize"
++            android:orientation="horizontal"
++            android:gravity="center_vertical"
++            android:paddingStart="4dp"
++            android:paddingEnd="4dp">
++
++            <ImageButton
++                android:id="@+id/button_reload"
++                android:layout_width="40dp"
++                android:layout_height="40dp"
++                android:background="?attr/selectableItemBackgroundBorderless"
++                android:contentDescription="@string/action_reload"
++                android:src="@android:drawable/ic_menu_rotate" />
++
++            <EditText
++                android:id="@+id/urlEditText"
++                style="@style/Widget.AppCompat.EditText"
++                android:layout_width="0dp"
++                android:layout_height="wrap_content"
++                android:layout_weight="1"
++                android:autofillHints="url"
++                android:ems="10"
++                android:hint="@string/url_edit_default"
++                android:imeOptions="actionGo|actionSearch"
++                android:inputType="textUri"
++                android:singleLine="true" />
++
++            <ImageButton
++                android:id="@+id/button_menu"
++                android:layout_width="40dp"
++                android:layout_height="40dp"
++                android:background="?attr/selectableItemBackgroundBorderless"
++                android:contentDescription="@string/action_menu"
++                android:src="@android:drawable/ic_menu_more" />
++        </LinearLayout>
++    </LinearLayout>
++</LinearLayout>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 257c725e71..f4570d5880 100644
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -4,4 +4,5 @@
+     <string name="action_back">Back</string>
+     <string name="action_reload">Reload</string>
+     <string name="action_forward">Forward</string>
++    <string name="action_menu">Menu</string>
+ </resources>

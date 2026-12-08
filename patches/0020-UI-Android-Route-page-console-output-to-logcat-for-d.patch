@@ -1,0 +1,66 @@
+From d043e31b1ad660177aa3ee31089049e49b9082fb Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 19:12:55 +1000
+Subject: [PATCH 20/73] UI/Android: Route page console output to logcat for
+ diagnostics
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 31 +++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 42f34dfad5..7536b681a0 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -12,6 +12,7 @@
+ #include <LibGfx/ImageFormats/PNGWriter.h>
+ #include <LibGfx/SharedImageBuffer.h>
+ #include <LibWebCommon/Page/InputEvent.h>
++#include <LibWebCommon/WebView/ConsoleOutput.h>
+ #include <LibWebView/PageBackingStores.h>
+ #include <LibWebView/ViewImplementation.h>
+ #include <android/bitmap.h>
+@@ -25,6 +26,9 @@ NonnullOwnPtr<WebViewImplementationNative> WebViewImplementationNative::create(j
+ {
+     auto view = adopt_own(*new WebViewImplementationNative(thiz, move(theme), viewport_size));
+     view->initialize_tab(Web::HTML::VisibilityState::Visible);
++    // Консоль JS приходит в UI только по запросу: просим сообщения и ошибки,
++    // чтобы видеть в logcat, почему страница осталась пустой.
++    view->start_sending_console_output(true, true);
+     // На Android процесса Compositor нет: кадры должны приходить в CPU-память
+     // (backing store), иначе рисовать нечего.
+     view->set_presents_from_cpu_memory(true);
+@@ -48,6 +52,33 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->DeleteLocalRef(url_string);
+     };
+ 
++    // Консоль страницы: ошибки и предупреждения JS уходят в logcat с тегом ANDROID js.
++    // Без этого белый экран на SPA-сайтах невозможно объяснить.
++    on_console_message = [](WebView::ConsoleOutput const& output) {
++        if (auto const* error = output.output.get_pointer<WebView::ConsoleError>()) {
++            warnln("ANDROID js: {}: {}", error->name, error->message);
++            for (auto const& frame : error->trace) {
++                warnln("ANDROID js:   at {} ({}:{}:{})",
++                    frame.function.value_or("?"_string),
++                    frame.file.value_or("?"_string),
++                    frame.line.value_or(0),
++                    frame.column.value_or(0));
++            }
++            return;
++        }
++        if (auto const* log = output.output.get_pointer<WebView::ConsoleLog>()) {
++            if (log->level != JS::ConsoleLogLevel::Error && log->level != JS::ConsoleLogLevel::Warn)
++                return;
++            StringBuilder builder;
++            for (size_t index = 0; index < log->arguments.size(); ++index) {
++                if (index > 0)
++                    builder.append(' ');
++                builder.append(log->arguments[index].serialized());
++            }
++            warnln("ANDROID js: {}", builder.string_view());
++        }
++    };
++
+     on_input_method_state_change = [this]() {
+         JavaEnvironment env(global_vm);
+         auto const& state = input_method_state();

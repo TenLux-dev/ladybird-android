@@ -1,0 +1,456 @@
+From 7357663599c4bb80f4001a50b94a76459e159d04 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 19:00:21 +1000
+Subject: [PATCH 18/73] UI/Android: Show site favicons on the start page tiles
+
+---
+ .../src/main/cpp/ImageDecoderService.cpp      | 43 ++++++++++-
+ .../main/cpp/WebViewImplementationNative.cpp  | 26 +++++++
+ .../main/cpp/WebViewImplementationNative.h    |  2 +
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  6 ++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 51 ++++++++++++-
+ .../org/serenityos/ladybird/StartPageView.kt  | 71 +++++++++++++++----
+ .../org/serenityos/ladybird/VisitStore.kt     | 29 +++++++-
+ .../java/org/serenityos/ladybird/WebView.kt   |  2 +
+ .../ladybird/WebViewImplementation.kt         |  5 ++
+ 9 files changed, 216 insertions(+), 19 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/ImageDecoderService.cpp b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+index babd87cfc7..e1ab517762 100644
+--- a/UI/Android/src/main/cpp/ImageDecoderService.cpp
++++ b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+@@ -7,16 +7,53 @@
+  */
+ 
+ #include "LadybirdServiceBase.h"
++#include <AK/Atomic.h>
++#include <AK/NeverDestroyed.h>
+ #include <ImageDecoder/ConnectionFromClient.h>
+ #include <LibCore/EventLoop.h>
+ #include <LibIPC/SingleServer.h>
+ 
+-ErrorOr<int> service_main(int ipc_socket)
++namespace {
++
++// Слабая ссылка на цикл событий первого соединения: остальные соединения принимаем на нём же.
++static NeverDestroyed<RefPtr<Core::WeakEventLoopReference>> s_loop_weak;
++
++// Живые соединения: если не держать ссылку, соединение умрёт сразу после настройки.
++static Vector<RefPtr<ImageDecoder::ConnectionFromClient>>& live_connections()
+ {
+-    auto& event_loop = Core::EventLoop::initialize_for_current_thread();
++    static auto* connections = new Vector<RefPtr<ImageDecoder::ConnectionFromClient>>();
++    return *connections;
++}
+ 
+-    auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
++static void setup_connection(int ipc_socket)
++{
++    auto socket = MUST(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto client = IPC::new_client_connection<ImageDecoder::ConnectionFromClient>(make<IPC::Transport>(move(socket)));
+ 
++    auto& live = live_connections();
++    live.remove_all_matching([](auto& client) { return !client->is_open(); });
++    live.append(client);
++}
++
++}
++
++ErrorOr<int> service_main(int ipc_socket)
++{
++    // Второй и последующие сокеты (новый клиент из UI) приходят на потоке пула, где уже
++    // может быть зарегистрирован другой цикл событий — заводить там EventLoop нельзя.
++    static Atomic<bool> s_initialized { false };
++    if (s_initialized.exchange(true)) {
++        auto loop_ref = *s_loop_weak;
++        if (!loop_ref)
++            return 0;
++        if (auto strong_loop = loop_ref->take())
++            strong_loop->deferred_invoke([fd = ipc_socket] { setup_connection(fd); });
++        return 0;
++    }
++
++    auto& event_loop = Core::EventLoop::initialize_for_current_thread();
++    *s_loop_weak = Core::EventLoop::current_weak();
++    setup_connection(ipc_socket);
++
+     return event_loop.exec();
+ }
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 36682f78c6..42f34dfad5 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -9,6 +9,7 @@
+ #include <AK/Format.h>
+ #include <LibCore/EventLoop.h>
+ #include <LibGfx/Bitmap.h>
++#include <LibGfx/ImageFormats/PNGWriter.h>
+ #include <LibGfx/SharedImageBuffer.h>
+ #include <LibWebCommon/Page/InputEvent.h>
+ #include <LibWebView/PageBackingStores.h>
+@@ -62,7 +63,31 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->DeleteLocalRef(after);
+     };
+ 
++    // Фавиконка: движок уже скачал и декодировал иконку, нам остаётся отдать её
++    // в Kotlin как PNG (Android-сторона хранит её по хосту для плиток).
++    on_favicon_change = [this](Optional<Gfx::Bitmap const&> favicon) {
++        JavaEnvironment env(global_vm);
++        auto* jni_env = env.get();
++        if (!favicon.has_value()) {
++            jni_env->CallVoidMethod(m_java_instance, on_favicon_method, nullptr);
++            return;
++        }
++        Gfx::PNGWriter::Options options;
++        options.compression = Gfx::PNGCompression::Fast;
++        auto png = Gfx::PNGWriter::encode(*favicon, options);
++        if (png.is_error())
++            return;
++        auto bytes = png.release_value();
++        auto array = jni_env->NewByteArray(static_cast<jsize>(bytes.size()));
++        if (!array)
++            return;
++        jni_env->SetByteArrayRegion(array, 0, static_cast<jsize>(bytes.size()), reinterpret_cast<jbyte const*>(bytes.data()));
++        jni_env->CallVoidMethod(m_java_instance, on_favicon_method, array);
++        jni_env->DeleteLocalRef(array);
++    };
++
+     on_loading_state_change = [this](bool is_loading) {
++        warnln("ANDROID loading: view={} loading={}", view_id(), is_loading);
+         JavaEnvironment env(global_vm);
+         env.get()->CallVoidMethod(m_java_instance, on_loading_state_method, is_loading ? JNI_TRUE : JNI_FALSE);
+     };
+@@ -178,6 +203,7 @@ void WebViewImplementationNative::paint_into_bitmap(void* android_bitmap_raw, An
+ 
+ void WebViewImplementationNative::did_change_state()
+ {
++    warnln("ANDROID state: view={} back={} fwd={}", view_id(), can_navigate_back(), can_navigate_forward());
+     JavaEnvironment env(global_vm);
+     env.get()->CallVoidMethod(m_java_instance, on_navigation_state_method,
+         can_navigate_back() ? JNI_TRUE : JNI_FALSE,
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 37bdadca59..5b78dadcdd 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -43,6 +43,8 @@ public:
+     static jmethodID on_ime_state_method;
+     static jmethodID on_loading_state_method;
+     static jmethodID on_navigation_state_method;
++    // Фавиконка страницы: PNG-байты (или null, если иконки нет).
++    static jmethodID on_favicon_method;
+ 
+ private:
+     WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index c29aab97fd..641db60e59 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -15,6 +15,7 @@ jmethodID WebViewImplementationNative::on_load_start_method;
+ jmethodID WebViewImplementationNative::on_ime_state_method;
+ jmethodID WebViewImplementationNative::on_loading_state_method;
+ jmethodID WebViewImplementationNative::on_navigation_state_method;
++jmethodID WebViewImplementationNative::on_favicon_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -52,6 +53,11 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_navigation_state_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onFaviconChanged", "([B)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_favicon_method = method;
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index ad55a888eb..d837d7098c 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -38,6 +38,8 @@ class LadybirdActivity : AppCompatActivity() {
+         var lastNavigatedUrl: String = ""
+         var lastNavigatedAt: Long = 0L
+         var atStartPage: Boolean = false
++        /** Иконка, пришедшая до того, как стал известен адрес страницы. */
++        var pendingFaviconPng: ByteArray? = null
+ 
+         val title: String
+             get() = when {
+@@ -221,8 +223,10 @@ class LadybirdActivity : AppCompatActivity() {
+                         urlEditText.clearFocus()
+                         hideSoftKeyboard()
+                         tab.webView.invalidate()
+-                        if (tab.lastCommittedUrl.isNotEmpty())
++                        if (tab.lastCommittedUrl.isNotEmpty()) {
+                             visitStore.record(tab.lastCommittedUrl)
++                            tab.pendingFaviconPng?.let { storeFavicon(tab, it) }
++                        }
+                         // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
+                         tab.pendingNavigationUrl?.let { pending ->
+                             tab.pendingNavigationUrl = null
+@@ -238,6 +242,9 @@ class LadybirdActivity : AppCompatActivity() {
+                 tab.canGoForward = canGoForward
+             }
+         }
++        tab.webView.onFaviconChanged = { png ->
++            runOnUiThread { storeFavicon(tab, png) }
++        }
+         tab.webView.onScrollDirection = { direction ->
+             runOnUiThread {
+                 if (tab === tabs.getOrNull(activeIndex))
+@@ -471,6 +478,48 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     private fun resolveUserInput(raw: String): String = SearchEngine.resolve(this, raw)
+ 
++    // ------------------------------------------------------------------
++    // Фавиконки
++    // ------------------------------------------------------------------
++
++    /**
++     * Сохраняет иконку страницы в filesDir/favicons и привязывает её к хосту.
++     * Если адрес ещё не известен — держим байты до конца загрузки.
++     */
++    private fun storeFavicon(tab: TabState, png: ByteArray?) {
++        android.util.Log.i("LadybirdStart", "favicon: bytes=${png?.size} url='${tab.lastCommittedUrl}'")
++        if (png == null || png.isEmpty())
++            return
++        if (tab.lastCommittedUrl.isEmpty()) {
++            tab.pendingFaviconPng = png
++            return
++        }
++        val host = try {
++            java.net.URI(tab.lastCommittedUrl).host
++        } catch (error: Exception) {
++            null
++        }
++        if (host.isNullOrEmpty())
++            return
++        val dir = File(filesDir, "favicons")
++        if (!dir.exists() && !dir.mkdirs())
++            return
++        val safeName = host.replace(Regex("[^A-Za-z0-9.-]"), "_") + ".png"
++        val file = File(dir, safeName)
++        try {
++            file.writeBytes(png)
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdStart", "иконка не сохранилась: $error")
++            return
++        }
++        android.util.Log.i("LadybirdStart", "favicon сохранена: host=$host path=${file.absolutePath}")
++        visitStore.setFavicon(host, file.absolutePath)
++        tab.pendingFaviconPng = null
++        val active = tabs.getOrNull(activeIndex)
++        if (active === tab && tab.atStartPage)
++            startPage.refresh(visitStore)
++    }
++
+     // ------------------------------------------------------------------
+     // Стартовая страница
+     // ------------------------------------------------------------------
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+index 8ee37d02f0..05ce3e1921 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+@@ -106,6 +106,17 @@ class StartPageView(context: Context) : LinearLayout(context) {
+         recent.forEach { visit -> recentContainer.addView(makeRecentRow(visit)) }
+     }
+ 
++    /** Загружает сохранённую иконку сайта, если она есть. */
++    private fun loadFavicon(path: String?): android.graphics.Bitmap? {
++        if (path.isNullOrEmpty())
++            return null
++        return try {
++            android.graphics.BitmapFactory.decodeFile(path)
++        } catch (error: Exception) {
++            null
++        }
++    }
++
+     private fun makeTile(visit: VisitStore.Visit, cellWidth: Int): View {
+         val cell = LinearLayout(context)
+         cell.orientation = VERTICAL
+@@ -116,19 +127,37 @@ class StartPageView(context: Context) : LinearLayout(context) {
+         params.height = GridLayout.LayoutParams.WRAP_CONTENT
+         cell.layoutParams = params
+ 
+-        val box = TextView(context)
+         val size = dp(58)
++        val box = android.widget.FrameLayout(context)
+         box.layoutParams = LayoutParams(size, size)
+-        box.gravity = Gravity.CENTER
+-        box.text = visit.host.take(1).uppercase()
+-        box.setTextColor(palette.text)
+-        box.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+-        box.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+         box.background = GradientDrawable().apply {
+             cornerRadius = dp(18).toFloat()
+             setColor(palette.tile)
+             setStroke(dp(1), palette.line)
+         }
++        val icon = loadFavicon(visit.faviconPath)
++        if (icon != null) {
++            val image = android.widget.ImageView(context)
++            val imageSize = size - dp(26)
++            image.layoutParams = android.widget.FrameLayout.LayoutParams(
++                imageSize, imageSize, Gravity.CENTER
++            )
++            image.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
++            image.setImageBitmap(icon)
++            box.addView(image)
++        } else {
++            val letter = TextView(context)
++            letter.layoutParams = android.widget.FrameLayout.LayoutParams(
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
++            )
++            letter.gravity = Gravity.CENTER
++            letter.text = visit.host.take(1).uppercase()
++            letter.setTextColor(palette.text)
++            letter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
++            letter.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            box.addView(letter)
++        }
+         box.isClickable = true
+         box.setOnClickListener { onSearch?.invoke(visit.url) }
+ 
+@@ -162,18 +191,36 @@ class StartPageView(context: Context) : LinearLayout(context) {
+         rowParams.bottomMargin = dp(9)
+         row.layoutParams = rowParams
+ 
+-        val favicon = TextView(context)
+         val faviconSize = dp(32)
++        val favicon = android.widget.FrameLayout(context)
+         favicon.layoutParams = LayoutParams(faviconSize, faviconSize)
+-        favicon.gravity = Gravity.CENTER
+-        favicon.text = visit.host.take(1).uppercase()
+-        favicon.setTextColor(palette.text)
+-        favicon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+-        favicon.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+         favicon.background = GradientDrawable().apply {
+             cornerRadius = dp(9).toFloat()
+             setColor(palette.tile)
+         }
++        val recentIcon = loadFavicon(visit.faviconPath)
++        if (recentIcon != null) {
++            val image = android.widget.ImageView(context)
++            val imageSize = faviconSize - dp(14)
++            image.layoutParams = android.widget.FrameLayout.LayoutParams(
++                imageSize, imageSize, Gravity.CENTER
++            )
++            image.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
++            image.setImageBitmap(recentIcon)
++            favicon.addView(image)
++        } else {
++            val letter = TextView(context)
++            letter.layoutParams = android.widget.FrameLayout.LayoutParams(
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
++            )
++            letter.gravity = Gravity.CENTER
++            letter.text = visit.host.take(1).uppercase()
++            letter.setTextColor(palette.text)
++            letter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
++            letter.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            favicon.addView(letter)
++        }
+ 
+         val texts = LinearLayout(context)
+         texts.orientation = VERTICAL
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt b/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+index f153cf0307..4fa3d9f7a0 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+@@ -20,7 +20,13 @@ import java.net.URI
+ class VisitStore(context: Context) {
+     private val prefs = context.getSharedPreferences("visits", Context.MODE_PRIVATE)
+ 
+-    data class Visit(val url: String, val host: String, val count: Int, val lastVisit: Long)
++    data class Visit(
++        val url: String,
++        val host: String,
++        val count: Int,
++        val lastVisit: Long,
++        val faviconPath: String? = null,
++    )
+ 
+     private fun load(): MutableList<Visit> {
+         val raw = prefs.getString(KEY, "[]") ?: "[]"
+@@ -33,7 +39,10 @@ class VisitStore(context: Context) {
+                 val host = item.optString("host", "")
+                 if (url.isEmpty() || host.isEmpty())
+                     continue
+-                result.add(Visit(url, host, item.optInt("count", 1), item.optLong("last", 0L)))
++                val icon = item.optString("icon", "")
++                result.add(
++                    Visit(url, host, item.optInt("count", 1), item.optLong("last", 0L), icon.ifEmpty { null })
++                )
+             }
+         } catch (error: Exception) {
+             android.util.Log.w("LadybirdStart", "журнал посещений не разобрался: $error")
+@@ -49,6 +58,8 @@ class VisitStore(context: Context) {
+                 put("host", visit.host)
+                 put("count", visit.count)
+                 put("last", visit.lastVisit)
++                if (visit.faviconPath != null)
++                    put("icon", visit.faviconPath)
+             })
+         }
+         prefs.edit().putString(KEY, array.toString()).apply()
+@@ -71,13 +82,25 @@ class VisitStore(context: Context) {
+         val existing = visits.firstOrNull { it.host.equals(host, ignoreCase = true) }
+         if (existing != null) {
+             visits.remove(existing)
+-            visits.add(existing.copy(url = rawUrl, count = existing.count + 1, lastVisit = System.currentTimeMillis()))
++            visits.add(
++                existing.copy(url = rawUrl, count = existing.count + 1, lastVisit = System.currentTimeMillis())
++            )
+         } else {
+             visits.add(Visit(rawUrl, host, 1, System.currentTimeMillis()))
+         }
+         save(visits.sortedByDescending { it.lastVisit })
+     }
+ 
++    /** Запоминает путь к сохранённой иконке сайта. */
++    fun setFavicon(host: String, path: String) {
++        val visits = load()
++        val index = visits.indexOfFirst { it.host.equals(host, ignoreCase = true) }
++        if (index < 0)
++            return
++        visits[index] = visits[index].copy(faviconPath = path)
++        save(visits)
++    }
++
+     /** Самые частые сайты — для плиток. */
+     fun frequent(limit: Int): List<Visit> =
+         load().sortedWith(compareByDescending<Visit> { it.count }.thenByDescending { it.lastVisit }).take(limit)
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 574d78fda3..6f1f545c9b 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -42,6 +42,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     var onLoadStart: (url: String, isRedirect: Boolean) -> Unit = { _, _ -> }
+     var onLoadingStateChanged: (isLoading: Boolean) -> Unit = { }
+     var onNavigationStateChanged: (canGoBack: Boolean, canGoForward: Boolean) -> Unit = { _, _ -> }
++    /** Пришла иконка страницы (PNG) или null, если её нет. */
++    var onFaviconChanged: (png: ByteArray?) -> Unit = { }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index 797e30d56d..3ab91c7ff6 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -169,6 +169,11 @@ class WebViewImplementation(private val view: WebView) {
+         view.onNavigationStateChanged(canGoBack, canGoForward)
+     }
+ 
++    // Вызывается из native: движок отдал иконку страницы в виде PNG (или null).
++    fun onFaviconChanged(png: ByteArray?) {
++        view.onFaviconChanged(png)
++    }
++
+     // Functions implemented in native code
+     private external fun nativeObjectInit(): Long
+     private external fun nativeObjectDispose(instance: Long)

@@ -1,0 +1,45 @@
+From ee167b93ef4778a0beca8e2644e1ece9a54dd15f Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 18:30:42 +1000
+Subject: [PATCH 16/73] UI/Android: Let the back key reach the activity instead
+ of the engine
+
+---
+ .../main/java/org/serenityos/ladybird/LadybirdActivity.kt    | 1 +
+ UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt  | 5 +++++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 2f5e47c1b5..fc6ab190ae 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -57,6 +57,7 @@ class LadybirdActivity : AppCompatActivity() {
+         get() = tabs[activeIndex].webView
+ 
+     override fun onBackPressed() {
++        android.util.Log.i("LadybirdNav", "back: canGoBack=${view.canGoBack()} вкладок=${tabs.size}")
+         if (view.canGoBack()) {
+             view.goBack()
+             return
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 92acc93b1e..574d78fda3 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -92,12 +92,17 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     override fun onCheckIsTextEditor(): Boolean = true
+ 
+     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
++        // BACK не отдаём движку: его обрабатывает Activity (история вкладки, закрытие вкладки).
++        if (keyCode == KeyEvent.KEYCODE_BACK)
++            return false
+         val codePoint = event.unicodeChar
+         viewImpl.keyEvent(keyCode, codePoint, event.metaState, true)
+         return true
+     }
+ 
+     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
++        if (keyCode == KeyEvent.KEYCODE_BACK)
++            return false
+         viewImpl.keyEvent(keyCode, 0, event.metaState, false)
+         return true
+     }

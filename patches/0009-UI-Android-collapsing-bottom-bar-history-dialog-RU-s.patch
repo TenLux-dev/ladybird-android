@@ -1,0 +1,249 @@
+From 1addcbf0344a5d8b076730ca99b1a96091756172 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 15:36:24 +1000
+Subject: [PATCH 09/73] UI/Android: collapsing bottom bar, history dialog, RU
+ strings
+
+---
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 42 ++++++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 65 +++++++++++++++++++
+ .../java/org/serenityos/ladybird/WebView.kt   | 10 +++
+ .../ladybird/WebViewImplementation.kt         |  9 +++
+ UI/Android/src/main/res/values-ru/strings.xml |  8 +++
+ 5 files changed, 134 insertions(+)
+ create mode 100755 UI/Android/src/main/res/values-ru/strings.xml
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 02058f1f5d..c29aab97fd 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -252,6 +252,48 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobj
+     return impl->can_navigate_back() ? JNI_TRUE : JNI_FALSE;
+ }
+ 
++extern "C" JNIEXPORT jstring JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeHistoryJson(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT jstring JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeHistoryJson(JNIEnv* env, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++
++    // Собираем список шагов истории текущей вкладки: сначала назад (от ближайшего), потом вперёд.
++    StringBuilder builder;
++    builder.append('[');
++    bool first = true;
++    auto append_item = [&](i32 step, URL::URL const& url) {
++        if (!first)
++            builder.append(',');
++        first = false;
++        builder.appendff("{{\"step\":{0},\"url\":\"{1}\"}}", step, url.serialize());
++    };
++
++    auto back_items = impl->session_history_traversal_items(-1);
++    for (size_t index = 0; index < back_items.size(); ++index)
++        append_item(back_items[index].step, back_items[index].url);
++
++    auto forward_items = impl->session_history_traversal_items(1);
++    for (size_t index = 0; index < forward_items.size(); ++index)
++        append_item(forward_items[index].step, forward_items[index].url);
++
++    builder.append(']');
++    auto json = builder.to_string_without_validation();
++    return env->NewStringUTF(json.bytes_as_string_view().characters_without_null_termination());
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeTraverseToStep(JNIEnv*, jobject /* thiz */, jlong, jint);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeTraverseToStep(JNIEnv*, jobject /* thiz */, jlong instance, jint step)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->traverse_the_history_to_step(step);
++}
++
+ extern "C" JNIEXPORT jboolean JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoForward(JNIEnv*, jobject /* thiz */, jlong);
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index cde15c0e50..335baff9a2 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -105,6 +105,9 @@ class LadybirdActivity : AppCompatActivity() {
+             runOnUiThread { canGoForwardNow = canGoForward }
+         }
+         binding.buttonMenu.setOnClickListener { showBrowserMenu() }
++        view.onScrollDirection = { direction ->
++            runOnUiThread { onPageScrolled(direction) }
++        }
+         binding.buttonReload.setOnClickListener { view.reload() }
+         view.onLoadingStateChanged = { loading ->
+             runOnUiThread {
+@@ -133,6 +136,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 }
+             }
+         }
++        urlEditText.setOnFocusChangeListener { _, hasFocus ->
++            if (hasFocus)
++                showBottomBar()
++        }
+         urlEditText.setOnEditorActionListener { textView: TextView, actionId: Int, _: KeyEvent? ->
+             when (actionId) {
+                 EditorInfo.IME_ACTION_GO, EditorInfo.IME_ACTION_SEARCH -> navigateToUserInput(textView.text.toString())
+@@ -258,21 +265,79 @@ class LadybirdActivity : AppCompatActivity() {
+         return "https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(input, "UTF-8")
+     }
+ 
++    /**
++     * Панель навигации сворачивается при прокрутке вниз и возвращается при прокрутке вверх,
++     * как в современных мобильных браузерах.
++     */
++    private fun onPageScrolled(direction: Int) {
++        val bar = binding.bottomBar
++        val hidden = bar.translationY > bar.height / 2f
++        if (direction < 0 && !hidden) {
++            bar.animate().translationY(bar.height.toFloat()).setDuration(180).start()
++        } else if (direction > 0 && hidden) {
++            bar.animate().translationY(0f).setDuration(180).start()
++        }
++    }
++
++    private fun showBottomBar() {
++        val bar = binding.bottomBar
++        if (bar.translationY != 0f)
++            bar.animate().translationY(0f).setDuration(150).start()
++    }
++
+     private fun showBrowserMenu() {
+         val popup = androidx.appcompat.widget.PopupMenu(this, binding.buttonMenu)
+         val forward = popup.menu.add(0, 1, 0, getString(R.string.action_forward))
+         forward.isEnabled = canGoForwardNow
+         popup.menu.add(0, 2, 1, getString(R.string.action_reload))
++        popup.menu.add(0, 3, 2, "История")
+         popup.setOnMenuItemClickListener { item ->
+             when (item.itemId) {
+                 1 -> view.goForward()
+                 2 -> view.reload()
++                3 -> showHistoryDialog()
+             }
+             true
+         }
+         popup.show()
+     }
+ 
++    /**
++     * Показывает историю текущей вкладки (движок отдаёт её как JSON).
++     * Тап по записи переводит вкладку на нужный шаг истории.
++     */
++    private fun showHistoryDialog() {
++        val raw = view.historyJson()
++        val items = try {
++            val array = org.json.JSONArray(raw)
++            (0 until array.length()).mapNotNull { index ->
++                val item = array.optJSONObject(index) ?: return@mapNotNull null
++                item.optInt("step", 0) to item.optString("url", "")
++            }.filter { it.second.isNotEmpty() }
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdNav", "история не разобралась: $error")
++            emptyList()
++        }
++
++        if (items.isEmpty()) {
++            android.widget.Toast.makeText(this, "История пуста — вы на первой странице", android.widget.Toast.LENGTH_SHORT).show()
++            return
++        }
++
++        val labels = items.map { (step, url) ->
++            val marker = if (step < 0) "←" else "→"
++            "$marker $url"
++        }.toTypedArray()
++
++        androidx.appcompat.app.AlertDialog.Builder(this)
++            .setTitle("История")
++            .setItems(labels) { _, which ->
++                view.traverseToStep(items[which].first)
++            }
++            .setNegativeButton("Закрыть", null)
++            .show()
++    }
++
+     private fun hideSoftKeyboard() {
+         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index d2a6798147..5d0ee08fa9 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -42,6 +42,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     var onLoadStart: (url: String, isRedirect: Boolean) -> Unit = { _, _ -> }
+     var onLoadingStateChanged: (isLoading: Boolean) -> Unit = { }
+     var onNavigationStateChanged: (canGoBack: Boolean, canGoForward: Boolean) -> Unit = { _, _ -> }
++    // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
++    var onScrollDirection: (direction: Int) -> Unit = { }
+ 
+     fun initialize(resourceDir: String) {
+         viewImpl.initialize(resourceDir)
+@@ -59,6 +61,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     fun canGoForward(): Boolean = viewImpl.canGoForward()
+ 
++    fun historyJson(): String = viewImpl.historyJson()
++
++    fun traverseToStep(step: Int) {
++        viewImpl.traverseToStep(step)
++    }
++
+     fun goForward() {
+         viewImpl.goForward()
+     }
+@@ -228,6 +236,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+                 // Прокрутка: положительная дельта колеса прокручивает вниз.
+                 viewImpl.wheelEvent(event.x, event.y, -dx, -dy)
++                if (dy != 0f)
++                    onScrollDirection(if (dy < 0f) -1 else 1)
+                 return true
+             }
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index ab18768747..f30895ee53 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -62,6 +62,13 @@ class WebViewImplementation(private val view: WebView) {
+ 
+     fun canGoForward(): Boolean = nativeCanGoForward(nativeInstance)
+ 
++    // Список шагов истории текущей вкладки в виде JSON: [{"step":N,"url":"..."}]
++    fun historyJson(): String = nativeHistoryJson(nativeInstance) ?: "[]"
++
++    fun traverseToStep(step: Int) {
++        nativeTraverseToStep(nativeInstance, step)
++    }
++
+     fun goForward() {
+         nativeGoForward(nativeInstance)
+     }
+@@ -168,6 +175,8 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float)
+     private external fun nativeCanGoBack(instance: Long): Boolean
+     private external fun nativeCanGoForward(instance: Long): Boolean
++    private external fun nativeHistoryJson(instance: Long): String?
++    private external fun nativeTraverseToStep(instance: Long, step: Int)
+     private external fun nativeGoForward(instance: Long)
+     private external fun nativeIsImeEnabled(instance: Long): Boolean
+     private external fun nativeReload(instance: Long)
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+new file mode 100755
+index 0000000000..6837ddf16d
+--- /dev/null
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<resources>
++    <string name="url_edit_default">Введите адрес или запрос</string>
++    <string name="action_back">Назад</string>
++    <string name="action_forward">Вперёд</string>
++    <string name="action_reload">Обновить</string>
++    <string name="action_menu">Меню</string>
++</resources>

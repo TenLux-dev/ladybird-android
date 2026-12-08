@@ -1,0 +1,1011 @@
+From e01e7f39697369eb55d12a31d6c37f313185ef8d Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 06:01:48 +1000
+Subject: [PATCH 46/73] UI/Android: Rename the application package to
+ tech.tenlux.ladybird
+
+---
+ UI/Android/build.gradle.kts                   |   4 +-
+ .../tenlux}/ladybird/SmokeTest.kt             |   4 +-
+ .../cpp/ALooperEventLoopImplementation.cpp    |   4 +-
+ .../src/main/cpp/AndroidHelperServices.cpp    |   2 +-
+ UI/Android/src/main/cpp/CompositorService.cpp |   4 +-
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  12 +-
+ .../src/main/cpp/LadybirdServiceBaseJNI.cpp   |   8 +-
+ .../src/main/cpp/TimerExecutorService.cpp     |   4 +-
+ .../src/main/cpp/WebContentServiceJNI.cpp     |   6 +-
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 134 +++++++++---------
+ .../tenlux}/ladybird/BrowserPrefs.kt          |   2 +-
+ .../tenlux}/ladybird/CompositorService.kt     |   2 +-
+ .../tenlux}/ladybird/HelperServiceLauncher.kt |   2 +-
+ .../tenlux}/ladybird/ImageDecoderService.kt   |   2 +-
+ .../tenlux}/ladybird/LadybirdActivity.kt      |   4 +-
+ .../tenlux}/ladybird/LadybirdServiceBase.kt   |   2 +-
+ .../ladybird/LadybirdServiceConnection.kt     |   2 +-
+ .../tenlux}/ladybird/LucentDialogs.kt         |   2 +-
+ .../tenlux}/ladybird/ProgressLine.kt          |   2 +-
+ .../tenlux}/ladybird/RequestServerService.kt  |   2 +-
+ .../tenlux}/ladybird/SearchEngine.kt          |   2 +-
+ .../tenlux}/ladybird/StartPageView.kt         |   2 +-
+ .../tenlux}/ladybird/TimerExecutorService.kt  |   2 +-
+ .../tenlux}/ladybird/TransferAssets.java      |   2 +-
+ .../tenlux}/ladybird/VisitStore.kt            |   2 +-
+ .../tenlux}/ladybird/WebContentService.kt     |   2 +-
+ .../tenlux}/ladybird/WebView.kt               |   2 +-
+ .../tenlux}/ladybird/WebViewImplementation.kt |   2 +-
+ .../src/main/res/layout/activity_main.xml     |   4 +-
+ .../src/main/res/layout/tab_webview.xml       |   2 +-
+ 30 files changed, 113 insertions(+), 113 deletions(-)
+ rename UI/Android/src/androidTest/java/{org/serenityos => tech/tenlux}/ladybird/SmokeTest.kt (91%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/BrowserPrefs.kt (96%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/CompositorService.kt (93%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/HelperServiceLauncher.kt (98%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/ImageDecoderService.kt (92%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/LadybirdActivity.kt (99%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/LadybirdServiceBase.kt (99%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/LadybirdServiceConnection.kt (98%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/LucentDialogs.kt (99%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/ProgressLine.kt (99%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/RequestServerService.kt (93%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/SearchEngine.kt (98%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/StartPageView.kt (99%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/TimerExecutorService.kt (97%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/TransferAssets.java (98%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/VisitStore.kt (99%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/WebContentService.kt (98%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/WebView.kt (99%)
+ rename UI/Android/src/main/java/{org/serenityos => tech/tenlux}/ladybird/WebViewImplementation.kt (99%)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index ac72932958..863506f080 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -4,13 +4,13 @@ plugins {
+ }
+ 
+ android {
+-    namespace = "org.serenityos.ladybird"
++    namespace = "tech.tenlux.ladybird"
+     compileSdk = 35
+     // FIXME: Replace the NDK version to a stable one (this is r29 beta 2)
+     ndkVersion = "29.0.13599879"
+ 
+     defaultConfig {
+-        applicationId = "org.serenityos.ladybird"
++        applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+         versionCode = 1
+diff --git a/UI/Android/src/androidTest/java/org/serenityos/ladybird/SmokeTest.kt b/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
+similarity index 91%
+rename from UI/Android/src/androidTest/java/org/serenityos/ladybird/SmokeTest.kt
+rename to UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
+index e9e7d1c384..d301aaa53f 100644
+--- a/UI/Android/src/androidTest/java/org/serenityos/ladybird/SmokeTest.kt
++++ b/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
+@@ -1,4 +1,4 @@
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import androidx.test.ext.junit.rules.activityScenarioRule
+ import androidx.test.platform.app.InstrumentationRegistry
+@@ -29,7 +29,7 @@ class SmokeTest {
+     fun useAppContext() {
+         // Context of the app under test.
+         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
+-        assertEquals("org.serenityos.ladybird", appContext.packageName)
++        assertEquals("tech.tenlux.ladybird", appContext.packageName)
+     }
+ 
+     @Test
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+index 866472ddef..df8e963bf6 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+@@ -45,7 +45,7 @@ ALooperEventLoopManager::ALooperEventLoopManager(jobject timer_service)
+ {
+     JavaEnvironment env(global_vm);
+ 
+-    jclass timer_class = env.get()->FindClass("org/serenityos/ladybird/TimerExecutorService$Timer");
++    jclass timer_class = env.get()->FindClass("tech/tenlux/ladybird/TimerExecutorService$Timer");
+     if (!timer_class)
+         TODO();
+     m_timer_class = reinterpret_cast<jclass>(env.get()->NewGlobalRef(timer_class));
+@@ -57,7 +57,7 @@ ALooperEventLoopManager::ALooperEventLoopManager(jobject timer_service)
+ 
+     jclass timer_service_class = env.get()->GetObjectClass(m_timer_service);
+ 
+-    m_register_timer = env.get()->GetMethodID(timer_service_class, "registerTimer", "(Lorg/serenityos/ladybird/TimerExecutorService$Timer;ZJ)J");
++    m_register_timer = env.get()->GetMethodID(timer_service_class, "registerTimer", "(Ltech/tenlux/ladybird/TimerExecutorService$Timer;ZJ)J");
+     if (!m_register_timer)
+         TODO();
+ 
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+index 49d1dcb972..d30218b42f 100755
+--- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -98,7 +98,7 @@ void install_android_helper_launcher(JNIEnv* env, jobject activity, jstring reso
+     s_activity = env->NewGlobalRef(activity);
+     s_resource_dir = reinterpret_cast<jstring>(env->NewGlobalRef(resource_dir));
+ 
+-    auto local_class = env->FindClass("org/serenityos/ladybird/HelperServiceLauncher");
++    auto local_class = env->FindClass("tech/tenlux/ladybird/HelperServiceLauncher");
+     if (!local_class) {
+         warnln("Android: не найден HelperServiceLauncher");
+         return;
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 5cf67fbfa7..bca08c6b6c 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -30,10 +30,10 @@ ErrorOr<int> service_main(int ipc_socket)
+ // Kotlin-класс CompositorService в конструкторе зовёт nativeInit(); реализация нужна,
+ // иначе dlopen проходит, а сервис падает с UnsatisfiedLinkError.
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_CompositorService_nativeInit(JNIEnv*, jobject);
++Java_tech_tenlux_ladybird_CompositorService_nativeInit(JNIEnv*, jobject);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_CompositorService_nativeInit(JNIEnv*, jobject)
++Java_tech_tenlux_ladybird_CompositorService_nativeInit(JNIEnv*, jobject)
+ {
+     // Всё нужное делает LadybirdServiceBase::initNativeCode по сообщению MSG_SET_RESOURCE_ROOT.
+ }
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 5e71ff18d6..eeb5ddbaad 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -154,10 +154,10 @@ Application::~Application()
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv*, jobject, jstring, jstring, jobject, jstring);
++Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv*, jobject, jstring, jstring, jobject, jstring);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject thiz, jstring resource_dir, jstring tag_name, jobject timer_service, jstring user_dir)
++Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject thiz, jstring resource_dir, jstring tag_name, jobject timer_service, jstring user_dir)
+ {
+     char const* raw_resource_dir = env->GetStringUTFChars(resource_dir, nullptr);
+     WebView::s_ladybird_resource_root = raw_resource_dir;
+@@ -258,10 +258,10 @@ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobjec
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */);
++Java_tech_tenlux_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */)
++Java_tech_tenlux_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */)
+ {
+     if (s_main_event_loop) {
+         if (auto strong_loop = s_main_event_loop->take()) {
+@@ -271,10 +271,10 @@ Java_org_serenityos_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv*, jobject /* thiz */);
++Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv*, jobject /* thiz */);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv* env, jobject /* thiz */)
++Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv* env, jobject /* thiz */)
+ {
+     s_main_event_loop = nullptr;
+     s_schedule_event_loop_method = nullptr;
+diff --git a/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp b/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
+index ca944f77af..675a4b57fd 100644
+--- a/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++++ b/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
+@@ -17,10 +17,10 @@
+ JavaVM* global_vm;
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdServiceBase_nativeThreadLoop(JNIEnv*, jobject /* thiz */, jint);
++Java_tech_tenlux_ladybird_LadybirdServiceBase_nativeThreadLoop(JNIEnv*, jobject /* thiz */, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdServiceBase_nativeThreadLoop(JNIEnv*, jobject /* thiz */, jint ipc_socket)
++Java_tech_tenlux_ladybird_LadybirdServiceBase_nativeThreadLoop(JNIEnv*, jobject /* thiz */, jint ipc_socket)
+ {
+     auto ret = service_main(ipc_socket);
+     if (ret.is_error()) {
+@@ -31,10 +31,10 @@ Java_org_serenityos_ladybird_LadybirdServiceBase_nativeThreadLoop(JNIEnv*, jobje
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv*, jobject /* thiz */, jstring, jstring, jobject);
++Java_tech_tenlux_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv*, jobject /* thiz */, jstring, jstring, jobject);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv* env, jobject /* thiz */, jstring resource_dir, jstring tag_name, jobject timer_service)
++Java_tech_tenlux_ladybird_LadybirdServiceBase_initNativeCode(JNIEnv* env, jobject /* thiz */, jstring resource_dir, jstring tag_name, jobject timer_service)
+ {
+     static Atomic<bool> s_initialized_flag { false };
+     if (s_initialized_flag.exchange(true) == true) {
+diff --git a/UI/Android/src/main/cpp/TimerExecutorService.cpp b/UI/Android/src/main/cpp/TimerExecutorService.cpp
+index 054bab6518..d5b1216d0c 100644
+--- a/UI/Android/src/main/cpp/TimerExecutorService.cpp
++++ b/UI/Android/src/main/cpp/TimerExecutorService.cpp
+@@ -11,10 +11,10 @@
+ #include <jni.h>
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_TimerExecutorService_00024Timer_nativeRun(JNIEnv*, jobject /* thiz */, jlong, jlong);
++Java_tech_tenlux_ladybird_TimerExecutorService_00024Timer_nativeRun(JNIEnv*, jobject /* thiz */, jlong, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_TimerExecutorService_00024Timer_nativeRun(JNIEnv*, jobject /* thiz */, jlong native_data, jlong id)
++Java_tech_tenlux_ladybird_TimerExecutorService_00024Timer_nativeRun(JNIEnv*, jobject /* thiz */, jlong native_data, jlong id)
+ {
+     static Core::EventLoop s_event_loop; // Here to exist for this thread
+ 
+diff --git a/UI/Android/src/main/cpp/WebContentServiceJNI.cpp b/UI/Android/src/main/cpp/WebContentServiceJNI.cpp
+index 1e756ffff8..e0160e70ac 100644
+--- a/UI/Android/src/main/cpp/WebContentServiceJNI.cpp
++++ b/UI/Android/src/main/cpp/WebContentServiceJNI.cpp
+@@ -15,14 +15,14 @@ jmethodID bind_request_server_method;
+ jmethodID bind_image_decoder_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebContentService_nativeInit(JNIEnv*, jobject);
++Java_tech_tenlux_ladybird_WebContentService_nativeInit(JNIEnv*, jobject);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebContentService_nativeInit(JNIEnv* env, jobject thiz)
++Java_tech_tenlux_ladybird_WebContentService_nativeInit(JNIEnv* env, jobject thiz)
+ {
+     global_instance = env->NewGlobalRef(thiz);
+ 
+-    auto local_class = env->FindClass("org/serenityos/ladybird/WebContentService");
++    auto local_class = env->FindClass("tech/tenlux/ladybird/WebContentService");
+     if (!local_class)
+         TODO();
+     global_class_reference = reinterpret_cast<jclass>(env->NewGlobalRef(local_class));
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 9f645c5a9c..8ef56f5b6b 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -24,12 +24,12 @@ jmethodID WebViewImplementationNative::on_find_in_page_method;
+ jmethodID WebViewImplementationNative::on_context_menu_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
++Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv* env, jobject /* thiz */)
++Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv* env, jobject /* thiz */)
+ {
+-    auto local_class = env->FindClass("org/serenityos/ladybird/WebViewImplementation");
++    auto local_class = env->FindClass("tech/tenlux/ladybird/WebViewImplementation");
+     if (!local_class)
+         TODO();
+     WebViewImplementationNative::global_class_reference = reinterpret_cast<jclass>(env->NewGlobalRef(local_class));
+@@ -97,13 +97,13 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, jobject);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, jobject);
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIEnv*, jobject, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIEnv*, jobject, jlong);
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env, jobject thiz)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env, jobject thiz)
+ {
+     auto ref = env->NewGlobalRef(thiz);
+     // Пустая тема: Android-вью использует системные цвета по умолчанию.
+@@ -112,7 +112,7 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env,
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIEnv* env, jobject thiz, jlong traversable)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIEnv* env, jobject thiz, jlong traversable)
+ {
+     auto ref = env->NewGlobalRef(thiz);
+     auto* canonical_traversable = reinterpret_cast<WebView::CanonicalTraversable*>(traversable);
+@@ -125,10 +125,10 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIE
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv* env, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv* env, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     env->DeleteGlobalRef(impl->java_instance());
+@@ -136,10 +136,10 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv* e
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeDrawIntoBitmap(JNIEnv*, jobject /* thiz */, jlong, jobject);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeDrawIntoBitmap(JNIEnv*, jobject /* thiz */, jlong, jobject);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeDrawIntoBitmap(JNIEnv* env, jobject /* thiz */, jlong instance, jobject bitmap)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeDrawIntoBitmap(JNIEnv* env, jobject /* thiz */, jlong instance, jobject bitmap)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+ 
+@@ -154,20 +154,20 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeDrawIntoBitmap(JNIEnv*
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetViewportGeometry(JNIEnv*, jobject /* thiz */, jlong, jint, jint);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetViewportGeometry(JNIEnv*, jobject /* thiz */, jlong, jint, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetViewportGeometry(JNIEnv*, jobject /* thiz */, jlong instance, jint w, jint h)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetViewportGeometry(JNIEnv*, jobject /* thiz */, jlong instance, jint w, jint h)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->set_viewport_geometry(w, h);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv*, jobject /* thiz */, jlong, jstring);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv*, jobject /* thiz */, jlong, jstring);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jobject /* thiz */, jlong instance, jstring url)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jobject /* thiz */, jlong instance, jstring url)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     char const* raw_url = env->GetStringUTFChars(url, nullptr);
+@@ -184,10 +184,10 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jo
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetDevicePixelRatio(JNIEnv*, jobject /* thiz */, jlong instance, jfloat);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDevicePixelRatio(JNIEnv*, jobject /* thiz */, jlong instance, jfloat);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetDevicePixelRatio(JNIEnv*, jobject /* thiz */, jlong instance, jfloat ratio)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDevicePixelRatio(JNIEnv*, jobject /* thiz */, jlong instance, jfloat ratio)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->set_device_pixel_ratio(ratio);
+@@ -206,10 +206,10 @@ static Utf16String utf16_from_jstring(JNIEnv* env, jstring value)
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCommitText(JNIEnv*, jobject /* thiz */, jlong, jstring, jint, jint);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCommitText(JNIEnv*, jobject /* thiz */, jlong, jstring, jint, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCommitText(JNIEnv* env, jobject /* thiz */, jlong instance, jstring text, jint replacement_start, jint replacement_length)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCommitText(JNIEnv* env, jobject /* thiz */, jlong instance, jstring text, jint replacement_start, jint replacement_length)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     auto value = utf16_from_jstring(env, text);
+@@ -218,10 +218,10 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeCommitText(JNIEnv* env,
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv*, jobject /* thiz */, jlong, jstring);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv*, jobject /* thiz */, jlong, jstring);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv* env, jobject /* thiz */, jlong instance, jstring text)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv* env, jobject /* thiz */, jlong instance, jstring text)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     auto value = utf16_from_jstring(env, text);
+@@ -230,10 +230,10 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv* e
+ }
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeKeyEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jint, jint, jboolean);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeKeyEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jint, jint, jboolean);
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeKeyEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint key_code, jint code_point, jint modifier_state, jboolean pressed)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeKeyEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint key_code, jint code_point, jint modifier_state, jboolean pressed)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->key_event(key_code, static_cast<u32>(code_point), static_cast<u32>(modifier_state), pressed == JNI_TRUE);
+@@ -241,80 +241,80 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeKeyEvent(JNIEnv*, jobje
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeDeleteBackward(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeDeleteBackward(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeDeleteBackward(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeDeleteBackward(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->send_backspace();
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeUnmarkText(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeUnmarkText(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeUnmarkText(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeUnmarkText(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->unmark_text_from_input_method();
+ }
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeIsImeEnabled(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     return impl->input_method_state().is_enabled ? JNI_TRUE : JNI_FALSE;
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetSystemVisibility(JNIEnv*, jobject /* thiz */, jlong, jboolean);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetSystemVisibility(JNIEnv*, jobject /* thiz */, jlong, jboolean);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetSystemVisibility(JNIEnv*, jobject /* thiz */, jlong instance, jboolean visible)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetSystemVisibility(JNIEnv*, jobject /* thiz */, jlong instance, jboolean visible)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->set_system_visibility_state(visible == JNI_TRUE ? Web::HTML::VisibilityState::Visible : Web::HTML::VisibilityState::Hidden);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeStopLoading(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeStopLoading(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeStopLoading(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeStopLoading(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->stop_loading();
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeReload(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->reload();
+ }
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     return impl->can_navigate_back() ? JNI_TRUE : JNI_FALSE;
+ }
+ 
+ extern "C" JNIEXPORT jstring JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeHistoryJson(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeHistoryJson(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT jstring JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeHistoryJson(JNIEnv* env, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeHistoryJson(JNIEnv* env, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+ 
+@@ -343,60 +343,60 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeHistoryJson(JNIEnv* env
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeTraverseToStep(JNIEnv*, jobject /* thiz */, jlong, jint);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeTraverseToStep(JNIEnv*, jobject /* thiz */, jlong, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeTraverseToStep(JNIEnv*, jobject /* thiz */, jlong instance, jint step)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeTraverseToStep(JNIEnv*, jobject /* thiz */, jlong instance, jint step)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->traverse_the_history_to_step(step);
+ }
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoForward(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCanGoForward(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoForward(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCanGoForward(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     return impl->can_navigate_forward() ? JNI_TRUE : JNI_FALSE;
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeGoForward(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeGoForward(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeGoForward(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeGoForward(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->traverse_the_history_by_delta(1);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /* thiz */, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /* thiz */, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /* thiz */, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /* thiz */, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->traverse_the_history_by_delta(-1);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong, jfloat, jfloat, jfloat, jfloat);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong, jfloat, jfloat, jfloat, jfloat);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong instance, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong instance, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->wheel_event(x, y, delta_x, delta_y, 0);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat, jint);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint event_type, jfloat x, jfloat y, jfloat raw_x, jfloat raw_y, jint click_count)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint event_type, jfloat x, jfloat y, jfloat raw_x, jfloat raw_y, jint click_count)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+ 
+@@ -413,49 +413,49 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, job
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeContextMenuEvent(JNIEnv*, jobject, jlong, jfloat, jfloat);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeContextMenuEvent(JNIEnv*, jobject, jlong, jfloat, jfloat);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeContextMenuEvent(JNIEnv*, jobject, jlong instance, jfloat x, jfloat y)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeContextMenuEvent(JNIEnv*, jobject, jlong instance, jfloat x, jfloat y)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->context_menu_event(static_cast<float>(x), static_cast<float>(y));
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSelectAll(JNIEnv*, jobject, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectAll(JNIEnv*, jobject, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCopySelectedText(JNIEnv*, jobject, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCopySelectedText(JNIEnv*, jobject, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPage(JNIEnv*, jobject, jlong, jstring);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPage(JNIEnv*, jobject, jlong, jstring);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageNext(JNIEnv*, jobject, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPageNext(JNIEnv*, jobject, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPagePrevious(JNIEnv*, jobject, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPagePrevious(JNIEnv*, jobject, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageEnd(JNIEnv*, jobject, jlong);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPageEnd(JNIEnv*, jobject, jlong);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSelectAll(JNIEnv*, jobject, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectAll(JNIEnv*, jobject, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->select_all();
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeCopySelectedText(JNIEnv*, jobject, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeCopySelectedText(JNIEnv*, jobject, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->copy_selected_text();
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPage(JNIEnv* env, jobject, jlong instance, jstring query)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPage(JNIEnv* env, jobject, jlong instance, jstring query)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     auto value = utf16_from_jstring(env, query);
+@@ -463,31 +463,31 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPage(JNIEnv* env,
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageNext(JNIEnv*, jobject, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPageNext(JNIEnv*, jobject, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->find_in_page_next_match();
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPagePrevious(JNIEnv*, jobject, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPagePrevious(JNIEnv*, jobject, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->find_in_page_previous_match();
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageEnd(JNIEnv*, jobject, jlong instance)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFindInPageEnd(JNIEnv*, jobject, jlong instance)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->find_in_page_end();
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetZoomLevel(JNIEnv*, jobject, jlong, jdouble);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetZoomLevel(JNIEnv*, jobject, jlong, jdouble);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeSetZoomLevel(JNIEnv*, jobject, jlong instance, jdouble level)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetZoomLevel(JNIEnv*, jobject, jlong instance, jdouble level)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->set_zoom_level(static_cast<double>(level));
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/BrowserPrefs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
+similarity index 96%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/BrowserPrefs.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
+index f29575f728..aec863f97e 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/BrowserPrefs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/CompositorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+similarity index 93%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/CompositorService.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+index 64396a24f0..327162c391 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/CompositorService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.os.Message
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+similarity index 98%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/HelperServiceLauncher.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+index f0bcada270..a09f6e0f1f 100755
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/HelperServiceLauncher.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ import android.content.Intent
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/ImageDecoderService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ImageDecoderService.kt
+similarity index 92%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/ImageDecoderService.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/ImageDecoderService.kt
+index 816484be36..f4a9df33a1 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/ImageDecoderService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ImageDecoderService.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.os.Message
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 60b854d009..ca6724c733 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.app.Dialog
+ import android.content.ClipData
+@@ -32,7 +32,7 @@ import kotlin.io.path.Path
+ import kotlin.io.path.inputStream
+ import kotlin.io.path.isDirectory
+ import kotlin.io.path.outputStream
+-import org.serenityos.ladybird.databinding.ActivityMainBinding
++import tech.tenlux.ladybird.databinding.ActivityMainBinding
+ 
+ class LadybirdActivity : AppCompatActivity() {
+     /** Состояние одной вкладки: своя web-view, своя история и свой движок. */
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
+index 5e4b063231..75db1c8ce3 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceBase.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.app.Service
+ import android.content.Intent
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+similarity index 98%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceConnection.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+index 8b2a62d940..203db5d41c 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdServiceConnection.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.ComponentName
+ import android.content.ServiceConnection
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/LucentDialogs.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index 6ae371f9f3..942149d4cf 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.app.Activity
+ import android.app.Dialog
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
+index b0a9f345ee..f3108e3e75 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.animation.ValueAnimator
+ import android.content.Context
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/RequestServerService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/RequestServerService.kt
+similarity index 93%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/RequestServerService.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/RequestServerService.kt
+index fb60abb82e..f4006536cd 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/RequestServerService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/RequestServerService.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.os.Message
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/SearchEngine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
+similarity index 98%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/SearchEngine.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
+index 4da74a8099..4991502eab 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/SearchEngine.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ import java.net.URLEncoder
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
+index 4409d8fccc..85e65dd660 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ import android.graphics.Color
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/TimerExecutorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
+similarity index 97%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/TimerExecutorService.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
+index b907f4776a..39d92449d3 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/TimerExecutorService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import java.util.concurrent.Executors
+ import java.util.concurrent.ScheduledFuture
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/TransferAssets.java b/UI/Android/src/main/java/tech/tenlux/ladybird/TransferAssets.java
+similarity index 98%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/TransferAssets.java
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/TransferAssets.java
+index fcba154d84..521005bc7a 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/TransferAssets.java
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TransferAssets.java
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird;
++package tech.tenlux.ladybird;
+ 
+ import android.content.Context;
+ import android.content.res.AssetManager;
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/VisitStore.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/VisitStore.kt
+index 923b851dc0..aefb0a06c4 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/VisitStore.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ import org.json.JSONArray
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebContentService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
+similarity index 98%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/WebContentService.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
+index fb7e41da2b..aa422ec2c1 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebContentService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ import android.content.Intent
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index b49a4aae0c..55cca22869 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ import kotlin.math.abs
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+similarity index 99%
+rename from UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+rename to UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 5c1ae44ddb..92e87a81cf 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -4,7 +4,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-package org.serenityos.ladybird
++package tech.tenlux.ladybird
+ 
+ import android.content.Context
+ import android.content.Intent
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index a2140fa725..14f614de7f 100644
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -15,7 +15,7 @@
+         android:layout_weight="1"
+         android:background="@color/lucent_bg">
+ 
+-        <org.serenityos.ladybird.WebView
++        <tech.tenlux.ladybird.WebView
+             android:id="@+id/web_view"
+             android:layout_width="match_parent"
+             android:layout_height="match_parent"
+@@ -30,7 +30,7 @@
+         android:orientation="vertical"
+         android:background="@color/lucent_surface">
+ 
+-        <org.serenityos.ladybird.ProgressLine
++        <tech.tenlux.ladybird.ProgressLine
+             android:id="@+id/progress_bar"
+             android:layout_width="match_parent"
+             android:layout_height="3dp"
+diff --git a/UI/Android/src/main/res/layout/tab_webview.xml b/UI/Android/src/main/res/layout/tab_webview.xml
+index e1c3a33e04..67d1b4d953 100644
+--- a/UI/Android/src/main/res/layout/tab_webview.xml
++++ b/UI/Android/src/main/res/layout/tab_webview.xml
+@@ -1,5 +1,5 @@
+ <?xml version="1.0" encoding="utf-8"?>
+-<org.serenityos.ladybird.WebView xmlns:android="http://schemas.android.com/apk/res/android"
++<tech.tenlux.ladybird.WebView xmlns:android="http://schemas.android.com/apk/res/android"
+     android:id="@+id/tab_web_view"
+     android:layout_width="match_parent"
+     android:layout_height="match_parent" />

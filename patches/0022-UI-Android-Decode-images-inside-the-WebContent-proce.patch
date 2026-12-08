@@ -1,0 +1,125 @@
+From 5a94b7926006792cc27e1ea9157c730173222fc4 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 19:52:05 +1000
+Subject: [PATCH 22/73] UI/Android: Decode images inside the WebContent process
+
+---
+ Services/WebContent/CMakeLists.txt            |  2 +-
+ UI/Android/src/main/cpp/WebContentService.cpp | 76 +++++++++++++++++--
+ 2 files changed, 70 insertions(+), 8 deletions(-)
+
+diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
+index 3c0e9708fb..875a429794 100644
+--- a/Services/WebContent/CMakeLists.txt
++++ b/Services/WebContent/CMakeLists.txt
+@@ -40,7 +40,7 @@ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${CMAKE_CU
+ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${LADYBIRD_SOURCE_DIR}>)
+ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${LADYBIRD_SOURCE_DIR}/Services/>)
+ 
+-target_link_libraries(webcontentservice PUBLIC LibCompositing LibCore LibCrypto LibDevTools LibFileSystem LibGfx LibHTTP LibIPC LibJS LibMain LibAudio LibMedia LibWeb LibRequests LibImageDecoderClient LibMediaClient LibGC LibThreading LibUnicode LibURL)
++target_link_libraries(webcontentservice PUBLIC LibCompositing LibCore LibCrypto LibDevTools LibFileSystem LibGfx LibHTTP LibIPC LibJS LibMain LibAudio LibMedia LibWeb LibRequests LibImageDecoderClient LibImageDecoders LibMediaClient LibGC LibThreading LibUnicode LibURL)
+ target_link_libraries(webcontentservice PRIVATE OpenSSL::Crypto OpenSSL::SSL)
+ target_compile_options(webcontentservice PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:-Wexit-time-destructors>)
+ 
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 7b6af61430..fedaa7959a 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -15,7 +15,10 @@
+ #include <LibCore/LocalServer.h>
+ #include <LibCore/System.h>
+ #include <LibIPC/ConnectionFromClient.h>
++#include <LibCore/Promise.h>
++#include <LibGfx/ImageFormats/ImageDecoder.h>
+ #include <LibImageDecoderClient/Client.h>
++#include <LibWeb/Platform/ImageCodecPlugin.h>
+ #include <LibJS/Runtime/VM.h>
+ #include <LibWeb/Bindings/MainThreadVM.h>
+ #include <LibWeb/Fetch/Fetching/FetchEngine.h>
+@@ -59,6 +62,70 @@ static Vector<RefPtr<WebContent::ConnectionFromClient>>& live_client_connections
+     return *connections;
+ }
+ 
++
++// Декодирование картинок прямо в процессе страницы: сервис ImageDecoder на Android
++// ненадёжен (падал на разборе IPC, и картинки пропадали), а LibGfx умеет всё нужное сам.
++class LocalImageCodecPlugin final : public Web::Platform::ImageCodecPlugin {
++public:
++    virtual ~LocalImageCodecPlugin() override = default;
++
++    virtual NonnullRefPtr<Core::Promise<Web::Platform::DecodedImage>> decode_image(
++        ReadonlyBytes bytes,
++        ESCAPING Function<ErrorOr<void>(Web::Platform::DecodedImage&)> on_resolved,
++        ESCAPING Function<void(Error&)> on_rejected) override
++    {
++        auto promise = Core::Promise<Web::Platform::DecodedImage>::construct();
++        if (on_resolved)
++            promise->on_resolution = move(on_resolved);
++        if (on_rejected)
++            promise->on_rejection = move(on_rejected);
++
++        auto decoded = decode(bytes);
++        if (decoded.is_error()) {
++            promise->reject(decoded.release_error());
++            return promise;
++        }
++        promise->resolve(decoded.release_value());
++        return promise;
++    }
++
++    virtual ErrorOr<Web::Platform::DecodedFirstFrame> decode_first_frame_synchronously(ReadonlyBytes bytes) override
++    {
++        auto decoder = TRY(Gfx::ImageDecoder::try_create_for_raw_bytes(bytes));
++        if (!decoder)
++            return Error::from_string_literal("неизвестный формат картинки");
++        auto frame = TRY(decoder->frame(0));
++        return Web::Platform::DecodedFirstFrame { move(frame.image), TRY(decoder->color_space()) };
++    }
++
++    virtual void stop_animation_decode(i64) override { }
++    virtual void connect_frame_client(IPC::TransportHandle) override { }
++    // Кадры декодируются в этом же процессе, поэтому «поколение» клиента одно и то же.
++    virtual u64 client_generation() const override { return 1; }
++
++private:
++    static ErrorOr<Web::Platform::DecodedImage> decode(ReadonlyBytes bytes)
++    {
++        auto decoder = TRY(Gfx::ImageDecoder::try_create_for_raw_bytes(bytes));
++        if (!decoder)
++            return Error::from_string_literal("неизвестный формат картинки");
++
++        Web::Platform::DecodedImage decoded;
++        decoded.is_animated = decoder->is_animated();
++        decoded.loop_count = decoder->loop_count();
++        decoded.frame_count = decoder->frame_count();
++        decoded.color_space = TRY(decoder->color_space());
++
++        size_t const frames_to_decode = max<size_t>(1, decoder->frame_count());
++        for (size_t index = 0; index < frames_to_decode; ++index) {
++            auto frame = TRY(decoder->frame(index));
++            decoded.all_durations.append(static_cast<u32>(frame.duration));
++            decoded.frames.empend(move(frame.image), static_cast<size_t>(frame.duration));
++        }
++        return decoded;
++    }
++};
++
+ // Подключает очередной клиент (UI-процесс) к этому WebContent-процессу.
+ static void setup_client_connection(int ipc_socket)
+ {
+@@ -79,13 +146,8 @@ static void setup_client_connection(int ipc_socket)
+     };
+ 
+     static Atomic<bool> s_codec_plugin_installed { false };
+-    if (!s_codec_plugin_installed.exchange(true)) {
+-        Web::Platform::ImageCodecPlugin::install(*new Web::Platform::RemoteImageCodecPlugin(
+-            [webcontent_client] -> ErrorOr<NonnullRefPtr<ImageDecoderClient::Client>> {
+-                return try_make_ref_counted<ImageDecoderClient::Client>(TRY(webcontent_client->request_image_decoder_transport()));
+-            },
+-            [webcontent_client] { webcontent_client->async_did_release_image_decoder(); }));
+-    }
++    if (!s_codec_plugin_installed.exchange(true))
++        Web::Platform::ImageCodecPlugin::install(*new LocalImageCodecPlugin());
+ }
+ 
+ int run_web_content_process(int ipc_socket)

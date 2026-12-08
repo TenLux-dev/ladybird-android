@@ -1,0 +1,212 @@
+From 2a68e9ec7db0a27e9cbce7916d5f489a574efe22 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 08:04:36 +1000
+Subject: [PATCH 51/73] UI/Android: Enter fullscreen for video and leave it
+ with Back
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 10 +++++++
+ .../main/cpp/WebViewImplementationNative.h    |  3 +++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 16 ++++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 26 +++++++++++++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt |  6 +++++
+ .../tenlux/ladybird/WebViewImplementation.kt  | 13 ++++++++++
+ 6 files changed, 74 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index d25fe43b9e..87b9a33312 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -53,6 +53,16 @@ void WebViewImplementationNative::finish_setup()
+     // На Android процесса Compositor нет: кадры должны приходить в CPU-память
+     // (backing store), иначе рисовать нечего.
+     set_presents_from_cpu_memory(true);
++
++    // Видео просит полный экран: прячем панель браузера и системные бары (решает Kotlin-сторона).
++    on_fullscreen_window = [this] {
++        Ladybird::JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_fullscreen_changed_method, JNI_TRUE);
++    };
++    on_exit_fullscreen_window = [this] {
++        Ladybird::JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_fullscreen_changed_method, JNI_FALSE);
++    };
+ }
+ 
+ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 5d0642d100..db2fdc8539 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -51,6 +51,8 @@ public:
+     void find_in_page_end();
+     // Долгое нажатие: просим движок показать контекстное меню в этой точке.
+     void context_menu_event(float x, float y);
++    // Выход из полноэкранного режима видео (по кнопке Back).
++    void exit_fullscreen() { WebView::ViewImplementation::exit_fullscreen(); }
+ 
+     static jclass global_class_reference;
+     static jmethodID invalidate_layout_method;
+@@ -68,6 +70,7 @@ public:
+     static jmethodID on_selected_text_method;
+     // Поиск по странице: текущее совпадение и всего (всего = -1, если неизвестно).
+     static jmethodID on_find_in_page_method;
++    static jmethodID on_fullscreen_changed_method;
+     // Контекстное меню (долгое нажатие): вид, ссылка, адрес страницы, выделенный текст.
+     static jmethodID on_context_menu_method;
+     // Окно закрыто страницей (window.close) — вкладку пора убрать.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 8ef56f5b6b..c979cc4ad2 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -22,6 +22,7 @@ jmethodID WebViewImplementationNative::on_close_method;
+ jmethodID WebViewImplementationNative::on_selected_text_method;
+ jmethodID WebViewImplementationNative::on_find_in_page_method;
+ jmethodID WebViewImplementationNative::on_context_menu_method;
++jmethodID WebViewImplementationNative::on_fullscreen_changed_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -90,6 +91,11 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+         TODO();
+     WebViewImplementationNative::on_find_in_page_method = method;
+ 
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onFullscreenChanged", "(Z)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_fullscreen_changed_method = method;
++
+     method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onContextMenu", "(ILjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
+     if (!method)
+         TODO();
+@@ -412,6 +418,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobjec
+     impl->mouse_event(Web::UIEvents::MouseButton::Primary, pressed, x, y, raw_x, raw_y, click_count);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeExitFullscreen(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeExitFullscreen(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->exit_fullscreen();
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeContextMenuEvent(JNIEnv*, jobject, jlong, jfloat, jfloat);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index debfd63835..355aa16bff 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -72,7 +72,15 @@ class LadybirdActivity : AppCompatActivity() {
+     private val view: WebView
+         get() = tabs[activeIndex].webView
+ 
++    // Полноэкранный режим видео: Back должен выходить из него, а не уходить со страницы.
++    private var isBrowserFullscreen = false
++
+     override fun onBackPressed() {
++        if (isBrowserFullscreen) {
++            tabs.getOrNull(activeIndex)?.webView?.exitFullscreen()
++            setBrowserFullscreen(false)
++            return
++        }
+         val tab = tabs.getOrNull(activeIndex)
+         android.util.Log.i(
+             "LadybirdNav",
+@@ -364,6 +372,9 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onSelectedText = { text ->
+             runOnUiThread { copyToClipboard(text) }
+         }
++        tab.webView.onFullscreenChanged = { fullscreen ->
++            runOnUiThread { setBrowserFullscreen(fullscreen) }
++        }
+         tab.webView.onProcessDied = {
+             runOnUiThread { handlePageProcessDied() }
+         }
+@@ -981,6 +992,21 @@ class LadybirdActivity : AppCompatActivity() {
+         android.os.Process.killProcess(android.os.Process.myPid())
+     }
+ 
++    /** Полноэкранный режим видео: скрываем панель браузера и системные бары. */
++    private fun setBrowserFullscreen(enabled: Boolean) {
++        isBrowserFullscreen = enabled
++        val controller = window.insetsController ?: return
++        if (enabled) {
++            binding.bottomBar.visibility = android.view.View.GONE
++            controller.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
++            controller.systemBarsBehavior =
++                android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
++        } else {
++            binding.bottomBar.visibility = android.view.View.VISIBLE
++            controller.show(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
++        }
++    }
++
+     /** Возвращаем текущую вкладку на стартовую страницу, не создавая новую. */
+     private fun goToStartPageInCurrentTab() {
+         val tab = tabs.getOrNull(activeIndex) ?: return
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 55cca22869..35ea73d2ab 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -57,6 +57,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     /** Движок отдал выделенный текст (после запроса копирования). */
+     var onSelectedText: (text: String) -> Unit = { }
+ 
++    /** Видео запросило полноэкранный режим (true) или вышло из него (false). */
++    var onFullscreenChanged: (fullscreen: Boolean) -> Unit = { }
++
+     /** Процесс страницы умер — восстановить движок на месте нельзя. */
+     var onProcessDied: () -> Unit = { }
+ 
+@@ -84,6 +87,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     fun selectAll() = viewImpl.selectAll()
+ 
++    /** Выход из полноэкранного видео. */
++    fun exitFullscreen() = viewImpl.exitFullscreen()
++
+     fun copySelectedText() = viewImpl.copySelectedText()
+ 
+     fun findInPage(query: String) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 92e87a81cf..2727c62dff 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -82,6 +82,11 @@ class WebViewImplementation(private val view: WebView) {
+         nativeMouseEvent(nativeInstance, eventType, x, y, rawX, rawY, clickCount)
+     }
+ 
++    /** Выход из полноэкранного видео (по кнопке Back). */
++    fun exitFullscreen() {
++        nativeExitFullscreen(nativeInstance)
++    }
++
+     /** Движение с зажатой кнопкой: расширяет выделение текста. */
+     fun mouseMove(x: Float, y: Float, rawX: Float, rawY: Float) {
+         nativeMouseEvent(nativeInstance, 2, x, y, rawX, rawY, 1)
+@@ -186,6 +191,12 @@ class WebViewImplementation(private val view: WebView) {
+     }
+ 
+     /** Движок прислал выделенный текст — отдаём его в WebView (там копируем в буфер). */
++    /** Вызывается из native, когда движок просит полноэкранный режим. */
++    @Suppress("unused")
++    fun onFullscreenChanged(fullscreen: Boolean) {
++        view.onFullscreenChanged(fullscreen)
++    }
++
+     fun onSelectedText(text: String) {
+         view.onSelectedText(text)
+     }
+@@ -267,6 +278,8 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeFindInPageEnd(instance: Long)
+ 
+     private external fun nativeContextMenuEvent(instance: Long, x: Float, y: Float)
++
++    private external fun nativeExitFullscreen(instance: Long)
+     private external fun nativeSetZoomLevel(instance: Long, level: Double)
+ 
+     private external fun nativeObjectInit(): Long

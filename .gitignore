@@ -1,0 +1,7 @@
+# Бинарники и рабочие файлы сайта не храним в git.
+site/
+releases/
+live/
+*.apk
+*.tar.gz
+*.zip

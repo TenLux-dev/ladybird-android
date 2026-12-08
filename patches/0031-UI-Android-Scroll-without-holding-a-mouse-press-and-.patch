@@ -1,0 +1,56 @@
+From 6f5fba6796cac73afecb4ebd999c9b8fc32615d6 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 21:59:58 +1000
+Subject: [PATCH 31/73] UI/Android: Scroll without holding a mouse press and
+ tap on release
+
+---
+ .../java/org/serenityos/ladybird/WebView.kt   | 20 ++++++++++++++++---
+ 1 file changed, 17 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 5beb3f4326..17172c9332 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -216,6 +216,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var lastTouchY: Float = 0f
+     private var lastTouchX: Float = 0f
+     private var touchSlopReached: Boolean = false
++    private var downX: Float = 0f
++    private var downY: Float = 0f
+ 
+     override fun onTouchEvent(event: MotionEvent): Boolean {
+         when (event.action) {
+@@ -228,7 +230,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 lastTouchY = event.y
+                 lastTouchX = event.x
+                 touchSlopReached = false
+-                viewImpl.mouseEvent(event.action, event.x, event.y, event.rawX, event.rawY)
++                // В движок «нажатие мыши» пока не отправляем: сначала выясним, тап это или жест.
++                // Иначе движок видит зажатую кнопку на время всей прокрутки и залипает.
++                downX = event.x
++                downY = event.y
+                 return true
+             }
+ 
+@@ -252,9 +257,18 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+             }
+ 
+             MotionEvent.ACTION_UP -> {
+-                viewImpl.mouseEvent(event.action, event.x, event.y, event.rawX, event.rawY)
+-                if (!touchSlopReached)
++                if (!touchSlopReached) {
++                    // Короткое касание без движения — это тап: отправляем нажатие и отпускание.
++                    viewImpl.mouseEvent(MotionEvent.ACTION_DOWN, downX, downY, event.rawX, event.rawY)
++                    viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)
+                     scheduleImeCheck()
++                }
++                touchSlopReached = false
++                return true
++            }
++
++            MotionEvent.ACTION_CANCEL -> {
++                touchSlopReached = false
+                 return true
+             }
+ 

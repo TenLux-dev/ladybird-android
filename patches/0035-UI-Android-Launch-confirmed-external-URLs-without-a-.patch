@@ -1,0 +1,28 @@
+From e85d5cb799034d1dec80f66ec143e6694a3d8cf3 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 23:48:19 +1000
+Subject: [PATCH 35/73] UI/Android: Launch confirmed external URLs without a
+ separate prompt
+
+---
+ UI/Android/src/main/cpp/WebViewImplementationNative.cpp | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index e28d7886b5..6197287a88 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -170,6 +170,13 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         (void)this;
+     };
+ 
++    // Внешняя ссылка, требующая подтверждения (tel:, market:, tg: и т.п.): на телефоне
++    // спрашивать отдельный диалог незачем — открываем сразу, система всё равно спросит
++    // пользователя, если приложению нужно разрешение.
++    on_request_external_url_confirmation = [](URL::URL const&, URL::Origin const&, WebView::ExternalURLHandler const&, Function<void(bool)> callback) {
++        callback(true);
++    };
++
+     // Страница закрыла своё окно (window.close в попапе) — говорим Kotlin убрать вкладку.
+     on_close = [this]() {
+         JavaEnvironment env(global_vm);

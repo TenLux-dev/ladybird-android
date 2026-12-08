@@ -1,0 +1,1690 @@
+From 22d917d5d91587ca86c37f096de6fd8a5444f57a Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 08:08:45 +1000
+Subject: [PATCH 52/73] Android: Decode video and audio with the platform
+ MediaCodec decoders
+
+---
+ Libraries/LibMediaCodecs/CMakeLists.txt       |  10 +-
+ .../MediaCodec/MediaCodecAudioDecoder.cpp     | 502 +++++++++++
+ .../MediaCodec/MediaCodecAudioDecoder.h       |  94 ++
+ .../MediaCodec/MediaCodecVideoDecoder.cpp     | 844 ++++++++++++++++++
+ .../MediaCodec/MediaCodecVideoDecoder.h       | 153 ++++
+ .../src/main/cpp/MediaServerService.cpp       |   8 +-
+ 6 files changed, 1608 insertions(+), 3 deletions(-)
+ create mode 100644 Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
+ create mode 100644 Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
+ create mode 100644 Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+ create mode 100644 Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
+
+diff --git a/Libraries/LibMediaCodecs/CMakeLists.txt b/Libraries/LibMediaCodecs/CMakeLists.txt
+index 24bcc60931..8fb9c82a5a 100644
+--- a/Libraries/LibMediaCodecs/CMakeLists.txt
++++ b/Libraries/LibMediaCodecs/CMakeLists.txt
+@@ -43,6 +43,14 @@ if (WIN32)
+     )
+ endif()
+ 
++if (ANDROID)
++    # Аппаратные декодеры Android (MediaCodec): H.264/H.265/AAC через NDK.
++    list(APPEND SOURCES
++        MediaCodec/MediaCodecAudioDecoder.cpp
++        MediaCodec/MediaCodecVideoDecoder.cpp
++    )
++endif()
++
+ if (USE_VULKAN_DMABUF_IMAGES)
+     list(APPEND SOURCES FFmpeg/FFmpegVulkanVideoDecoder.cpp Vulkan/VulkanVideoDevice.cpp)
+ endif()
+@@ -68,7 +76,7 @@ if (NOT ANDROID)
+ else()
+     target_include_directories(LibMediaCodecs PRIVATE ${FFMPEG_INCLUDE_DIRS})
+     target_link_directories(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARY_DIRS})
+-    target_link_libraries(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARIES})
++    target_link_libraries(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARIES} mediandk)
+ endif()
+ 
+ if (LINUX)
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
+new file mode 100644
+index 0000000000..d978b4a1d0
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
+@@ -0,0 +1,502 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <AK/GenericShorthands.h>
++#include <AK/ScopeGuard.h>
++#include <LibAudio/ChannelMap.h>
++#include <LibMediaCodecs/AudioBlock.h>
++#include <LibMediaCodecs/Codecs/AAC.h>
++#include <LibMediaCodecs/CodedFrame.h>
++#include <LibMediaCodecs/Limits.h>
++#include <LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h>
++#include <media/NdkMediaCodec.h>
++#include <media/NdkMediaFormat.h>
++
++#include <string.h>
++
++namespace Media::MediaCodec {
++
++namespace {
++
++char const* const AAC_MIME_TYPE = "audio/mp4a-latm";
++
++// AudioFormat's sample encodings, which the NDK does not export. The key that names them arrived in API level 28.
++constexpr i32 ENCODING_PCM_16BIT = 2;
++constexpr i32 ENCODING_PCM_FLOAT = 4;
++
++Optional<Audio::ChannelMap> channel_map_for_channel_count(u32 channel_count, Audio::ChannelMap const& container_channel_map)
++{
++    // The container knows where its channels go when its own channel count agrees. The decoder's channel count can
++    // differ from the container's for parametric stereo.
++    if (container_channel_map.channel_count() == channel_count)
++        return container_channel_map;
++    switch (channel_count) {
++    case 1:
++        return Audio::ChannelMap::mono();
++    case 2:
++        return Audio::ChannelMap::stereo();
++    case 6:
++        return Audio::ChannelMap::surround_5_1();
++    case 8:
++        return Audio::ChannelMap::surround_7_1();
++    default:
++        return {};
++    }
++}
++
++}
++
++Optional<DecoderCapabilities> MediaCodecAudioDecoder::capabilities(ParsedCodec const& codec)
++{
++    if (codec.codec_id() != CodecID::AAC)
++        return {};
++
++    // The decoder handles the AAC profiles that the platform's "audio/mp4a-latm" component was built for. Decoders for
++    // the newer object types are rare enough on the devices we target that a stream naming one is not claimed here.
++    if (auto parameters = codec.aac_parameters(); parameters.has_value()
++        && parameters->object_type_indication == Codecs::AAC::MPEG4_AUDIO_OBJECT_TYPE_INDICATION
++        && parameters->audio_object_type.has_value()) {
++        if (!first_is_one_of(*parameters->audio_object_type,
++                Codecs::AAC::LOW_COMPLEXITY_AUDIO_OBJECT_TYPE,
++                Codecs::AAC::SPECTRAL_BAND_REPLICATION_AUDIO_OBJECT_TYPE,
++                Codecs::AAC::PARAMETRIC_STEREO_AUDIO_OBJECT_TYPE))
++            return {};
++    }
++
++    // Finding out whether the device has a decoder costs a codec instance, and the answer cannot change.
++    static bool const decoder_is_available = [] {
++        auto* decoder = AMediaCodec_createDecoderByType(AAC_MIME_TYPE);
++        if (!decoder)
++            return false;
++        AMediaCodec_delete(decoder);
++        return true;
++    }();
++    if (!decoder_is_available)
++        return {};
++    return DecoderCapabilities { .smooth = true, .power_efficient = true };
++}
++
++DecoderErrorOr<NonnullOwnPtr<MediaCodecAudioDecoder>> MediaCodecAudioDecoder::try_create(CodecID codec_id, Audio::SampleSpecification const& sample_specification, ReadonlyBytes codec_initialization_data)
++{
++    if (codec_id != CodecID::AAC)
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec has no audio decoder for codec {}", codec_id);
++    // MediaCodec is told the stream's Audio Specific Config as its codec-specific data, and has no way to start without
++    // one the way an ADTS parser would.
++    if (codec_initialization_data.is_empty())
++        return DecoderError::with_description(DecoderErrorCategory::NotImplemented, "MediaCodec cannot decode AAC without an Audio Specific Config"sv);
++    if (codec_initialization_data.size() > MAX_CODEC_CONFIGURATION_SIZE)
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "Codec configuration is too large for MediaCodec"sv);
++    if (!sample_specification.is_valid())
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "AAC needs a valid sample specification to be decoded by MediaCodec"sv);
++
++    auto decoder = DECODER_TRY_ALLOC(adopt_nonnull_own_or_enomem(new (nothrow) MediaCodecAudioDecoder(sample_specification)));
++    decoder->m_codec_specific_data = DECODER_TRY_ALLOC(FixedArray<u8>::create(codec_initialization_data));
++    TRY(decoder->create_codec());
++    return decoder;
++}
++
++MediaCodecAudioDecoder::MediaCodecAudioDecoder(Audio::SampleSpecification const& sample_specification)
++    : m_container_sample_specification(sample_specification)
++{
++}
++
++MediaCodecAudioDecoder::~MediaCodecAudioDecoder()
++{
++    if (m_codec != nullptr) {
++        // The statuses only say that a codec that never started cannot be stopped, which is not a failure here.
++        AMediaCodec_stop(m_codec);
++        AMediaCodec_delete(m_codec);
++        m_codec = nullptr;
++    }
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::create_codec()
++{
++    auto* codec = AMediaCodec_createDecoderByType(AAC_MIME_TYPE);
++    if (!codec)
++        return DecoderError::with_description(DecoderErrorCategory::NotImplemented, "MediaCodec has no AAC decoder"sv);
++    m_codec = codec;
++
++    auto float_result = start_codec(true);
++    if (!float_result.is_error())
++        return {};
++
++    // Not every decoder can hand out float samples. The ones that cannot decode into 16-bit PCM instead, which is
++    // widened as it is written into a block.
++    AMediaCodec_stop(m_codec);
++    AMediaCodec_delete(m_codec);
++    m_codec = AMediaCodec_createDecoderByType(AAC_MIME_TYPE);
++    if (!m_codec)
++        return DecoderError::with_description(DecoderErrorCategory::NotImplemented, "MediaCodec has no AAC decoder"sv);
++    return start_codec(false);
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::start_codec(bool request_float_samples)
++{
++    auto* format = AMediaFormat_new();
++    if (!format)
++        return DecoderError::with_description(DecoderErrorCategory::Memory, "Failed to create a MediaCodec format"sv);
++    ScopeGuard delete_format = [&] { AMediaFormat_delete(format); };
++
++    AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, AAC_MIME_TYPE);
++    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, static_cast<i32>(m_container_sample_specification.sample_rate()));
++    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, m_container_sample_specification.channel_count());
++    if (request_float_samples)
++        AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_PCM_ENCODING, ENCODING_PCM_FLOAT);
++    // MediaCodec takes the Audio Specific Config as csd-0 for AAC.
++    AMediaFormat_setBuffer(format, AMEDIAFORMAT_KEY_CSD_0, m_codec_specific_data.data(), m_codec_specific_data.size());
++
++    auto status = AMediaCodec_configure(m_codec, format, nullptr, nullptr, 0);
++    if (status != AMEDIA_OK)
++        return DecoderError::format(DecoderErrorCategory::Invalid, "MediaCodec AAC decoder refused its configuration (status {})", static_cast<i32>(status));
++    status = AMediaCodec_start(m_codec);
++    if (status != AMEDIA_OK)
++        return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec AAC decoder refused to start (status {})", static_cast<i32>(status));
++
++    m_requested_float_samples = request_float_samples;
++    return {};
++}
++
++void MediaCodecAudioDecoder::reset_stream_state()
++{
++    m_pcm_bytes.clear();
++    m_pcm_read_offset = 0;
++    m_pending_coded_frame_timestamps.clear();
++    m_output_timeline_start.clear();
++    m_frames_output_on_timeline = 0;
++    m_output_sample_specification = {};
++    m_end_of_stream_pending = false;
++    m_end_of_stream_queued = false;
++    m_drained = false;
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::rebuild_codec(ReadonlyBytes codec_configuration)
++{
++    auto replacement_configuration = DECODER_TRY_ALLOC(FixedArray<u8>::create(codec_configuration));
++
++    if (m_codec != nullptr) {
++        AMediaCodec_stop(m_codec);
++        AMediaCodec_delete(m_codec);
++        m_codec = nullptr;
++    }
++    m_codec_specific_data = move(replacement_configuration);
++    // Whatever the old codec had not handed out yet is gone with it, which costs at most the samples of the frames in
++    // flight at the change.
++    reset_stream_state();
++    TRY(create_codec());
++    return {};
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::receive_coded_data(CodedFrame const& coded_frame)
++{
++    if (m_end_of_stream_pending || m_end_of_stream_queued)
++        return DecoderError::with_description(DecoderErrorCategory::EndOfStream, "MediaCodec decoder has been drained"sv);
++
++    if (auto configuration = coded_frame.new_codec_configuration(); configuration.has_value() && !configuration->is_empty()) {
++        // A started codec cannot be given new codec-specific data through the NDK, so a changed configuration calls for
++        // a new codec.
++        if (*configuration != m_codec_specific_data.span())
++            TRY(rebuild_codec(*configuration));
++    }
++
++    TRY(resubmit_codec_specific_data_if_needed());
++    TRY(queue_input(coded_frame.data(), coded_frame.decoded_start_timestamp(), 0));
++
++    DECODER_TRY_ALLOC(m_pending_coded_frame_timestamps.try_append(coded_frame.decoded_start_timestamp()));
++    return {};
++}
++
++void MediaCodecAudioDecoder::signal_end_of_stream()
++{
++    if (m_end_of_stream_pending || m_end_of_stream_queued)
++        return;
++    // The codec is told once it takes input again, which is when the caller next asks for a block.
++    m_end_of_stream_pending = true;
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::write_next_block(AudioBlock& block)
++{
++    if (m_end_of_stream_pending)
++        TRY(queue_end_of_stream());
++
++    while (true) {
++        if (has_unwritten_samples())
++            return write_output_into_block(block);
++
++        TRY(collect_outputs(m_end_of_stream_queued));
++
++        if (has_unwritten_samples())
++            continue;
++        if (m_drained)
++            return DecoderError::with_description(DecoderErrorCategory::EndOfStream, "MediaCodec decoder has been drained"sv);
++        return DecoderError::with_description(DecoderErrorCategory::NeedsMoreInput, "MediaCodec decoder has no samples to hand out"sv);
++    }
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::collect_outputs(bool wait_for_end_of_stream)
++{
++    // The codec marks the end of the stream on an output buffer, so an empty answer is only "not yet" until that buffer
++    // arrives, which no further input could bring forward.
++    static constexpr i64 WAIT_TIMEOUT_US = 10'000;
++    // A codec that never marks the end would otherwise keep the caller waiting for the stream to end forever.
++    static constexpr u32 MAXIMUM_WAIT_ATTEMPT_COUNT = 200;
++
++    for (u32 attempt = 0;; attempt++) {
++        auto const should_wait = wait_for_end_of_stream && !m_drained && attempt < MAXIMUM_WAIT_ATTEMPT_COUNT;
++
++        AMediaCodecBufferInfo buffer_info {};
++        auto index = AMediaCodec_dequeueOutputBuffer(m_codec, &buffer_info, should_wait ? WAIT_TIMEOUT_US : 0);
++
++        if (index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
++            TRY(update_output_format());
++            continue;
++        }
++        if (index == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED)
++            continue;
++        if (index == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
++            if (should_wait && attempt + 1 >= MAXIMUM_WAIT_ATTEMPT_COUNT) {
++                dbgln("MediaCodecAudioDecoder: The decoder never marked the end of the stream, taking it as drained");
++                m_drained = true;
++            }
++            return {};
++        }
++        if (index < 0)
++            return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec decoder returned the unexpected output buffer index {}", index);
++
++        auto buffer_index = static_cast<size_t>(index);
++        auto process_result = process_output(buffer_index, buffer_info.offset, buffer_info.size, buffer_info.presentationTimeUs, buffer_info.flags);
++        AMediaCodec_releaseOutputBuffer(m_codec, buffer_index, false);
++        TRY(process_result);
++
++        if (m_drained)
++            return {};
++    }
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::process_output(size_t buffer_index, i32 offset, i32 size, i64 presentation_time_us, u32 buffer_flags)
++{
++    if (buffer_flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
++        m_drained = true;
++    if (size <= 0)
++        return {};
++    if (offset < 0)
++        return DecoderError::corrupted("MediaCodec decoder produced an output buffer with an invalid offset"sv);
++
++    // The codec states its output format before the first buffer, and states it again when the stream changes it.
++    if (!m_output_sample_specification.is_valid())
++        TRY(update_output_format());
++
++    size_t capacity = 0;
++    auto* buffer = AMediaCodec_getOutputBuffer(m_codec, buffer_index, &capacity);
++    if (!buffer)
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an output buffer"sv);
++    auto begin = static_cast<size_t>(offset);
++    auto byte_count = static_cast<size_t>(size);
++    if (begin > capacity || byte_count > capacity - begin)
++        return DecoderError::corrupted("MediaCodec decoder produced an output buffer outside its own bounds"sv);
++
++    // The samples are timed from the frame they were decoded from, which the codec marks them with when it cares to.
++    // A codec that states no time leaves them counting on from the frame that was matched last.
++    if (presentation_time_us >= 0) {
++        auto presentation_timestamp = AK::Duration::from_microseconds(presentation_time_us);
++        while (!m_pending_coded_frame_timestamps.is_empty() && m_pending_coded_frame_timestamps.first() <= presentation_timestamp) {
++            m_output_timeline_start = m_pending_coded_frame_timestamps.take_first();
++            m_frames_output_on_timeline = 0;
++        }
++    }
++    if (!m_output_timeline_start.has_value()) {
++        if (m_pending_coded_frame_timestamps.is_empty())
++            return DecoderError::with_description(DecoderErrorCategory::Corrupted, "MediaCodec decoder produced samples that belong to no frame"sv);
++        m_output_timeline_start = m_pending_coded_frame_timestamps.take_first();
++        m_frames_output_on_timeline = 0;
++    }
++
++    // The samples of an output buffer can end in the middle of a frame, so they are handed on in whole frames when a
++    // block takes them.
++    DECODER_TRY_ALLOC(m_pcm_bytes.try_append(buffer + begin, byte_count));
++    return {};
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::update_output_format()
++{
++    auto* format = AMediaCodec_getOutputFormat(m_codec);
++    if (!format)
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an output format"sv);
++    ScopeGuard delete_format = [&] { AMediaFormat_delete(format); };
++
++    i32 sample_rate = 0;
++    i32 channel_count = 0;
++    i32 pcm_encoding = 0;
++    AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_SAMPLE_RATE, &sample_rate);
++    AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_CHANNEL_COUNT, &channel_count);
++    auto has_pcm_encoding = AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_PCM_ENCODING, &pcm_encoding);
++
++    if (sample_rate <= 0 || audio_sample_rate_is_outside_limits(static_cast<u64>(sample_rate)))
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced samples at {} Hz, which is outside the rates we handle", sample_rate);
++    if (channel_count <= 0 || static_cast<size_t>(channel_count) > Audio::ChannelMap::capacity())
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced samples in {} channels", channel_count);
++
++    auto channel_map = channel_map_for_channel_count(static_cast<u32>(channel_count), m_container_sample_specification.channel_map());
++    if (!channel_map.has_value())
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced samples with an unsupported channel layout of {} channels", channel_count);
++
++    auto outputs_float_samples = m_requested_float_samples;
++    if (has_pcm_encoding) {
++        if (pcm_encoding != ENCODING_PCM_FLOAT && pcm_encoding != ENCODING_PCM_16BIT)
++            return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced samples in encoding {}", pcm_encoding);
++        outputs_float_samples = pcm_encoding == ENCODING_PCM_FLOAT;
++    }
++
++    m_output_sample_specification = Audio::SampleSpecification { static_cast<u32>(sample_rate), *channel_map };
++    m_outputs_float_samples = outputs_float_samples;
++    return {};
++}
++
++bool MediaCodecAudioDecoder::has_unwritten_samples() const
++{
++    if (!m_output_sample_specification.is_valid())
++        return false;
++    auto sample_size = m_outputs_float_samples ? sizeof(float) : sizeof(i16);
++    auto frame_byte_count = static_cast<size_t>(sample_size) * m_output_sample_specification.channel_count();
++    return m_pcm_bytes.size() - m_pcm_read_offset >= frame_byte_count;
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::write_output_into_block(AudioBlock& block)
++{
++    if (!m_output_timeline_start.has_value())
++        return DecoderError::corrupted("MediaCodec decoder produced samples without a time"sv);
++
++    auto const& sample_specification = m_output_sample_specification;
++    auto const channel_count = sample_specification.channel_count();
++    auto const sample_size = m_outputs_float_samples ? sizeof(float) : sizeof(i16);
++    auto const frame_byte_count = static_cast<size_t>(sample_size) * channel_count;
++
++    auto const available_frame_count = (m_pcm_bytes.size() - m_pcm_read_offset) / frame_byte_count;
++    auto const frame_count = min(available_frame_count, AudioBlock::max_frame_count(channel_count));
++    if (frame_count == 0)
++        return DecoderError::with_description(DecoderErrorCategory::NeedsMoreInput, "MediaCodec decoder has no whole frame of samples yet"sv);
++
++    auto const timestamp = *m_output_timeline_start + AK::Duration::from_time_units(m_frames_output_on_timeline, 1, sample_specification.sample_rate());
++    block.initialize(sample_specification, timestamp, frame_count);
++
++    auto const* source = m_pcm_bytes.data() + m_pcm_read_offset;
++    for (size_t channel = 0; channel < channel_count; channel++) {
++        auto channel_data = block.channel_data(channel);
++        for (size_t frame = 0; frame < frame_count; frame++) {
++            auto const* sample = source + ((frame * channel_count) + channel) * sample_size;
++            if (m_outputs_float_samples) {
++                float value;
++                memcpy(&value, sample, sizeof(value));
++                channel_data[frame] = value;
++            } else {
++                i16 value;
++                memcpy(&value, sample, sizeof(value));
++                channel_data[frame] = static_cast<float>(value) / 32768.0f;
++            }
++        }
++    }
++
++    m_pcm_read_offset += frame_count * frame_byte_count;
++    m_frames_output_on_timeline += static_cast<i64>(frame_count);
++    if (m_pcm_read_offset >= m_pcm_bytes.size()) {
++        m_pcm_bytes.clear();
++        m_pcm_read_offset = 0;
++    } else if (m_pcm_read_offset > 64 * KiB) {
++        m_pcm_bytes.remove(0, m_pcm_read_offset);
++        m_pcm_read_offset = 0;
++    }
++    return {};
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::queue_input(ReadonlyBytes data, AK::Duration presentation_timestamp, u32 buffer_flags)
++{
++    // A synchronous codec hands input buffers back as it consumes what they hold. When it has none, it is holding
++    // decoded samples that have to be taken first, and those are only freed by copying them out.
++    static constexpr i64 WAIT_TIMEOUT_US = 5'000;
++    static constexpr u32 MAXIMUM_WAIT_ATTEMPT_COUNT = 200;
++
++    for (u32 attempt = 0; attempt < MAXIMUM_WAIT_ATTEMPT_COUNT; attempt++) {
++        auto index = AMediaCodec_dequeueInputBuffer(m_codec, attempt == 0 ? 0 : WAIT_TIMEOUT_US);
++        if (index >= 0) {
++            auto buffer_index = static_cast<size_t>(index);
++            size_t capacity = 0;
++            auto* buffer = AMediaCodec_getInputBuffer(m_codec, buffer_index, &capacity);
++            if (!buffer)
++                return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an input buffer"sv);
++            if (data.size() > capacity)
++                return DecoderError::format(DecoderErrorCategory::NotImplemented, "A coded frame of {} bytes does not fit the {} byte input buffer MediaCodec offers", data.size(), capacity);
++            if (!data.is_empty())
++                memcpy(buffer, data.data(), data.size());
++
++            auto const presentation_time_us = static_cast<u64>(max<i64>(presentation_timestamp.to_microseconds(), 0));
++            auto status = AMediaCodec_queueInputBuffer(m_codec, buffer_index, 0, data.size(), presentation_time_us, buffer_flags);
++            if (status != AMEDIA_OK)
++                return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec decoder rejected an input buffer (status {})", static_cast<i32>(status));
++            return {};
++        }
++        if (index != AMEDIACODEC_INFO_TRY_AGAIN_LATER)
++            return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec decoder returned the unexpected input buffer index {}", index);
++
++        TRY(collect_outputs(false));
++    }
++
++    return DecoderError::with_description(DecoderErrorCategory::Unknown, "MediaCodec decoder stopped accepting input"sv);
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::queue_end_of_stream()
++{
++    VERIFY(m_end_of_stream_pending);
++    // An empty input buffer flagged as the end of the stream says that nothing else is coming.
++    TRY(queue_input({}, AK::Duration::zero(), AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM));
++    m_end_of_stream_pending = false;
++    m_end_of_stream_queued = true;
++    return {};
++}
++
++DecoderErrorOr<void> MediaCodecAudioDecoder::resubmit_codec_specific_data_if_needed()
++{
++    if (!m_codec_specific_data_should_be_resubmitted)
++        return {};
++    m_codec_specific_data_should_be_resubmitted = false;
++    // A flush can drop the codec-specific data a codec was configured with, and the only way to put it back is as a
++    // codec configuration input buffer.
++    TRY(queue_input(m_codec_specific_data.span(), AK::Duration::zero(), AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG));
++    return {};
++}
++
++void MediaCodecAudioDecoder::flush()
++{
++    if (m_codec == nullptr)
++        return;
++
++    // The flush releases every buffer the codec handed out and takes back the ones it was given, so the samples and
++    // frames still on their way are gone with them. The output format it stated still describes its samples.
++    AMediaCodec_flush(m_codec);
++    m_pcm_bytes.clear();
++    m_pcm_read_offset = 0;
++    m_pending_coded_frame_timestamps.clear();
++    m_output_timeline_start.clear();
++    m_frames_output_on_timeline = 0;
++    m_end_of_stream_pending = false;
++    m_end_of_stream_queued = false;
++    m_drained = false;
++    m_codec_specific_data_should_be_resubmitted = !m_codec_specific_data.is_empty();
++}
++
++static DecoderErrorOr<NonnullOwnPtr<AudioDecoder>> create_audio_decoder(CodecID codec_id, Audio::SampleSpecification const& sample_specification, ReadonlyBytes codec_initialization_data)
++{
++    return NonnullOwnPtr<AudioDecoder> { TRY(MediaCodecAudioDecoder::try_create(codec_id, sample_specification, codec_initialization_data)) };
++}
++
++ReadonlySpan<AudioDecoderRegistration> audio_decoders()
++{
++    static Array const decoders {
++        AudioDecoderRegistration { MediaCodecAudioDecoder::capabilities, create_audio_decoder },
++    };
++    return decoders;
++}
++
++}
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
+new file mode 100644
+index 0000000000..85ebaac923
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
+@@ -0,0 +1,94 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <AK/FixedArray.h>
++#include <AK/NonnullOwnPtr.h>
++#include <AK/Optional.h>
++#include <AK/Span.h>
++#include <AK/Time.h>
++#include <AK/Vector.h>
++#include <AK/kmalloc.h>
++#include <LibAudio/SampleSpecification.h>
++#include <LibMediaCodecs/AudioDecoder.h>
++#include <LibMediaCodecs/AudioDecoderRegistry.h>
++#include <LibMediaCodecs/CodecID.h>
++#include <LibMediaCodecs/CodecParameters.h>
++#include <LibMediaCodecs/DecoderCapabilities.h>
++#include <LibMediaCodecs/Export.h>
++
++struct AMediaCodec;
++
++namespace Media::MediaCodec {
++
++// Decodes the audio codecs Android's own media stack provides through AMediaCodec, since our FFmpeg build for the
++// platform carries none of their decoders. Like the video decoder, it runs entirely on the caller's thread.
++class MEDIACODECS_API MediaCodecAudioDecoder final : public AudioDecoder {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    static Optional<DecoderCapabilities> capabilities(ParsedCodec const&);
++    static DecoderErrorOr<NonnullOwnPtr<MediaCodecAudioDecoder>> try_create(CodecID, Audio::SampleSpecification const&, ReadonlyBytes codec_initialization_data);
++
++    virtual ~MediaCodecAudioDecoder() override;
++
++    virtual DecoderErrorOr<void> receive_coded_data(CodedFrame const&) override;
++    virtual void signal_end_of_stream() override;
++    virtual DecoderErrorOr<void> write_next_block(AudioBlock&) override;
++
++    virtual void flush() override;
++
++private:
++    explicit MediaCodecAudioDecoder(Audio::SampleSpecification const&);
++
++    DecoderErrorOr<void> create_codec();
++    DecoderErrorOr<void> start_codec(bool request_float_samples);
++    DecoderErrorOr<void> rebuild_codec(ReadonlyBytes codec_configuration);
++    void reset_stream_state();
++    DecoderErrorOr<void> resubmit_codec_specific_data_if_needed();
++
++    DecoderErrorOr<void> queue_input(ReadonlyBytes, AK::Duration presentation_timestamp, u32 buffer_flags);
++    DecoderErrorOr<void> queue_end_of_stream();
++
++    // Takes every decoded sample the codec has ready, and with wait_for_end_of_stream set, waits for the samples ahead
++    // of the end of the stream as well, since no further input could make them arrive later.
++    DecoderErrorOr<void> collect_outputs(bool wait_for_end_of_stream);
++    DecoderErrorOr<void> process_output(size_t buffer_index, i32 offset, i32 size, i64 presentation_time_us, u32 buffer_flags);
++    DecoderErrorOr<void> update_output_format();
++
++    bool has_unwritten_samples() const;
++    DecoderErrorOr<void> write_output_into_block(AudioBlock&);
++
++    Audio::SampleSpecification const m_container_sample_specification;
++
++    AMediaCodec* m_codec { nullptr };
++    // The Audio Specific Config the codec is configured from, which it may have to be told again after a flush.
++    FixedArray<u8> m_codec_specific_data;
++    bool m_requested_float_samples { false };
++    bool m_codec_specific_data_should_be_resubmitted { false };
++
++    // What the codec states its samples are, which can differ from the container's own specification.
++    Audio::SampleSpecification m_output_sample_specification;
++    bool m_outputs_float_samples { false };
++
++    // The samples decoded but not yet written into a block, interleaved, and how far into them the block writer got.
++    Vector<u8> m_pcm_bytes;
++    size_t m_pcm_read_offset { 0 };
++    // The samples of each output are counted on from the frame it was decoded from.
++    Optional<AK::Duration> m_output_timeline_start;
++    i64 m_frames_output_on_timeline { 0 };
++    Vector<AK::Duration, 8> m_pending_coded_frame_timestamps;
++
++    bool m_end_of_stream_pending { false };
++    bool m_end_of_stream_queued { false };
++    bool m_drained { false };
++};
++
++// The decoders this builds, for a process to install in place of the ones FFmpeg would provide.
++MEDIACODECS_API ReadonlySpan<AudioDecoderRegistration> audio_decoders();
++
++}
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+new file mode 100644
+index 0000000000..d6c747cbd8
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+@@ -0,0 +1,844 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <AK/Array.h>
++#include <AK/Checked.h>
++#include <AK/GenericShorthands.h>
++#include <AK/HashMap.h>
++#include <AK/Mutex.h>
++#include <AK/NeverDestroyed.h>
++#include <AK/ScopeGuard.h>
++#include <LibGfx/YUVData.h>
++#include <LibMediaCodecs/Codecs/H264.h>
++#include <LibMediaCodecs/Codecs/H265.h>
++#include <LibMediaCodecs/Codecs/NALUnit.h>
++#include <LibMediaCodecs/Codecs/RBSPBitReader.h>
++#include <LibMediaCodecs/CodedFrame.h>
++#include <LibMediaCodecs/Limits.h>
++#include <LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h>
++#include <LibMediaCodecs/VideoDecoderRegistry.h>
++#include <LibMediaCodecs/VideoFrame.h>
++#include <LibMediaCodecs/VideoFrameMetadata.h>
++#include <media/NdkMediaCodec.h>
++#include <media/NdkMediaFormat.h>
++
++#include <string.h>
++
++namespace Media::MediaCodec {
++
++namespace {
++
++// The color formats a decoder states in its output format. They are the values of MediaCodecInfo.CodecCapabilities on
++// the Java side, which the NDK does not export.
++constexpr i32 COLOR_FORMAT_YUV420_PLANAR = 19;
++constexpr i32 COLOR_FORMAT_YUV420_SEMIPLANAR = 21;
++constexpr i32 COLOR_FORMAT_YUV420_FLEXIBLE = 0x7F420888;
++// The vendor names for the same linear NV12 planes.
++constexpr i32 COLOR_FORMAT_QCOM_YUV420_SEMIPLANAR = 0x7FA30C00;
++constexpr i32 COLOR_FORMAT_QCOM_YUV420_SEMIPLANAR_32M = 0x7FA30C04;
++constexpr i32 COLOR_FORMAT_TI_YUV420_PACKED_SEMIPLANAR = 0x7F000100;
++
++char const* mime_type_for_codec(CodecID codec_id)
++{
++    switch (codec_id) {
++    case CodecID::H264:
++        return "video/avc";
++    case CodecID::H265:
++        return "video/hevc";
++    default:
++        return nullptr;
++    }
++}
++
++DecoderErrorOr<void> append_annex_b_nal_unit(ByteBuffer& buffer, ReadonlyBytes nal_unit)
++{
++    static constexpr Array<u8, 4> START_CODE { 0, 0, 0, 1 };
++    DECODER_TRY_ALLOC(buffer.try_append(START_CODE.span()));
++    DECODER_TRY_ALLOC(buffer.try_append(nal_unit));
++    return {};
++}
++
++bool is_annex_b_access_unit(ReadonlyBytes data)
++{
++    if (data.size() < 3)
++        return false;
++    if (data[0] != 0 || data[1] != 0)
++        return false;
++    return data[2] == 1 || (data.size() >= 4 && data[2] == 0 && data[3] == 1);
++}
++
++// ITU-T H.264 (08/2024), 7.3.2.1.1: the profiles whose sequence parameter sets carry the chroma format fields.
++bool profile_has_chroma_format_fields(u8 profile_idc)
++{
++    return first_is_one_of(profile_idc, 100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135);
++}
++
++// ITU-T H.264 (08/2024), 7.3.2.1.1.1: scaling_list().
++void skip_scaling_list(Codecs::RBSPBitReader& reader, size_t entry_count)
++{
++    i32 last_scale = 8;
++    i32 next_scale = 8;
++    for (size_t index = 0; index < entry_count; index++) {
++        if (next_scale != 0)
++            next_scale = (last_scale + reader.read_signed_exp_golomb() + 256) % 256;
++        if (next_scale != 0)
++            last_scale = next_scale;
++    }
++}
++
++// The picture size a sequence parameter set states, in luma samples before frame cropping, and the format its pictures
++// are coded in.
++struct H264PictureGeometry {
++    Gfx::Size<u32> coded_size;
++    u32 chroma_format_idc { 1 };
++    u32 bit_depth { 8 };
++};
++
++// Reads everything of a sequence parameter set ahead of its picture size, so that the size can be reached.
++Optional<H264PictureGeometry> geometry_from_h264_sequence_parameter_set(ReadonlyBytes nal_unit)
++{
++    static constexpr u8 SEQUENCE_PARAMETER_SET_NAL_UNIT_TYPE = 7;
++
++    if (nal_unit.size() < 2 || (nal_unit[0] & 0x80) != 0 || (nal_unit[0] & 0x1f) != SEQUENCE_PARAMETER_SET_NAL_UNIT_TYPE)
++        return {};
++
++    Codecs::RBSPBitReader reader { nal_unit.slice(1) };
++    auto profile_idc = reader.read_bits<u8>(8);
++    reader.skip_bits(8); // constraint_set0_flag through reserved_zero_2bits
++    reader.skip_bits(8); // level_idc
++    reader.read_unsigned_exp_golomb(); // seq_parameter_set_id
++
++    u32 chroma_format_idc = 1;
++    bool separate_colour_plane = false;
++    u32 bit_depth = 8;
++    if (profile_has_chroma_format_fields(profile_idc)) {
++        chroma_format_idc = reader.read_unsigned_exp_golomb();
++        if (chroma_format_idc == 3)
++            separate_colour_plane = reader.read_bit();
++        bit_depth = reader.read_unsigned_exp_golomb() + 8;
++        reader.read_unsigned_exp_golomb(); // bit_depth_chroma_minus8
++        reader.skip_bits(1);               // qpprime_y_zero_transform_bypass_flag
++        if (reader.read_bit()) {           // seq_scaling_matrix_present_flag
++            u32 scaling_list_count = chroma_format_idc != 3 ? 8 : 12;
++            for (u32 index = 0; index < scaling_list_count; index++) {
++                if (reader.read_bit()) // seq_scaling_list_present_flag
++                    skip_scaling_list(reader, index < 6 ? 16 : 64);
++            }
++        }
++    }
++
++    reader.read_unsigned_exp_golomb(); // log2_max_frame_num_minus4
++    auto picture_order_count_type = reader.read_unsigned_exp_golomb();
++    if (picture_order_count_type == 0) {
++        reader.read_unsigned_exp_golomb(); // log2_max_pic_order_cnt_lsb_minus4
++    } else if (picture_order_count_type == 1) {
++        reader.skip_bits(1);               // delta_pic_order_always_zero_flag
++        reader.read_signed_exp_golomb();   // offset_for_non_ref_pic
++        reader.read_signed_exp_golomb();   // offset_for_top_to_bottom_field
++        auto cycle_length = reader.read_unsigned_exp_golomb();
++        for (u32 index = 0; index < cycle_length; index++) {
++            if (reader.has_overrun())
++                return {};
++            reader.read_signed_exp_golomb(); // offset_for_ref_frame
++        }
++    }
++
++    reader.read_unsigned_exp_golomb(); // max_num_ref_frames
++    reader.skip_bits(1);               // gaps_in_frame_num_value_allowed_flag
++    auto width_in_macroblocks = reader.read_unsigned_exp_golomb() + 1;
++    auto height_in_map_units = reader.read_unsigned_exp_golomb() + 1;
++    auto is_frame_only = reader.read_bit();
++    if (!is_frame_only)
++        reader.skip_bits(1); // mb_adaptive_frame_field_flag
++    reader.skip_bits(1);     // direct_8x8_inference_flag
++    if (reader.read_bit()) { // frame_cropping_flag
++        reader.read_unsigned_exp_golomb(); // frame_crop_left_offset
++        reader.read_unsigned_exp_golomb(); // frame_crop_right_offset
++        reader.read_unsigned_exp_golomb(); // frame_crop_top_offset
++        reader.read_unsigned_exp_golomb(); // frame_crop_bottom_offset
++    }
++
++    if (reader.has_overrun())
++        return {};
++    if (separate_colour_plane)
++        chroma_format_idc = 0;
++
++    Checked<u32> width = width_in_macroblocks;
++    width *= 16;
++    Checked<u32> height_in_macroblocks = height_in_map_units;
++    height_in_macroblocks *= is_frame_only ? 1 : 2;
++    Checked<u32> height = height_in_macroblocks.value();
++    height *= 16;
++    if (width.has_overflow() || height.has_overflow())
++        return {};
++
++    return H264PictureGeometry {
++        .coded_size = { width.value(), height.value() },
++        .chroma_format_idc = chroma_format_idc,
++        .bit_depth = bit_depth,
++    };
++}
++
++}
++
++Optional<DecoderCapabilities> MediaCodecVideoDecoder::capabilities(ParsedCodec const& codec)
++{
++    if (!mime_type_for_codec(codec.codec_id()))
++        return {};
++
++    // Finding out whether the device has a decoder costs a codec instance, and the answer cannot change, so it is kept.
++    static NeverDestroyed<Mutex> probe_mutex;
++    static NeverDestroyed<HashMap<u32, bool>> probe_results;
++
++    MutexLocker locker { *probe_mutex };
++    auto is_available = probe_results->ensure(to_underlying(codec.codec_id()), [&] {
++        auto* decoder = AMediaCodec_createDecoderByType(mime_type_for_codec(codec.codec_id()));
++        if (!decoder)
++            return false;
++        AMediaCodec_delete(decoder);
++        return true;
++    });
++    if (!is_available)
++        return {};
++    return DecoderCapabilities { .smooth = true, .power_efficient = true };
++}
++
++DecoderErrorOr<NonnullOwnPtr<MediaCodecVideoDecoder>> MediaCodecVideoDecoder::try_create(CodecID codec_id, ReadonlyBytes codec_initialization_data)
++{
++    if (!mime_type_for_codec(codec_id))
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec has no video decoder for codec {}", codec_id);
++    if (codec_initialization_data.size() > MAX_CODEC_CONFIGURATION_SIZE)
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "Codec configuration is too large for MediaCodec"sv);
++
++    // The configuration names the picture size the codec is asked to decode, which MediaCodec needs before it starts.
++    // Streams that carry no parameter sets up front have to have it inferred from their frames instead, which the codec
++    // can only do without a stated size.
++    auto configuration = TRY(parse_codec_configuration(codec_id, codec_initialization_data));
++
++    auto frame_pool_result = VideoFramePool::create();
++    if (frame_pool_result.is_error())
++        return DecoderError::format(DecoderErrorCategory::Memory, "Failed to create a video frame pool: {}", frame_pool_result.release_error());
++
++    auto decoder = DECODER_TRY_ALLOC(adopt_nonnull_own_or_enomem(new (nothrow) MediaCodecVideoDecoder(codec_id, codec_initialization_data, frame_pool_result.release_value())));
++    decoder->m_nal_unit_length_size = configuration.nal_unit_length_size;
++    TRY(decoder->create_codec(configuration));
++
++    auto const has_codec_specific_data = !configuration.parameter_sets_in_annex_b.is_empty();
++    decoder->m_parameter_sets_in_annex_b = move(configuration.parameter_sets_in_annex_b);
++    // A codec that was given the parameter sets at configuration keeps them; one that was not has to be handed them
++    // again on every keyframe until it has seen them in-band.
++    decoder->m_parameter_sets_should_precede_keyframes = !has_codec_specific_data;
++    return decoder;
++}
++
++MediaCodecVideoDecoder::MediaCodecVideoDecoder(CodecID codec_id, ReadonlyBytes codec_initialization_data, NonnullRefPtr<VideoFramePool> frame_pool)
++    : m_codec_id(codec_id)
++    , m_frame_pool(move(frame_pool))
++    , m_high_dynamic_range_metadata_tracker(codec_id, codec_initialization_data)
++{
++}
++
++MediaCodecVideoDecoder::~MediaCodecVideoDecoder()
++{
++    if (m_codec != nullptr) {
++        // The statuses only say that a codec that never started cannot be stopped, which is not a failure here.
++        AMediaCodec_stop(m_codec);
++        AMediaCodec_delete(m_codec);
++        m_codec = nullptr;
++    }
++    m_frame_pool->shed_storage();
++}
++
++DecoderErrorOr<MediaCodecVideoDecoder::CodecConfiguration> MediaCodecVideoDecoder::parse_codec_configuration(CodecID codec_id, ReadonlyBytes configuration)
++{
++    CodecConfiguration result;
++    if (configuration.is_empty())
++        return result;
++
++    switch (codec_id) {
++    case CodecID::H264: {
++        auto sets = Codecs::H264::parse_parameter_sets_from_configuration_record(configuration);
++        if (!sets.has_value())
++            return DecoderError::corrupted("Invalid H.264 configuration record"sv);
++        result.nal_unit_length_size = sets->nal_unit_length_size;
++
++        // MediaCodec takes the sequence parameter sets as csd-0 and the picture parameter sets as csd-1.
++        for (auto nal_unit : sets->sequence) {
++            TRY(append_annex_b_nal_unit(result.sequence_parameter_sets, nal_unit));
++            TRY(append_annex_b_nal_unit(result.parameter_sets_in_annex_b, nal_unit));
++        }
++        for (auto nal_unit : sets->picture) {
++            TRY(append_annex_b_nal_unit(result.picture_parameter_sets, nal_unit));
++            TRY(append_annex_b_nal_unit(result.parameter_sets_in_annex_b, nal_unit));
++        }
++        if (result.sequence_parameter_sets.is_empty())
++            return DecoderError::corrupted("H.264 configuration record carries no sequence parameter set"sv);
++
++        for (auto nal_unit : sets->sequence) {
++            auto geometry = geometry_from_h264_sequence_parameter_set(nal_unit);
++            if (!geometry.has_value())
++                return DecoderError::corrupted("Invalid H.264 sequence parameter set"sv);
++            if (geometry->chroma_format_idc != 1 || geometry->bit_depth != 8)
++                return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decodes only 8-bit 4:2:0 H.264, not chroma format {} at {} bits", geometry->chroma_format_idc, geometry->bit_depth);
++            result.coded_size = geometry->coded_size;
++            break;
++        }
++        return result;
++    }
++    case CodecID::H265: {
++        auto sets = Codecs::H265::parse_parameter_sets_from_configuration_record(configuration);
++        if (!sets.has_value())
++            return DecoderError::corrupted("Invalid H.265 configuration record"sv);
++        result.nal_unit_length_size = sets->nal_unit_length_size;
++
++        // MediaCodec takes every H.265 parameter set in one buffer, in the order the specification requires them.
++        auto append_all = [&](auto const& nal_units) -> DecoderErrorOr<void> {
++            for (auto nal_unit : nal_units)
++                TRY(append_annex_b_nal_unit(result.parameter_sets_in_annex_b, nal_unit));
++            return {};
++        };
++        TRY(append_all(sets->video));
++        TRY(append_all(sets->sequence));
++        TRY(append_all(sets->picture));
++        if (result.parameter_sets_in_annex_b.is_empty())
++            return DecoderError::corrupted("H.265 configuration record carries no parameter set"sv);
++
++        for (auto nal_unit : sets->sequence) {
++            auto sequence_parameter_set = Codecs::H265::parse_sequence_parameter_set(nal_unit);
++            if (!sequence_parameter_set.has_value())
++                return DecoderError::corrupted("Invalid H.265 sequence parameter set"sv);
++            // The bitstream says which chroma format it codes, but the H.265 SPS parser we share does not read it, so
++            // this trusts the profile rather than refusing a picture layout it cannot copy.
++            if (sequence_parameter_set->bit_depth_luma != 8)
++                return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decodes only 8-bit H.265, not {} bits", sequence_parameter_set->bit_depth_luma);
++            result.coded_size = Gfx::Size<u32> { sequence_parameter_set->pic_width_in_luma_samples, sequence_parameter_set->pic_height_in_luma_samples };
++            break;
++        }
++        if (!result.coded_size.has_value())
++            return DecoderError::corrupted("H.265 configuration record carries no sequence parameter set"sv);
++        return result;
++    }
++    default:
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec has no video decoder for codec {}", codec_id);
++    }
++}
++
++Optional<MediaCodecVideoDecoder::OutputPlaneLayout> MediaCodecVideoDecoder::output_plane_layout(i32 color_format)
++{
++    switch (color_format) {
++    case COLOR_FORMAT_YUV420_PLANAR:
++        return OutputPlaneLayout::Planar;
++    case COLOR_FORMAT_YUV420_SEMIPLANAR:
++    case COLOR_FORMAT_QCOM_YUV420_SEMIPLANAR:
++    case COLOR_FORMAT_QCOM_YUV420_SEMIPLANAR_32M:
++    case COLOR_FORMAT_TI_YUV420_PACKED_SEMIPLANAR:
++        return OutputPlaneLayout::SemiPlanar;
++    case COLOR_FORMAT_YUV420_FLEXIBLE:
++        // A flexible YUV buffer's layout is the codec's to choose, and the NDK offers no way to read the planes the way
++        // the Java Image class does. Every codec we have seen lays a 4:2:0 byte-buffer out as NV12, so that is what is
++        // assumed; if a device turns out to produce I420 here instead, the two layouts differ by this line alone.
++        return OutputPlaneLayout::SemiPlanar;
++    default:
++        return {};
++    }
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::create_codec(CodecConfiguration const& configuration)
++{
++    auto* codec = AMediaCodec_createDecoderByType(mime_type_for_codec(m_codec_id));
++    if (!codec)
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec has no decoder for codec {}", m_codec_id);
++    m_codec = codec;
++
++    auto* format = AMediaFormat_new();
++    if (!format)
++        return DecoderError::with_description(DecoderErrorCategory::Memory, "Failed to create a MediaCodec format"sv);
++    ScopeGuard delete_format = [&] { AMediaFormat_delete(format); };
++
++    AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, mime_type_for_codec(m_codec_id));
++    if (configuration.coded_size.has_value()) {
++        AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, static_cast<i32>(configuration.coded_size->width()));
++        AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, static_cast<i32>(configuration.coded_size->height()));
++    }
++    if (m_codec_id == CodecID::H265) {
++        // MediaCodec takes every HEVC parameter set in one buffer, in the order the specification requires them.
++        if (!configuration.parameter_sets_in_annex_b.is_empty())
++            AMediaFormat_setBuffer(format, AMEDIAFORMAT_KEY_CSD_0, configuration.parameter_sets_in_annex_b.data(), configuration.parameter_sets_in_annex_b.size());
++    } else {
++        if (!configuration.sequence_parameter_sets.is_empty())
++            AMediaFormat_setBuffer(format, AMEDIAFORMAT_KEY_CSD_0, configuration.sequence_parameter_sets.data(), configuration.sequence_parameter_sets.size());
++        if (!configuration.picture_parameter_sets.is_empty())
++            AMediaFormat_setBuffer(format, AMEDIAFORMAT_KEY_CSD_1, configuration.picture_parameter_sets.data(), configuration.picture_parameter_sets.size());
++    }
++
++    // Without a surface, the codec hands us the decoded pictures as byte buffers, which we copy into frames ourselves.
++    auto status = AMediaCodec_configure(m_codec, format, nullptr, nullptr, 0);
++    if (status != AMEDIA_OK)
++        return DecoderError::format(DecoderErrorCategory::Invalid, "MediaCodec decoder for codec {} refused its configuration (status {})", m_codec_id, static_cast<i32>(status));
++    status = AMediaCodec_start(m_codec);
++    if (status != AMEDIA_OK)
++        return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec decoder for codec {} refused to start (status {})", m_codec_id, static_cast<i32>(status));
++    return {};
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::apply_new_codec_configuration(ReadonlyBytes configuration)
++{
++    if (configuration.size() > MAX_CODEC_CONFIGURATION_SIZE)
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "Codec configuration is too large for MediaCodec"sv);
++    // A codec that has started cannot be given new codec-specific data through the NDK. The parameter sets instead go
++    // ahead of the keyframe that announced them, which decoders take as the start of a new coded video sequence.
++    auto parsed = TRY(parse_codec_configuration(m_codec_id, configuration));
++    m_nal_unit_length_size = parsed.nal_unit_length_size;
++    m_parameter_sets_in_annex_b = move(parsed.parameter_sets_in_annex_b);
++    m_parameter_sets_should_precede_keyframes = !m_parameter_sets_in_annex_b.is_empty();
++    return {};
++}
++
++DecoderErrorOr<ByteBuffer> MediaCodecVideoDecoder::annex_b_access_unit_for(CodedFrame const& coded_frame)
++{
++    ByteBuffer access_unit;
++    if (coded_frame.is_keyframe() && m_parameter_sets_should_precede_keyframes)
++        DECODER_TRY_ALLOC(access_unit.try_append(m_parameter_sets_in_annex_b.span()));
++
++    // MediaCodec decodes the same elementary stream format its codec-specific data is given in, so the NAL units are
++    // handed over with start codes rather than the length prefixes containers store them with.
++    auto const data = coded_frame.data();
++    if (is_annex_b_access_unit(data)) {
++        DECODER_TRY_ALLOC(access_unit.try_append(data));
++        return access_unit;
++    }
++
++    Codecs::NALUnitIterator iterator { data, m_nal_unit_length_size };
++    for (auto nal_unit = iterator.next(); nal_unit.has_value(); nal_unit = iterator.next())
++        TRY(append_annex_b_nal_unit(access_unit, *nal_unit));
++    if (iterator.has_error())
++        return DecoderError::corrupted("Invalid NAL unit length"sv);
++    return access_unit;
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::receive_coded_data(CodedFrame const& coded_frame, DecodeIntent intent)
++{
++    if (m_end_of_stream_pending || m_end_of_stream_queued)
++        return DecoderError::with_description(DecoderErrorCategory::EndOfStream, "MediaCodec decoder has been drained"sv);
++
++    if (auto configuration = coded_frame.new_codec_configuration(); configuration.has_value() && !configuration->is_empty())
++        TRY(apply_new_codec_configuration(*configuration));
++
++    auto access_unit = TRY(annex_b_access_unit_for(coded_frame));
++    auto const& high_dynamic_range_metadata = m_high_dynamic_range_metadata_tracker.apply_coded_frame(coded_frame);
++
++    TRY(resubmit_codec_specific_data_if_needed());
++    TRY(queue_input(access_unit, coded_frame.presentation_timestamp(), 0));
++
++    DECODER_TRY_ALLOC(m_submitted_frames.try_append(SubmittedFrame {
++        .timestamp = coded_frame.presentation_timestamp(),
++        .duration = coded_frame.duration(),
++        .intent = intent,
++        .high_dynamic_range_metadata = high_dynamic_range_metadata,
++    }));
++    return {};
++}
++
++void MediaCodecVideoDecoder::signal_end_of_stream()
++{
++    if (m_end_of_stream_pending || m_end_of_stream_queued)
++        return;
++    // The codec is told once it takes input again, which is when the caller next asks for output.
++    m_end_of_stream_pending = true;
++}
++
++DecoderErrorOr<NonnullRefPtr<VideoFrame>> MediaCodecVideoDecoder::take_next_output(ColorMetadata const& container_color_metadata, Optional<AK::Duration> target)
++{
++    // The codec reorders pictures itself, so the picture a seek needs is whichever one it hands out next once it has
++    // the frames around it, and the target asks for nothing further.
++    (void)target;
++
++    if (m_end_of_stream_pending)
++        TRY(queue_end_of_stream());
++
++    while (true) {
++        if (m_decoded_outputs.is_empty())
++            TRY(collect_outputs(m_end_of_stream_queued));
++
++        if (m_decoded_outputs.is_empty()) {
++            if (m_drained)
++                return DecoderError::with_description(DecoderErrorCategory::EndOfStream, "MediaCodec decoder has been drained"sv);
++            return DecoderError::with_description(DecoderErrorCategory::NeedsMoreInput, "MediaCodec decoder has no finished picture to hand out"sv);
++        }
++
++        auto output = m_decoded_outputs.take_first();
++        auto frame_result = copy_into_frame_pool(output, container_color_metadata);
++        if (frame_result.is_error()) {
++            // The caller may only be out of frame storage for the moment, in which case the picture is taken again
++            // once it has room for it.
++            m_decoded_outputs.prepend(move(output));
++            return frame_result.release_error();
++        }
++        return frame_result.release_value();
++    }
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::collect_outputs(bool wait_for_end_of_stream)
++{
++    // The codec marks the end of the stream on an output buffer, so an empty answer is only "not yet" until that buffer
++    // arrives. Once it has taken the end-of-stream input buffer, no further input could make it arrive later.
++    static constexpr i64 WAIT_TIMEOUT_US = 10'000;
++    // A codec that never marks the end would otherwise keep the caller waiting for the stream to end forever.
++    static constexpr u32 MAXIMUM_WAIT_ATTEMPT_COUNT = 200;
++
++    for (u32 attempt = 0;; attempt++) {
++        auto const should_wait = wait_for_end_of_stream && !m_drained && attempt < MAXIMUM_WAIT_ATTEMPT_COUNT;
++
++        AMediaCodecBufferInfo buffer_info {};
++        auto index = AMediaCodec_dequeueOutputBuffer(m_codec, &buffer_info, should_wait ? WAIT_TIMEOUT_US : 0);
++
++        if (index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
++            TRY(update_output_format());
++            continue;
++        }
++        if (index == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED)
++            continue;
++        if (index == AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
++            if (should_wait && attempt + 1 >= MAXIMUM_WAIT_ATTEMPT_COUNT) {
++                dbgln("MediaCodecVideoDecoder: The decoder never marked the end of the stream, taking it as drained");
++                m_drained = true;
++            }
++            return {};
++        }
++        if (index < 0)
++            return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec decoder returned the unexpected output buffer index {}", index);
++
++        auto buffer_index = static_cast<size_t>(index);
++        auto process_result = process_output(buffer_index, buffer_info.offset, buffer_info.size, buffer_info.presentationTimeUs, buffer_info.flags);
++        AMediaCodec_releaseOutputBuffer(m_codec, buffer_index, false);
++        TRY(process_result);
++
++        if (m_drained)
++            return {};
++    }
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::process_output(size_t buffer_index, i32 offset, i32 size, i64 presentation_time_us, u32 buffer_flags)
++{
++    if (buffer_flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM)
++        m_drained = true;
++    if (size <= 0)
++        return {};
++
++    if (offset < 0)
++        return DecoderError::corrupted("MediaCodec decoder produced an output buffer with an invalid offset"sv);
++    if (!m_output_format.has_value())
++        TRY(update_output_format());
++
++    // The picture belongs to the frame that was submitted for it, which the codec marks it with.
++    auto submitted_frame = take_submitted_frame_matching(presentation_time_us);
++    if (submitted_frame.intent == DecodeIntent::Reference)
++        return {};
++
++    size_t capacity = 0;
++    auto* buffer = AMediaCodec_getOutputBuffer(m_codec, buffer_index, &capacity);
++    if (!buffer)
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an output buffer"sv);
++    auto begin = static_cast<size_t>(offset);
++    auto byte_count = static_cast<size_t>(size);
++    if (begin > capacity || byte_count > capacity - begin)
++        return DecoderError::corrupted("MediaCodec decoder produced an output buffer outside its own bounds"sv);
++
++    // The buffer holds the planes padded out to the format's geometry, which can be more than the decoded byte count
++    // the codec states, so the geometry rather than the stated size says how far the copy may read.
++    auto pixels = TRY(copy_pixels_from_output(ReadonlyBytes { buffer + begin, capacity - begin }, *m_output_format));
++
++    DECODER_TRY_ALLOC(m_decoded_outputs.try_append(DecodedOutput {
++        .pixels = move(pixels),
++        .size = m_output_format->visible_size,
++        .timestamp = submitted_frame.timestamp,
++        .duration = submitted_frame.duration,
++        .color_metadata = move(submitted_frame.high_dynamic_range_metadata),
++    }));
++    return {};
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::update_output_format()
++{
++    auto* format = AMediaCodec_getOutputFormat(m_codec);
++    if (!format)
++        return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an output format"sv);
++    ScopeGuard delete_format = [&] { AMediaFormat_delete(format); };
++
++    i32 color_format = 0;
++    if (!AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT, &color_format))
++        return DecoderError::with_description(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced pictures without stating a color format"sv);
++    auto plane_layout = output_plane_layout(color_format);
++    if (!plane_layout.has_value())
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced pictures in color format {:#x}, which is not a YUV 4:2:0 layout we can copy", static_cast<u32>(color_format));
++
++    i32 width = 0;
++    i32 height = 0;
++    AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_WIDTH, &width);
++    AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_HEIGHT, &height);
++    if (width <= 0 || height <= 0)
++        return DecoderError::corrupted("MediaCodec decoder produced pictures without a size"sv);
++    if (video_frame_exceeds_limits(static_cast<u32>(width), static_cast<u32>(height)))
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced a {}x{} picture, which is larger than we handle", width, height);
++
++    // The picture sits inside planes padded out to the codec's stride and slice height, which some codecs do not state.
++    auto const maximum_dimension = static_cast<i32>(MAX_VIDEO_FRAME_DIMENSION);
++    i32 stride = 0;
++    i32 slice_height = 0;
++    if (!AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_STRIDE, &stride) || stride < width)
++        stride = width;
++    if (!AMediaFormat_getInt32(format, AMEDIAFORMAT_KEY_SLICE_HEIGHT, &slice_height) || slice_height < height)
++        slice_height = height;
++    if (stride > maximum_dimension || slice_height > maximum_dimension)
++        return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder stated a {} byte stride over {} rows, which is larger than we handle", stride, slice_height);
++
++    // The visible picture is the codec's inclusive crop rectangle, which falls back to the whole coded size.
++    i32 crop_left = 0;
++    i32 crop_top = 0;
++    i32 crop_right = -1;
++    i32 crop_bottom = -1;
++    AMediaFormat_getInt32(format, "crop-left", &crop_left);
++    AMediaFormat_getInt32(format, "crop-top", &crop_top);
++    auto crop_is_usable = AMediaFormat_getInt32(format, "crop-right", &crop_right)
++        && AMediaFormat_getInt32(format, "crop-bottom", &crop_bottom)
++        && crop_left >= 0 && crop_top >= 0
++        && crop_right >= crop_left && crop_bottom >= crop_top
++        && crop_right < width && crop_bottom < height;
++    if (!crop_is_usable) {
++        crop_left = 0;
++        crop_top = 0;
++        crop_right = width - 1;
++        crop_bottom = height - 1;
++    }
++
++    m_output_format = OutputFormat {
++        .visible_size = {
++            static_cast<u32>(crop_right - crop_left + 1),
++            static_cast<u32>(crop_bottom - crop_top + 1),
++        },
++        .crop_x = static_cast<u32>(crop_left),
++        .crop_y = static_cast<u32>(crop_top),
++        .stride = static_cast<u32>(stride),
++        .slice_height = static_cast<u32>(slice_height),
++        .planes_are_semi_planar = *plane_layout == OutputPlaneLayout::SemiPlanar,
++    };
++    return {};
++}
++
++DecoderErrorOr<ByteBuffer> MediaCodecVideoDecoder::copy_pixels_from_output(ReadonlyBytes source, OutputFormat const& format) const
++{
++    auto const width = format.visible_size.width();
++    auto const height = format.visible_size.height();
++    auto const chroma_width = (width + 1) / 2;
++    auto const chroma_height = (height + 1) / 2;
++
++    Checked<size_t> luma_size = width;
++    luma_size *= height;
++    Checked<size_t> chroma_size = chroma_width;
++    chroma_size *= chroma_height;
++    if (luma_size.has_overflow() || chroma_size.has_overflow())
++        return DecoderError::corrupted("MediaCodec decoder produced a picture too large to copy"sv);
++    auto const luma_byte_count = luma_size.value();
++    auto const chroma_byte_count = chroma_size.value();
++
++    // The planes are laid out the way MediaCodec describes a YUV 4:2:0 byte buffer: the luma plane first, padded to the
++    // slice height, then either the two half-sized chroma planes or one plane of interleaved chroma pairs.
++    auto const luma_plane_byte_count = static_cast<size_t>(format.stride) * format.slice_height;
++    auto const chroma_stride = static_cast<size_t>(format.stride) / 2;
++    // A chroma plane has half the rows of the luma plane, rounded up, as an odd slice height can leave one spare row.
++    auto const chroma_plane_row_count = static_cast<size_t>(format.slice_height + 1) / 2;
++    auto const chroma_plane_byte_count = chroma_stride * chroma_plane_row_count;
++    Checked<size_t> required_byte_count = luma_plane_byte_count;
++    required_byte_count += format.planes_are_semi_planar ? static_cast<size_t>(format.stride) * chroma_plane_row_count : chroma_plane_byte_count * 2;
++    if (required_byte_count.has_overflow() || source.size() < required_byte_count.value())
++        return DecoderError::corrupted("MediaCodec decoder produced an output buffer too small for the format it stated"sv);
++
++    Checked<size_t> total_byte_count = luma_byte_count;
++    total_byte_count += chroma_byte_count;
++    total_byte_count += chroma_byte_count;
++    if (total_byte_count.has_overflow())
++        return DecoderError::corrupted("MediaCodec decoder produced a picture too large to copy"sv);
++    auto pixels = DECODER_TRY_ALLOC(ByteBuffer::create_uninitialized(total_byte_count.value()));
++
++    auto destination = pixels.span();
++    auto y_destination = destination.slice(0, luma_byte_count);
++    auto u_destination = destination.slice(luma_byte_count, chroma_byte_count);
++    auto v_destination = destination.slice(luma_byte_count + chroma_byte_count, chroma_byte_count);
++
++    for (u32 row = 0; row < height; row++) {
++        auto const* source_row = source.data() + (static_cast<size_t>(format.crop_y) + row) * format.stride + format.crop_x;
++        memcpy(y_destination.data() + static_cast<size_t>(row) * width, source_row, width);
++    }
++
++    auto const chroma_row_offset = static_cast<size_t>(format.crop_y) / 2;
++    auto const chroma_column_offset = static_cast<size_t>(format.crop_x) / 2;
++    if (format.planes_are_semi_planar) {
++        auto const* chroma_plane = source.data() + luma_plane_byte_count;
++        for (u32 row = 0; row < chroma_height; row++) {
++            auto const* source_row = chroma_plane + (chroma_row_offset + row) * format.stride + chroma_column_offset * 2;
++            auto* u_row = u_destination.data() + static_cast<size_t>(row) * chroma_width;
++            auto* v_row = v_destination.data() + static_cast<size_t>(row) * chroma_width;
++            for (u32 column = 0; column < chroma_width; column++) {
++                u_row[column] = source_row[column * 2];
++                v_row[column] = source_row[column * 2 + 1];
++            }
++        }
++    } else {
++        auto const* u_plane = source.data() + luma_plane_byte_count;
++        auto const* v_plane = u_plane + chroma_plane_byte_count;
++        for (u32 row = 0; row < chroma_height; row++) {
++            auto const row_byte_offset = (chroma_row_offset + row) * chroma_stride + chroma_column_offset;
++            memcpy(u_destination.data() + static_cast<size_t>(row) * chroma_width, u_plane + row_byte_offset, chroma_width);
++            memcpy(v_destination.data() + static_cast<size_t>(row) * chroma_width, v_plane + row_byte_offset, chroma_width);
++        }
++    }
++
++    return pixels;
++}
++
++DecoderErrorOr<NonnullRefPtr<VideoFrame>> MediaCodecVideoDecoder::copy_into_frame_pool(DecodedOutput const& output, ColorMetadata const& container_color_metadata) const
++{
++    auto size = output.size.to_type<int>();
++    auto subsampling = Subsampling::yuv420();
++
++    auto layout_result = frame_plane_layout(size, 8, subsampling);
++    if (layout_result.is_error())
++        return DecoderError::format(DecoderErrorCategory::Invalid, "Failed to compute video frame plane layout: {}", layout_result.release_error());
++    auto layout = layout_result.release_value();
++
++    auto acquired_slot = m_frame_pool->try_acquire(layout.total_byte_count);
++    if (!acquired_slot.has_value())
++        return DecoderError::with_description(DecoderErrorCategory::TryAgain, "Every video frame slot is held elsewhere"sv);
++
++    auto const luma_byte_count = static_cast<size_t>(output.size.width()) * output.size.height();
++    auto const chroma_byte_count = static_cast<size_t>((output.size.width() + 1) / 2) * ((output.size.height() + 1) / 2);
++    VERIFY(output.pixels.size() == luma_byte_count + (chroma_byte_count * 2));
++
++    auto source = output.pixels.span();
++    auto y_plane = acquired_slot->bytes.slice(0, layout.y_size);
++    auto u_plane = acquired_slot->bytes.slice(layout.u_offset, layout.u_size);
++    auto v_plane = acquired_slot->bytes.slice(layout.v_offset, layout.v_size);
++    VERIFY(y_plane.size() == luma_byte_count && u_plane.size() == chroma_byte_count && v_plane.size() == chroma_byte_count);
++
++    memcpy(y_plane.data(), source.data(), luma_byte_count);
++    memcpy(u_plane.data(), source.data() + luma_byte_count, chroma_byte_count);
++    memcpy(v_plane.data(), source.data() + luma_byte_count + chroma_byte_count, chroma_byte_count);
++
++    auto color_metadata = container_color_metadata;
++    color_metadata.adopt_specified_values(output.color_metadata);
++    return DECODER_TRY_ALLOC(try_make_ref_counted<VideoFrame>(output.timestamp, output.duration, output.size, 8, subsampling, move(color_metadata), acquired_slot->storage));
++}
++
++MediaCodecVideoDecoder::SubmittedFrame MediaCodecVideoDecoder::take_submitted_frame_matching(i64 presentation_time_us)
++{
++    for (size_t index = 0; index < m_submitted_frames.size(); index++) {
++        if (m_submitted_frames[index].timestamp.to_microseconds() == presentation_time_us) {
++            auto frame = m_submitted_frames[index];
++            m_submitted_frames.remove(0, index + 1);
++            return frame;
++        }
++    }
++
++    // The codec can drop the pictures of frames when the stream loses data, and it need not hand back the time it was
++    // given for every picture. The earliest frame still waiting is then the one this picture belongs to.
++    if (m_submitted_frames.is_empty()) {
++        dbgln("MediaCodecVideoDecoder: Dropping a decoded picture whose timing was forgotten");
++        SubmittedFrame frame;
++        frame.timestamp = AK::Duration::from_microseconds(max<i64>(presentation_time_us, 0));
++        return frame;
++    }
++    return m_submitted_frames.take_first();
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::queue_input(ReadonlyBytes data, AK::Duration presentation_timestamp, u32 buffer_flags)
++{
++    // A synchronous codec hands input buffers back as it consumes what they hold. When it has none, it is holding
++    // pictures that have to be taken first, and those are only freed by copying them out.
++    static constexpr i64 WAIT_TIMEOUT_US = 5'000;
++    static constexpr u32 MAXIMUM_WAIT_ATTEMPT_COUNT = 200;
++
++    for (u32 attempt = 0; attempt < MAXIMUM_WAIT_ATTEMPT_COUNT; attempt++) {
++        auto index = AMediaCodec_dequeueInputBuffer(m_codec, attempt == 0 ? 0 : WAIT_TIMEOUT_US);
++        if (index >= 0) {
++            auto buffer_index = static_cast<size_t>(index);
++            size_t capacity = 0;
++            auto* buffer = AMediaCodec_getInputBuffer(m_codec, buffer_index, &capacity);
++            if (!buffer)
++                return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an input buffer"sv);
++            if (data.size() > capacity)
++                return DecoderError::format(DecoderErrorCategory::NotImplemented, "A coded frame of {} bytes does not fit the {} byte input buffer MediaCodec offers", data.size(), capacity);
++            if (!data.is_empty())
++                memcpy(buffer, data.data(), data.size());
++
++            auto const presentation_time_us = static_cast<u64>(max<i64>(presentation_timestamp.to_microseconds(), 0));
++            auto status = AMediaCodec_queueInputBuffer(m_codec, buffer_index, 0, data.size(), presentation_time_us, buffer_flags);
++            if (status != AMEDIA_OK)
++                return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec decoder rejected an input buffer (status {})", static_cast<i32>(status));
++            return {};
++        }
++        if (index != AMEDIACODEC_INFO_TRY_AGAIN_LATER)
++            return DecoderError::format(DecoderErrorCategory::Unknown, "MediaCodec decoder returned the unexpected input buffer index {}", index);
++
++        TRY(collect_outputs(false));
++    }
++
++    return DecoderError::with_description(DecoderErrorCategory::Unknown, "MediaCodec decoder stopped accepting input"sv);
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::queue_end_of_stream()
++{
++    VERIFY(m_end_of_stream_pending);
++    // An empty input buffer flagged as the end of the stream says that nothing else is coming.
++    TRY(queue_input({}, AK::Duration::zero(), AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM));
++    m_end_of_stream_pending = false;
++    m_end_of_stream_queued = true;
++    return {};
++}
++
++DecoderErrorOr<void> MediaCodecVideoDecoder::resubmit_codec_specific_data_if_needed()
++{
++    if (!m_codec_specific_data_should_be_resubmitted)
++        return {};
++    m_codec_specific_data_should_be_resubmitted = false;
++    if (m_parameter_sets_in_annex_b.is_empty())
++        return {};
++    // A flush can drop the codec-specific data a codec was configured with, and the only way to put it back is as a
++    // codec configuration input buffer.
++    TRY(queue_input(m_parameter_sets_in_annex_b.span(), AK::Duration::zero(), AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG));
++    return {};
++}
++
++void MediaCodecVideoDecoder::flush()
++{
++    if (m_codec == nullptr)
++        return;
++
++    // The flush releases every buffer the codec handed out and takes back the ones it was given, so the pictures and
++    // frames that were still on their way are gone with them.
++    AMediaCodec_flush(m_codec);
++    m_decoded_outputs.clear();
++    m_submitted_frames.clear();
++    m_end_of_stream_pending = false;
++    m_end_of_stream_queued = false;
++    m_drained = false;
++    m_codec_specific_data_should_be_resubmitted = !m_parameter_sets_in_annex_b.is_empty();
++    m_high_dynamic_range_metadata_tracker.forget_stream();
++}
++
++static DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_video_decoder(CodecID codec_id, ReadonlyBytes codec_initialization_data)
++{
++    return NonnullOwnPtr<VideoDecoder> { TRY(MediaCodecVideoDecoder::try_create(codec_id, codec_initialization_data)) };
++}
++
++ReadonlySpan<VideoDecoderRegistration> video_decoders()
++{
++    static Array const decoders {
++        VideoDecoderRegistration { MediaCodecVideoDecoder::capabilities, create_video_decoder },
++    };
++    return decoders;
++}
++
++}
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
+new file mode 100644
+index 0000000000..61d3aa4f1e
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
+@@ -0,0 +1,153 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <AK/ByteBuffer.h>
++#include <AK/Function.h>
++#include <AK/NonnullOwnPtr.h>
++#include <AK/NonnullRefPtr.h>
++#include <AK/Optional.h>
++#include <AK/Span.h>
++#include <AK/Time.h>
++#include <AK/Vector.h>
++#include <AK/kmalloc.h>
++#include <LibGfx/Size.h>
++#include <LibMediaCodecs/CodecID.h>
++#include <LibMediaCodecs/CodecParameters.h>
++#include <LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h>
++#include <LibMediaCodecs/DecoderCapabilities.h>
++#include <LibMediaCodecs/Export.h>
++#include <LibMediaCodecs/VideoDecoder.h>
++#include <LibMediaCodecs/VideoDecoderRegistry.h>
++#include <LibMediaCodecs/VideoFramePool.h>
++
++struct AMediaCodec;
++struct AMediaFormat;
++
++namespace Media::MediaCodec {
++
++// Decodes the codecs Android's own media stack provides through AMediaCodec, since our FFmpeg build for the platform
++// carries none of their decoders. The codec decodes on a thread of its own, but every operation the interface can see
++// happens on the caller's thread, so the decoder holds no locks.
++class MEDIACODECS_API MediaCodecVideoDecoder final : public VideoDecoder {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    static Optional<DecoderCapabilities> capabilities(ParsedCodec const&);
++    static DecoderErrorOr<NonnullOwnPtr<MediaCodecVideoDecoder>> try_create(CodecID, ReadonlyBytes codec_initialization_data);
++
++    virtual ~MediaCodecVideoDecoder() override;
++
++    virtual void set_storage_freed_callback(Function<void()> callback) override { m_frame_pool->set_slot_freed_callback(move(callback)); }
++    // Every picture the codec produces is finished by the time take_next_output() hands it out, so a decode never
++    // completes behind the caller's back.
++    virtual void set_decode_completed_callback(Function<void(DecodeCompletion)>) override { }
++    virtual bool has_any_decode_in_progress() const override { return false; }
++
++    virtual DecoderErrorOr<void> receive_coded_data(CodedFrame const&, DecodeIntent) override;
++    virtual void signal_end_of_stream() override;
++    virtual DecoderErrorOr<NonnullRefPtr<VideoFrame>> take_next_output(ColorMetadata const& container_color_metadata, Optional<AK::Duration> target = {}) override;
++
++    virtual void flush() override;
++
++private:
++    enum class OutputPlaneLayout : u8 {
++        Planar,
++        SemiPlanar,
++    };
++
++    // How the codec lays out the pictures it currently hands out, which it states when it changes them. The planes are
++    // padded to the codec's stride and slice height, and the picture is cropped to a rectangle within them.
++    struct OutputFormat {
++        Gfx::Size<u32> visible_size;
++        u32 crop_x { 0 };
++        u32 crop_y { 0 };
++        u32 stride { 0 };
++        u32 slice_height { 0 };
++        bool planes_are_semi_planar { false };
++    };
++
++    // A picture the codec has handed back, copied out so that its output buffer can be released whether or not the
++    // caller has room for a frame yet. Its planes are packed as VideoFrame holds them.
++    struct DecodedOutput {
++        ByteBuffer pixels;
++        Gfx::Size<u32> size;
++        AK::Duration timestamp;
++        AK::Duration duration;
++        ColorMetadata color_metadata;
++    };
++
++    // A coded frame the codec is still working on, kept until its picture comes back to time it and to tell whether the
++    // caller asked for it at all.
++    struct SubmittedFrame {
++        AK::Duration timestamp;
++        AK::Duration duration;
++        DecodeIntent intent { DecodeIntent::Output };
++        ColorMetadata high_dynamic_range_metadata;
++    };
++
++    // The codec-specific data the decoder is configured from, in the form MediaCodec takes it and in the form its input
++    // frames carry it.
++    struct CodecConfiguration {
++        ByteBuffer sequence_parameter_sets;
++        ByteBuffer picture_parameter_sets;
++        ByteBuffer parameter_sets_in_annex_b;
++        Optional<Gfx::Size<u32>> coded_size;
++        u8 nal_unit_length_size { 4 };
++    };
++
++    MediaCodecVideoDecoder(CodecID, ReadonlyBytes codec_initialization_data, NonnullRefPtr<VideoFramePool>);
++
++    static DecoderErrorOr<CodecConfiguration> parse_codec_configuration(CodecID, ReadonlyBytes);
++    static Optional<OutputPlaneLayout> output_plane_layout(i32 color_format);
++
++    DecoderErrorOr<void> create_codec(CodecConfiguration const&);
++    DecoderErrorOr<void> apply_new_codec_configuration(ReadonlyBytes);
++    DecoderErrorOr<ByteBuffer> annex_b_access_unit_for(CodedFrame const&);
++    DecoderErrorOr<void> resubmit_codec_specific_data_if_needed();
++
++    DecoderErrorOr<void> queue_input(ReadonlyBytes, AK::Duration presentation_timestamp, u32 buffer_flags);
++    DecoderErrorOr<void> queue_end_of_stream();
++
++    // Takes every picture the codec has ready, and with wait_for_end_of_stream set, waits for the one that ends the
++    // stream as well, since no further input could make it arrive later.
++    DecoderErrorOr<void> collect_outputs(bool wait_for_end_of_stream);
++    DecoderErrorOr<void> process_output(size_t buffer_index, i32 offset, i32 size, i64 presentation_time_us, u32 buffer_flags);
++    DecoderErrorOr<void> update_output_format();
++
++    DecoderErrorOr<ByteBuffer> copy_pixels_from_output(ReadonlyBytes, OutputFormat const&) const;
++    DecoderErrorOr<NonnullRefPtr<VideoFrame>> copy_into_frame_pool(DecodedOutput const&, ColorMetadata const&) const;
++    SubmittedFrame take_submitted_frame_matching(i64 presentation_time_us);
++
++    CodecID const m_codec_id;
++    NonnullRefPtr<VideoFramePool> m_frame_pool;
++    Codecs::HighDynamicRangeMetadataTracker m_high_dynamic_range_metadata_tracker;
++
++    AMediaCodec* m_codec { nullptr };
++    u8 m_nal_unit_length_size { 4 };
++    // The parameter sets in the form a frame has to carry them on a keyframe, once the codec has to be told about them
++    // after it started.
++    ByteBuffer m_parameter_sets_in_annex_b;
++    bool m_parameter_sets_should_precede_keyframes { false };
++    // A flush can lose the codec-specific data the codec was configured with, which then has to be sent as codec
++    // configuration before the next frame.
++    bool m_codec_specific_data_should_be_resubmitted { false };
++
++    Optional<OutputFormat> m_output_format;
++    // Pictures waiting for the caller, oldest first, and the frames they were decoded from.
++    Vector<DecodedOutput> m_decoded_outputs;
++    Vector<SubmittedFrame> m_submitted_frames;
++
++    bool m_end_of_stream_pending { false };
++    bool m_end_of_stream_queued { false };
++    bool m_drained { false };
++};
++
++// The decoders this builds, for a process to install in place of the ones FFmpeg would provide.
++MEDIACODECS_API ReadonlySpan<VideoDecoderRegistration> video_decoders();
++
++}
+diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
+index 0485a7acbb..54672472e5 100644
+--- a/UI/Android/src/main/cpp/MediaServerService.cpp
++++ b/UI/Android/src/main/cpp/MediaServerService.cpp
+@@ -10,6 +10,8 @@
+ #include <LibCore/System.h>
+ #include <LibIPC/SingleServer.h>
+ #include <LibMedia/DecoderRegistrations.h>
++#include <LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h>
++#include <LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h>
+ #include <MediaServer/ConnectionFromClient.h>
+ 
+ // Android-сервис MediaServer: управляющее соединение держит UI-процесс, рендерер (WebContent)
+@@ -20,8 +22,10 @@ ErrorOr<int> service_main(int ipc_socket)
+ {
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+-    Media::install_video_decoders({ Media::ffmpeg_video_decoders() });
+-    Media::install_audio_decoders({ Media::audio_decoders() });
++    // Сначала аппаратные MediaCodec: они экономят батарею и тянут 4K. FFmpeg остаётся запасным
++    // вариантом (VP8/VP9/AV1/Opus и прочее, чего может не быть в MediaCodec конкретного устройства).
++    Media::install_video_decoders({ Media::MediaCodec::video_decoders(), Media::ffmpeg_video_decoders() });
++    Media::install_audio_decoders({ Media::MediaCodec::audio_decoders(), Media::audio_decoders() });
+ 
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto client = IPC::new_client_connection<MediaServer::ConnectionFromClient>(make<IPC::Transport>(move(socket)), MediaServer::ConnectionFromClient::Role::Controller);

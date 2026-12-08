@@ -1,0 +1,137 @@
+From 0aab27f8aaa8c8a28b65b67ca12f9131b56f8fad Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 11:11:52 +1000
+Subject: [PATCH 62/73] UI/Android: Collect the exit history so past native
+ crashes stay diagnosable
+
+---
+ .../java/tech/tenlux/ladybird/CrashReports.kt | 105 ++++++++++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |   3 +
+ 2 files changed, 108 insertions(+)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
+new file mode 100755
+index 0000000000..1583a45ea4
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
+@@ -0,0 +1,105 @@
++package tech.tenlux.ladybird
++
++import android.app.ActivityManager
++import android.app.ApplicationExitInfo
++import android.content.Context
++import android.os.Build
++import android.util.Log
++import java.io.File
++
++/**
++ * Собирает сведения о прошлых завершениях процессов Ladybird (Android 11+ даёт историю exit info).
++ *
++ * Свой crash-репортер не поднимаем: системный ApplicationExitInfo уже содержит причину падения и
++ * native-трейс для REASON_CRASH_NATIVE. Пишем короткую сводку в logcat и сохраняем трейс в
++ * filesDir/crash-reports — оттуда его можно приложить к багрепорту.
++ */
++object CrashReports {
++    private const val TAG = "LadybirdCrash"
++    private const val MAX_TRACE_BYTES = 128 * 1024
++    private const val MAX_REPORTS_SAVED = 20
++
++    fun collect(context: Context) {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
++            return
++        try {
++            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
++            val infos = manager.getHistoricalProcessExitReasons(context.packageName, 0, MAX_REPORTS_SAVED)
++            val reportDir = File(context.filesDir, "crash-reports").apply { mkdirs() }
++
++            // packageName в ApplicationExitInfo нет: история уже запрошена по нашему пакету.
++            for (info in infos) {
++                if (!isCrash(info.reason))
++                    continue
++
++                val process = info.processName ?: "?"
++                Log.e(TAG, "падение процесса $process: reason=${reasonName(info.reason)} status=${info.status} ts=${info.timestamp}")
++
++                val trace = readTrace(info) ?: continue
++                val name = "${info.timestamp}-${process.replace(':', '_')}.txt"
++                File(reportDir, name).writeText(trace)
++                // Первые строки трейса — в logcat: так падения видны и в QA без доступа к filesDir.
++                trace.lineSequence().take(14).forEach { line -> Log.e(TAG, "  $line") }
++                // Держим только последние отчёты, чтобы каталог не рос бесконечно.
++                reportDir.listFiles()?.sortedByDescending { it.lastModified() }
++                    ?.drop(MAX_REPORTS_SAVED)?.forEach { it.delete() }
++            }
++        } catch (error: Exception) {
++            Log.w(TAG, "не удалось прочитать историю завершений: $error")
++        }
++    }
++
++    private fun isCrash(reason: Int): Boolean =
++        reason == ApplicationExitInfo.REASON_CRASH ||
++            reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
++            reason == ApplicationExitInfo.REASON_ANR
++
++    private fun reasonName(reason: Int): String = when (reason) {
++        ApplicationExitInfo.REASON_CRASH -> "CRASH"
++        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
++        ApplicationExitInfo.REASON_ANR -> "ANR"
++        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
++        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
++        else -> reason.toString()
++    }
++
++    private fun readTrace(info: ApplicationExitInfo): String? {
++        return try {
++            val bytes = info.traceInputStream?.use { input ->
++                val buffer = ByteArray(MAX_TRACE_BYTES)
++                var total = 0
++                while (total < buffer.size) {
++                    val read = input.read(buffer, total, buffer.size - total)
++                    if (read <= 0)
++                        break
++                    total += read
++                }
++                buffer.copyOf(total)
++            } ?: return null
++
++            // traceInputStream отдаёт protobuf (android.app.ApplicationExitInfo), а не текст.
++            // Достаём из него читаемые куски: сообщение о сигнале, abort message и кадры бэктрейса.
++            val printable = StringBuilder()
++            val run = StringBuilder()
++            fun flush() {
++                if (run.length >= 6) {
++                    printable.append(run.toString().trim()).append('\n')
++                }
++                run.setLength(0)
++            }
++            for (byte in bytes) {
++                val value = byte.toInt() and 0xFF
++                if (value in 0x20..0x7E) {
++                    run.append(value.toChar())
++                } else {
++                    flush()
++                }
++            }
++            flush()
++            printable.toString().takeIf { it.isNotBlank() }
++        } catch (error: Exception) {
++            Log.w(TAG, "трейс недоступен: $error")
++            null
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 8c10168428..9bde300acb 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -171,6 +171,9 @@ class LadybirdActivity : AppCompatActivity() {
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)
+ 
++        // Разбор прошлых падений — в фоне: система отдаёт историю через binder, на main это лишние мс.
++        Thread({ CrashReports.collect(applicationContext) }, "crash-reports").start()
++
+         // Тёмные системные панели со светлыми иконками: окно уже создано, контроллер доступен.
+         window.statusBarColor = 0xFF0B0B0B.toInt()
+         window.navigationBarColor = 0xFF0B0B0B.toInt()

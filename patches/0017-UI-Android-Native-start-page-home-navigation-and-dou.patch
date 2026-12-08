@@ -1,0 +1,820 @@
+From 773258fc00d707a895589f0413f8b654bec53d4f Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 18:43:57 +1000
+Subject: [PATCH 17/73] UI/Android: Native start page, home navigation and
+ double-back to exit
+
+---
+ .../serenityos/ladybird/LadybirdActivity.kt   | 143 +++++++++--
+ .../org/serenityos/ladybird/SearchEngine.kt   |  68 ++++++
+ .../org/serenityos/ladybird/StartPageView.kt  | 226 ++++++++++++++++++
+ .../org/serenityos/ladybird/VisitStore.kt     |  93 +++++++
+ .../main/res/drawable/ic_chevron_right.xml    |  11 +
+ .../src/main/res/drawable/ic_search.xml       |  11 +
+ .../src/main/res/drawable/start_search_bg.xml |   6 +
+ .../src/main/res/drawable/start_tile_bg.xml   |   6 +
+ UI/Android/src/main/res/layout/start_page.xml |  64 +++++
+ 9 files changed, 607 insertions(+), 21 deletions(-)
+ create mode 100644 UI/Android/src/main/java/org/serenityos/ladybird/SearchEngine.kt
+ create mode 100644 UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+ create mode 100644 UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+ create mode 100644 UI/Android/src/main/res/drawable/ic_chevron_right.xml
+ create mode 100644 UI/Android/src/main/res/drawable/ic_search.xml
+ create mode 100644 UI/Android/src/main/res/drawable/start_search_bg.xml
+ create mode 100644 UI/Android/src/main/res/drawable/start_tile_bg.xml
+ create mode 100644 UI/Android/src/main/res/layout/start_page.xml
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index fc6ab190ae..ad55a888eb 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -37,9 +37,11 @@ class LadybirdActivity : AppCompatActivity() {
+         var pendingNavigationUrl: String? = null
+         var lastNavigatedUrl: String = ""
+         var lastNavigatedAt: Long = 0L
++        var atStartPage: Boolean = false
+ 
+         val title: String
+             get() = when {
++                atStartPage -> "Новая вкладка"
+                 lastCommittedUrl.isNotEmpty() -> lastCommittedUrl
+                 else -> "Новая вкладка"
+             }
+@@ -53,21 +55,42 @@ class LadybirdActivity : AppCompatActivity() {
+     private val tabs = mutableListOf<TabState>()
+     private var activeIndex = 0
+ 
++    private lateinit var startPage: StartPageView
++    private lateinit var visitStore: VisitStore
++    private var lastBackPressAt = 0L
++
+     private val view: WebView
+         get() = tabs[activeIndex].webView
+ 
+     override fun onBackPressed() {
+-        android.util.Log.i("LadybirdNav", "back: canGoBack=${view.canGoBack()} вкладок=${tabs.size}")
++        val tab = tabs.getOrNull(activeIndex)
++        android.util.Log.i(
++            "LadybirdNav",
++            "back: canGoBack=${view.canGoBack()} стартовая=${tab?.atStartPage} вкладок=${tabs.size}"
++        )
++        // 1. Есть куда вернуться в истории страницы — идём назад.
+         if (view.canGoBack()) {
+             view.goBack()
+             return
+         }
++        // 2. История кончилась — возвращаемся на стартовую страницу вкладки, как в мобильных браузерах.
++        if (tab != null && !tab.atStartPage) {
++            showStartPage(tab)
++            return
++        }
++        // 3. Мы на стартовой: если вкладка не одна — закрываем её.
+         if (tabs.size > 1) {
+             closeTab(activeIndex)
+             return
+         }
+-        @Suppress("DEPRECATION")
+-        super.onBackPressed()
++        // 4. Осталась одна вкладка и она на стартовой — выходим по второму нажатию.
++        val now = android.os.SystemClock.elapsedRealtime()
++        if (now - lastBackPressAt < DOUBLE_BACK_WINDOW_MS) {
++            finish()
++            return
++        }
++        lastBackPressAt = now
++        android.widget.Toast.makeText(this, "Нажмите ещё раз, чтобы выйти", android.widget.Toast.LENGTH_SHORT).show()
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+@@ -115,6 +138,26 @@ class LadybirdActivity : AppCompatActivity() {
+         setContentView(binding.root)
+         urlEditText = binding.urlEditText
+ 
++        // Стартовая страница не должна открывать клавиатуру сама: фокус держим на корне.
++        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
++        binding.root.isFocusableInTouchMode = true
++        binding.root.requestFocus()
++        urlEditText.clearFocus()
++
++        // Стартовая страница живёт поверх web-view: она нативная и показывается, когда
++        // вкладка «дома». Данные для плиток — из локального журнала посещений.
++        visitStore = VisitStore(this)
++        startPage = StartPageView(this)
++        startPage.onSearch = { raw -> navigateToUserInput(raw) }
++        binding.webViewContainer.addView(
++            startPage,
++            android.widget.FrameLayout.LayoutParams(
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
++            )
++        )
++        startPage.visibility = View.GONE
++
+         binding.buttonMenu.setOnClickListener { showBrowserMenu() }
+         binding.buttonReload.setOnClickListener { view.reload() }
+         binding.buttonTabs.setOnClickListener { showTabsDialog() }
+@@ -142,8 +185,8 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+ 
+-        // Первая вкладка использует web-view из разметки.
+-        val startUrl = intent.dataString ?: "https://ladybird.org"
++        // Первая вкладка использует web-view из разметки. Без ссылки извне открываем стартовую.
++        val startUrl = intent.dataString ?: ""
+         bindTab(TabState(binding.webView), startUrl, isFirst = true)
+         updateTabsButton()
+     }
+@@ -178,6 +221,8 @@ class LadybirdActivity : AppCompatActivity() {
+                         urlEditText.clearFocus()
+                         hideSoftKeyboard()
+                         tab.webView.invalidate()
++                        if (tab.lastCommittedUrl.isNotEmpty())
++                            visitStore.record(tab.lastCommittedUrl)
+                         // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
+                         tab.pendingNavigationUrl?.let { pending ->
+                             tab.pendingNavigationUrl = null
+@@ -201,6 +246,18 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+ 
+         tab.webView.initialize(resourceDir)
++        if (url.isEmpty()) {
++            // Новая вкладка без адреса — стартовая страница.
++            tab.atStartPage = true
++            tab.webView.visibility = View.GONE
++            urlEditText.setText("", TextView.BufferType.EDITABLE)
++            binding.progressBar.visibility = View.GONE
++            if (tab === tabs.getOrNull(activeIndex)) {
++                showStartPage(tab)
++                urlEditText.clearFocus()
++            }
++            return
++        }
+         tab.webView.postDelayed({
+             android.util.Log.i("LadybirdTab", "отложенный doNavigate")
+             if (isFirst) {
+@@ -217,7 +274,7 @@ class LadybirdActivity : AppCompatActivity() {
+         return inflated as WebView
+     }
+ 
+-    private fun openNewTab(url: String = "https://ladybird.org") {
++    private fun openNewTab(url: String = "") {
+         val webView = inflateTabView()
+         binding.webViewContainer.addView(webView)
+         for (tab in tabs) {
+@@ -229,10 +286,13 @@ class LadybirdActivity : AppCompatActivity() {
+         webView.visibility = View.VISIBLE
+         // Сначала поднимаем нативный объект вкладки: setSystemVisibility до инициализации
+         // обращается к нулевому указателю и валит процесс.
+-        bindTab(TabState(webView), url)
+-        webView.setSystemVisibility(true)
++        val newTab = TabState(webView)
++        bindTab(newTab, url)
++        if (!newTab.atStartPage) {
++            webView.setSystemVisibility(true)
++            binding.progressBar.visibility = View.VISIBLE
++        }
+         urlEditText.setText("", TextView.BufferType.EDITABLE)
+-        binding.progressBar.visibility = View.VISIBLE
+         updateTabsButton()
+         showBottomBar()
+     }
+@@ -244,6 +304,13 @@ class LadybirdActivity : AppCompatActivity() {
+         tabs[activeIndex].webView.setSystemVisibility(false)
+         activeIndex = index
+         val tab = tabs[index]
++        if (tab.atStartPage) {
++            showStartPage(tab)
++            updateTabsButton()
++            binding.progressBar.visibility = View.GONE
++            return
++        }
++        startPage.visibility = View.GONE
+         tab.webView.visibility = View.VISIBLE
+         tab.webView.setSystemVisibility(true)
+         urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
+@@ -275,6 +342,10 @@ class LadybirdActivity : AppCompatActivity() {
+             activeIndex -= 1
+ 
+         val tab = tabs[activeIndex]
++        if (tab.atStartPage) {
++            showStartPage(tab)
++            return
++        }
+         tab.webView.visibility = View.VISIBLE
+         tab.webView.setSystemVisibility(true)
+         urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
+@@ -351,6 +422,11 @@ class LadybirdActivity : AppCompatActivity() {
+             tab.webView.dispose()
+         disposeNativeCode()
+         super.onDestroy()
++        // Нативная инициализация ставится один раз на процесс (EventLoopManager/плагины),
++        // повторный запуск в живом процессе упирается в VERIFY(did_install). Пока
++        // переинициализации нет — закрываем процесс вместе с браузером.
++        if (isFinishing)
++            android.os.Process.killProcess(android.os.Process.myPid())
+     }
+ 
+     /**
+@@ -371,6 +447,7 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.lastNavigatedUrl = url
+         tab.lastNavigatedAt = now
+ 
++        hideStartPage(tab)
+         urlEditText.setText(url, TextView.BufferType.EDITABLE)
+         urlEditText.clearFocus()
+         hideSoftKeyboard()
+@@ -392,18 +469,39 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.loadURL(url)
+     }
+ 
+-    private fun resolveUserInput(raw: String): String {
+-        val input = raw.trim()
+-        if (input.isEmpty())
+-            return input
+-        if (input.startsWith("http://") || input.startsWith("https://") || input.startsWith("about:") || input.startsWith("file:"))
+-            return input
+-        val looksLikeDomain = input.contains('.') && !input.contains(' ') &&
+-            Regex("^[A-Za-z0-9.-]+(?::[0-9]+)?(/.*)?$").matches(input)
+-        if (looksLikeDomain)
+-            return "https://$input"
+-        // Лёгкая версия DuckDuckGo отдаёт готовый HTML (без JS), поэтому стабильно рендерится.
+-        return "https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(input, "UTF-8")
++    private fun resolveUserInput(raw: String): String = SearchEngine.resolve(this, raw)
++
++    // ------------------------------------------------------------------
++    // Стартовая страница
++    // ------------------------------------------------------------------
++
++    /** Показывает стартовую страницу вкладки и прячет её web-view. */
++    private fun showStartPage(tab: TabState) {
++        tab.atStartPage = true
++        tab.webView.visibility = View.GONE
++        tab.webView.setSystemVisibility(false)
++        startPage.visibility = View.VISIBLE
++        startPage.refresh(visitStore)
++        urlEditText.setText("", TextView.BufferType.EDITABLE)
++        urlEditText.clearFocus()
++        binding.progressBar.visibility = View.GONE
++        startPage.clearSearchFocus()
++        hideSoftKeyboard()
++        binding.root.requestFocus()
++        updateTabsButton()
++    }
++
++    /** Прячет стартовую страницу и возвращает web-view вкладки. */
++    private fun hideStartPage(tab: TabState) {
++        tab.atStartPage = false
++        startPage.visibility = View.GONE
++        startPage.hideKeyboard()
++        // Движку сообщаем видимость только про активную вкладку, иначе он начнёт
++        // отдавать кадры скрытой вкладке.
++        if (tab === tabs.getOrNull(activeIndex)) {
++            tab.webView.visibility = View.VISIBLE
++            tab.webView.setSystemVisibility(true)
++        }
+     }
+ 
+     // ------------------------------------------------------------------
+@@ -504,6 +602,9 @@ class LadybirdActivity : AppCompatActivity() {
+     private external fun execMainEventLoop()
+ 
+     companion object {
++        /** Сколько ждём второе нажатие «назад» на стартовой странице, мс. */
++        const val DOUBLE_BACK_WINDOW_MS = 2000L
++
+         // Used to load the 'ladybird' library on application startup.
+         init {
+             System.loadLibrary("Ladybird")
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/SearchEngine.kt b/UI/Android/src/main/java/org/serenityos/ladybird/SearchEngine.kt
+new file mode 100644
+index 0000000000..4da74a8099
+--- /dev/null
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/SearchEngine.kt
+@@ -0,0 +1,68 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package org.serenityos.ladybird
++
++import android.content.Context
++import java.net.URLEncoder
++
++/**
++ * Поисковики по умолчанию и разбор того, что ввели в адресную строку.
++ *
++ * Шаблон содержит %s — туда подставляется URL-энкодированный запрос.
++ * Пока дефолт DuckDuckGo (html-эндпоинт отдаёт готовый HTML без JS и стабильно рендерится),
++ * но выбор уже хранится в настройках приложения и позже будет доступен в UI.
++ */
++object SearchEngine {
++    private const val PREFS = "browser_prefs"
++    private const val KEY_ENGINE = "search_engine"
++    const val DEFAULT_ID = "duckduckgo"
++
++    data class Engine(val id: String, val title: String, val template: String)
++
++    val engines: List<Engine> = listOf(
++        Engine("duckduckgo", "DuckDuckGo", "https://html.duckduckgo.com/html/?q=%s"),
++        Engine("google", "Google", "https://www.google.com/search?q=%s"),
++        Engine("yandex", "Яндекс", "https://yandex.ru/search/?text=%s"),
++        Engine("bing", "Bing", "https://www.bing.com/search?q=%s"),
++        Engine("startpage", "Startpage", "https://www.startpage.com/sp/search?query=%s"),
++        Engine("mailru", "Mail.ru", "https://go.mail.ru/search?q=%s"),
++    )
++
++    fun activeId(context: Context): String =
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_ENGINE, DEFAULT_ID) ?: DEFAULT_ID
++
++    fun setActiveId(context: Context, id: String) {
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_ENGINE, id).apply()
++    }
++
++    fun active(context: Context): Engine =
++        engines.firstOrNull { it.id == activeId(context) } ?: engines.first()
++
++    fun searchUrl(context: Context, query: String): String =
++        active(context).template.format(URLEncoder.encode(query, "UTF-8"))
++
++    /**
++     * Превращает то, что ввёл пользователь, в URL:
++     * - полный URL со схемой — как есть;
++     * - похоже на домен — добавляем https://;
++     * - всё остальное — поисковый запрос в выбранном поисковике.
++     */
++    fun resolve(context: Context, raw: String): String {
++        val input = raw.trim()
++        if (input.isEmpty())
++            return input
++        if (input.startsWith("http://") || input.startsWith("https://") ||
++            input.startsWith("about:") || input.startsWith("file:")
++        )
++            return input
++        val looksLikeDomain = input.contains('.') && !input.contains(' ') &&
++            Regex("^[A-Za-z0-9.-]+(?::[0-9]+)?(/.*)?$").matches(input)
++        if (looksLikeDomain)
++            return "https://$input"
++        return searchUrl(context, input)
++    }
++}
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+new file mode 100644
+index 0000000000..8ee37d02f0
+--- /dev/null
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+@@ -0,0 +1,226 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package org.serenityos.ladybird
++
++import android.content.Context
++import android.graphics.Color
++import android.graphics.Typeface
++import android.graphics.drawable.GradientDrawable
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.KeyEvent
++import android.view.LayoutInflater
++import android.view.View
++import android.view.inputmethod.EditorInfo
++import android.view.inputmethod.InputMethodManager
++import android.widget.EditText
++import android.widget.GridLayout
++import android.widget.LinearLayout
++import android.widget.TextView
++
++/**
++ * Нативная стартовая страница: поиск, плитки частых сайтов, «недавно».
++ * Рисуется локально, поэтому открывается мгновенно и работает без сети.
++ */
++class StartPageView(context: Context) : LinearLayout(context) {
++    var onSearch: ((String) -> Unit)? = null
++
++    private val palette = Palette()
++    private lateinit var searchField: EditText
++    private lateinit var tiles: GridLayout
++    private lateinit var recentContainer: LinearLayout
++    private lateinit var tilesTitle: TextView
++    private lateinit var recentTitle: TextView
++
++    init {
++        orientation = VERTICAL
++        setBackgroundColor(palette.background)
++        // Отступы задаём кодом: у <merge> атрибуты корня не применяются.
++        setPadding(dp(18), 0, dp(18), 0)
++        LayoutInflater.from(context).inflate(R.layout.start_page, this, true)
++
++        searchField = findViewById(R.id.start_search)
++        tiles = findViewById(R.id.start_tiles)
++        recentContainer = findViewById(R.id.start_recent)
++        tilesTitle = findViewById(R.id.start_tiles_title)
++        recentTitle = findViewById(R.id.start_recent_title)
++
++        val goListener = TextView.OnEditorActionListener { textView, actionId, _ ->
++            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
++                submitSearch(textView.text.toString())
++                true
++            } else {
++                false
++            }
++        }
++        searchField.setOnEditorActionListener(goListener)
++        searchField.setOnKeyListener { view, keyCode, event ->
++            if (event.action == KeyEvent.ACTION_DOWN &&
++                (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
++            ) {
++                submitSearch((view as EditText).text.toString())
++                true
++            } else {
++                false
++            }
++        }
++    }
++
++    private fun submitSearch(raw: String) {
++        if (raw.isBlank())
++            return
++        searchField.setText("")
++        searchField.clearFocus()
++        hideKeyboard()
++        onSearch?.invoke(raw)
++    }
++
++    fun hideKeyboard() {
++        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
++        imm.hideSoftInputFromWindow(searchField.windowToken, 0)
++    }
++
++    fun clearSearchFocus() {
++        searchField.clearFocus()
++    }
++
++    /** Пересобирает плитки и «недавно» из локального журнала посещений. */
++    fun refresh(store: VisitStore) {
++        val frequent = store.frequent(TILE_COUNT)
++        tiles.removeAllViews()
++        tiles.visibility = if (frequent.isEmpty()) View.GONE else View.VISIBLE
++        tilesTitle.visibility = tiles.visibility
++        if (frequent.isNotEmpty()) {
++            val cellWidth = (resources.displayMetrics.widthPixels - 2 * dp(18)) / 4
++            frequent.forEach { visit -> tiles.addView(makeTile(visit, cellWidth)) }
++        }
++
++        val recent = store.recent(RECENT_COUNT)
++        recentContainer.removeAllViews()
++        recentContainer.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
++        recentTitle.visibility = recentContainer.visibility
++        recent.forEach { visit -> recentContainer.addView(makeRecentRow(visit)) }
++    }
++
++    private fun makeTile(visit: VisitStore.Visit, cellWidth: Int): View {
++        val cell = LinearLayout(context)
++        cell.orientation = VERTICAL
++        cell.gravity = Gravity.CENTER_HORIZONTAL
++        cell.setPadding(0, 0, 0, dp(10))
++        val params = GridLayout.LayoutParams()
++        params.width = cellWidth
++        params.height = GridLayout.LayoutParams.WRAP_CONTENT
++        cell.layoutParams = params
++
++        val box = TextView(context)
++        val size = dp(58)
++        box.layoutParams = LayoutParams(size, size)
++        box.gravity = Gravity.CENTER
++        box.text = visit.host.take(1).uppercase()
++        box.setTextColor(palette.text)
++        box.setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
++        box.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        box.background = GradientDrawable().apply {
++            cornerRadius = dp(18).toFloat()
++            setColor(palette.tile)
++            setStroke(dp(1), palette.line)
++        }
++        box.isClickable = true
++        box.setOnClickListener { onSearch?.invoke(visit.url) }
++
++        val caption = TextView(context)
++        caption.text = visit.host
++        caption.setTextColor(palette.dim)
++        caption.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
++        caption.gravity = Gravity.CENTER
++        caption.maxLines = 1
++        caption.isSingleLine = true
++        caption.ellipsize = android.text.TextUtils.TruncateAt.END
++        caption.setPadding(dp(4), dp(7), dp(4), 0)
++
++        cell.addView(box)
++        cell.addView(caption)
++        cell.setOnClickListener { onSearch?.invoke(visit.url) }
++        return cell
++    }
++
++    private fun makeRecentRow(visit: VisitStore.Visit): View {
++        val row = LinearLayout(context)
++        row.orientation = HORIZONTAL
++        row.gravity = Gravity.CENTER_VERTICAL
++        row.setPadding(dp(12), dp(11), dp(12), dp(11))
++        row.background = GradientDrawable().apply {
++            cornerRadius = dp(14).toFloat()
++            setColor(palette.surface)
++            setStroke(dp(1), palette.surfaceLine)
++        }
++        val rowParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
++        rowParams.bottomMargin = dp(9)
++        row.layoutParams = rowParams
++
++        val favicon = TextView(context)
++        val faviconSize = dp(32)
++        favicon.layoutParams = LayoutParams(faviconSize, faviconSize)
++        favicon.gravity = Gravity.CENTER
++        favicon.text = visit.host.take(1).uppercase()
++        favicon.setTextColor(palette.text)
++        favicon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
++        favicon.setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        favicon.background = GradientDrawable().apply {
++            cornerRadius = dp(9).toFloat()
++            setColor(palette.tile)
++        }
++
++        val texts = LinearLayout(context)
++        texts.orientation = VERTICAL
++        val textsParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
++        textsParams.marginStart = dp(12)
++        texts.layoutParams = textsParams
++        val title = TextView(context)
++        title.text = visit.host
++        title.setTextColor(0xFFDCDCDC.toInt())
++        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
++        title.maxLines = 1
++        title.ellipsize = android.text.TextUtils.TruncateAt.END
++        val subtitle = TextView(context)
++        subtitle.text = visit.url
++        subtitle.setTextColor(0xFF6E6E6E.toInt())
++        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
++        subtitle.maxLines = 1
++        subtitle.ellipsize = android.text.TextUtils.TruncateAt.END
++        texts.addView(title)
++        texts.addView(subtitle)
++
++        val chevron = View(context)
++        chevron.setBackgroundResource(R.drawable.ic_chevron_right)
++        val chevronSize = dp(14)
++        chevron.layoutParams = LayoutParams(chevronSize, chevronSize)
++
++        row.addView(favicon)
++        row.addView(texts)
++        row.addView(chevron)
++        row.setOnClickListener { onSearch?.invoke(visit.url) }
++        return row
++    }
++
++    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
++
++    private inner class Palette {
++        val background = Color.parseColor("#0B0B0B")
++        val surface = Color.parseColor("#141414")
++        val surfaceLine = Color.parseColor("#1E1E1E")
++        val tile = Color.parseColor("#161616")
++        val line = Color.parseColor("#242424")
++        val text = Color.parseColor("#E8E8E8")
++        val dim = Color.parseColor("#8A8A8A")
++    }
++
++    private companion object {
++        const val TILE_COUNT = 8
++        const val RECENT_COUNT = 3
++    }
++}
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt b/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+new file mode 100644
+index 0000000000..f153cf0307
+--- /dev/null
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+@@ -0,0 +1,93 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package org.serenityos.ladybird
++
++import android.content.Context
++import org.json.JSONArray
++import org.json.JSONObject
++import java.net.URI
++
++/**
++ * Локальный журнал посещений для плиток стартовой страницы.
++ *
++ * Хранится только на устройстве, никуда не отправляется. Для каждой страницы держим
++ * хост, последний URL и счётчик заходов, чтобы плитки шли по частоте, а «недавно» — по времени.
++ */
++class VisitStore(context: Context) {
++    private val prefs = context.getSharedPreferences("visits", Context.MODE_PRIVATE)
++
++    data class Visit(val url: String, val host: String, val count: Int, val lastVisit: Long)
++
++    private fun load(): MutableList<Visit> {
++        val raw = prefs.getString(KEY, "[]") ?: "[]"
++        val result = mutableListOf<Visit>()
++        try {
++            val array = JSONArray(raw)
++            for (index in 0 until array.length()) {
++                val item = array.optJSONObject(index) ?: continue
++                val url = item.optString("url", "")
++                val host = item.optString("host", "")
++                if (url.isEmpty() || host.isEmpty())
++                    continue
++                result.add(Visit(url, host, item.optInt("count", 1), item.optLong("last", 0L)))
++            }
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdStart", "журнал посещений не разобрался: $error")
++        }
++        return result
++    }
++
++    private fun save(visits: List<Visit>) {
++        val array = JSONArray()
++        visits.take(MAX_ENTRIES).forEach { visit ->
++            array.put(JSONObject().apply {
++                put("url", visit.url)
++                put("host", visit.host)
++                put("count", visit.count)
++                put("last", visit.lastVisit)
++            })
++        }
++        prefs.edit().putString(KEY, array.toString()).apply()
++    }
++
++    /** Запоминает заход на страницу. Служебные адреса (about:, file:) пропускаем. */
++    fun record(rawUrl: String) {
++        if (rawUrl.isEmpty() || rawUrl.startsWith("about:") || rawUrl.startsWith("file:") || rawUrl.startsWith("data:"))
++            return
++        val parsed = try {
++            URI(rawUrl)
++        } catch (error: Exception) {
++            return
++        }
++        val host = parsed.host ?: return
++        if (host.isEmpty())
++            return
++
++        val visits = load()
++        val existing = visits.firstOrNull { it.host.equals(host, ignoreCase = true) }
++        if (existing != null) {
++            visits.remove(existing)
++            visits.add(existing.copy(url = rawUrl, count = existing.count + 1, lastVisit = System.currentTimeMillis()))
++        } else {
++            visits.add(Visit(rawUrl, host, 1, System.currentTimeMillis()))
++        }
++        save(visits.sortedByDescending { it.lastVisit })
++    }
++
++    /** Самые частые сайты — для плиток. */
++    fun frequent(limit: Int): List<Visit> =
++        load().sortedWith(compareByDescending<Visit> { it.count }.thenByDescending { it.lastVisit }).take(limit)
++
++    /** Последние заходы — для списка «недавно». */
++    fun recent(limit: Int): List<Visit> =
++        load().sortedByDescending { it.lastVisit }.take(limit)
++
++    private companion object {
++        const val KEY = "entries"
++        const val MAX_ENTRIES = 60
++    }
++}
+diff --git a/UI/Android/src/main/res/drawable/ic_chevron_right.xml b/UI/Android/src/main/res/drawable/ic_chevron_right.xml
+new file mode 100644
+index 0000000000..06330fdd7e
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_chevron_right.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Phosphor Icons (MIT): caret-right -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="16dp"
++    android:height="16dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#5A5A5A"
++        android:pathData="M181.66,133.66l-80,80a8,8 0,0 1,-11.32 -11.32L164.69,128 90.34,53.66a8,8 0,0 1,11.32 -11.32l80,80A8,8 0,0 1,181.66 133.66Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_search.xml b/UI/Android/src/main/res/drawable/ic_search.xml
+new file mode 100644
+index 0000000000..07f7da050c
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_search.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Phosphor Icons (MIT): magnifying-glass -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="20dp"
++    android:height="20dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#8A8A8A"
++        android:pathData="M229.66,218.34l-50.07,-50.06a88.11,88.11 0,1 0,-11.31 11.31l50.06,50.07a8,8 0,0 0,11.32 -11.32ZM40,112a72,72 0,1 1,72 72A72.08,72.08 0,0 1,40 112Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/start_search_bg.xml b/UI/Android/src/main/res/drawable/start_search_bg.xml
+new file mode 100644
+index 0000000000..7f8d38a7a3
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/start_search_bg.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <corners android:radius="18dp" />
++    <solid android:color="#171717" />
++    <stroke android:width="1dp" android:color="#242424" />
++</shape>
+diff --git a/UI/Android/src/main/res/drawable/start_tile_bg.xml b/UI/Android/src/main/res/drawable/start_tile_bg.xml
+new file mode 100644
+index 0000000000..5637c383b0
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/start_tile_bg.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <corners android:radius="18dp" />
++    <solid android:color="#161616" />
++    <stroke android:width="1dp" android:color="#242424" />
++</shape>
+diff --git a/UI/Android/src/main/res/layout/start_page.xml b/UI/Android/src/main/res/layout/start_page.xml
+new file mode 100644
+index 0000000000..6f2c22c34c
+--- /dev/null
++++ b/UI/Android/src/main/res/layout/start_page.xml
+@@ -0,0 +1,64 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Нативная стартовая страница: поиск, частые сайты, недавно (токены Lucent, тёмная тема). -->
++<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent"
++    android:orientation="vertical"
++    android:background="#0B0B0B"
++    android:paddingStart="18dp"
++    android:paddingEnd="18dp">
++
++    <EditText
++        android:id="@+id/start_search"
++        android:layout_width="match_parent"
++        android:layout_height="54dp"
++        android:layout_marginTop="34dp"
++        android:background="@drawable/start_search_bg"
++        android:drawableStart="@drawable/ic_search"
++        android:drawablePadding="10dp"
++        android:hint="Адрес или поиск"
++        android:imeOptions="actionGo"
++        android:inputType="textUri"
++        android:autofillHints="url"
++        android:paddingStart="16dp"
++        android:paddingEnd="16dp"
++        android:singleLine="true"
++        android:textColor="#E8E8E8"
++        android:textColorHint="#8A8A8A"
++        android:textSize="15sp" />
++
++    <TextView
++        android:id="@+id/start_tiles_title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="28dp"
++        android:layout_marginBottom="12dp"
++        android:letterSpacing="0.08"
++        android:text="ЧАСТЫЕ САЙТЫ"
++        android:textColor="#8A8A8A"
++        android:textSize="11.5sp" />
++
++    <GridLayout
++        android:id="@+id/start_tiles"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:columnCount="4" />
++
++    <TextView
++        android:id="@+id/start_recent_title"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:layout_marginTop="30dp"
++        android:layout_marginBottom="12dp"
++        android:letterSpacing="0.08"
++        android:text="НЕДАВНО"
++        android:textColor="#8A8A8A"
++        android:textSize="11.5sp" />
++
++    <LinearLayout
++        android:id="@+id/start_recent"
++        android:layout_width="match_parent"
++        android:layout_height="wrap_content"
++        android:orientation="vertical" />
++
++</LinearLayout>

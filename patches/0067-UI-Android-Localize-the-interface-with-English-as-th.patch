@@ -1,0 +1,1006 @@
+From 767ae27a262fde827faca2de6869771e180bf88f Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 14:22:46 +1000
+Subject: [PATCH 67/73] UI/Android: Localize the interface, with English as the
+ default locale
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 150 +++++++++---------
+ .../tech/tenlux/ladybird/LucentDialogs.kt     |   2 +-
+ .../java/tech/tenlux/ladybird/SearchEngine.kt |   2 +-
+ .../tech/tenlux/ladybird/SettingsActivity.kt  |  66 ++++----
+ .../tech/tenlux/ladybird/UpdateChecker.kt     |   6 +-
+ .../tech/tenlux/ladybird/UpdateInstaller.kt   |  14 +-
+ UI/Android/src/main/res/layout/start_page.xml |   6 +-
+ UI/Android/src/main/res/values-ru/strings.xml | 120 ++++++++++++++
+ UI/Android/src/main/res/values/strings.xml    | 134 +++++++++++++++-
+ 9 files changed, 376 insertions(+), 124 deletions(-)
+ mode change 100644 => 100755 UI/Android/src/main/res/values/strings.xml
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 7a75792716..34a08a5e72 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -49,9 +49,9 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         val title: String
+             get() = when {
+-                atStartPage -> "Новая вкладка"
++                atStartPage -> getString(R.string.menu_new_tab)
+                 lastCommittedUrl.isNotEmpty() -> lastCommittedUrl
+-                else -> "Новая вкладка"
++                else -> getString(R.string.menu_new_tab)
+             }
+     }
+ 
+@@ -108,7 +108,7 @@ class LadybirdActivity : AppCompatActivity() {
+             return
+         }
+         lastBackPressAt = now
+-        android.widget.Toast.makeText(this, "Нажмите ещё раз, чтобы выйти", android.widget.Toast.LENGTH_SHORT).show()
++        android.widget.Toast.makeText(this, getString(R.string.press_back_again_to_exit), android.widget.Toast.LENGTH_SHORT).show()
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+@@ -392,8 +392,8 @@ class LadybirdActivity : AppCompatActivity() {
+             runOnUiThread {
+                 findStatusView?.text = when {
+                     total < 0 -> ""
+-                    total == 0 -> "нет совпадений"
+-                    else -> "$current из $total"
++                    total == 0 -> getString(R.string.find_no_matches)
++                    else -> getString(R.string.find_counter, current, total)
+                 }
+             }
+         }
+@@ -593,10 +593,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 bitmap = faviconFor(url),
+                 checked = index == activeIndex,
+             )
+-        } + LucentDialogs.Item("Новая вкладка", iconRes = R.drawable.ic_plus, accent = true)
++        } + LucentDialogs.Item(getString(R.string.menu_new_tab), iconRes = R.drawable.ic_plus, accent = true)
+         LucentDialogs.sheet(
+             this,
+-            "Вкладки",
++            getString(R.string.tabs_title),
+             dialogItems,
+             onPick = { index ->
+                 if (index == tabs.size)
+@@ -610,7 +610,7 @@ class LadybirdActivity : AppCompatActivity() {
+                     if (tabs.size > 1)
+                         closeTab(index)
+                     else
+-                        Toast.makeText(this, "Последнюю вкладку закрыть нельзя", Toast.LENGTH_SHORT).show()
++                        Toast.makeText(this, getString(R.string.tabs_cannot_close_last), Toast.LENGTH_SHORT).show()
+                 }
+             },
+         )
+@@ -801,9 +801,9 @@ class LadybirdActivity : AppCompatActivity() {
+         val icon = binding.securityIcon
+         val url = tabs.getOrNull(activeIndex)?.lastCommittedUrl.orEmpty()
+         val (image, tint, description) = when {
+-            url.startsWith("https://") -> Triple(R.drawable.ic_lock, 0xFF3F88E4.toInt(), "Соединение защищено")
+-            url.startsWith("http://") -> Triple(R.drawable.ic_warning, 0xFFFFA94D.toInt(), "Соединение не защищено")
+-            else -> Triple(R.drawable.ic_globe, 0xFF8A8A8A.toInt(), "Локальная страница")
++            url.startsWith("https://") -> Triple(R.drawable.ic_lock, 0xFF3F88E4.toInt(), getString(R.string.security_secure))
++            url.startsWith("http://") -> Triple(R.drawable.ic_warning, 0xFFFFA94D.toInt(), getString(R.string.security_insecure))
++            else -> Triple(R.drawable.ic_globe, 0xFF8A8A8A.toInt(), getString(R.string.security_local))
+         }
+         icon.setImageResource(image)
+         icon.imageTintList = android.content.res.ColorStateList.valueOf(tint)
+@@ -820,23 +820,23 @@ class LadybirdActivity : AppCompatActivity() {
+         val details = when {
+             url.startsWith("https://") ->
+                 listOf(
+-                    LucentDialogs.Item("Соединение защищено", subtitle = host),
+-                    LucentDialogs.Item("Сертификат проверен по доверенным корням (Mozilla + система)", subtitle = "шифрование TLS"),
+-                    LucentDialogs.Item("Закрыть"),
++                    LucentDialogs.Item(getString(R.string.security_secure), subtitle = host),
++                    LucentDialogs.Item(getString(R.string.security_cert_ok), subtitle = getString(R.string.security_tls)),
++                    LucentDialogs.Item(getString(R.string.action_close)),
+                 )
+             url.startsWith("http://") ->
+                 listOf(
+-                    LucentDialogs.Item("Соединение не защищено", subtitle = host),
+-                    LucentDialogs.Item("Сайт открыт по HTTP: трафик не шифруется", accent = true),
+-                    LucentDialogs.Item("Закрыть"),
++                    LucentDialogs.Item(getString(R.string.security_insecure), subtitle = host),
++                    LucentDialogs.Item(getString(R.string.security_http_warning), accent = true),
++                    LucentDialogs.Item(getString(R.string.action_close)),
+                 )
+             else ->
+                 listOf(
+                     LucentDialogs.Item(description),
+-                    LucentDialogs.Item("Закрыть"),
++                    LucentDialogs.Item(getString(R.string.action_close)),
+                 )
+         }
+-        LucentDialogs.sheet(this, "Соединение", details) { _ -> }
++        LucentDialogs.sheet(this, getString(R.string.security_title), details) { _ -> }
+     }
+ 
+     private fun showBottomBar() {
+@@ -854,22 +854,22 @@ class LadybirdActivity : AppCompatActivity() {
+         val actions = mutableListOf<() -> Unit>()
+ 
+         if (linkUrl.isNotEmpty()) {
+-            items += LucentDialogs.Item("Открыть в новой вкладке", iconRes = R.drawable.ic_plus)
++            items += LucentDialogs.Item(getString(R.string.ctx_open_new_tab), iconRes = R.drawable.ic_plus)
+             actions += { openNewTab(linkUrl) }
+-            items += LucentDialogs.Item("Копировать адрес ссылки", iconRes = R.drawable.ic_copy)
++            items += LucentDialogs.Item(getString(R.string.ctx_copy_link), iconRes = R.drawable.ic_copy)
+             actions += { copyToClipboard(linkUrl) }
+         }
+         if (selectedText.isNotEmpty()) {
+-            items += LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_copy)
++            items += LucentDialogs.Item(getString(R.string.ctx_copy_selection), iconRes = R.drawable.ic_copy)
+             actions += { copyToClipboard(selectedText) }
+         }
+-        items += LucentDialogs.Item("Выделить всё", iconRes = R.drawable.ic_select)
++        items += LucentDialogs.Item(getString(R.string.ctx_select_all), iconRes = R.drawable.ic_select)
+         actions += { view.selectAll() }
+-        items += LucentDialogs.Item("Копировать адрес страницы", iconRes = R.drawable.ic_copy)
++        items += LucentDialogs.Item(getString(R.string.ctx_copy_page_url), iconRes = R.drawable.ic_copy)
+         actions += { copyToClipboard(pageUrl) }
+-        items += LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share)
++        items += LucentDialogs.Item(getString(R.string.action_share), iconRes = R.drawable.ic_share)
+         actions += { shareCurrentPage() }
+-        items += LucentDialogs.Item("Обновить", iconRes = R.drawable.ic_reload)
++        items += LucentDialogs.Item(getString(R.string.action_reload), iconRes = R.drawable.ic_reload)
+         actions += { view.reload() }
+ 
+         if (items.isEmpty())
+@@ -882,12 +882,12 @@ class LadybirdActivity : AppCompatActivity() {
+     /** Кладём текст в системный буфер обмена и коротко подтверждаем. */
+     private fun copyToClipboard(text: String) {
+         if (text.isEmpty()) {
+-            Toast.makeText(this, "Нечего копировать", Toast.LENGTH_SHORT).show()
++            Toast.makeText(this, getString(R.string.nothing_to_copy), Toast.LENGTH_SHORT).show()
+             return
+         }
+         val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+         manager?.setPrimaryClip(ClipData.newPlainText("Ladybird", text))
+-        Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
++        Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+     }
+ 
+     /** Поделиться текущей ссылкой. */
+@@ -900,7 +900,7 @@ class LadybirdActivity : AppCompatActivity() {
+             type = "text/plain"
+             putExtra(Intent.EXTRA_TEXT, url)
+         }
+-        startActivity(Intent.createChooser(intent, "Поделиться ссылкой"))
++        startActivity(Intent.createChooser(intent, getString(R.string.ctx_share_link)))
+     }
+ 
+     /**
+@@ -926,13 +926,13 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+         val title = TextView(this).apply {
+-            text = "Поиск по странице"
++            text = getString(R.string.find_title)
+             setTextColor(0xFF8A8A8A.toInt())
+             textSize = 13f
+             letterSpacing = 0.08f
+         }
+         val field = EditText(this).apply {
+-            hint = "Что найти"
++            hint = getString(R.string.find_hint)
+             setTextColor(0xFFE8E8E8.toInt())
+             setHintTextColor(0xFF8A8A8A.toInt())
+             setBackgroundColor(0xFF1B1B1B.toInt())
+@@ -964,9 +964,9 @@ class LadybirdActivity : AppCompatActivity() {
+                 setOnClickListener { onClick() }
+             }
+         }
+-        buttons.addView(actionButton("Назад") { tab.webView.findPrevious() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+-        buttons.addView(actionButton("Дальше") { tab.webView.findNext() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+-        buttons.addView(actionButton("Закрыть") { dialog.dismiss() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        buttons.addView(actionButton(getString(R.string.find_previous)) { tab.webView.findPrevious() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        buttons.addView(actionButton(getString(R.string.find_next)) { tab.webView.findNext() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        buttons.addView(actionButton(getString(R.string.action_close)) { dialog.dismiss() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+ 
+         val status = TextView(this).apply {
+             setTextColor(0xFF8A8A8A.toInt())
+@@ -1006,7 +1006,7 @@ class LadybirdActivity : AppCompatActivity() {
+             tab.webView.reload()
+         android.widget.Toast.makeText(
+             this,
+-            if (desktop) "Версия для ПК включена" else "Мобильная версия включена",
++            if (desktop) getString(R.string.desktop_enabled) else getString(R.string.mobile_enabled),
+             android.widget.Toast.LENGTH_SHORT,
+         ).show()
+     }
+@@ -1020,7 +1020,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 if (update != null) {
+                     showUpdateSheet(update)
+                 } else if (force) {
+-                    val message = result.error ?: "Обновлений нет: версия ${UpdateChecker.currentVersionName(this)}"
++                    val message = result.error ?: getString(R.string.update_no_updates, UpdateChecker.currentVersionName(this))
+                     android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+                 }
+             }
+@@ -1031,13 +1031,13 @@ class LadybirdActivity : AppCompatActivity() {
+         if (isFinishing || isDestroyed)
+             return
+         val current = UpdateChecker.currentVersionName(this)
+-        val subtitle = if (update.notes.isEmpty()) "у вас $current" else "${update.notes} · у вас $current"
++        val subtitle = if (update.notes.isEmpty()) getString(R.string.update_current, current) else getString(R.string.update_notes_current, update.notes, current)
+         LucentDialogs.sheet(
+             this,
+-            "Обновление ${update.versionName}",
++            getString(R.string.update_available_title, update.versionName),
+             listOf(
+-                LucentDialogs.Item("Скачать и установить", subtitle = subtitle, accent = true),
+-                LucentDialogs.Item("Позже"),
++                LucentDialogs.Item(getString(R.string.update_download_install), subtitle = subtitle, accent = true),
++                LucentDialogs.Item(getString(R.string.update_later)),
+             ),
+         ) { index ->
+             if (index == 0)
+@@ -1050,23 +1050,23 @@ class LadybirdActivity : AppCompatActivity() {
+             this,
+             null,
+             listOf(
+-                LucentDialogs.Item("Вперёд", iconRes = R.drawable.ic_forward, enabled = tabs.getOrNull(activeIndex)?.canGoForward == true),
+-                LucentDialogs.Item("Обновить", iconRes = R.drawable.ic_reload),
+-                LucentDialogs.Item("История", iconRes = R.drawable.ic_history),
+-                LucentDialogs.Item("Найти на странице", iconRes = R.drawable.ic_search),
+-                LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share),
+-                LucentDialogs.Item("На главную", iconRes = R.drawable.ic_home),
++                LucentDialogs.Item(getString(R.string.action_forward), iconRes = R.drawable.ic_forward, enabled = tabs.getOrNull(activeIndex)?.canGoForward == true),
++                LucentDialogs.Item(getString(R.string.action_reload), iconRes = R.drawable.ic_reload),
++                LucentDialogs.Item(getString(R.string.menu_history), iconRes = R.drawable.ic_history),
++                LucentDialogs.Item(getString(R.string.menu_find), iconRes = R.drawable.ic_search),
++                LucentDialogs.Item(getString(R.string.action_share), iconRes = R.drawable.ic_share),
++                LucentDialogs.Item(getString(R.string.menu_home), iconRes = R.drawable.ic_home),
+                 LucentDialogs.Item(
+-                    if (BrowserPrefs.isDesktopMode(this)) "Версия для телефона" else "Версия для ПК",
++                    if (BrowserPrefs.isDesktopMode(this)) getString(R.string.menu_mobile_site) else getString(R.string.menu_desktop_site),
+                     iconRes = R.drawable.ic_globe,
+                 ),
+-                LucentDialogs.Item("Новая вкладка", iconRes = R.drawable.ic_plus),
++                LucentDialogs.Item(getString(R.string.menu_new_tab), iconRes = R.drawable.ic_plus),
+                 LucentDialogs.Item(
+-                    "Закрыть вкладку",
++                    getString(R.string.menu_close_tab),
+                     iconRes = R.drawable.ic_close,
+                     enabled = tabs.size > 1,
+                 ),
+-                LucentDialogs.Item("Настройки", iconRes = R.drawable.ic_settings),
++                LucentDialogs.Item(getString(R.string.menu_settings), iconRes = R.drawable.ic_settings),
+             )
+         ) { index ->
+             when (index) {
+@@ -1095,10 +1095,10 @@ class LadybirdActivity : AppCompatActivity() {
+             return
+         LucentDialogs.sheet(
+             this,
+-            "Страница упала",
++            getString(R.string.crash_title),
+             listOf(
+-                LucentDialogs.Item("Перезапустить браузер", subtitle = "вкладки восстановятся", accent = true),
+-                LucentDialogs.Item("Остаться как есть"),
++                LucentDialogs.Item(getString(R.string.crash_restart), subtitle = getString(R.string.crash_restart_subtitle), accent = true),
++                LucentDialogs.Item(getString(R.string.crash_stay)),
+             ),
+             onPick = { index ->
+                 if (index == 0)
+@@ -1162,18 +1162,18 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+ 
+         if (entries.isEmpty()) {
+-            android.widget.Toast.makeText(this, "История пуста — вы на первой странице", android.widget.Toast.LENGTH_SHORT).show()
++            android.widget.Toast.makeText(this, getString(R.string.history_empty), android.widget.Toast.LENGTH_SHORT).show()
+             return
+         }
+ 
+         val dialogItems = entries.map { (step, url) ->
+             LucentDialogs.Item(
+                 url,
+-                subtitle = if (step < 0) "назад" else "вперёд",
++                subtitle = if (step < 0) getString(R.string.history_back) else getString(R.string.history_forward),
+                 iconRes = R.drawable.ic_history,
+             )
+         }
+-        LucentDialogs.sheet(this, "История", dialogItems) { index ->
++        LucentDialogs.sheet(this, getString(R.string.menu_history), dialogItems) { index ->
+             view.traverseToStep(entries[index].first)
+         }
+     }
+@@ -1185,7 +1185,7 @@ class LadybirdActivity : AppCompatActivity() {
+     /** Заголовок вкладки для списка: хост страницы, иначе адрес. */
+     private fun tabTitle(tab: TabState): String {
+         if (tab.atStartPage || tab.lastCommittedUrl.isEmpty())
+-            return "Новая вкладка"
++            return getString(R.string.menu_new_tab)
+         return try {
+             java.net.URI(tab.lastCommittedUrl).host ?: tab.lastCommittedUrl
+         } catch (error: Exception) {
+@@ -1214,19 +1214,19 @@ class LadybirdActivity : AppCompatActivity() {
+     private fun showSettingsDialog() {
+         LucentDialogs.sheet(
+             this,
+-            "Настройки",
++            getString(R.string.menu_settings),
+             listOf(
+                 LucentDialogs.Item(
+-                    "Поисковик",
++                    getString(R.string.settings_search_engine),
+                     subtitle = SearchEngine.active(this).title,
+                     iconRes = R.drawable.ic_globe,
+                 ),
+                 LucentDialogs.Item(
+-                    "Стартовая страница",
+-                    subtitle = if (BrowserPrefs.isMinimalStartPage(this)) "минимальная" else "обычная",
++                    getString(R.string.settings_start_page),
++                    subtitle = if (BrowserPrefs.isMinimalStartPage(this)) getString(R.string.settings_start_minimal_short) else getString(R.string.settings_start_full_short),
+                     iconRes = R.drawable.ic_tabs,
+                 ),
+-                LucentDialogs.Item("Очистить журнал посещений", iconRes = R.drawable.ic_close),
++                LucentDialogs.Item(getString(R.string.settings_clear_history), iconRes = R.drawable.ic_close),
+             )
+         ) { index ->
+             when (index) {
+@@ -1243,10 +1243,10 @@ class LadybirdActivity : AppCompatActivity() {
+         val dialogItems = engines.map { engine ->
+             LucentDialogs.Item(engine.title, checked = engine.id == activeId)
+         }
+-        LucentDialogs.sheet(this, "Поисковик по умолчанию", dialogItems) { index ->
++        LucentDialogs.sheet(this, getString(R.string.settings_search_engine_sheet), dialogItems) { index ->
+             val engine = engines[index]
+             SearchEngine.setActiveId(this, engine.id)
+-            android.widget.Toast.makeText(this, "Поисковик: " + engine.title, android.widget.Toast.LENGTH_SHORT).show()
++            android.widget.Toast.makeText(this, getString(R.string.settings_search_engine_prefix, engine.title), android.widget.Toast.LENGTH_SHORT).show()
+         }
+     }
+ 
+@@ -1254,10 +1254,10 @@ class LadybirdActivity : AppCompatActivity() {
+         val minimal = BrowserPrefs.isMinimalStartPage(this)
+         LucentDialogs.sheet(
+             this,
+-            "Стартовая страница",
++            getString(R.string.settings_start_page),
+             listOf(
+-                LucentDialogs.Item("Обычная", subtitle = "поиск, 8 сайтов, недавно", checked = !minimal),
+-                LucentDialogs.Item("Минимальная", subtitle = "только поиск и 4 сайта", checked = minimal),
++                LucentDialogs.Item(getString(R.string.settings_start_page_full), subtitle = getString(R.string.settings_start_page_full_sub), checked = !minimal),
++                LucentDialogs.Item(getString(R.string.settings_start_page_minimal), subtitle = getString(R.string.settings_start_page_minimal_sub), checked = minimal),
+             )
+         ) { index ->
+             BrowserPrefs.setStartPageStyle(
+@@ -1273,9 +1273,9 @@ class LadybirdActivity : AppCompatActivity() {
+     private fun clearVisits() {
+         LucentDialogs.confirm(
+             this,
+-            "Очистить журнал?",
+-            "Плитки частых сайтов и список «недавно» опустеют",
+-            "Очистить"
++            getString(R.string.settings_clear_history_confirm),
++            getString(R.string.settings_clear_history_message),
++            getString(R.string.settings_clear)
+         ) {
+             visitStore.clear()
+             File(filesDir, "favicons").deleteRecursively()
+@@ -1315,10 +1315,10 @@ class LadybirdActivity : AppCompatActivity() {
+     fun onDownloadFinished(name: String, path: String) {
+         android.util.Log.i("LadybirdDownload", "скачан $name -> $path")
+         val items = listOf(
+-            LucentDialogs.Item("Открыть файл", subtitle = name, iconRes = R.drawable.ic_download),
+-            LucentDialogs.Item("Поделиться файлом", iconRes = R.drawable.ic_share),
++            LucentDialogs.Item(getString(R.string.download_open), subtitle = name, iconRes = R.drawable.ic_download),
++            LucentDialogs.Item(getString(R.string.download_share), iconRes = R.drawable.ic_share),
+         )
+-        LucentDialogs.sheet(this, "Скачано", items) { index ->
++        LucentDialogs.sheet(this, getString(R.string.download_title), items) { index ->
+             when (index) {
+                 0 -> openDownloadedFile(name, path)
+                 1 -> shareDownloadedFile(name, path)
+@@ -1358,7 +1358,7 @@ class LadybirdActivity : AppCompatActivity() {
+             startActivity(intent)
+         } catch (error: Exception) {
+             android.util.Log.w("LadybirdDownload", "не удалось открыть $path: ${error.message}")
+-            Toast.makeText(this, "Нет приложения для этого файла", Toast.LENGTH_SHORT).show()
++            Toast.makeText(this, getString(R.string.download_no_app), Toast.LENGTH_SHORT).show()
+         }
+     }
+ 
+@@ -1369,7 +1369,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 putExtra(Intent.EXTRA_STREAM, fileUriFor(path))
+                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+             }
+-            startActivity(Intent.createChooser(intent, "Поделиться файлом"))
++            startActivity(Intent.createChooser(intent, getString(R.string.download_share)))
+         } catch (error: Exception) {
+             android.util.Log.w("LadybirdDownload", "не удалось поделиться $path: ${error.message}")
+         }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index 476f449342..006dd5c1ac 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -196,7 +196,7 @@ object LucentDialogs {
+             listOf(
+                 Item(title = title, subtitle = message),
+                 Item(title = positive, accent = true),
+-                Item(title = "Отмена"),
++                Item(title = activity.getString(R.string.action_cancel)),
+             )
+         ) { index ->
+             if (index == 1)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
+index 4991502eab..ca54727481 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
+@@ -26,7 +26,7 @@ object SearchEngine {
+     val engines: List<Engine> = listOf(
+         Engine("duckduckgo", "DuckDuckGo", "https://html.duckduckgo.com/html/?q=%s"),
+         Engine("google", "Google", "https://www.google.com/search?q=%s"),
+-        Engine("yandex", "Яндекс", "https://yandex.ru/search/?text=%s"),
++        Engine("yandex", "Yandex", "https://yandex.ru/search/?text=%s"),
+         Engine("bing", "Bing", "https://www.bing.com/search?q=%s"),
+         Engine("startpage", "Startpage", "https://www.startpage.com/sp/search?query=%s"),
+         Engine("mailru", "Mail.ru", "https://go.mail.ru/search?q=%s"),
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index dff3972c94..9f7e765ca4 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -77,7 +77,7 @@ class SettingsActivity : Activity() {
+         bar.addView(back)
+         bar.addView(
+             TextView(this).apply {
+-                text = "Настройки"
++                text = getString(R.string.settings_title)
+                 setTextColor(colorText)
+                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+@@ -89,50 +89,50 @@ class SettingsActivity : Activity() {
+     private fun rebuild() {
+         body.removeAllViews()
+ 
+-        body.addView(section("Поиск"))
++        body.addView(section(getString(R.string.settings_section_search)))
+         body.addView(
+             row(
+-                title = "Поисковик",
++                title = getString(R.string.settings_search_engine),
+                 subtitle = SearchEngine.active(this).title,
+             ) { showSearchEngineSheet() }
+         )
+ 
+-        body.addView(section("Вид"))
++        body.addView(section(getString(R.string.settings_section_view)))
+         body.addView(
+             row(
+-                title = "Стартовая страница",
+-                subtitle = if (BrowserPrefs.isMinimalStartPage(this)) "минимальная" else "обычная",
++                title = getString(R.string.settings_start_page),
++                subtitle = if (BrowserPrefs.isMinimalStartPage(this)) getString(R.string.settings_start_minimal_short) else getString(R.string.settings_start_full_short),
+             ) { showStartPageSheet() }
+         )
+ 
+         body.addView(
+             row(
+-                title = "Версия сайта",
+-                subtitle = if (BrowserPrefs.isDesktopMode(this)) "полная (как на ПК)" else "мобильная",
++                title = getString(R.string.settings_site_version),
++                subtitle = if (BrowserPrefs.isDesktopMode(this)) getString(R.string.settings_site_version_full_sub) else getString(R.string.settings_site_version_mobile_sub),
+             ) { showDesktopModeSheet() }
+         )
+ 
+-        body.addView(section("Данные"))
++        body.addView(section(getString(R.string.settings_section_data)))
+         body.addView(
+             row(
+-                title = "Очистить журнал",
+-                subtitle = "${visitStore.frequent(500).size} сайтов в истории",
++                title = getString(R.string.settings_clear_history),
++                subtitle = getString(R.string.settings_history_count, visitStore.frequent(500).size),
+             ) { confirmClearVisits() }
+         )
+ 
+-        body.addView(section("О браузере"))
+-        body.addView(row("Версия", subtitle = versionName()))
+-        body.addView(row("Пакет", subtitle = packageName))
+-        body.addView(row("Движок", subtitle = "Ladybird с Android-портом"))
++        body.addView(section(getString(R.string.settings_section_about)))
++        body.addView(row(getString(R.string.settings_version), subtitle = versionName()))
++        body.addView(row(getString(R.string.settings_package), subtitle = packageName))
++        body.addView(row(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value)))
+         body.addView(
+             row(
+-                title = "Обновления",
+-                subtitle = "${versionName()} · проверить вручную",
++                title = getString(R.string.settings_updates),
++                subtitle = getString(R.string.settings_updates_sub, versionName()),
+             ) { checkForUpdates() }
+         )
+         body.addView(
+             row(
+-                title = "Исходный код Ladybird",
++                title = getString(R.string.settings_source_code),
+                 subtitle = "github.com/LadybirdBrowser/ladybird",
+             ) { openUrl("https://github.com/LadybirdBrowser/ladybird") }
+         )
+@@ -192,7 +192,7 @@ class SettingsActivity : Activity() {
+         val activeId = SearchEngine.activeId(this)
+         LucentDialogs.sheet(
+             this,
+-            "Поисковик по умолчанию",
++            getString(R.string.settings_search_engine_sheet),
+             engines.map { LucentDialogs.Item(it.title, checked = it.id == activeId) }
+         ) { index ->
+             SearchEngine.setActiveId(this, engines[index].id)
+@@ -204,10 +204,10 @@ class SettingsActivity : Activity() {
+         val minimal = BrowserPrefs.isMinimalStartPage(this)
+         LucentDialogs.sheet(
+             this,
+-            "Стартовая страница",
++            getString(R.string.settings_start_page),
+             listOf(
+-                LucentDialogs.Item("Обычная", subtitle = "поиск, 8 сайтов, недавно", checked = !minimal),
+-                LucentDialogs.Item("Минимальная", subtitle = "только поиск и 4 сайта", checked = minimal),
++                LucentDialogs.Item(getString(R.string.settings_start_page_full), subtitle = getString(R.string.settings_start_page_full_sub), checked = !minimal),
++                LucentDialogs.Item(getString(R.string.settings_start_page_minimal), subtitle = getString(R.string.settings_start_page_minimal_sub), checked = minimal),
+             )
+         ) { index ->
+             BrowserPrefs.setStartPageStyle(
+@@ -222,10 +222,10 @@ class SettingsActivity : Activity() {
+         val desktop = BrowserPrefs.isDesktopMode(this)
+         LucentDialogs.sheet(
+             this,
+-            "Версия сайта",
++            getString(R.string.settings_site_version),
+             listOf(
+-                LucentDialogs.Item("Мобильная", subtitle = "как на телефоне — по умолчанию", checked = !desktop),
+-                LucentDialogs.Item("Полная (как на ПК)", subtitle = "десктопная вёрстка и UA", checked = desktop),
++                LucentDialogs.Item(getString(R.string.settings_mobile), subtitle = getString(R.string.settings_mobile_sub), checked = !desktop),
++                LucentDialogs.Item(getString(R.string.settings_full), subtitle = getString(R.string.settings_full_sub), checked = desktop),
+             )
+         ) { index ->
+             BrowserPrefs.setDesktopMode(this, index == 1)
+@@ -236,9 +236,9 @@ class SettingsActivity : Activity() {
+     private fun confirmClearVisits() {
+         LucentDialogs.confirm(
+             this,
+-            "Очистить журнал?",
+-            "Плитки частых сайтов и список «недавно» опустеют",
+-            "Очистить",
++            getString(R.string.settings_clear_history_confirm),
++            getString(R.string.settings_clear_history_message),
++            getString(R.string.settings_clear),
+         ) {
+             visitStore.clear()
+             java.io.File(filesDir, "favicons").deleteRecursively()
+@@ -256,22 +256,22 @@ class SettingsActivity : Activity() {
+     }
+ 
+     private fun checkForUpdates() {
+-        android.widget.Toast.makeText(this, "Проверяю обновления…", android.widget.Toast.LENGTH_SHORT).show()
++        android.widget.Toast.makeText(this, getString(R.string.update_checking), android.widget.Toast.LENGTH_SHORT).show()
+         Thread({
+             val result = UpdateChecker.check(applicationContext, force = true)
+             runOnUiThread {
+                 val update = result.update
+                 if (update == null) {
+-                    val message = result.error ?: "Обновлений нет: версия ${UpdateChecker.currentVersionName(this)}"
++                    val message = result.error ?: getString(R.string.update_no_updates, UpdateChecker.currentVersionName(this))
+                     android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+                     return@runOnUiThread
+                 }
+                 LucentDialogs.sheet(
+                     this,
+-                    "Обновление ${update.versionName}",
++                    getString(R.string.update_available_title, update.versionName),
+                     listOf(
+-                        LucentDialogs.Item("Скачать и установить", subtitle = update.notes.ifEmpty { "новая версия" }, accent = true),
+-                        LucentDialogs.Item("Позже"),
++                        LucentDialogs.Item(getString(R.string.update_download_install), subtitle = update.notes.ifEmpty { getString(R.string.update_new_version) }, accent = true),
++                        LucentDialogs.Item(getString(R.string.update_later)),
+                     ),
+                 ) { index ->
+                     if (index == 0)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
+index f6125cef4d..50cdba8c68 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
+@@ -42,14 +42,14 @@ object UpdateChecker {
+         return try {
+             val json = fetch(UPDATE_URL)
+             prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+-            val info = parse(json) ?: return CheckResult(null, "Не удалось разобрать latest.json")
++            val info = parse(json) ?: return CheckResult(null, context.getString(R.string.update_bad_manifest))
+             if (info.versionCode <= currentVersionCode(context))
+                 CheckResult(null, null)
+             else
+                 CheckResult(info, null)
+         } catch (error: Exception) {
+             prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
+-            CheckResult(null, "Не удалось проверить обновления: ${error.message}")
++            CheckResult(null, context.getString(R.string.update_check_failed, error.message ?: error.toString()))
+         }
+     }
+ 
+@@ -82,7 +82,7 @@ object UpdateChecker {
+     private fun fetch(url: String): String {
+         val parsed = URL(url)
+         val isLocal = parsed.host == "127.0.0.1" || parsed.host == "localhost"
+-        require(isLocal || parsed.protocol == "https") { "обновления качаем только по HTTPS" }
++        require(isLocal || parsed.protocol == "https") { "updates are downloaded over HTTPS only" }
+         val connection = parsed.openConnection() as HttpURLConnection
+         connection.connectTimeout = 10_000
+         connection.readTimeout = 15_000
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
+index 27bc5f8083..fe616b2c91 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
+@@ -51,14 +51,14 @@ object UpdateInstaller {
+                     if (!actual.equals(update.sha256, ignoreCase = true)) {
+                         Log.e(TAG, "SHA-256 не совпал: ожидали ${update.sha256}, получили $actual")
+                         file.delete()
+-                        notify(activity, "Обновление повреждено (SHA-256 не совпал)")
++                        notify(activity, activity.getString(R.string.update_corrupted))
+                         return@Thread
+                     }
+                 }
+                 activity.runOnUiThread { install(activity, file) }
+             } catch (error: Exception) {
+                 Log.e(TAG, "не удалось скачать обновление: $error")
+-                notify(activity, "Не удалось скачать обновление: ${error.message}")
++                notify(activity, activity.getString(R.string.update_download_failed, error.message ?: error.toString()))
+             }
+         }, "update-download").start()
+     }
+@@ -66,7 +66,7 @@ object UpdateInstaller {
+     private fun download(activity: Activity, update: UpdateChecker.UpdateInfo): File {
+         val url = URL(update.url)
+         val isLocal = url.host == "127.0.0.1" || url.host == "localhost"
+-        require(isLocal || url.protocol == "https") { "обновление качаем только по HTTPS" }
++        require(isLocal || url.protocol == "https") { "updates are downloaded over HTTPS only" }
+ 
+         val dir = File(activity.filesDir, "updates").apply { mkdirs() }
+         val target = File(dir, "ladybird-${update.versionName}-arm64.apk")
+@@ -93,7 +93,7 @@ object UpdateInstaller {
+         }
+         if (target.exists())
+             target.delete()
+-        check(temp.renameTo(target)) { "не удалось сохранить обновление" }
++        check(temp.renameTo(target)) { "could not save the update file" }
+         return target
+     }
+ 
+@@ -107,9 +107,9 @@ object UpdateInstaller {
+                     .setData(Uri.parse("package:${activity.packageName}"))
+                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                 activity.startActivity(intent)
+-                notify(activity, "Разрешите установку из Ladybird и вернитесь — обновление продолжится")
++                notify(activity, activity.getString(R.string.update_allow_install))
+             } catch (error: Exception) {
+-                notify(activity, "Разрешите установку неизвестных приложений в настройках")
++                notify(activity, activity.getString(R.string.update_allow_install_settings))
+             }
+             return
+         }
+@@ -122,7 +122,7 @@ object UpdateInstaller {
+             activity.startActivity(intent)
+         } catch (error: Exception) {
+             Log.e(TAG, "установщик недоступен: $error")
+-            notify(activity, "Не удалось открыть установщик: ${error.message}")
++            notify(activity, activity.getString(R.string.update_installer_failed, error.message ?: error.toString()))
+         }
+     }
+ 
+diff --git a/UI/Android/src/main/res/layout/start_page.xml b/UI/Android/src/main/res/layout/start_page.xml
+index 65e3bfe2fe..ea503e595b 100644
+--- a/UI/Android/src/main/res/layout/start_page.xml
++++ b/UI/Android/src/main/res/layout/start_page.xml
+@@ -16,7 +16,7 @@
+         android:background="@drawable/start_search_bg"
+         android:drawableStart="@drawable/ic_search"
+         android:drawablePadding="10dp"
+-        android:hint="Адрес или поиск"
++        android:hint="@string/url_edit_default"
+         android:imeOptions="actionGo"
+         android:inputType="textUri"
+         android:autofillHints="url"
+@@ -34,7 +34,7 @@
+         android:layout_marginTop="28dp"
+         android:layout_marginBottom="12dp"
+         android:letterSpacing="0.08"
+-        android:text="ЧАСТЫЕ САЙТЫ"
++        android:text="@string/start_frequent"
+         android:textColor="#8A8A8A"
+         android:textSize="11.5sp" />
+ 
+@@ -51,7 +51,7 @@
+         android:layout_marginTop="30dp"
+         android:layout_marginBottom="12dp"
+         android:letterSpacing="0.08"
+-        android:text="НЕДАВНО"
++        android:text="@string/start_recent"
+         android:textColor="#8A8A8A"
+         android:textSize="11.5sp" />
+ 
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 7c49815bf8..cea9d9c330 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -1,9 +1,129 @@
+ <?xml version="1.0" encoding="utf-8"?>
++<!-- Русская локализация (язык системы Russian). -->
+ <resources>
++    <string name="app_name">Ladybird</string>
+     <string name="url_edit_default">Введите адрес или запрос</string>
+     <string name="action_back">Назад</string>
+     <string name="action_forward">Вперёд</string>
+     <string name="action_reload">Обновить</string>
+     <string name="action_menu">Меню</string>
+     <string name="action_tabs">Вкладки</string>
++    <string name="action_close">Закрыть</string>
++    <string name="action_cancel">Отмена</string>
++    <string name="action_share">Поделиться</string>
++    <string name="action_copy">Копировать</string>
++    <string name="action_open">Открыть</string>
++
++    <string name="press_back_again_to_exit">Нажмите ещё раз, чтобы выйти</string>
++    <string name="copied">Скопировано</string>
++    <string name="nothing_to_copy">Нечего копировать</string>
++
++    <string name="menu_new_tab">Новая вкладка</string>
++    <string name="menu_close_tab">Закрыть вкладку</string>
++    <string name="menu_history">История</string>
++    <string name="menu_find">Найти на странице</string>
++    <string name="menu_home">На главную</string>
++    <string name="menu_settings">Настройки</string>
++    <string name="menu_desktop_site">Версия для ПК</string>
++    <string name="menu_mobile_site">Версия для телефона</string>
++    <string name="desktop_enabled">Версия для ПК включена</string>
++    <string name="mobile_enabled">Мобильная версия включена</string>
++
++    <string name="tabs_title">ВКЛАДКИ</string>
++    <string name="tabs_cannot_close_last">Последнюю вкладку закрыть нельзя</string>
++
++    <string name="history_title">История</string>
++    <string name="history_empty">История пуста — вы на первой странице</string>
++    <string name="history_back">назад</string>
++    <string name="history_forward">вперёд</string>
++
++    <string name="find_title">Поиск по странице</string>
++    <string name="find_hint">Что найти</string>
++    <string name="find_previous">Назад</string>
++    <string name="find_next">Дальше</string>
++    <string name="find_no_matches">нет совпадений</string>
++    <string name="find_counter">%1$d из %2$d</string>
++
++    <string name="ctx_open_new_tab">Открыть в новой вкладке</string>
++    <string name="ctx_copy_link">Копировать адрес ссылки</string>
++    <string name="ctx_copy_selection">Копировать выделенное</string>
++    <string name="ctx_select_all">Выделить всё</string>
++    <string name="ctx_copy_page_url">Копировать адрес страницы</string>
++    <string name="ctx_share_link">Поделиться ссылкой</string>
++
++    <string name="crash_title">Страница упала</string>
++    <string name="crash_restart">Перезапустить браузер</string>
++    <string name="crash_restart_subtitle">вкладки восстановятся</string>
++    <string name="crash_stay">Остаться как есть</string>
++
++    <string name="download_title">Скачано</string>
++    <string name="download_open">Открыть файл</string>
++    <string name="download_share">Поделиться файлом</string>
++    <string name="download_no_app">Нет приложения для этого файла</string>
++    <string name="download_open_failed">Не удалось открыть %1$s: %2$s</string>
++    <string name="download_share_failed">Не удалось поделиться %1$s: %2$s</string>
++    <string name="external_open_failed">Внешняя ссылка не открылась: %1$s</string>
++
++    <string name="security_title">Соединение</string>
++    <string name="security_secure">Соединение защищено</string>
++    <string name="security_insecure">Соединение не защищено</string>
++    <string name="security_local">Локальная страница</string>
++    <string name="security_cert_ok">Сертификат проверен по доверенным корням (Mozilla + система)</string>
++    <string name="security_tls">шифрование TLS</string>
++    <string name="security_http_warning">Сайт открыт по HTTP: трафик не шифруется</string>
++
++    <string name="update_checking">Проверяю обновления…</string>
++    <string name="update_no_updates">Обновлений нет: версия %1$s</string>
++    <string name="update_available_title">Обновление %1$s</string>
++    <string name="update_current">у вас %1$s</string>
++    <string name="update_notes_current">%1$s · у вас %2$s</string>
++    <string name="update_download_install">Скачать и установить</string>
++    <string name="update_later">Позже</string>
++    <string name="update_new_version">новая версия</string>
++    <string name="update_bad_manifest">Не удалось разобрать latest.json</string>
++    <string name="update_check_failed">Не удалось проверить обновления: %1$s</string>
++    <string name="update_corrupted">Обновление повреждено (SHA-256 не совпал)</string>
++    <string name="update_download_failed">Не удалось скачать обновление: %1$s</string>
++    <string name="update_allow_install">Разрешите установку из Ladybird и вернитесь — обновление продолжится</string>
++    <string name="update_allow_install_settings">Разрешите установку неизвестных приложений в настройках</string>
++    <string name="update_installer_failed">Не удалось открыть установщик: %1$s</string>
++
++    <string name="settings_title">Настройки</string>
++    <string name="settings_section_search">ПОИСК</string>
++    <string name="settings_search_engine">Поисковик</string>
++    <string name="settings_section_view">ВИД</string>
++    <string name="settings_start_page">Стартовая страница</string>
++    <string name="settings_section_data">ДАННЫЕ</string>
++    <string name="settings_clear_history">Очистить журнал</string>
++    <string name="settings_history_count">%1$d сайтов в истории</string>
++    <string name="settings_section_about">О БРАУЗЕРЕ</string>
++    <string name="settings_version">Версия</string>
++    <string name="settings_package">Пакет</string>
++    <string name="settings_engine">Движок</string>
++    <string name="settings_engine_value">Ladybird с Android-портом</string>
++    <string name="settings_updates">Обновления</string>
++    <string name="settings_updates_sub">%1$s · проверить вручную</string>
++    <string name="settings_source_code">Исходный код Ladybird</string>
++    <string name="settings_search_engine_sheet">Поисковик по умолчанию</string>
++    <string name="settings_start_page_full">Обычная</string>
++    <string name="settings_start_page_full_sub">поиск, 8 сайтов, недавно</string>
++    <string name="settings_start_page_minimal">Минимальная</string>
++    <string name="settings_start_page_minimal_sub">только поиск и 4 сайта</string>
++    <string name="settings_start_full_short">обычная</string>
++    <string name="settings_start_minimal_short">минимальная</string>
++    <string name="settings_site_version">Версия сайта</string>
++    <string name="settings_site_version_full_sub">полная (как на ПК)</string>
++    <string name="settings_site_version_mobile_sub">мобильная</string>
++    <string name="settings_site_version_sheet">Версия сайта</string>
++    <string name="settings_mobile">Мобильная</string>
++    <string name="settings_mobile_sub">как на телефоне — по умолчанию</string>
++    <string name="settings_full">Полная (как на ПК)</string>
++    <string name="settings_full_sub">десктопная вёрстка и UA</string>
++    <string name="settings_clear_history_confirm">Очистить журнал?</string>
++    <string name="settings_clear_history_message">Плитки частых сайтов и список «недавно» опустеют</string>
++    <string name="settings_clear">Очистить</string>
++    <string name="settings_search_engine_prefix">Поисковик: %1$s</string>
++
++    <string name="start_frequent">ЧАСТЫЕ САЙТЫ</string>
++    <string name="start_recent">НЕДАВНО</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+old mode 100644
+new mode 100755
+index cd68e67204..392bbdbe4a
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -1,9 +1,141 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- English is the default locale; Russian lives in values-ru. -->
+ <resources>
+     <string name="app_name">Ladybird</string>
+     <string name="url_edit_default">Enter URL...</string>
+     <string name="action_back">Back</string>
+-    <string name="action_reload">Reload</string>
+     <string name="action_forward">Forward</string>
++    <string name="action_reload">Reload</string>
+     <string name="action_menu">Menu</string>
+     <string name="action_tabs">Tabs</string>
++    <string name="action_close">Close</string>
++    <string name="action_cancel">Cancel</string>
++    <string name="action_share">Share</string>
++    <string name="action_copy">Copy</string>
++    <string name="action_open">Open</string>
++
++    <!-- Toasts and common -->
++    <string name="press_back_again_to_exit">Press back again to exit</string>
++    <string name="copied">Copied</string>
++    <string name="nothing_to_copy">Nothing to copy</string>
++
++    <!-- Menu -->
++    <string name="menu_new_tab">New tab</string>
++    <string name="menu_close_tab">Close tab</string>
++    <string name="menu_history">History</string>
++    <string name="menu_find">Find on page</string>
++    <string name="menu_home">Home</string>
++    <string name="menu_settings">Settings</string>
++    <string name="menu_desktop_site">Desktop site</string>
++    <string name="menu_mobile_site">Mobile site</string>
++    <string name="desktop_enabled">Desktop site enabled</string>
++    <string name="mobile_enabled">Mobile site enabled</string>
++
++    <!-- Tabs -->
++    <string name="tabs_title">TABS</string>
++    <string name="tabs_cannot_close_last">The last tab cannot be closed</string>
++
++    <!-- History sheet -->
++    <string name="history_title">History</string>
++    <string name="history_empty">History is empty — you are on the first page</string>
++    <string name="history_back">back</string>
++    <string name="history_forward">forward</string>
++
++    <!-- Find in page -->
++    <string name="find_title">Find on page</string>
++    <string name="find_hint">What to find</string>
++    <string name="find_previous">Previous</string>
++    <string name="find_next">Next</string>
++    <string name="find_no_matches">no matches</string>
++    <string name="find_counter">%1$d of %2$d</string>
++
++    <!-- Context menu -->
++    <string name="ctx_open_new_tab">Open in new tab</string>
++    <string name="ctx_copy_link">Copy link address</string>
++    <string name="ctx_copy_selection">Copy selection</string>
++    <string name="ctx_select_all">Select all</string>
++    <string name="ctx_copy_page_url">Copy page address</string>
++    <string name="ctx_share_link">Share link</string>
++
++    <!-- Crash recovery -->
++    <string name="crash_title">Page crashed</string>
++    <string name="crash_restart">Restart browser</string>
++    <string name="crash_restart_subtitle">tabs will be restored</string>
++    <string name="crash_stay">Stay as is</string>
++
++    <!-- Download sheet -->
++    <string name="download_title">Downloaded</string>
++    <string name="download_open">Open file</string>
++    <string name="download_share">Share file</string>
++    <string name="download_no_app">No app can open this file</string>
++    <string name="download_open_failed">Could not open %1$s: %2$s</string>
++    <string name="download_share_failed">Could not share %1$s: %2$s</string>
++    <string name="external_open_failed">Could not open external link %1$s</string>
++
++    <!-- Connection indicator -->
++    <string name="security_title">Connection</string>
++    <string name="security_secure">Secure connection</string>
++    <string name="security_insecure">Insecure connection</string>
++    <string name="security_local">Local page</string>
++    <string name="security_cert_ok">Certificate verified against trusted roots (Mozilla + system)</string>
++    <string name="security_tls">TLS encryption</string>
++    <string name="security_http_warning">This site is served over HTTP: traffic is not encrypted</string>
++
++    <!-- Updates -->
++    <string name="update_checking">Checking for updates…</string>
++    <string name="update_no_updates">No updates: version %1$s</string>
++    <string name="update_available_title">Update %1$s</string>
++    <string name="update_current">you have %1$s</string>
++    <string name="update_notes_current">%1$s · you have %2$s</string>
++    <string name="update_download_install">Download and install</string>
++    <string name="update_later">Later</string>
++    <string name="update_new_version">new version</string>
++    <string name="update_bad_manifest">Could not parse latest.json</string>
++    <string name="update_check_failed">Could not check for updates: %1$s</string>
++    <string name="update_corrupted">The update file is corrupted (SHA-256 mismatch)</string>
++    <string name="update_download_failed">Could not download the update: %1$s</string>
++    <string name="update_allow_install">Allow installing apps from Ladybird and come back — the update will continue</string>
++    <string name="update_allow_install_settings">Allow installing unknown apps in system settings</string>
++    <string name="update_installer_failed">Could not open the installer: %1$s</string>
++
++    <!-- Settings -->
++    <string name="settings_title">Settings</string>
++    <string name="settings_section_search">SEARCH</string>
++    <string name="settings_search_engine">Search engine</string>
++    <string name="settings_section_view">APPEARANCE</string>
++    <string name="settings_start_page">Start page</string>
++    <string name="settings_section_data">DATA</string>
++    <string name="settings_clear_history">Clear history</string>
++    <string name="settings_history_count">%1$d sites in history</string>
++    <string name="settings_section_about">ABOUT</string>
++    <string name="settings_version">Version</string>
++    <string name="settings_package">Package</string>
++    <string name="settings_engine">Engine</string>
++    <string name="settings_engine_value">Ladybird with an Android port</string>
++    <string name="settings_updates">Updates</string>
++    <string name="settings_updates_sub">%1$s · check manually</string>
++    <string name="settings_source_code">Ladybird source code</string>
++    <string name="settings_search_engine_sheet">Default search engine</string>
++    <string name="settings_start_page_full">Standard</string>
++    <string name="settings_start_page_full_sub">search, 8 sites, recent</string>
++    <string name="settings_start_page_minimal">Minimal</string>
++    <string name="settings_start_page_minimal_sub">search and 4 sites only</string>
++    <string name="settings_start_full_short">standard</string>
++    <string name="settings_start_minimal_short">minimal</string>
++    <string name="settings_site_version">Site version</string>
++    <string name="settings_site_version_full_sub">full (desktop)</string>
++    <string name="settings_site_version_mobile_sub">mobile</string>
++    <string name="settings_site_version_sheet">Site version</string>
++    <string name="settings_mobile">Mobile</string>
++    <string name="settings_mobile_sub">like on a phone — default</string>
++    <string name="settings_full">Full (desktop)</string>
++    <string name="settings_full_sub">desktop layout and UA</string>
++    <string name="settings_clear_history_confirm">Clear history?</string>
++    <string name="settings_clear_history_message">Frequent site tiles and the recent list will be empty</string>
++    <string name="settings_clear">Clear</string>
++    <string name="settings_search_engine_prefix">Search engine: %1$s</string>
++
++    <!-- Start page -->
++    <string name="start_frequent">FREQUENT SITES</string>
++    <string name="start_recent">RECENT</string>
+ </resources>

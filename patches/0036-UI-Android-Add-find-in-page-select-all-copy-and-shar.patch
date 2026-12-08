@@ -1,0 +1,517 @@
+From 12e8503493efde60a66d93f0375bb1ae9a0e93d6 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Tue, 8 Dec 2026 00:08:26 +1000
+Subject: [PATCH 36/73] UI/Android: Add find in page, select all, copy and
+ share
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  |  50 ++++++
+ .../main/cpp/WebViewImplementationNative.h    |  12 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  73 +++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 147 +++++++++++++++++-
+ .../java/org/serenityos/ladybird/WebView.kt   |  23 +++
+ .../ladybird/WebViewImplementation.kt         |  43 +++++
+ 6 files changed, 342 insertions(+), 6 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 6197287a88..482e2d323b 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -170,6 +170,14 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         (void)this;
+     };
+ 
++    // Поиск по странице: сколько совпадений нашлось и какое сейчас выбрано.
++    on_find_in_page = [this](size_t current_match_index, Optional<size_t> const& total_match_count) {
++        JavaEnvironment env(global_vm);
++        auto total = total_match_count.has_value() ? static_cast<jint>(*total_match_count) : -1;
++        warnln("ANDROID find: совпадение {} из {}", current_match_index, total);
++        env.get()->CallVoidMethod(m_java_instance, on_find_in_page_method, static_cast<jint>(current_match_index), total);
++    };
++
+     // Внешняя ссылка, требующая подтверждения (tel:, market:, tg: и т.п.): на телефоне
+     // спрашивать отдельный диалог незачем — открываем сразу, система всё равно спросит
+     // пользователя, если приложению нужно разрешение.
+@@ -448,6 +456,48 @@ void WebViewImplementationNative::send_backspace()
+     enqueue_input_event(move(up));
+ }
+ 
++void WebViewImplementationNative::select_all()
++{
++    ViewImplementation::select_all();
++}
++
++void WebViewImplementationNative::copy_selected_text()
++{
++    auto promise = selected_text();
++    promise->when_resolved([this](ByteString const& text) {
++        warnln("ANDROID copy: выделено {} байт", text.length());
++        if (text.is_empty())
++            return;
++        JavaEnvironment env(global_vm);
++        auto string = env.jstring_from_ak_string(MUST(String::from_utf8(StringView { text })));
++        env.get()->CallVoidMethod(m_java_instance, on_selected_text_method, string);
++        env.get()->DeleteLocalRef(string);
++    });
++    promise->when_rejected([](Error const&) {
++        warnln("ANDROID copy: не удалось получить выделенный текст");
++    });
++}
++
++void WebViewImplementationNative::find_in_page(String const& query)
++{
++    ViewImplementation::find_in_page(Utf16String::from_utf8(query.bytes_as_string_view()), AK::CaseSensitivity::CaseInsensitive, true);
++}
++
++void WebViewImplementationNative::find_in_page_next_match()
++{
++    ViewImplementation::find_in_page_next_match();
++}
++
++void WebViewImplementationNative::find_in_page_previous_match()
++{
++    ViewImplementation::find_in_page_previous_match();
++}
++
++void WebViewImplementationNative::find_in_page_end()
++{
++    ViewImplementation::find_in_page_end();
++}
++
+ void WebViewImplementationNative::wheel_event(float x, float y, double delta_x, double delta_y, int)
+ {
+     Web::MouseEvent event {};
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 975455cfe3..dd58888081 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -39,6 +39,14 @@ public:
+     // code_point — печатный символ (event.unicodeChar), pressed — true для down.
+     void key_event(int android_key_code, u32 code_point, u32 modifier_state, bool pressed);
+     void wheel_event(float x, float y, double delta_x, double delta_y, int modifiers);
++    // Выделение и копирование: результат приходит колбэком onSelectedText в Kotlin.
++    void select_all();
++    void copy_selected_text();
++    // Поиск по странице.
++    void find_in_page(String const& query);
++    void find_in_page_next_match();
++    void find_in_page_previous_match();
++    void find_in_page_end();
+ 
+     static jclass global_class_reference;
+     static jmethodID invalidate_layout_method;
+@@ -52,6 +60,10 @@ public:
+     static jmethodID on_network_progress_method;
+     // Всплывающее окно: просим Kotlin создать вкладку и вернуть её идентификатор.
+     static jmethodID on_new_web_view_method;
++    // Выделенный текст страницы (для «Копировать»).
++    static jmethodID on_selected_text_method;
++    // Поиск по странице: текущее совпадение и всего (всего = -1, если неизвестно).
++    static jmethodID on_find_in_page_method;
+     // Окно закрыто страницей (window.close) — вкладку пора убрать.
+     static jmethodID on_close_method;
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 64b9424992..9a056bde37 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -19,6 +19,8 @@ jmethodID WebViewImplementationNative::on_favicon_method;
+ jmethodID WebViewImplementationNative::on_network_progress_method;
+ jmethodID WebViewImplementationNative::on_new_web_view_method;
+ jmethodID WebViewImplementationNative::on_close_method;
++jmethodID WebViewImplementationNative::on_selected_text_method;
++jmethodID WebViewImplementationNative::on_find_in_page_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -76,6 +78,16 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_close_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onSelectedText", "(Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_selected_text_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onFindInPage", "(II)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_find_in_page_method = method;
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+@@ -391,3 +403,64 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, job
+ 
+     impl->mouse_event(Web::UIEvents::MouseButton::Primary, pressed, x, y, raw_x, raw_y);
+ }
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSelectAll(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCopySelectedText(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPage(JNIEnv*, jobject, jlong, jstring);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageNext(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPagePrevious(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageEnd(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSelectAll(JNIEnv*, jobject, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->select_all();
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCopySelectedText(JNIEnv*, jobject, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->copy_selected_text();
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPage(JNIEnv* env, jobject, jlong instance, jstring query)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    auto value = utf16_from_jstring(env, query);
++    impl->find_in_page(value.to_utf8());
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageNext(JNIEnv*, jobject, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->find_in_page_next_match();
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPagePrevious(JNIEnv*, jobject, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->find_in_page_previous_match();
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageEnd(JNIEnv*, jobject, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->find_in_page_end();
++}
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 534621c73c..c16a573335 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -6,17 +6,22 @@
+ 
+ package org.serenityos.ladybird
+ 
+-import androidx.appcompat.app.AppCompatActivity
++import android.app.Dialog
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
+ import android.content.Intent
+ import android.os.Bundle
+ import android.view.KeyEvent
+-import android.view.View
+ import android.view.LayoutInflater
+-import android.view.inputmethod.InputMethodManager
++import android.view.View
+ import android.view.inputmethod.EditorInfo
++import android.view.inputmethod.InputMethodManager
+ import android.widget.EditText
++import android.widget.LinearLayout
+ import android.widget.TextView
+-import org.serenityos.ladybird.databinding.ActivityMainBinding
++import android.widget.Toast
++import androidx.appcompat.app.AppCompatActivity
+ import java.io.BufferedInputStream
+ import java.io.BufferedOutputStream
+ import java.io.File
+@@ -27,6 +32,7 @@ import kotlin.io.path.Path
+ import kotlin.io.path.inputStream
+ import kotlin.io.path.isDirectory
+ import kotlin.io.path.outputStream
++import org.serenityos.ladybird.databinding.ActivityMainBinding
+ 
+ class LadybirdActivity : AppCompatActivity() {
+     /** Состояние одной вкладки: своя web-view, своя история и свой движок. */
+@@ -55,6 +61,8 @@ class LadybirdActivity : AppCompatActivity() {
+     private var timerService = TimerExecutorService()
+ 
+     private val tabs = mutableListOf<TabState>()
++    // Надпись «2 из 7» в диалоге поиска по странице.
++    private var findStatusView: TextView? = null
+     private var activeIndex = 0
+ 
+     private lateinit var startPage: StartPageView
+@@ -347,6 +355,18 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onNewWebViewRequested = { activate, traversable ->
+             createPopupTab(activate, traversable)
+         }
++        tab.webView.onSelectedText = { text ->
++            runOnUiThread { copyToClipboard(text) }
++        }
++        tab.webView.onFindInPage = { current, total ->
++            runOnUiThread {
++                findStatusView?.text = when {
++                    total < 0 -> ""
++                    total == 0 -> "нет совпадений"
++                    else -> "$current из $total"
++                }
++            }
++        }
+         tab.webView.onClosed = {
+             // NB: колбэк вызывается из самого движка, а closeTab уничтожает объект, внутри которого
+             // мы сейчас находимся. Поэтому удаление откладываем до следующего обхода очереди.
+@@ -728,6 +748,113 @@ class LadybirdActivity : AppCompatActivity() {
+             bar.animate().translationY(0f).setDuration(150).start()
+     }
+ 
++    /** Кладём текст в системный буфер обмена и коротко подтверждаем. */
++    private fun copyToClipboard(text: String) {
++        if (text.isEmpty()) {
++            Toast.makeText(this, "Нечего копировать", Toast.LENGTH_SHORT).show()
++            return
++        }
++        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
++        manager?.setPrimaryClip(ClipData.newPlainText("Ladybird", text))
++        Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show()
++    }
++
++    /** Поделиться текущей ссылкой. */
++    private fun shareCurrentPage() {
++        val tab = tabs.getOrNull(activeIndex) ?: return
++        val url = tab.lastCommittedUrl
++        if (url.isEmpty())
++            return
++        val intent = Intent(Intent.ACTION_SEND).apply {
++            type = "text/plain"
++            putExtra(Intent.EXTRA_TEXT, url)
++        }
++        startActivity(Intent.createChooser(intent, "Поделиться ссылкой"))
++    }
++
++    /**
++     * Поиск по странице: поле ввода и кнопки «дальше/назад».
++     * Диалог в стиле Lucent, чтобы не выбиваться из интерфейса.
++     */
++    private fun showFindDialog() {
++        val tab = tabs.getOrNull(activeIndex) ?: return
++        val dialog = Dialog(this, R.style.Theme_Ladybird_Sheet)
++        val content = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(56, 48, 56, 40)
++            background = android.graphics.drawable.GradientDrawable().apply {
++                setColor(0xFF161616.toInt())
++                cornerRadius = 56f
++                setStroke(2, 0xFF262626.toInt())
++            }
++        }
++        val title = TextView(this).apply {
++            text = "Поиск по странице"
++            setTextColor(0xFF8A8A8A.toInt())
++            textSize = 13f
++            letterSpacing = 0.08f
++        }
++        val field = EditText(this).apply {
++            hint = "Что найти"
++            setTextColor(0xFFE8E8E8.toInt())
++            setHintTextColor(0xFF8A8A8A.toInt())
++            setBackgroundColor(0xFF1B1B1B.toInt())
++            setPadding(28, 20, 28, 20)
++            background = android.graphics.drawable.GradientDrawable().apply {
++                setColor(0xFF1B1B1B.toInt())
++                cornerRadius = 28f
++            }
++            textSize = 16f
++            isSingleLine = true
++            addTextChangedListener(object : android.text.TextWatcher {
++                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
++                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
++                override fun afterTextChanged(s: android.text.Editable?) {
++                    tab.webView.findInPage(s?.toString().orEmpty())
++                }
++            })
++        }
++        val buttons = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            setPadding(0, 24, 0, 0)
++        }
++        fun actionButton(label: String, onClick: () -> Unit): TextView {
++            return TextView(this).apply {
++                text = label
++                setTextColor(0xFF3F88E4.toInt())
++                textSize = 16f
++                setPadding(24, 16, 24, 16)
++                setOnClickListener { onClick() }
++            }
++        }
++        buttons.addView(actionButton("Назад") { tab.webView.findPrevious() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        buttons.addView(actionButton("Дальше") { tab.webView.findNext() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        buttons.addView(actionButton("Закрыть") { dialog.dismiss() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++
++        val status = TextView(this).apply {
++            setTextColor(0xFF8A8A8A.toInt())
++            textSize = 13f
++            setPadding(0, 8, 0, 0)
++        }
++        findStatusView = status
++
++        content.addView(title)
++        content.addView(field, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 16 })
++        content.addView(status)
++        content.addView(buttons)
++        dialog.setContentView(content)
++        dialog.setOnDismissListener {
++            tab.webView.endFindInPage()
++            findStatusView = null
++        }
++        dialog.show()
++        val width = (resources.displayMetrics.widthPixels * 0.92f).toInt()
++        dialog.window?.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
++        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
++        field.requestFocus()
++        field.post { hideSoftKeyboard() }
++    }
++
+     private fun showBrowserMenu() {
+         LucentDialogs.sheet(
+             this,
+@@ -736,6 +863,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item("Вперёд", iconRes = R.drawable.ic_forward, enabled = tabs.getOrNull(activeIndex)?.canGoForward == true),
+                 LucentDialogs.Item("Обновить", iconRes = R.drawable.ic_reload),
+                 LucentDialogs.Item("История", iconRes = R.drawable.ic_history),
++                LucentDialogs.Item("Найти на странице", iconRes = R.drawable.ic_search),
++                LucentDialogs.Item("Выделить всё", iconRes = R.drawable.ic_plus),
++                LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_plus),
++                LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_plus),
+                 LucentDialogs.Item("Новая вкладка", iconRes = R.drawable.ic_plus),
+                 LucentDialogs.Item("Настройки", iconRes = R.drawable.ic_settings),
+             )
+@@ -744,8 +875,12 @@ class LadybirdActivity : AppCompatActivity() {
+                 0 -> view.goForward()
+                 1 -> view.reload()
+                 2 -> showHistoryDialog()
+-                3 -> openNewTab()
+-                4 -> showSettingsDialog()
++                3 -> showFindDialog()
++                4 -> tabs.getOrNull(activeIndex)?.webView?.selectAll()
++                5 -> tabs.getOrNull(activeIndex)?.webView?.copySelectedText()
++                6 -> shareCurrentPage()
++                7 -> openNewTab()
++                8 -> showSettingsDialog()
+             }
+         }
+     }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 80a63b1475..d10eeb4fa7 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -53,6 +53,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     /** Страница закрыла своё окно — вкладку пора убрать. */
+     var onClosed: () -> Unit = { }
++
++    /** Движок отдал выделенный текст (после запроса копирования). */
++    var onSelectedText: (text: String) -> Unit = { }
++
++    /** Поиск по странице: (текущее совпадение, всего; -1 если неизвестно). */
++    var onFindInPage: (current: Int, total: Int) -> Unit = { _, _ -> }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
+ 
+@@ -69,6 +75,23 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.initializeForPopup(traversable)
+     }
+ 
++    fun selectAll() = viewImpl.selectAll()
++
++    fun copySelectedText() = viewImpl.copySelectedText()
++
++    fun findInPage(query: String) {
++        if (query.isEmpty())
++            viewImpl.endFindInPage()
++        else
++            viewImpl.findInPage(query)
++    }
++
++    fun findNext() = viewImpl.findNext()
++
++    fun findPrevious() = viewImpl.findPrevious()
++
++    fun endFindInPage() = viewImpl.endFindInPage()
++
+     fun loadURL(url: String) {
+         viewImpl.loadURL(url)
+     }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index fa6867a2cd..ac139c384e 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -147,6 +147,42 @@ class WebViewImplementation(private val view: WebView) {
+         view.onImeStateChanged(enabled, cursorPosition, anchorPosition, textBeforeCursor, textAfterCursor)
+     }
+ 
++    // --- выделение, копирование, поиск по странице ---
++
++    fun selectAll() {
++        nativeSelectAll(nativeInstance)
++    }
++
++    fun copySelectedText() {
++        nativeCopySelectedText(nativeInstance)
++    }
++
++    fun findInPage(query: String) {
++        nativeFindInPage(nativeInstance, query)
++    }
++
++    fun findNext() {
++        nativeFindInPageNext(nativeInstance)
++    }
++
++    fun findPrevious() {
++        nativeFindInPagePrevious(nativeInstance)
++    }
++
++    fun endFindInPage() {
++        nativeFindInPageEnd(nativeInstance)
++    }
++
++    /** Движок прислал выделенный текст — отдаём его в WebView (там копируем в буфер). */
++    fun onSelectedText(text: String) {
++        view.onSelectedText(text)
++    }
++
++    /** Движок сообщил, сколько совпадений нашлось при поиске по странице. */
++    fun onFindInPage(current: Int, total: Int) {
++        view.onFindInPage(current, total)
++    }
++
+     fun goBack() {
+         nativeGoBack(nativeInstance)
+     }
+@@ -197,6 +233,13 @@ class WebViewImplementation(private val view: WebView) {
+     }
+ 
+     // Functions implemented in native code
++    private external fun nativeSelectAll(instance: Long)
++    private external fun nativeCopySelectedText(instance: Long)
++    private external fun nativeFindInPage(instance: Long, query: String)
++    private external fun nativeFindInPageNext(instance: Long)
++    private external fun nativeFindInPagePrevious(instance: Long)
++    private external fun nativeFindInPageEnd(instance: Long)
++
+     private external fun nativeObjectInit(): Long
+     private external fun nativeObjectInitForPopup(traversable: Long): Long
+     private external fun nativeObjectDispose(instance: Long)

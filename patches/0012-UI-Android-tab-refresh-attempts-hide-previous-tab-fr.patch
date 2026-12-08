@@ -1,0 +1,81 @@
+From 24787a04ef50c8c66c9977d415933dd4d493e231 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 16:31:06 +1000
+Subject: [PATCH 12/73] UI/Android: tab refresh attempts, hide previous tab
+ from engine
+
+---
+ .../serenityos/ladybird/LadybirdActivity.kt   | 31 +++++++++++++++----
+ 1 file changed, 25 insertions(+), 6 deletions(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index d09f4b5da9..dce1cd8e6f 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -176,6 +176,7 @@ class LadybirdActivity : AppCompatActivity() {
+                     if (!loading) {
+                         urlEditText.clearFocus()
+                         hideSoftKeyboard()
++                        tab.webView.invalidate()
+                         // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
+                         tab.pendingNavigationUrl?.let { pending ->
+                             tab.pendingNavigationUrl = null
+@@ -216,20 +217,19 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     private fun openNewTab(url: String = "https://ladybird.org") {
+-        android.util.Log.i("LadybirdTab", "openNewTab: инфлейт")
+         val webView = inflateTabView()
+-        android.util.Log.i("LadybirdTab", "openNewTab: addView")
+         binding.webViewContainer.addView(webView)
+-        for (tab in tabs)
++        for (tab in tabs) {
+             tab.webView.visibility = View.GONE
++            // Для движка старую вкладку тоже прячем: иначе Compositor считает видимой её
++            // и не отдаёт кадры новой вкладке (белый экран до переключения).
++            tab.webView.setSystemVisibility(false)
++        }
+         webView.visibility = View.VISIBLE
+         // Сначала поднимаем нативный объект вкладки: setSystemVisibility до инициализации
+         // обращается к нулевому указателю и валит процесс.
+-        android.util.Log.i("LadybirdTab", "openNewTab: bindTab")
+         bindTab(TabState(webView), url)
+-        android.util.Log.i("LadybirdTab", "openNewTab: setSystemVisibility")
+         webView.setSystemVisibility(true)
+-        android.util.Log.i("LadybirdTab", "openNewTab: готово")
+         urlEditText.setText("", TextView.BufferType.EDITABLE)
+         binding.progressBar.visibility = View.VISIBLE
+         updateTabsButton()
+@@ -251,6 +251,7 @@ class LadybirdActivity : AppCompatActivity() {
+         binding.progressBar.visibility = if (tab.isLoading) View.VISIBLE else View.GONE
+         updateTabsButton()
+         showBottomBar()
++        scheduleTabRefresh(tab.webView)
+     }
+ 
+     private fun closeTab(index: Int) {
+@@ -280,6 +281,24 @@ class LadybirdActivity : AppCompatActivity() {
+         updateTabsButton()
+     }
+ 
++    // Новая/возвращённая вкладка иногда показывает пустой кадр до первого «толчка»:
++    // просим пересчитать разметку и перерисоваться после того, как view получит размеры.
++    private fun scheduleTabRefresh(tabView: WebView) {
++        // Движок отдаёт кадр только после «переподключения» отрисовки: мигание видимостью
++        // заставляет вкладку запросить новый кадр (без этого новая вкладка показывает белый экран).
++        for (delay in longArrayOf(200L, 900L, 1800L)) {
++            binding.webView.postDelayed({
++                if (tabView === tabs.getOrNull(activeIndex)?.webView) {
++                    // Повторно объявляем вкладку видимой для движка: это запускает
++                    // пересчёт размеров и отдачу нового кадра.
++                    tabView.setSystemVisibility(true)
++                    tabView.requestLayout()
++                    tabView.invalidate()
++                }
++            }, delay)
++        }
++    }
++
+     private fun updateTabsButton() {
+         binding.buttonTabs.text = tabs.size.toString()
+     }

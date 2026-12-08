@@ -1,0 +1,286 @@
+From 685743a42f923aae1ff270ba503ea02beaf433bd Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 06:14:15 +1000
+Subject: [PATCH 48/73] UI/Android: Add a full-screen settings screen
+
+---
+ UI/Android/src/main/AndroidManifest.xml       |   7 +
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |   2 +-
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 237 ++++++++++++++++++
+ 3 files changed, 245 insertions(+), 1 deletion(-)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 2fac7d2f00..81d3314d37 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -59,6 +59,13 @@
+                 android:name="android.app.extract_android_style"
+                 android:value="minimal" />
+         </activity>
++
++        <activity
++            android:name=".SettingsActivity"
++            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
++            android:exported="false"
++            android:label="Настройки"
++            android:theme="@style/Theme.Ladybird" />
+         <provider
+             android:name="androidx.core.content.FileProvider"
+             android:authorities="${applicationId}.files"
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 2bc76b8d7a..debfd63835 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -944,7 +944,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 5 -> goToStartPageInCurrentTab()
+                 6 -> openNewTab()
+                 7 -> closeTab(activeIndex)
+-                8 -> showSettingsDialog()
++                8 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
+             }
+         }
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+new file mode 100755
+index 0000000000..36040c5c56
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -0,0 +1,237 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.content.Intent
++import android.graphics.Color
++import android.graphics.Typeface
++import android.graphics.drawable.GradientDrawable
++import android.net.Uri
++import android.os.Bundle
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.ViewGroup
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++
++/**
++ * Полноэкранный экран настроек в стиле Lucent: секции с карточками и строками.
++ * Раньше настройки были одной «шторкой» из трёх пунктов.
++ */
++class SettingsActivity : Activity() {
++    private lateinit var visitStore: VisitStore
++    private lateinit var body: LinearLayout
++
++    private val colorBg = Color.parseColor("#0B0B0B")
++    private val colorCard = Color.parseColor("#161616")
++    private val colorLine = Color.parseColor("#262626")
++    private val colorText = Color.parseColor("#E8E8E8")
++    private val colorDim = Color.parseColor("#8A8A8A")
++    private val colorAccent = Color.parseColor("#3F88E4")
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        super.onCreate(savedInstanceState)
++        window.statusBarColor = colorBg
++        window.navigationBarColor = colorBg
++        visitStore = VisitStore(this)
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(colorBg)
++        }
++
++        root.addView(buildTopBar())
++
++        body = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(16), dp(4), dp(16), dp(28))
++        }
++        val scroll = ScrollView(this).apply { addView(body) }
++        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
++
++        setContentView(root)
++        rebuild()
++    }
++
++    private fun buildTopBar(): LinearLayout {
++        val bar = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(8), dp(12), dp(16), dp(8))
++            setBackgroundColor(colorBg)
++        }
++        val back = TextView(this).apply {
++            text = "‹"
++            setTextColor(colorText)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 30f)
++            setPadding(dp(12), dp(2), dp(12), dp(6))
++            alpha = 0.9f
++            setOnClickListener { finish() }
++        }
++        bar.addView(back)
++        bar.addView(
++            TextView(this).apply {
++                text = "Настройки"
++                setTextColor(colorText)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            }
++        )
++        return bar
++    }
++
++    private fun rebuild() {
++        body.removeAllViews()
++
++        body.addView(section("Поиск"))
++        body.addView(
++            row(
++                title = "Поисковик",
++                subtitle = SearchEngine.active(this).title,
++            ) { showSearchEngineSheet() }
++        )
++
++        body.addView(section("Вид"))
++        body.addView(
++            row(
++                title = "Стартовая страница",
++                subtitle = if (BrowserPrefs.isMinimalStartPage(this)) "минимальная" else "обычная",
++            ) { showStartPageSheet() }
++        )
++
++        body.addView(section("Данные"))
++        body.addView(
++            row(
++                title = "Очистить журнал",
++                subtitle = "${visitStore.frequent(500).size} сайтов в истории",
++            ) { confirmClearVisits() }
++        )
++
++        body.addView(section("О браузере"))
++        body.addView(row("Версия", subtitle = versionName()))
++        body.addView(row("Пакет", subtitle = packageName))
++        body.addView(row("Движок", subtitle = "Ladybird с Android-портом"))
++        body.addView(
++            row(
++                title = "Исходный код Ladybird",
++                subtitle = "github.com/LadybirdBrowser/ladybird",
++            ) { openUrl("https://github.com/LadybirdBrowser/ladybird") }
++        )
++    }
++
++    private fun section(title: String): TextView =
++        TextView(this).apply {
++            text = title.uppercase()
++            setTextColor(colorDim)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++            letterSpacing = 0.06f
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            setPadding(dp(6), dp(18), dp(6), dp(8))
++        }
++
++    private fun row(title: String, subtitle: String? = null, action: (() -> Unit)? = null): LinearLayout {
++        val container = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            background = GradientDrawable().apply {
++                cornerRadius = dp(16).toFloat()
++                setColor(colorCard)
++                setStroke(dp(1), colorLine)
++            }
++            setPadding(dp(16), dp(14), dp(16), dp(14))
++            isClickable = action != null
++            contentDescription = if (subtitle != null) "$title, $subtitle" else title
++        }
++        container.addView(
++            TextView(this).apply {
++                text = title
++                setTextColor(colorText)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
++            }
++        )
++        if (subtitle != null) {
++            container.addView(
++                TextView(this).apply {
++                    text = subtitle
++                    setTextColor(colorDim)
++                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++                    setPadding(0, dp(4), 0, 0)
++                }
++            )
++        }
++        if (action != null) {
++            container.setOnClickListener { action() }
++            container.isFocusable = true
++        }
++        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++        params.bottomMargin = dp(10)
++        container.layoutParams = params
++        return container
++    }
++
++    private fun showSearchEngineSheet() {
++        val engines = SearchEngine.engines
++        val activeId = SearchEngine.activeId(this)
++        LucentDialogs.sheet(
++            this,
++            "Поисковик по умолчанию",
++            engines.map { LucentDialogs.Item(it.title, checked = it.id == activeId) }
++        ) { index ->
++            SearchEngine.setActiveId(this, engines[index].id)
++            rebuild()
++        }
++    }
++
++    private fun showStartPageSheet() {
++        val minimal = BrowserPrefs.isMinimalStartPage(this)
++        LucentDialogs.sheet(
++            this,
++            "Стартовая страница",
++            listOf(
++                LucentDialogs.Item("Обычная", subtitle = "поиск, 8 сайтов, недавно", checked = !minimal),
++                LucentDialogs.Item("Минимальная", subtitle = "только поиск и 4 сайта", checked = minimal),
++            )
++        ) { index ->
++            BrowserPrefs.setStartPageStyle(
++                this,
++                if (index == 0) BrowserPrefs.START_PAGE_FULL else BrowserPrefs.START_PAGE_MINIMAL,
++            )
++            rebuild()
++        }
++    }
++
++    private fun confirmClearVisits() {
++        LucentDialogs.confirm(
++            this,
++            "Очистить журнал?",
++            "Плитки частых сайтов и список «недавно» опустеют",
++            "Очистить",
++        ) {
++            visitStore.clear()
++            java.io.File(filesDir, "favicons").deleteRecursively()
++            rebuild()
++        }
++    }
++
++    private fun openUrl(url: String) {
++        startActivity(
++            Intent(this, LadybirdActivity::class.java)
++                .setAction(Intent.ACTION_VIEW)
++                .setData(Uri.parse(url))
++        )
++        finish()
++    }
++
++    private fun versionName(): String = try {
++        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
++    } catch (error: Exception) {
++        "?"
++    }
++
++    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
++}

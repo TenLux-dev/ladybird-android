@@ -1,0 +1,27 @@
+From 3e549d37ba43c7b18a2c98065ba951a2f1481c2b Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 13:55:04 +1000
+Subject: [PATCH 05/73] UI/Android: hold two frames instead of eight
+
+---
+ UI/Android/src/main/cpp/WebViewImplementationNative.cpp | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index eb93a8670d..673c2f65eb 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -82,10 +82,10 @@ void WebViewImplementationNative::did_accept_presented_backing_store(i32, Gfx::I
+     // до того, как Java попросит отрисовать кадр.
+     if (auto frame = backing_stores().displayed_frame(); frame.has_value() && frame->shared_image_buffer && frame->bitmap_id.has_value()) {
+         if (auto frame_bitmap = frame->shared_image_buffer->bitmap_if_present(); frame_bitmap) {
+-            // Держим ссылки на последние кадры: если падение связано с деструктором Bitmap (двойной unmap),
+-            // то при удержании ссылок оно сдвинется/исчезнет.
++            // Держим ссылки на последние кадры (защита от двойного unmap при отзыве буфера).
++            // Два кадра достаточно: 8 штук — это ~80 МБ лишней памяти на телефоне.
+             static Vector<RefPtr<Gfx::Bitmap>> s_kept_frames;
+-            if (s_kept_frames.size() >= 8)
++            if (s_kept_frames.size() >= 2)
+                 (void)s_kept_frames.take_first();
+             s_kept_frames.append(frame_bitmap);
+             auto const source_size = frame_bitmap->size();

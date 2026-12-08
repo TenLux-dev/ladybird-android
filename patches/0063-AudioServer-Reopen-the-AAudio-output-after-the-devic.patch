@@ -1,0 +1,36 @@
+From ea95d5fa851a7488f587177d7305445fd56dcbd5 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 11:23:12 +1000
+Subject: [PATCH 63/73] AudioServer: Reopen the AAudio output after the device
+ is lost
+
+---
+ Services/AudioServer/PlaybackStreamAAudio.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/Services/AudioServer/PlaybackStreamAAudio.cpp b/Services/AudioServer/PlaybackStreamAAudio.cpp
+index 02abd893ac..1aae7534f0 100644
+--- a/Services/AudioServer/PlaybackStreamAAudio.cpp
++++ b/Services/AudioServer/PlaybackStreamAAudio.cpp
+@@ -360,6 +360,21 @@ private:
+     {
+         close_stream();
+ 
++        // Android-порт: потеря устройства (отключили гарнитуру, сменился выход) не должна убивать звук до
++        // перезапуска микшера. Переоткрываем поток прозрачно для AudioServer — клиенты продолжают писать.
++        m_lost.store(false);
++        m_request_state.store(RequestState::Suspended);
++        auto reopen_result = open_stream();
++        if (reopen_result.is_error()) {
++            m_lost.store(true);
++            warnln("AAudio: не удалось переоткрыть выход после потери устройства: {}", reopen_result.error());
++        } else {
++            m_lost_handled = false;
++            m_output_loss_reported = false;
++            warnln("AAudio: выход переоткрыт после потери устройства");
++            return;
++        }
++
+         if (m_output_loss_reported)
+             return;
+         m_output_loss_reported = true;

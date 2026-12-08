@@ -1,0 +1,49 @@
+From 4eceea52c8ff8c3f89b5980c2d4a4857a97be0d9 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 20:03:39 +1000
+Subject: [PATCH 26/73] UI/Android: Keep the local decoder an Android-only
+ deviation
+
+---
+ Services/WebContent/CMakeLists.txt            | 5 ++++-
+ UI/Android/src/main/cpp/WebContentService.cpp | 4 ++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
+index 875a429794..bacd5705a2 100644
+--- a/Services/WebContent/CMakeLists.txt
++++ b/Services/WebContent/CMakeLists.txt
+@@ -31,6 +31,9 @@ if (ANDROID)
+         ${SOURCES}
+     )
+     target_link_libraries(webcontentservice PRIVATE android LibWebView)
++    # Android: картинки декодируются в самом процессе страницы (см. WebContentService.cpp),
++    # поэтому сервису нужны декодеры LibGfx. Это отклонение от апстрима живёт только здесь.
++    target_link_libraries(webcontentservice PRIVATE LibImageDecoders)
+ else()
+     add_library(webcontentservice STATIC ${SOURCES})
+     set_target_properties(webcontentservice PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+@@ -40,7 +43,7 @@ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${CMAKE_CU
+ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${LADYBIRD_SOURCE_DIR}>)
+ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${LADYBIRD_SOURCE_DIR}/Services/>)
+ 
+-target_link_libraries(webcontentservice PUBLIC LibCompositing LibCore LibCrypto LibDevTools LibFileSystem LibGfx LibHTTP LibIPC LibJS LibMain LibAudio LibMedia LibWeb LibRequests LibImageDecoderClient LibImageDecoders LibMediaClient LibGC LibThreading LibUnicode LibURL)
++target_link_libraries(webcontentservice PUBLIC LibCompositing LibCore LibCrypto LibDevTools LibFileSystem LibGfx LibHTTP LibIPC LibJS LibMain LibAudio LibMedia LibWeb LibRequests LibImageDecoderClient LibMediaClient LibGC LibThreading LibUnicode LibURL)
+ target_link_libraries(webcontentservice PRIVATE OpenSSL::Crypto OpenSSL::SSL)
+ target_compile_options(webcontentservice PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,Clang,AppleClang>:-Wexit-time-destructors>)
+ 
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index fedaa7959a..b31cbdb14f 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -65,6 +65,10 @@ static Vector<RefPtr<WebContent::ConnectionFromClient>>& live_client_connections
+ 
+ // Декодирование картинок прямо в процессе страницы: сервис ImageDecoder на Android
+ // ненадёжен (падал на разборе IPC, и картинки пропадали), а LibGfx умеет всё нужное сам.
++// FIXME(Android): апстрим держит декодер картинок в отдельном процессе ради изоляции.
++// Сервис ImageDecoder на Android падал на разборе IPC («Endpoint magic number mismatch»),
++// из-за чего картинки пропадали целиком, поэтому пока декодируем локально. Вернуться к
++// сервису, когда его подключение в порте станет надёжным.
+ class LocalImageCodecPlugin final : public Web::Platform::ImageCodecPlugin {
+ public:
+     virtual ~LocalImageCodecPlugin() override = default;

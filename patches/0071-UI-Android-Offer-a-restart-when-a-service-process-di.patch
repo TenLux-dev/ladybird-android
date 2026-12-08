@@ -1,0 +1,101 @@
+From 138d6cd9805040671e73f871d99f9bec96d71d29 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 15:58:52 +1000
+Subject: [PATCH 71/73] UI/Android: Offer a restart when a service process dies
+
+---
+ .../tenlux/ladybird/HelperServiceLauncher.kt  |  5 ++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 24 +++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  3 +++
+ UI/Android/src/main/res/values/strings.xml    |  3 +++
+ 4 files changed, 35 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+index a632e7debf..18fb1fecef 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+@@ -21,6 +21,10 @@ import java.util.concurrent.Executors
+  * IPC-ответ, поэтому главный поток занят и колбэк на нём выполниться не успеет.
+  */
+ object HelperServiceLauncher {
++    /** Вызывается, когда сервисный процесс умер; имя — WebContent/RequestServer/… */
++    @Volatile
++    var onServiceDied: (String) -> Unit = {}
++
+     private val connectionExecutor = Executors.newSingleThreadExecutor()
+     private val connections = mutableListOf<LadybirdServiceConnection>()
+ 
+@@ -42,6 +46,7 @@ object HelperServiceLauncher {
+         val connector = LadybirdServiceConnection(ipcFd, resourceDir)
+         connector.onDisconnect = {
+             Log.e("Ladybird", "Сервис $serviceName завершился")
++            onServiceDied(serviceName)
+         }
+ 
+         context.bindService(
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index af21d6e0eb..34c8b5ef43 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -180,6 +180,10 @@ class LadybirdActivity : AppCompatActivity() {
+         Thread({ CrashReports.collect(applicationContext) }, "crash-reports").start()
+         // Обновления проверяем в фоне, не чаще раза в 6 часов (если нет Google Play — это наш канал).
+         checkForUpdates(force = false)
++        // Если сервисный процесс умрёт, вкладки зависнут — лучше честно предложить перезапуск.
++        HelperServiceLauncher.onServiceDied = { name ->
++            runOnUiThread { handleServiceDied(name) }
++        }
+ 
+         // Тёмные системные панели со светлыми иконками: окно уже создано, контроллер доступен.
+         window.statusBarColor = 0xFF0B0B0B.toInt()
+@@ -1123,6 +1127,26 @@ class LadybirdActivity : AppCompatActivity() {
+         )
+     }
+ 
++    /** Один сбой сервиса — одна шторка (WebContent может сообщить о смерти дважды). */
++    private var serviceDeathSheetShown = false
++
++    private fun handleServiceDied(name: String) {
++        if (isFinishing || isDestroyed || serviceDeathSheetShown)
++            return
++        serviceDeathSheetShown = true
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.service_died_title, name),
++            listOf(
++                LucentDialogs.Item(getString(R.string.service_died_restart), subtitle = getString(R.string.crash_restart_subtitle), accent = true),
++                LucentDialogs.Item(getString(R.string.service_died_stay)),
++            ),
++        ) { index ->
++            if (index == 0)
++                restartBrowser()
++        }
++    }
++
+     private fun restartBrowser() {
+         saveSession()
+         val intent = Intent(this, LadybirdActivity::class.java).apply {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 6b23ea23e2..85f64ace2b 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -130,4 +130,7 @@
+     <string name="settings_language_system">Системный</string>
+     <string name="settings_language_system_sub">как в телефоне</string>
+     <string name="settings_language_title">Язык интерфейса</string>
++    <string name="service_died_title">Сервис «%1$s» неожиданно завершился</string>
++    <string name="service_died_restart">Перезапустить браузер</string>
++    <string name="service_died_stay">Остаться как есть</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 4e72c2f37d..559a52c6ea 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -142,4 +142,7 @@
+     <string name="settings_language_system">System</string>
+     <string name="settings_language_system_sub">follow the phone language</string>
+     <string name="settings_language_title">Interface language</string>
++    <string name="service_died_title">%1$s stopped unexpectedly</string>
++    <string name="service_died_restart">Restart browser</string>
++    <string name="service_died_stay">Stay as is</string>
+ </resources>

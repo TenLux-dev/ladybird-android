@@ -1,0 +1,195 @@
+From fe7721b848daf75bb7cb481eed62dbe2b363d16c Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 05:29:40 +1000
+Subject: [PATCH 44/73] UI/Android: Select text by long-pressing and dragging
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 23 +++++++++++++++--
+ .../main/cpp/WebViewImplementationNative.h    |  4 ++-
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 12 +++++----
+ .../java/org/serenityos/ladybird/WebView.kt   | 25 ++++++++++++++++++-
+ .../ladybird/WebViewImplementation.kt         | 11 +++++---
+ 5 files changed, 63 insertions(+), 12 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index e539cfb29e..d25fe43b9e 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -345,7 +345,7 @@ void WebViewImplementationNative::set_zoom_level(double zoom_level)
+     set_zoom(zoom_level);
+ }
+ 
+-void WebViewImplementationNative::mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y)
++void WebViewImplementationNative::mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y, int click_count)
+ {
+ /*     warnln("ANDROID input: mouse_event x={} y={} pressed={}", x, y, pressed); */
+     Web::MouseEvent event {};
+@@ -360,7 +360,26 @@ void WebViewImplementationNative::mouse_event(Web::UIEvents::MouseButton button,
+     event.wheel_delta_precision = Web::WheelDeltaPrecision::Discrete;
+     // NB: LibWeb в handle_mouseup отбрасывает событие, если click_count <= 0
+     //     (m_mousedown_click_count), поэтому без этого клик никогда не синтезируется.
+-    event.click_count = 1;
++    //     Для выделения слова двойным нажатием клиент передаёт 2.
++    event.click_count = click_count;
++
++    enqueue_input_event(move(event));
++}
++
++void WebViewImplementationNative::mouse_move(Web::UIEvents::MouseButton button, float x, float y, float raw_x, float raw_y)
++{
++    Web::MouseEvent event {};
++    event.type = Web::MouseEvent::Type::MouseMove;
++    event.position = Gfx::IntPoint { static_cast<int>(x), static_cast<int>(y) }.to_type<Web::DevicePixels>();
++    event.screen_position = Gfx::IntPoint { static_cast<int>(raw_x), static_cast<int>(raw_y) }.to_type<Web::DevicePixels>();
++    event.button = button;
++    // Кнопка остаётся зажатой: LibWeb по этому признаку расширяет выделение.
++    event.buttons = static_cast<Web::UIEvents::MouseButton>(static_cast<u32>(button));
++    event.modifiers = Web::UIEvents::KeyModifier::Mod_None;
++    event.wheel_delta_x = 0;
++    event.wheel_delta_y = 0;
++    event.wheel_delta_precision = Web::WheelDeltaPrecision::Discrete;
++    event.click_count = 0;
+ 
+     enqueue_input_event(move(event));
+ }
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 35826aa3a9..5d0642d100 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -32,7 +32,9 @@ public:
+     void set_device_pixel_ratio(double device_pixel_ratio);
+     void set_zoom_level(double zoom_level);
+ 
+-    void mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y);
++    void mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y, int click_count = 1);
++    // Движение с зажатой кнопкой: нужно для выделения текста перетаскиванием.
++    void mouse_move(Web::UIEvents::MouseButton button, float x, float y, float raw_x, float raw_y);
+     // Отправляет Backspace в движок (нужен IME для удаления символов).
+     void send_backspace();
+     // Клавиатурное событие из Android: key_code — android.view.KeyEvent.KEYCODE_*,
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index b45014af09..9f645c5a9c 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -393,21 +393,23 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, job
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat);
++Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint event_type, jfloat x, jfloat y, jfloat raw_x, jfloat raw_y)
++Java_org_serenityos_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint event_type, jfloat x, jfloat y, jfloat raw_x, jfloat raw_y, jint click_count)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+ 
+     // These integers are defined in Android's MotionEvent.
+     // See https://developer.android.com/reference/android/view/MotionEvent#constants_1
+     bool pressed = event_type == 0;
+-    // ACTION_MOVE тоже означает «палец прижат», но для веба это движение без нажатия.
+-    if (event_type == 2)
++    // ACTION_MOVE с зажатой кнопкой — это перетаскивание (выделение текста).
++    if (event_type == 2) {
++        impl->mouse_move(Web::UIEvents::MouseButton::Primary, x, y, raw_x, raw_y);
+         return;
++    }
+ 
+-    impl->mouse_event(Web::UIEvents::MouseButton::Primary, pressed, x, y, raw_x, raw_y);
++    impl->mouse_event(Web::UIEvents::MouseButton::Primary, pressed, x, y, raw_x, raw_y, click_count);
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 67c86fd4c6..b49a4aae0c 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -260,6 +260,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var longPressRunnable: Runnable? = null
+     private var longPressX = 0f
+     private var longPressY = 0f
++    // Длинное нажатие начало выделение текста: движение расширяет его, а не прокручивает страницу.
++    private var isSelecting = false
+     private val longPressHandler = android.os.Handler(android.os.Looper.getMainLooper())
+ 
+     private var pinchStartDistance = 0f
+@@ -341,7 +343,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     if (touchSlopReached || isPinching)
+                         return@Runnable
+                     touchSlopReached = true
+-                    viewImpl.contextMenuEvent(longPressX, longPressY)
++                    // Начинаем выделение: двойной клик выделяет слово под пальцем,
++                    // дальнейшее движение с зажатой кнопкой расширит выделение.
++                    isSelecting = true
++                    viewImpl.mouseEvent(MotionEvent.ACTION_DOWN, longPressX, longPressY, longPressX, longPressY, clickCount = 2)
+                 }
+                 longPressRunnable = runnable
+                 longPressHandler.postDelayed(runnable, 500L)
+@@ -351,6 +356,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+             MotionEvent.ACTION_MOVE -> {
+                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                 longPressRunnable = null
++                if (isSelecting) {
++                    viewImpl.mouseMove(event.x, event.y, event.rawX, event.rawY)
++                    lastTouchY = event.y
++                    lastTouchX = event.x
++                    return true
++                }
+                 val dy = event.y - lastTouchY
+                 val dx = event.x - lastTouchX
+                 lastTouchY = event.y
+@@ -372,6 +383,14 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+             MotionEvent.ACTION_UP -> {
+                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                 longPressRunnable = null
++                if (isSelecting) {
++                    isSelecting = false
++                    touchSlopReached = false
++                    viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)
++                    // Меню показываем после выделения: «Копировать выделенное», «Выделить всё» и т. д.
++                    viewImpl.contextMenuEvent(event.x, event.y)
++                    return true
++                }
+                 if (!touchSlopReached) {
+                     // Короткое касание без движения — это тап: отправляем нажатие и отпускание.
+                     viewImpl.mouseEvent(MotionEvent.ACTION_DOWN, downX, downY, event.rawX, event.rawY)
+@@ -385,6 +404,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+             MotionEvent.ACTION_CANCEL -> {
+                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                 longPressRunnable = null
++                if (isSelecting) {
++                    isSelecting = false
++                    viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)
++                }
+                 touchSlopReached = false
+                 return true
+             }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index ad47aa0479..5c1ae44ddb 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -78,8 +78,13 @@ class WebViewImplementation(private val view: WebView) {
+         nativeSetDevicePixelRatio(nativeInstance, ratio)
+     }
+ 
+-    fun mouseEvent(eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float) {
+-        nativeMouseEvent(nativeInstance, eventType, x, y, rawX, rawY)
++    fun mouseEvent(eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int = 1) {
++        nativeMouseEvent(nativeInstance, eventType, x, y, rawX, rawY, clickCount)
++    }
++
++    /** Движение с зажатой кнопкой: расширяет выделение текста. */
++    fun mouseMove(x: Float, y: Float, rawX: Float, rawY: Float) {
++        nativeMouseEvent(nativeInstance, 2, x, y, rawX, rawY, 1)
+     }
+ 
+     fun wheelEvent(x: Float, y: Float, deltaX: Float, deltaY: Float) {
+@@ -272,7 +277,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeSetViewportGeometry(instance: Long, w: Int, h: Int)
+     private external fun nativeSetDevicePixelRatio(instance: Long, ratio: Float)
+     private external fun nativeLoadURL(instance: Long, url: String)
+-    private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float)
++    private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int)
+     private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float)
+     private external fun nativeCanGoBack(instance: Long): Boolean
+     private external fun nativeCanGoForward(instance: Long): Boolean

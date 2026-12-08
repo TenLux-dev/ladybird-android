@@ -1,0 +1,102 @@
+From ae122f3ffda56d2620906c712ae3588960050103 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 19:06:44 +1000
+Subject: [PATCH 19/73] UI/Android: Lay out start page tiles in weighted rows
+
+---
+ .../org/serenityos/ladybird/StartPageView.kt  | 32 +++++++++++++------
+ UI/Android/src/main/res/layout/start_page.xml |  4 +--
+ 2 files changed, 24 insertions(+), 12 deletions(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+index 05ce3e1921..84ea48e094 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+@@ -18,7 +18,6 @@ import android.view.View
+ import android.view.inputmethod.EditorInfo
+ import android.view.inputmethod.InputMethodManager
+ import android.widget.EditText
+-import android.widget.GridLayout
+ import android.widget.LinearLayout
+ import android.widget.TextView
+ 
+@@ -31,7 +30,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
+ 
+     private val palette = Palette()
+     private lateinit var searchField: EditText
+-    private lateinit var tiles: GridLayout
++    private lateinit var tiles: LinearLayout
+     private lateinit var recentContainer: LinearLayout
+     private lateinit var tilesTitle: TextView
+     private lateinit var recentTitle: TextView
+@@ -95,8 +94,24 @@ class StartPageView(context: Context) : LinearLayout(context) {
+         tiles.visibility = if (frequent.isEmpty()) View.GONE else View.VISIBLE
+         tilesTitle.visibility = tiles.visibility
+         if (frequent.isNotEmpty()) {
+-            val cellWidth = (resources.displayMetrics.widthPixels - 2 * dp(18)) / 4
+-            frequent.forEach { visit -> tiles.addView(makeTile(visit, cellWidth)) }
++            // Ряды по четыре плитки: ширина ячейки — вес, поэтому последняя плитка
++            // не вылезает за край и подпись аккуратно обрезается многоточием.
++            frequent.chunked(COLUMNS).forEach { chunk ->
++                val row = LinearLayout(context)
++                row.orientation = HORIZONTAL
++                row.layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
++                chunk.forEach { visit ->
++                    val cell = makeTile(visit)
++                    cell.layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
++                    row.addView(cell)
++                }
++                repeat(COLUMNS - chunk.size) {
++                    val filler = View(context)
++                    filler.layoutParams = LayoutParams(0, 1, 1f)
++                    row.addView(filler)
++                }
++                tiles.addView(row)
++            }
+         }
+ 
+         val recent = store.recent(RECENT_COUNT)
+@@ -117,15 +132,11 @@ class StartPageView(context: Context) : LinearLayout(context) {
+         }
+     }
+ 
+-    private fun makeTile(visit: VisitStore.Visit, cellWidth: Int): View {
++    private fun makeTile(visit: VisitStore.Visit): View {
+         val cell = LinearLayout(context)
+         cell.orientation = VERTICAL
+         cell.gravity = Gravity.CENTER_HORIZONTAL
+-        cell.setPadding(0, 0, 0, dp(10))
+-        val params = GridLayout.LayoutParams()
+-        params.width = cellWidth
+-        params.height = GridLayout.LayoutParams.WRAP_CONTENT
+-        cell.layoutParams = params
++        cell.setPadding(dp(2), 0, dp(2), dp(10))
+ 
+         val size = dp(58)
+         val box = android.widget.FrameLayout(context)
+@@ -267,6 +278,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
+     }
+ 
+     private companion object {
++        const val COLUMNS = 4
+         const val TILE_COUNT = 8
+         const val RECENT_COUNT = 3
+     }
+diff --git a/UI/Android/src/main/res/layout/start_page.xml b/UI/Android/src/main/res/layout/start_page.xml
+index 6f2c22c34c..65e3bfe2fe 100644
+--- a/UI/Android/src/main/res/layout/start_page.xml
++++ b/UI/Android/src/main/res/layout/start_page.xml
+@@ -38,11 +38,11 @@
+         android:textColor="#8A8A8A"
+         android:textSize="11.5sp" />
+ 
+-    <GridLayout
++    <LinearLayout
+         android:id="@+id/start_tiles"
+         android:layout_width="match_parent"
+         android:layout_height="wrap_content"
+-        android:columnCount="4" />
++        android:orientation="vertical" />
+ 
+     <TextView
+         android:id="@+id/start_recent_title"

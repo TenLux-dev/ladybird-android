@@ -1,0 +1,174 @@
+From 44cd8251b0a95418140033c4d467dfb72ee92eb4 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 16:18:37 +1000
+Subject: [PATCH 11/73] UI/Android: tabs work - keep WebContent client
+ connections alive, no spare process
+
+---
+ Libraries/LibWebView/Application.cpp            |  8 ++++++++
+ Services/WebContent/ConnectionFromClient.cpp    |  1 -
+ .../src/main/cpp/AndroidHelperServices.cpp      |  1 -
+ UI/Android/src/main/cpp/WebContentService.cpp   | 17 +++++++++++++----
+ .../main/cpp/WebViewImplementationNative.cpp    |  4 ----
+ .../main/cpp/WebViewImplementationNativeJNI.cpp |  3 ---
+ .../org/serenityos/ladybird/LadybirdActivity.kt |  4 ++--
+ 7 files changed, 23 insertions(+), 15 deletions(-)
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index f5b2cfa005..707bb17940 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -1180,6 +1180,8 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
+         entry.document_state.origin = URL::Origin::create_opaque();
+         return entry;
+     }();
++#if defined(AK_OS_ANDROID)
++#endif
+     client->async_initialize(initial_page_id, move(remote_navigables), root_navigable_id, cross_process_id_allocator, initial_history_entry, initial_document_id, system_visibility_state);
+ 
+     if (!navigable_to_adopt.has_value())
+@@ -1763,6 +1765,12 @@ ErrorOr<Application::ChildFrameWebContentProcess> Application::launch_child_fram
+ 
+ void Application::launch_spare_web_content_process()
+ {
++#if defined(AK_OS_ANDROID)
++    // Android-порт не умеет поднимать отдельный WebContent-процесс «заранее»: сервис один на приложение,
++    // и запасное соединение не доинициализируется (страница новой вкладки остаётся пустой).
++    // Процесс поднимаем прямо при создании вкладки.
++    return;
++#endif
+     // Spare WebContent processes inherit the active WebDriver endpoint, but they are not part of the
+     // session and can race browser shutdown while bootstrapping.
+     if (browser_options().webdriver_browser_endpoint.has_value())
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index bb043dff34..f8636588c1 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -198,7 +198,6 @@ void ConnectionFromClient::set_font_service(IPC::TransportHandle handle, IPC::Fi
+ 
+ void ConnectionFromClient::initialize(Web::PageId initial_page_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::CrossProcessIdAllocator cross_process_id_allocator, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId initial_document_id, Web::HTML::VisibilityState system_visibility_state)
+ {
+-    warnln("ANDROID wcs: initialize page={} remote_navigables={}", initial_page_id.value(), remote_navigables.size());
+     m_page_host->initialize(initial_page_id, move(remote_navigables), root_navigable_id, cross_process_id_allocator, move(initial_history_entry), initial_document_id, system_visibility_state);
+ }
+ 
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+index e0d2fd5450..49d1dcb972 100755
+--- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -88,7 +88,6 @@ static ErrorOr<NonnullOwnPtr<IPC::Transport>> launch_helper_service(WebView::Pro
+ 
+     // ВАЖНО: второй конец сокета НЕ закрываем — его забирает Java-сторона через
+     // ParcelFileDescriptor.adoptFd() уже после onServiceConnected, то есть асинхронно.
+-
+     auto socket = TRY(Core::LocalSocket::adopt_fd(socket_fds[0]));
+     TRY(socket->set_blocking(true));
+     return make<IPC::Transport>(move(socket));
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 3e003fb34e..7b6af61430 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -50,13 +50,24 @@ ErrorOr<void> connect_to_resource_loader(GC::Heap& heap, IPC::TransportHandle co
+ // подключения принимаются на том же потоке (LibWeb привязан к потоку агента).
+ static NeverDestroyed<RefPtr<Core::WeakEventLoopReference>> s_loop_weak;
+ 
++// Живые соединения с UI-процессом. Соединение обязано жить, пока жив его сокет: если не держать
++// ссылку, соединение разрушается сразу после настройки, и сообщения (в том числе initialize страницы)
++// никто не читает. Закрытые соединения вычищаем при следующем подключении.
++static Vector<RefPtr<WebContent::ConnectionFromClient>>& live_client_connections()
++{
++    static auto* connections = new Vector<RefPtr<WebContent::ConnectionFromClient>>();
++    return *connections;
++}
++
+ // Подключает очередной клиент (UI-процесс) к этому WebContent-процессу.
+ static void setup_client_connection(int ipc_socket)
+ {
+-    warnln("ANDROID wcs: setup_client_connection fd={}", ipc_socket);
+     auto webcontent_socket = MUST(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto webcontent_client = IPC::new_client_connection<WebContent::ConnectionFromClient>(make<IPC::Transport>(move(webcontent_socket)), true);
+-    warnln("ANDROID wcs: клиент создан");
++
++    auto& live = live_client_connections();
++    live.remove_all_matching([](auto& client) { return !client->is_open(); });
++    live.append(webcontent_client);
+ 
+     auto& heap = Web::Bindings::main_thread_vm().heap();
+ 
+@@ -90,10 +101,8 @@ int run_web_content_process(int ipc_socket)
+         // событий нельзя: поток мог уже обслуживать предыдущее подключение и у него остался
+         // зарегистрированный цикл — получаем VERIFICATION FAILED и падение процесса WebContent.
+         // Передаём сокет на поток первого соединения, где живут LibWeb и агент.
+-        warnln("ANDROID loop: второе подключение fd={} — перенаправляем на поток цикла", ipc_socket);
+         auto loop_ref = *s_loop_weak;
+         if (!loop_ref) {
+-            warnln("ANDROID loop: цикла нет, соединение потеряно");
+             return 0;
+         }
+         if (auto strong_loop = loop_ref->take())
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 1decd236ec..36682f78c6 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -22,15 +22,11 @@ namespace Ladybird {
+ 
+ NonnullOwnPtr<WebViewImplementationNative> WebViewImplementationNative::create(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+ {
+-    warnln("ANDROID tab: create() старт");
+     auto view = adopt_own(*new WebViewImplementationNative(thiz, move(theme), viewport_size));
+-    warnln("ANDROID tab: конструктор отработал");
+     view->initialize_tab(Web::HTML::VisibilityState::Visible);
+-    warnln("ANDROID tab: initialize_tab отработал");
+     // На Android процесса Compositor нет: кадры должны приходить в CPU-память
+     // (backing store), иначе рисовать нечего.
+     view->set_presents_from_cpu_memory(true);
+-    warnln("ANDROID tab: create() готов");
+     return view;
+ }
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 2229d1bdf2..c29aab97fd 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -60,11 +60,9 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, job
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env, jobject thiz)
+ {
+-    warnln("ANDROID tab: nativeObjectInit старт");
+     auto ref = env->NewGlobalRef(thiz);
+     // Пустая тема: Android-вью использует системные цвета по умолчанию.
+     auto view = WebViewImplementationNative::create(ref, {}, { 1, 1 }).leak_ptr();
+-    warnln("ANDROID tab: nativeObjectInit готов");
+     return reinterpret_cast<jlong>(view);
+ }
+ 
+@@ -113,7 +111,6 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv*, jobjec
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jobject /* thiz */, jlong instance, jstring url)
+ {
+-    warnln("ANDROID tab: loadURL вызван");
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     char const* raw_url = env->GetStringUTFChars(url, nullptr);
+     auto raw_url_string = StringView { raw_url, strlen(raw_url) };
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index af6dcbc892..d09f4b5da9 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -142,7 +142,7 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+ 
+         // Первая вкладка использует web-view из разметки.
+-        val startUrl = intent.dataString ?: "https://ladybird.dev"
++        val startUrl = intent.dataString ?: "https://ladybird.org"
+         bindTab(TabState(binding.webView), startUrl, isFirst = true)
+         updateTabsButton()
+     }
+@@ -215,7 +215,7 @@ class LadybirdActivity : AppCompatActivity() {
+         return inflated as WebView
+     }
+ 
+-    private fun openNewTab(url: String = "https://ladybird.dev") {
++    private fun openNewTab(url: String = "https://ladybird.org") {
+         android.util.Log.i("LadybirdTab", "openNewTab: инфлейт")
+         val webView = inflateTabView()
+         android.util.Log.i("LadybirdTab", "openNewTab: addView")

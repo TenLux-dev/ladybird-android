@@ -1,0 +1,117 @@
+From f7e0b26dd6f510257a618d58fd18e5b9dfd072fe Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 05:43:59 +1000
+Subject: [PATCH 45/73] LibGfx: Find fonts for uncovered code points on Android
+
+---
+ Libraries/LibGfx/Font/PathFontProvider.cpp | 62 +++++++++++++++++++++-
+ Libraries/LibGfx/Font/PathFontProvider.h   |  9 ++++
+ 2 files changed, 70 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibGfx/Font/PathFontProvider.cpp b/Libraries/LibGfx/Font/PathFontProvider.cpp
+index ffba6c2f39..aee4ed5468 100644
+--- a/Libraries/LibGfx/Font/PathFontProvider.cpp
++++ b/Libraries/LibGfx/Font/PathFontProvider.cpp
+@@ -43,7 +43,10 @@ static u32 number_of_fonts_in_ttc(ReadonlyBytes bytes)
+ 
+ void PathFontProvider::load_all_fonts_from_uri(StringView uri)
+ {
+-    for_each_typeface_in_uri(uri, m_loaded_paths, [this](String const&, u32, FontFileFormat, NonnullRefPtr<Typeface> font) {
++    for_each_typeface_in_uri(uri, m_loaded_paths, [this](String const& filesystem_path, u32, FontFileFormat, NonnullRefPtr<Typeface> font) {
++#if defined(AK_OS_ANDROID)
++        m_path_by_typeface.set(font.ptr(), filesystem_path);
++#endif
+         auto& family = m_typeface_by_family.ensure(font->family(), [] {
+             return Vector<NonnullRefPtr<Typeface>> {};
+         });
+@@ -109,6 +112,63 @@ void PathFontProvider::for_each_typeface_in_uri(StringView uri, HashTable<String
+     });
+ }
+ 
++#if defined(AK_OS_ANDROID)
++// NB: На Android нет fontconfig/DirectWrite/CoreText, поэтому SystemFontMatcher ничего не находит и
++//     эмодзи остаются «тофу». Здесь обходим загруженные шрифты и ищем тот, где есть нужный кодпоинт.
++RefPtr<Gfx::Font> PathFontProvider::get_font_for_code_point(u32 code_point, float point_size, u16 weight, u16 width, u8 slope, bool prefer_color_emoji)
++{
++    (void)weight;
++    (void)width;
++    (void)slope;
++
++    // Региональные индикаторы (флаги) на Android собраны в отдельный NotoColorEmojiFlags.ttf.
++    bool const is_regional_indicator = code_point >= 0x1F1E6 && code_point <= 0x1F1FF;
++
++    RefPtr<Typeface> best;
++    RefPtr<Typeface> symbol;
++    RefPtr<Typeface> symbol_flags;
++    RefPtr<Typeface> symbol_other;
++    RefPtr<Typeface> flags_font_without_coverage;
++    for (auto const& entry : m_typeface_by_family) {
++        for (auto const& face : entry.value) {
++            auto const path = m_path_by_typeface.get(face.ptr());
++            bool const is_flags = path.has_value() && path->contains("Flags"sv);
++            if (is_flags && !flags_font_without_coverage)
++                flags_font_without_coverage = face;
++
++            if (face->glyph_id_for_code_point(code_point) == 0)
++                continue;
++            // Сначала пробуем символьные шрифты (Noto Color Emoji помечен как символьный).
++            if (face->description().is_symbol_font()) {
++                if (is_flags) {
++                    if (!symbol_flags)
++                        symbol_flags = face;
++                    continue;
++                }
++                if (!symbol_other)
++                    symbol_other = face;
++                if (!symbol)
++                    symbol = face;
++                continue;
++            }
++            if (!best)
++                best = face;
++        }
++    }
++    if (is_regional_indicator && (symbol_flags || flags_font_without_coverage)) {
++        auto const& flags = symbol_flags ? symbol_flags : flags_font_without_coverage;
++        return flags->font(point_size, {}, {});
++    }
++    if (prefer_color_emoji && symbol_other)
++        return symbol_other->font(point_size, {}, {});
++    if (symbol)
++        return symbol->font(point_size, {}, {});
++    if (best)
++        return best->font(point_size, {}, {});
++    return nullptr;
++}
++#endif
++
+ RefPtr<Gfx::Font> PathFontProvider::get_font(FlyString const& family, float point_size, unsigned weight, unsigned width, unsigned slope, Optional<FontVariationSettings> const& font_variation_settings, Optional<Gfx::ShapeFeatures> const& shape_features)
+ {
+     auto const compute_default_font_variation_settings = [&](unsigned weight, unsigned width) {
+diff --git a/Libraries/LibGfx/Font/PathFontProvider.h b/Libraries/LibGfx/Font/PathFontProvider.h
+index dfbe644af0..795022b474 100644
+--- a/Libraries/LibGfx/Font/PathFontProvider.h
++++ b/Libraries/LibGfx/Font/PathFontProvider.h
+@@ -30,6 +30,10 @@ public:
+     static void for_each_typeface_in_uri(StringView, HashTable<String>& loaded_paths, Function<void(String const& path, u32 ttc_index, FontFileFormat, NonnullRefPtr<Typeface>)>);
+ 
+     virtual RefPtr<Gfx::Font> get_font(FlyString const& family, float point_size, unsigned weight, unsigned width, unsigned slope, Optional<FontVariationSettings> const& font_variation_settings = {}, Optional<Gfx::ShapeFeatures> const& shape_features = {}) override;
++#if defined(AK_OS_ANDROID)
++    // На Android нет системного матчера шрифтов, поэтому покрытие ищем по загруженным шрифтам.
++    virtual RefPtr<Gfx::Font> get_font_for_code_point(u32 code_point, float point_size, u16 weight, u16 width, u8 slope, bool prefer_color_emoji) override;
++#endif
+     virtual void for_each_typeface_with_family_name(FlyString const& family_name, Function<void(Typeface const&)>) override;
+ 
+ private:
+@@ -39,6 +43,11 @@ private:
+     // multiple times when overlapping font directories are walked (fontconfig commonly
+     // returns nested entries like /usr/share/fonts and /usr/share/fonts/truetype).
+     HashTable<String> m_loaded_paths;
++#if defined(AK_OS_ANDROID)
++    // Путь к файлу для каждого загруженного начертания: нужен, чтобы отличить
++    // NotoColorEmojiFlags.ttf (флаги) от основного эмодзи-шрифта.
++    HashMap<Typeface const*, String> m_path_by_typeface;
++#endif
+ };
+ 
+ }

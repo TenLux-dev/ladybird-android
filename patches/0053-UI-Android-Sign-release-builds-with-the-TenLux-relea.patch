@@ -1,0 +1,49 @@
+From a48e5a413c458bb51d6bce444aa06899f86e61bf Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 08:26:17 +1000
+Subject: [PATCH 53/73] UI/Android: Sign release builds with the TenLux release
+ key when it is available
+
+---
+ UI/Android/build.gradle.kts | 26 +++++++++++++++++++++++---
+ 1 file changed, 23 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 863506f080..ca57dad6b1 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -54,11 +54,31 @@ android {
+         }
+     }
+ 
++    // Релизный ключ TenLux берём из окружения (файл лежит в _private, в репозиторий не попадает):
++    // export LB_KEYSTORE / LB_KEYSTORE_PASSWORD / LB_KEY_ALIAS / LB_KEY_PASSWORD.
++    val releaseKeystorePath = System.getenv("LB_KEYSTORE")
++    val releaseKeystorePassword = System.getenv("LB_KEYSTORE_PASSWORD")
++    val releaseKeyAlias = System.getenv("LB_KEY_ALIAS") ?: "ladybird"
++    val releaseKeyPassword = System.getenv("LB_KEY_PASSWORD") ?: releaseKeystorePassword
++    val hasReleaseKey = releaseKeystorePath != null && releaseKeystorePassword != null &&
++        file(releaseKeystorePath).exists()
++
++    signingConfigs {
++        if (hasReleaseKey) {
++            create("release") {
++                storeFile = file(releaseKeystorePath!!)
++                storePassword = releaseKeystorePassword
++                keyAlias = releaseKeyAlias
++                keyPassword = releaseKeyPassword
++            }
++        }
++    }
++
+     buildTypes {
+         release {
+-            // Подписываем release debug-ключом, чтобы APK можно было ставить на тестовый телефон.
+-            // Release-вариант включает оптимизацию: -O2 для C++ и release-профиль для Rust.
+-            signingConfig = signingConfigs.getByName("debug")
++            // С ключом TenLux подписываем им (так APK пойдёт в релиз), без ключа — debug-ключом,
++            // чтобы сборка оставалась рабочей для тестового телефона.
++            signingConfig = if (hasReleaseKey) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
+             isMinifyEnabled = false
+             proguardFiles(
+                 getDefaultProguardFile("proguard-android-optimize.txt"),

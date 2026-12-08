@@ -1,0 +1,31 @@
+From 7cfffadc4dfcce78c2f3c0ac9e2ae0d8b1083fba Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 18:30:41 +1000
+Subject: [PATCH 15/73] LibWebCommon: Report Mobile in the User-Agent on mobile
+ platforms
+
+---
+ Libraries/LibWebCommon/Loader/UserAgent.h | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibWebCommon/Loader/UserAgent.h b/Libraries/LibWebCommon/Loader/UserAgent.h
+index fc2dc719b2..8d1139aa48 100644
+--- a/Libraries/LibWebCommon/Loader/UserAgent.h
++++ b/Libraries/LibWebCommon/Loader/UserAgent.h
+@@ -67,7 +67,15 @@ namespace Web {
+ // NB: Some web servers treat us very badly unless we pretend to be one of the major browsers.
+ //     This token is appended to the User-Agent string to improve compatibility.
+ //     We will need to update this periodically to match a somewhat recent version.
+-#define SAD_COMPATIBILITY_HACK "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
++// NB: Мобильные платформы обязаны назвать себя токеном Mobile: без него сайты отдают
++//     десктопную вёрстку, а клиентская подсказка Sec-CH-UA-Mobile расходится со строкой.
++#if defined(AK_OS_ANDROID) || defined(AK_OS_IOS)
++#    define UA_MOBILE_TOKEN " Mobile"
++#else
++#    define UA_MOBILE_TOKEN ""
++#endif
++
++#define SAD_COMPATIBILITY_HACK "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0" UA_MOBILE_TOKEN " Safari/537.36"
+ 
+ // NB: Servers sniff the parenthesized platform token of the User-Agent string and only recognize
+ //     the frozen tokens sent by major browsers. Reporting the actual OS and CPU here gets us

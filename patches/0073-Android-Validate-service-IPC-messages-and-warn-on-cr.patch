@@ -1,0 +1,111 @@
+From 87e78a86ff42f5d0b59c030989ff702ac46ee5eb Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 16:15:44 +1000
+Subject: [PATCH 73/73] Android: Validate service IPC messages and warn on
+ cross-thread event loop use
+
+---
+ .../cpp/ALooperEventLoopImplementation.cpp    |  7 +++++
+ .../main/cpp/ALooperEventLoopImplementation.h |  5 ++++
+ .../tenlux/ladybird/LadybirdServiceBase.kt    | 28 ++++++++++++++++---
+ 3 files changed, 36 insertions(+), 4 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+index b7d8960d56..b349306d47 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+@@ -175,10 +175,17 @@ int looper_callback(int fd, int events, void* data)
+     return 1;
+ }
+ 
++void ALooperEventLoopImplementation::warn_if_wrong_thread(char const* what) const
++{
++    if (!m_owner_thread.is_current_thread())
++        warnln("ALooperEventLoop: {} вызван из чужого потока (это гонка)", what);
++}
++
+ ALooperEventLoopImplementation::ALooperEventLoopImplementation()
+     : m_event_loop(ALooper_prepare(0))
+     , m_thread_data(&EventLoopThreadData::the())
+ {
++    m_owner_thread = AK::ThreadID::current();
+     ALooper_acquire(m_event_loop);
+ }
+ 
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
+index 8590d7a105..1f6d9360d2 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
+@@ -7,6 +7,7 @@
+ #pragma once
+ 
+ #include <AK/Mutex.h>
++#include <AK/ThreadID.h>
+ #include <AK/Atomic.h>
+ #include <AK/HashMap.h>
+ #include <AK/NonnullOwnPtr.h>
+@@ -87,9 +88,13 @@ private:
+ 
+     ALooperEventLoopImplementation();
+ 
++    void warn_if_wrong_thread(char const* what) const;
++
+     void register_notifier(Core::Notifier&);
+     void unregister_notifier(Core::Notifier&);
+ 
++    // Поток, которому принадлежит цикл: если события приходят из другого, это гонка — пишем в лог.
++    AK::ThreadID m_owner_thread;
+     ALooper* m_event_loop { nullptr };
+     int m_exit_code { 0 };
+     Atomic<bool> m_exit_requested { false };
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
+index 75db1c8ce3..7e51deddd9 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
+@@ -48,13 +48,31 @@ abstract class LadybirdServiceBase(protected val TAG: String) : Service() {
+ 
+ 
+     private fun handleTransferSockets(msg: Message) {
+-        val bundle = msg.data
+-        val ipcSocket = bundle.getParcelable<ParcelFileDescriptor>("IPC_SOCKET")!!
++        val ipcSocket = msg.data.getParcelable<ParcelFileDescriptor>("IPC_SOCKET")
++        if (ipcSocket == null) {
++            Log.e(TAG, "IPC: сообщение без сокета, игнорируем")
++            return
++        }
++        if (!::resourceDir.isInitialized) {
++            // Сокет приходит только после PATH; если порядок нарушен — закрываем fd и не падаем.
++            Log.e(TAG, "IPC: сокет пришёл до пути ресурсов, закрываем")
++            ipcSocket.close()
++            return
++        }
+         createThread(ipcSocket)
+     }
+ 
+     private fun handleSetResourceRoot(msg: Message) {
+-        resourceDir = msg.data.getString("PATH")!!
++        val path = msg.data.getString("PATH")
++        if (path.isNullOrEmpty()) {
++            Log.e(TAG, "IPC: пустой путь ресурсов, игнорируем")
++            return
++        }
++        if (::resourceDir.isInitialized) {
++            Log.w(TAG, "IPC: повторная установка пути ресурсов, игнорируем")
++            return
++        }
++        resourceDir = path
+         initNativeCode(resourceDir, TAG, timerService)
+     }
+ 
+@@ -85,8 +103,10 @@ abstract class LadybirdServiceBase(protected val TAG: String) : Service() {
+ 
+                     else -> {
+                         val ret = service.get()?.handleServiceSpecificMessage(msg)
+-                        if (ret == null || !ret)
++                        if (ret == null || !ret) {
++                            Log.w("LadybirdIPC", "IPC: неизвестное сообщение what=${msg.what}")
+                             super.handleMessage(msg)
++                        }
+                     }
+                 }
+             }

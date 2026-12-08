@@ -1,0 +1,332 @@
+From ff6de9a235fbc3d0ffba3a95210c702af8c97041 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 22:58:55 +1000
+Subject: [PATCH 32/73] UI/Android: Show window.open popups as tabs and close
+ them with window.close
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 54 ++++++++++++++++-
+ .../main/cpp/WebViewImplementationNative.h    | 12 ++++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 28 +++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 59 +++++++++++++++++--
+ .../java/org/serenityos/ladybird/WebView.kt   | 11 ++++
+ .../ladybird/WebViewImplementation.kt         | 18 ++++++
+ 6 files changed, 175 insertions(+), 7 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index e7140c58d3..d23367db14 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -26,13 +26,33 @@ NonnullOwnPtr<WebViewImplementationNative> WebViewImplementationNative::create(j
+ {
+     auto view = adopt_own(*new WebViewImplementationNative(thiz, move(theme), viewport_size));
+     view->initialize_tab(Web::HTML::VisibilityState::Visible);
++    view->finish_setup();
++    return view;
++}
++
++NonnullOwnPtr<WebViewImplementationNative> WebViewImplementationNative::create_for_popup(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, WebView::CanonicalTraversable& traversable)
++{
++    auto view = adopt_own(*new WebViewImplementationNative(thiz, move(theme), viewport_size));
++    view->attach_traversable(traversable);
++    view->finish_setup();
++    return view;
++}
++
++void WebViewImplementationNative::attach_traversable(WebView::CanonicalTraversable& traversable)
++{
++    // Страницу для всплывающего окна уже создал процесс страницы, поэтому не зовём
++    // open_page_for_new_tab, а просто показываем существующую traversable.
++    initialize_tab(Web::HTML::VisibilityState::Visible, traversable);
++}
++
++void WebViewImplementationNative::finish_setup()
++{
+     // Консоль JS приходит в UI только по запросу: просим сообщения и ошибки,
+     // чтобы видеть в logcat, почему страница осталась пустой.
+-    view->start_sending_console_output(true, true);
++    start_sending_console_output(true, true);
+     // На Android процесса Compositor нет: кадры должны приходить в CPU-память
+     // (backing store), иначе рисовать нечего.
+-    view->set_presents_from_cpu_memory(true);
+-    return view;
++    set_presents_from_cpu_memory(true);
+ }
+ 
+ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+@@ -149,6 +169,34 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         // нельзя: она будет показывать предыдущую страницу. Источник истины — on_url_change.
+         (void)this;
+     };
++
++    // Страница закрыла своё окно (window.close в попапе) — говорим Kotlin убрать вкладку.
++    on_close = [this]() {
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_close_method);
++    };
++
++    // Всплывающее окно (window.open, target=_blank): страница уже создана процессом страницы,
++    // ему нужен только видимый view. Просим Kotlin открыть вкладку и вернуть её идентификатор.
++    on_new_web_view = [this](Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints, WebView::CanonicalTraversable& traversable) -> String {
++        JavaEnvironment env(global_vm);
++        auto* jni_env = env.get();
++        auto handle = jni_env->CallObjectMethod(m_java_instance, on_new_web_view_method,
++            static_cast<jboolean>(activate_tab == Web::HTML::ActivateTab::Yes),
++            reinterpret_cast<jlong>(&traversable));
++        if (!handle)
++            return {};
++        auto* string = static_cast<jstring>(handle);
++        auto const* chars = jni_env->GetStringUTFChars(string, nullptr);
++        String result;
++        if (chars) {
++            result = MUST(String::from_utf8(StringView { chars, strlen(chars) }));
++            jni_env->ReleaseStringUTFChars(string, chars);
++        }
++        jni_env->DeleteLocalRef(handle);
++        warnln("ANDROID popup: новая вкладка для всплывающего окна, handle={}", result);
++        return result;
++    };
+ }
+ 
+ WebViewImplementationNative::~WebViewImplementationNative() = default;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 11e7661ef8..975455cfe3 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -19,6 +19,9 @@ namespace Ladybird {
+ class WebViewImplementationNative final : public WebView::HeadlessWebView {
+ public:
+     static NonnullOwnPtr<WebViewImplementationNative> create(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
++    // Вкладка под всплывающее окно: страница уже создана в процессе страницы, поэтому
++    // собственную не заводим, а показываем ту же traversable.
++    static NonnullOwnPtr<WebViewImplementationNative> create_for_popup(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size, WebView::CanonicalTraversable& traversable);
+     virtual ~WebViewImplementationNative() override;
+ 
+     jobject java_instance() const { return m_java_instance; }
+@@ -47,10 +50,19 @@ public:
+     static jmethodID on_favicon_method;
+     // Прогресс загрузки: сколько запросов страницы ещё в работе и сколько уже готово.
+     static jmethodID on_network_progress_method;
++    // Всплывающее окно: просим Kotlin создать вкладку и вернуть её идентификатор.
++    static jmethodID on_new_web_view_method;
++    // Окно закрыто страницей (window.close) — вкладку пора убрать.
++    static jmethodID on_close_method;
+ 
+ private:
+     WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
+ 
++    // Привязать к этой вкладке уже созданную движком traversable.
++    void attach_traversable(WebView::CanonicalTraversable& traversable);
++    // Общая часть создания вкладки: консоль и отрисовка в CPU-память.
++    void finish_setup();
++
+     // ^WebView::ViewImplementation
+     virtual void did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage_rect) override;
+     // Движок сообщает о смене состояния вкладки: обновляем доступность кнопок назад/вперёд.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index d6f5a0cd48..6de2c81e90 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -17,6 +17,8 @@ jmethodID WebViewImplementationNative::on_loading_state_method;
+ jmethodID WebViewImplementationNative::on_navigation_state_method;
+ jmethodID WebViewImplementationNative::on_favicon_method;
+ jmethodID WebViewImplementationNative::on_network_progress_method;
++jmethodID WebViewImplementationNative::on_new_web_view_method;
++jmethodID WebViewImplementationNative::on_close_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -64,11 +66,24 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_network_progress_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onNewWebViewRequested", "(ZJ)Ljava/lang/String;");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_new_web_view_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onClosed", "()V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_close_method = method;
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, jobject);
+ 
++extern "C" JNIEXPORT jlong JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIEnv*, jobject, jlong);
++
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env, jobject thiz)
+ {
+@@ -78,6 +93,19 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env,
+     return reinterpret_cast<jlong>(view);
+ }
+ 
++extern "C" JNIEXPORT jlong JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIEnv* env, jobject thiz, jlong traversable)
++{
++    auto ref = env->NewGlobalRef(thiz);
++    auto* canonical_traversable = reinterpret_cast<WebView::CanonicalTraversable*>(traversable);
++    if (!canonical_traversable) {
++        env->DeleteGlobalRef(ref);
++        return 0;
++    }
++    auto view = WebViewImplementationNative::create_for_popup(ref, {}, { 1, 1 }, *canonical_traversable).leak_ptr();
++    return reinterpret_cast<jlong>(view);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv*, jobject /* thiz */, jlong);
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index f34e02130d..e7deb9c79d 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -225,10 +225,8 @@ class LadybirdActivity : AppCompatActivity() {
+     // ------------------------------------------------------------------
+ 
+     /** Подписывает колбэки движка вкладки и грузит в неё адрес. */
+-    private fun bindTab(tab: TabState, url: String, isFirst: Boolean = false) {
+-        tabs.add(tab)
+-        activeIndex = tabs.size - 1
+-
++    /** Подписка вкладки на события движка: общая часть для обычных вкладок и всплывающих окон. */
++    private fun attachTabListeners(tab: TabState) {
+         tab.webView.onLoadStart = { loadedUrl: String, _ ->
+             runOnUiThread {
+                 // about:blank прилетает как промежуточное состояние и затирает реальный адрес.
+@@ -288,6 +286,26 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+ 
++        tab.webView.onNewWebViewRequested = { activate, traversable ->
++            createPopupTab(activate, traversable)
++        }
++        tab.webView.onClosed = {
++            // NB: колбэк вызывается из самого движка, а closeTab уничтожает объект, внутри которого
++            // мы сейчас находимся. Поэтому удаление откладываем до следующего обхода очереди.
++            binding.root.post {
++                val index = tabs.indexOf(tab)
++                if (index >= 0)
++                    closeTab(index)
++            }
++        }
++    }
++
++    private fun bindTab(tab: TabState, url: String, isFirst: Boolean = false) {
++        tabs.add(tab)
++        activeIndex = tabs.size - 1
++
++        attachTabListeners(tab)
++
+         tab.webView.initialize(resourceDir)
+         if (url.isEmpty()) {
+             // Новая вкладка без адреса — стартовая страница.
+@@ -340,6 +358,39 @@ class LadybirdActivity : AppCompatActivity() {
+         showBottomBar()
+     }
+ 
++    /**
++     * Вкладка под всплывающее окно: страница уже создана движком (window.open / target=_blank),
++     * поэтому адрес не грузим, а привязываем готовую traversable к новому view.
++     */
++    private fun createPopupTab(activate: Boolean, traversable: Long): String {
++        val webView = inflateTabView()
++        binding.webViewContainer.addView(webView)
++        val tab = TabState(webView)
++        tabs.add(tab)
++        attachTabListeners(tab)
++        webView.initializeForPopup(resourceDir, traversable)
++        tab.atStartPage = false
++        webView.visibility = View.GONE
++        if (activate) {
++            for (other in tabs) {
++                if (other === tab)
++                    continue
++                other.webView.visibility = View.GONE
++                other.webView.setSystemVisibility(false)
++            }
++            activeIndex = tabs.lastIndex
++            webView.visibility = View.VISIBLE
++            webView.setSystemVisibility(true)
++            startPage.visibility = View.GONE
++            binding.progressBar.startLoading()
++            showBottomBar()
++        } else {
++            webView.setSystemVisibility(false)
++        }
++        updateTabsButton()
++        return "android-tab-" + tabs.size
++    }
++
+     private fun switchToTab(index: Int) {
+         if (index !in tabs.indices || index == activeIndex)
+             return
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 17172c9332..80a63b1475 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -47,6 +47,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     /** Прогресс загрузки по сетевым запросам: (в работе, завершено). */
+     var onNetworkProgress: (active: Int, finished: Int) -> Unit = { _, _ -> }
++
++    /** Движок просит открыть вкладку под всплывающее окно (activate, traversable) → идентификатор окна. */
++    var onNewWebViewRequested: (activate: Boolean, traversable: Long) -> String = { _, _ -> "" }
++
++    /** Страница закрыла своё окно — вкладку пора убрать. */
++    var onClosed: () -> Unit = { }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
+ 
+@@ -58,6 +64,11 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.dispose()
+     }
+ 
++    /** Инициализация вкладки под всплывающее окно: страница уже есть в движке. */
++    fun initializeForPopup(resourceDir: String, traversable: Long) {
++        viewImpl.initializeForPopup(traversable)
++    }
++
+     fun loadURL(url: String) {
+         viewImpl.loadURL(url)
+     }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index ff18991cd1..fa6867a2cd 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -29,6 +29,23 @@ class WebViewImplementation(private val view: WebView) {
+         nativeInstance = nativeObjectInit()
+     }
+ 
++    /**
++     * Вкладка под всплывающее окно: движок уже создал страницу, поэтому не заводим
++     * свою, а привязываем существующую traversable к этому view.
++     */
++    fun initializeForPopup(traversable: Long) {
++        nativeInstance = nativeObjectInitForPopup(traversable)
++    }
++
++    /** Движок просит открыть вкладку под всплывающее окно; возвращаем идентификатор окна. */
++    fun onNewWebViewRequested(activate: Boolean, traversable: Long): String =
++        view.onNewWebViewRequested(activate, traversable)
++
++    /** Страница закрыла окно (window.close) — вкладка больше не нужна. */
++    fun onClosed() {
++        view.onClosed()
++    }
++
+     fun dispose() {
+         if (nativeInstance == 0L)
+             return
+@@ -181,6 +198,7 @@ class WebViewImplementation(private val view: WebView) {
+ 
+     // Functions implemented in native code
+     private external fun nativeObjectInit(): Long
++    private external fun nativeObjectInitForPopup(traversable: Long): Long
+     private external fun nativeObjectDispose(instance: Long)
+ 
+     private external fun nativeDrawIntoBitmap(instance: Long, bitmap: Bitmap)

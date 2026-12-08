@@ -1,0 +1,125 @@
+From ffaa1200daf423ba57abdd07f84a3e418ff05db5 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Tue, 8 Dec 2026 00:13:56 +1000
+Subject: [PATCH 37/73] UI/Android: Pinch to zoom the page
+
+---
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 10 ++++
+ .../java/org/serenityos/ladybird/WebView.kt   | 51 +++++++++++++++++++
+ .../ladybird/WebViewImplementation.kt         |  9 ++++
+ 3 files changed, 70 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 9a056bde37..02ed95c96d 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -464,3 +464,13 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeFindInPageEnd(JNIEnv*,
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->find_in_page_end();
+ }
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSetZoomLevel(JNIEnv*, jobject, jlong, jdouble);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeSetZoomLevel(JNIEnv*, jobject, jlong instance, jdouble level)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->set_zoom_level(static_cast<double>(level));
++}
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index d10eeb4fa7..55199543b6 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -247,6 +247,21 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     }
+ 
+     // Последняя позиция пальца: нужна, чтобы превращать drag в прокрутку колесом.
++    // Масштаб страницы и состояние жеста «щипок».
++    private var currentZoom = 1.0
++    private var pinchStartDistance = 0f
++    private var pinchStartZoom = 1.0
++    private var isPinching = false
++
++    /** Расстояние между первыми двумя пальцами — для жеста «щипок». */
++    private fun pointerDistance(event: MotionEvent): Float {
++        if (event.pointerCount < 2)
++            return 0f
++        val dx = event.getX(0) - event.getX(1)
++        val dy = event.getY(0) - event.getY(1)
++        return kotlin.math.hypot(dx, dy)
++    }
++
+     private var lastTouchY: Float = 0f
+     private var lastTouchX: Float = 0f
+     private var touchSlopReached: Boolean = false
+@@ -254,6 +269,42 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var downY: Float = 0f
+ 
+     override fun onTouchEvent(event: MotionEvent): Boolean {
++        // Щипок двумя пальцами: пока палец не один, прокрутку не отправляем,
++        // а меняем масштаб страницы.
++        when (event.actionMasked) {
++            MotionEvent.ACTION_POINTER_DOWN -> {
++                if (event.pointerCount >= 2) {
++                    pinchStartDistance = pointerDistance(event)
++                    pinchStartZoom = currentZoom
++                    isPinching = true
++                    touchSlopReached = true
++                }
++                return true
++            }
++
++            MotionEvent.ACTION_POINTER_UP -> {
++                if (event.pointerCount - 1 < 2)
++                    isPinching = false
++                return true
++            }
++        }
++        if (isPinching) {
++            if (event.actionMasked == MotionEvent.ACTION_MOVE && event.pointerCount >= 2) {
++                val distance = pointerDistance(event)
++                if (pinchStartDistance > 0f) {
++                    val zoom = (pinchStartZoom * (distance / pinchStartDistance)).coerceIn(0.5, 3.0)
++                    currentZoom = zoom
++                    viewImpl.setZoomLevel(zoom)
++                }
++                return true
++            }
++            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
++                isPinching = false
++                touchSlopReached = false
++                return true
++            }
++        }
++
+         when (event.action) {
+             MotionEvent.ACTION_DOWN -> {
+                 // Ключевой момент: мы перехватываем touch и не вызываем super.onTouchEvent(),
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index ac139c384e..8fe6440483 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -53,6 +53,13 @@ class WebViewImplementation(private val view: WebView) {
+         nativeInstance = 0
+     }
+ 
++    /** Масштаб страницы: 1.0 — как есть, 1.8 — крупнее. */
++    fun setZoomLevel(level: Double) {
++        if (nativeInstance == 0L)
++            return
++        nativeSetZoomLevel(nativeInstance, level)
++    }
++
+     fun loadURL(url: String) {
+         if (nativeInstance == 0L)
+             return
+@@ -240,6 +247,8 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeFindInPagePrevious(instance: Long)
+     private external fun nativeFindInPageEnd(instance: Long)
+ 
++    private external fun nativeSetZoomLevel(instance: Long, level: Double)
++
+     private external fun nativeObjectInit(): Long
+     private external fun nativeObjectInitForPopup(traversable: Long): Long
+     private external fun nativeObjectDispose(instance: Long)

@@ -1,0 +1,359 @@
+From ede35cf76886ff90ec4d0ef61012bf00965118e7 Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 21:37:39 +1000
+Subject: [PATCH 30/73] UI/Android: Show real load progress from network
+ activity
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 25 ++++-
+ .../main/cpp/WebViewImplementationNative.h    |  5 +
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  6 ++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 23 +++--
+ .../org/serenityos/ladybird/ProgressLine.kt   | 92 ++++++++++++++-----
+ .../java/org/serenityos/ladybird/WebView.kt   |  3 +
+ .../ladybird/WebViewImplementation.kt         |  5 +
+ 7 files changed, 125 insertions(+), 34 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 7536b681a0..e7140c58d3 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -46,6 +46,9 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+ 
+     // Адресная строка: обновляем её по on_url_change (в момент on_load_start url() ещё старый).
+     on_url_change = [this](URL::URL const& url) {
++        // Новая страница — начинаем считать прогресс заново.
++        m_active_requests = 0;
++        m_finished_requests = 0;
+         JavaEnvironment env(global_vm);
+         auto url_string = env.jstring_from_ak_string(url.serialize());
+         env.get()->CallVoidMethod(m_java_instance, on_load_start_method, url_string, false);
+@@ -67,8 +70,8 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+             return;
+         }
+         if (auto const* log = output.output.get_pointer<WebView::ConsoleLog>()) {
+-            if (log->level != JS::ConsoleLogLevel::Error && log->level != JS::ConsoleLogLevel::Warn)
+-                return;
++            // Временно: пишем все уровни, чтобы увидеть, что страница вообще успевает сказать.
++            (void)log->level;
+             StringBuilder builder;
+             for (size_t index = 0; index < log->arguments.size(); ++index) {
+                 if (index > 0)
+@@ -94,6 +97,24 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->DeleteLocalRef(after);
+     };
+ 
++    // Прогресс загрузки: считаем, сколько запросов страницы ещё в работе, а сколько уже завершилось.
++    // Начало новой навигации сбрасывает счётчики (finished < active — значит, начали заново).
++    on_network_request_started = [this](u64, URL::URL const&, ByteString const&, Vector<HTTP::Header> const&, ByteBuffer, Optional<String>, String, bool, Web::Fetch::Infrastructure::RequestPriority) {
++        m_active_requests++;
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_network_progress_method,
++            static_cast<jint>(m_active_requests), static_cast<jint>(m_finished_requests));
++    };
++
++    on_network_request_finished = [this](u64, u64, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> const&) {
++        if (m_active_requests > 0)
++            m_active_requests--;
++        m_finished_requests++;
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_network_progress_method,
++            static_cast<jint>(m_active_requests), static_cast<jint>(m_finished_requests));
++    };
++
+     // Фавиконка: движок уже скачал и декодировал иконку, нам остаётся отдать её
+     // в Kotlin как PNG (Android-сторона хранит её по хосту для плиток).
+     on_favicon_change = [this](Optional<Gfx::Bitmap const&> favicon) {
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 5b78dadcdd..11e7661ef8 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -45,6 +45,8 @@ public:
+     static jmethodID on_navigation_state_method;
+     // Фавиконка страницы: PNG-байты (или null, если иконки нет).
+     static jmethodID on_favicon_method;
++    // Прогресс загрузки: сколько запросов страницы ещё в работе и сколько уже готово.
++    static jmethodID on_network_progress_method;
+ 
+ private:
+     WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
+@@ -55,6 +57,9 @@ private:
+     virtual void did_change_state() override;
+ 
+     jobject m_java_instance;
++    // Счётчики сетевых запросов текущей загрузки для полосы прогресса.
++    int m_active_requests { 0 };
++    int m_finished_requests { 0 };
+     Gfx::IntSize m_bitmap_size;
+     // Собственная копия последнего кадра (RGBA8888): читать буфер кадра в момент Java-отрисовки небезопасно.
+     ByteBuffer m_snapshot;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 641db60e59..d6f5a0cd48 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -16,6 +16,7 @@ jmethodID WebViewImplementationNative::on_ime_state_method;
+ jmethodID WebViewImplementationNative::on_loading_state_method;
+ jmethodID WebViewImplementationNative::on_navigation_state_method;
+ jmethodID WebViewImplementationNative::on_favicon_method;
++jmethodID WebViewImplementationNative::on_network_progress_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -58,6 +59,11 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_favicon_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onNetworkProgress", "(II)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_network_progress_method = method;
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 3bcd0e8535..f34e02130d 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -245,7 +245,7 @@ class LadybirdActivity : AppCompatActivity() {
+             runOnUiThread {
+                 tab.isLoading = loading
+                 if (tab === tabs.getOrNull(activeIndex)) {
+-                    binding.progressBar.setLoading(loading)
++                    if (loading) binding.progressBar.startLoading() else binding.progressBar.finishLoading()
+                     if (!loading) {
+                         urlEditText.clearFocus()
+                         hideSoftKeyboard()
+@@ -272,6 +272,15 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onFaviconChanged = { png ->
+             runOnUiThread { storeFavicon(tab, png) }
+         }
++        tab.webView.onNetworkProgress = { active, finished ->
++            runOnUiThread {
++                if (tab !== tabs.getOrNull(activeIndex))
++                    return@runOnUiThread
++                val total = active + finished
++                if (tab.isLoading && total > 0)
++                    binding.progressBar.setProgress(finished.toFloat() / total)
++            }
++        }
+         tab.webView.onScrollDirection = { direction ->
+             runOnUiThread {
+                 if (tab === tabs.getOrNull(activeIndex))
+@@ -285,7 +294,7 @@ class LadybirdActivity : AppCompatActivity() {
+             tab.atStartPage = true
+             tab.webView.visibility = View.GONE
+             urlEditText.setText("", TextView.BufferType.EDITABLE)
+-            binding.progressBar.setLoading(false)
++            binding.progressBar.finishLoading()
+             if (tab === tabs.getOrNull(activeIndex)) {
+                 showStartPage(tab)
+                 urlEditText.clearFocus()
+@@ -324,7 +333,7 @@ class LadybirdActivity : AppCompatActivity() {
+         bindTab(newTab, url)
+         if (!newTab.atStartPage) {
+             webView.setSystemVisibility(true)
+-            binding.progressBar.setLoading(true)
++            binding.progressBar.startLoading()
+         }
+         urlEditText.setText("", TextView.BufferType.EDITABLE)
+         updateTabsButton()
+@@ -341,7 +350,7 @@ class LadybirdActivity : AppCompatActivity() {
+         if (tab.atStartPage) {
+             showStartPage(tab)
+             updateTabsButton()
+-            binding.progressBar.setLoading(false)
++            binding.progressBar.finishLoading()
+             return
+         }
+         startPage.visibility = View.GONE
+@@ -350,7 +359,7 @@ class LadybirdActivity : AppCompatActivity() {
+         urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
+         urlEditText.clearFocus()
+         hideSoftKeyboard()
+-        binding.progressBar.setLoading(tab.isLoading)
++        if (tab.isLoading) binding.progressBar.startLoading() else binding.progressBar.finishLoading()
+         updateTabsButton()
+         showBottomBar()
+         scheduleTabRefresh(tab.webView)
+@@ -383,7 +392,7 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.visibility = View.VISIBLE
+         tab.webView.setSystemVisibility(true)
+         urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
+-        binding.progressBar.setLoading(tab.isLoading)
++        if (tab.isLoading) binding.progressBar.startLoading() else binding.progressBar.finishLoading()
+         updateTabsButton()
+     }
+ 
+@@ -565,7 +574,7 @@ class LadybirdActivity : AppCompatActivity() {
+         startPage.refresh(visitStore)
+         urlEditText.setText("", TextView.BufferType.EDITABLE)
+         urlEditText.clearFocus()
+-        binding.progressBar.setLoading(false)
++        binding.progressBar.finishLoading()
+         startPage.clearSearchFocus()
+         hideSoftKeyboard()
+         binding.root.requestFocus()
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt b/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
+index 796c6316a4..b0a9f345ee 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/ProgressLine.kt
+@@ -16,8 +16,11 @@ import android.view.View
+ import android.view.animation.LinearInterpolator
+ 
+ /**
+- * Тонкая полоска загрузки в стиле Lucent: вместо системного «бегунка» —
+- * плавный акцентный сегмент, который едет по полосе, пока страница грузится.
++ * Полоса загрузки в стиле Lucent.
++ *
++ * Пока движок не сообщил, сколько запросов страницы уже готово, по полосе плавно
++ * едет акцентный сегмент. Как только приходит реальный прогресс — полоса растёт
++ * от левого края, а в конце плавно гаснет.
+  */
+ class ProgressLine @JvmOverloads constructor(
+     context: Context,
+@@ -27,9 +30,13 @@ class ProgressLine @JvmOverloads constructor(
+     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         color = Color.parseColor("#3F88E4")
+     }
++
+     private var phase = 0f
+     private var running = false
+-    private val animator = ValueAnimator.ofFloat(0f, 1f).apply {
++    private var determinate: Float? = null
++    private var displayed = 0f
++
++    private val slidingAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+         duration = 1100L
+         interpolator = LinearInterpolator()
+         repeatCount = ValueAnimator.INFINITE
+@@ -39,42 +46,77 @@ class ProgressLine @JvmOverloads constructor(
+         }
+     }
+ 
+-    fun setLoading(loading: Boolean) {
+-        if (loading == running)
++    private var growAnimator: ValueAnimator? = null
++
++    fun startLoading() {
++        if (running)
++            return
++        running = true
++        determinate = null
++        displayed = 0f
++        animate().alpha(1f).setDuration(120L).start()
++        slidingAnimator.start()
++        invalidate()
++    }
++
++    /** Реальный прогресс: 0f — только начали, 1f — всё загрузилось. */
++    fun setProgress(fraction: Float) {
++        if (!running)
+             return
+-        running = loading
+-        if (loading) {
+-            animator.start()
+-            animate().alpha(1f).setDuration(120L).start()
+-        } else {
+-            animator.cancel()
+-            phase = 0f
+-            animate().alpha(0f).setDuration(200L).start()
++        val target = fraction.coerceIn(0.04f, 0.97f)
++        val current = determinate ?: 0.02f
++        if (target <= current)
++            return
++        determinate = target
++        slidingAnimator.cancel()
++        growAnimator?.cancel()
++        growAnimator = ValueAnimator.ofFloat(displayed, target).apply {
++            duration = 280L
++            interpolator = LinearInterpolator()
++            addUpdateListener {
++                displayed = it.animatedValue as Float
++                invalidate()
++            }
++            start()
+         }
++    }
++
++    fun finishLoading() {
++        if (!running)
++            return
++        running = false
++        slidingAnimator.cancel()
++        growAnimator?.cancel()
++        determinate = 1f
++        displayed = 1f
+         invalidate()
++        animate().alpha(0f).setDuration(240L).setStartDelay(140L).start()
+     }
+ 
+     override fun onDraw(canvas: Canvas) {
+         super.onDraw(canvas)
++        val barHeight = height.toFloat().coerceAtLeast(1f)
++        val radius = barHeight / 2f
++
++        val progress = determinate
++        if (progress != null) {
++            val width = width * displayed.coerceIn(0f, 1f)
++            if (width <= 0f)
++                return
++            canvas.drawRoundRect(0f, 0f, width, barHeight, radius, radius, paint)
++            return
++        }
++
+         if (!running)
+             return
+-        val height = height.toFloat().coerceAtLeast(1f)
+         val segment = width * 0.32f
+-        // Едем слева направо, начиная за краем, чтобы не было резкого появления.
+         val offset = -segment + (width + segment) * phase
+-        canvas.drawRoundRect(
+-            offset,
+-            0f,
+-            offset + segment,
+-            height,
+-            height / 2f,
+-            height / 2f,
+-            paint
+-        )
++        canvas.drawRoundRect(offset, 0f, offset + segment, barHeight, radius, radius, paint)
+     }
+ 
+     override fun onDetachedFromWindow() {
+-        animator.cancel()
++        slidingAnimator.cancel()
++        growAnimator?.cancel()
+         super.onDetachedFromWindow()
+     }
+ }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index 6f1f545c9b..5beb3f4326 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -44,6 +44,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     var onNavigationStateChanged: (canGoBack: Boolean, canGoForward: Boolean) -> Unit = { _, _ -> }
+     /** Пришла иконка страницы (PNG) или null, если её нет. */
+     var onFaviconChanged: (png: ByteArray?) -> Unit = { }
++
++    /** Прогресс загрузки по сетевым запросам: (в работе, завершено). */
++    var onNetworkProgress: (active: Int, finished: Int) -> Unit = { _, _ -> }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index 3ab91c7ff6..ff18991cd1 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -174,6 +174,11 @@ class WebViewImplementation(private val view: WebView) {
+         view.onFaviconChanged(png)
+     }
+ 
++    // Вызывается из native: сколько запросов страницы ещё в работе и сколько уже завершилось.
++    fun onNetworkProgress(active: Int, finished: Int) {
++        view.onNetworkProgress(active, finished)
++    }
++
+     // Functions implemented in native code
+     private external fun nativeObjectInit(): Long
+     private external fun nativeObjectDispose(instance: Long)

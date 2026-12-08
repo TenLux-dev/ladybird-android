@@ -1,0 +1,178 @@
+From 8104460b1e5a7517f890c4735de03653e97ad83c Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 23:18:32 +1000
+Subject: [PATCH 33/73] UI/Android: Keep tabs and the active tab across
+ restarts
+
+---
+ Libraries/LibWebView/WebContentPage.cpp       |  2 +-
+ .../main/cpp/WebViewImplementationNative.cpp  | 12 ++--
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  4 +-
+ .../serenityos/ladybird/LadybirdActivity.kt   | 61 +++++++++++++++++++
+ 4 files changed, 70 insertions(+), 9 deletions(-)
+
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+index 6869dfe0f3..bda499c386 100644
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -3085,7 +3085,7 @@ void WebContentPage::did_fail_download(u64 download_id, String error)
+ void WebContentPage::did_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id)
+ {
+ #if defined(AK_OS_ANDROID)
+-    warnln("ANDROID page-load: did_finish_loading page={}", id().value());
++    warnln("ANDROID page-load: did_finish_loading page={} displays_tab={}", id().value(), displays_tab());
+ #endif
+     // NB: Only the page hosting the active document finishes loading it. A page standing in for a document the
+     //     navigable lost, as the page displaying the tab after its process crashed does, finishes loading the stand-in;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index d23367db14..e28d7886b5 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -105,10 +105,10 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+     on_input_method_state_change = [this]() {
+         JavaEnvironment env(global_vm);
+         auto const& state = input_method_state();
+-/*         warnln("ANDROID ime: state enabled={} cursor={} anchor={} before_len={} after_len={}",
+-            state.is_enabled, state.cursor_position, state.anchor_position,
+-            state.text_before_cursor.length_in_code_units(),
+-            state.text_after_cursor.length_in_code_units()); */
++        /* warnln("ANDROID ime: state enabled={} cursor={} anchor={} before_len={} after_len={}",
++        state.is_enabled, state.cursor_position, state.anchor_position,
++        state.text_before_cursor.length_in_code_units(),
++        state.text_after_cursor.length_in_code_units()); */
+         auto before = env.jstring_from_ak_string(state.text_before_cursor.to_utf8());
+         auto after = env.jstring_from_ak_string(state.text_after_cursor.to_utf8());
+         env.get()->CallVoidMethod(m_java_instance, on_ime_state_method, state.is_enabled,
+@@ -420,8 +420,8 @@ void WebViewImplementationNative::key_event(int android_key_code, u32 code_point
+     auto modifiers = static_cast<u32>(modifier_state);
+     constexpr u32 ctrl_mask = 0x1000 | 0x2000; // META_CTRL_ON | META_ALT_ON в Android
+     event.should_insert_text = pressed && code_point != 0 && (modifiers & ctrl_mask) == 0;
+-/*     warnln("ANDROID key: android_code={} web_key={} code_point={} pressed={} insert={}",
+-        android_key_code, static_cast<int>(event.key), code_point, pressed, event.should_insert_text); */
++/* warnln("ANDROID key: android_code={} web_key={} code_point={} pressed={} insert={}",
++        android_key_code, static_cast<int>(event.key), code_point, pressed, event.should_insert_text); */ 
+     if (pressed)
+         event.modifiers = Web::UIEvents::Mod_None;
+     enqueue_input_event(move(event));
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 6de2c81e90..64b9424992 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -195,7 +195,7 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeCommitText(JNIEnv* env,
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     auto value = utf16_from_jstring(env, text);
+-/*     warnln("ANDROID ime: commit_text len={} replace_start={} replace_len={}", value.length_in_code_units(), replacement_start, replacement_length); */
++/* warnln("ANDROID ime: commit_text len={} replace_start={} replace_len={}", value.length_in_code_units(), replacement_start, replacement_length); */
+     impl->commit_text_from_input_method(value, replacement_start, replacement_length);
+ }
+ 
+@@ -207,7 +207,7 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeSetMarkedText(JNIEnv* e
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     auto value = utf16_from_jstring(env, text);
+-/*     warnln("ANDROID ime: set_marked len={}", value.length_in_code_units()); */
++/* warnln("ANDROID ime: set_marked len={}", value.length_in_code_units()); */
+     impl->set_marked_text_from_input_method(value);
+ }
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index e7deb9c79d..4d8584a572 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -217,6 +217,9 @@ class LadybirdActivity : AppCompatActivity() {
+         // Первая вкладка использует web-view из разметки. Без ссылки извне открываем стартовую.
+         val startUrl = intent.dataString ?: ""
+         bindTab(TabState(binding.webView), startUrl, isFirst = true)
++        // Запуск без явного адреса — возвращаем вкладки прошлого раза.
++        if (startUrl.isEmpty())
++            restoreSession()
+         updateTabsButton()
+     }
+ 
+@@ -225,6 +228,60 @@ class LadybirdActivity : AppCompatActivity() {
+     // ------------------------------------------------------------------
+ 
+     /** Подписывает колбэки движка вкладки и грузит в неё адрес. */
++    // ------------------------------------------------------------------
++    // Сессия: вкладки переживают закрытие приложения
++    // ------------------------------------------------------------------
++
++    private val sessionPrefs by lazy { getSharedPreferences("session", MODE_PRIVATE) }
++
++    /** Запоминаем адреса вкладок и активную: при следующем запуске их можно вернуть. */
++    private fun saveSession() {
++        if (tabs.isEmpty())
++            return
++        val urls = org.json.JSONArray()
++        for (tab in tabs)
++            urls.put(if (tab.atStartPage) "" else tab.lastCommittedUrl)
++        sessionPrefs.edit()
++            .putString("urls", urls.toString())
++            .putInt("active", activeIndex)
++            .apply()
++    }
++
++    /**
++     * Возвращаем вкладки прошлого запуска. Первая вкладка уже создана пустой,
++     * поэтому в неё грузим первый сохранённый адрес, остальные открываем как новые.
++     */
++    private fun restoreSession() {
++        val raw = sessionPrefs.getString("urls", null) ?: return
++        val urls = try {
++            val array = org.json.JSONArray(raw)
++            (0 until array.length()).map { index -> array.optString(index, "") }
++        } catch (error: Exception) {
++            return
++        }
++        if (urls.isEmpty())
++            return
++        // Больше восьми вкладок не поднимаем: каждая — отдельная страница и память.
++        val restored = urls.take(MAX_RESTORED_TABS)
++        val active = sessionPrefs.getInt("active", 0).coerceIn(0, restored.lastIndex)
++        val first = restored.firstOrNull().orEmpty()
++        val firstTab = tabs.getOrNull(0)
++        if (firstTab != null && first.isNotEmpty()) {
++            // Вкладка создавалась как стартовая — переключаем её в режим страницы.
++            firstTab.atStartPage = false
++            startPage.visibility = View.GONE
++            firstTab.webView.visibility = View.VISIBLE
++            doNavigate(firstTab, first)
++        }
++        for (index in 1 until restored.size) {
++            val url = restored[index]
++            openNewTab(url)
++        }
++        if (active > 0 && active < tabs.size)
++            binding.webView.postDelayed({ switchToTab(active) }, 500L)
++        android.util.Log.i("LadybirdSession", "восстановлено вкладок: ${restored.size}, активная: $active")
++    }
++
+     /** Подписка вкладки на события движка: общая часть для обычных вкладок и всплывающих окон. */
+     private fun attachTabListeners(tab: TabState) {
+         tab.webView.onLoadStart = { loadedUrl: String, _ ->
+@@ -232,6 +289,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 // about:blank прилетает как промежуточное состояние и затирает реальный адрес.
+                 if (loadedUrl.isNotEmpty() && !loadedUrl.startsWith("about:")) {
+                     tab.lastCommittedUrl = loadedUrl
++                    saveSession()
+                     if (tab === tabs.getOrNull(activeIndex)) {
+                         urlEditText.setText(loadedUrl, TextView.BufferType.EDITABLE)
+                         showBottomBar()
+@@ -510,6 +568,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     override fun onPause() {
++        saveSession()
+         // Скрытый браузер не должен тратить CPU на таймеры и отрисовку.
+         for (tab in tabs)
+             tab.webView.setSystemVisibility(false)
+@@ -852,6 +911,8 @@ class LadybirdActivity : AppCompatActivity() {
+     private external fun execMainEventLoop()
+ 
+     companion object {
++        // Сколько вкладок максимум поднимать после перезапуска.
++        private const val MAX_RESTORED_TABS = 8
+         /** Сколько ждём второе нажатие «назад» на стартовой странице, мс. */
+         const val DOUBLE_BACK_WINDOW_MS = 2000L
+ 

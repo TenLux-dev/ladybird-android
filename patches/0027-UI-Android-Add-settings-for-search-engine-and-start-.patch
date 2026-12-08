@@ -1,0 +1,204 @@
+From 451eace26b0d70065f418ebab81bb65131d4014d Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 20:37:33 +1000
+Subject: [PATCH 27/73] UI/Android: Add settings for search engine and start
+ page style
+
+---
+ .../org/serenityos/ladybird/BrowserPrefs.kt   | 30 +++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 82 +++++++++++++++++++
+ .../org/serenityos/ladybird/StartPageView.kt  |  7 +-
+ .../org/serenityos/ladybird/VisitStore.kt     |  5 ++
+ 4 files changed, 122 insertions(+), 2 deletions(-)
+ create mode 100644 UI/Android/src/main/java/org/serenityos/ladybird/BrowserPrefs.kt
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/BrowserPrefs.kt b/UI/Android/src/main/java/org/serenityos/ladybird/BrowserPrefs.kt
+new file mode 100644
+index 0000000000..f29575f728
+--- /dev/null
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/BrowserPrefs.kt
+@@ -0,0 +1,30 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package org.serenityos.ladybird
++
++import android.content.Context
++
++/** Общие настройки браузера: поисковик и вид стартовой страницы. */
++object BrowserPrefs {
++    private const val PREFS = "browser_prefs"
++    private const val KEY_START_PAGE = "start_page_style"
++
++    const val START_PAGE_FULL = "full"
++    const val START_PAGE_MINIMAL = "minimal"
++
++    fun startPageStyle(context: Context): String =
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            .getString(KEY_START_PAGE, START_PAGE_FULL) ?: START_PAGE_FULL
++
++    fun setStartPageStyle(context: Context, style: String) {
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            .edit().putString(KEY_START_PAGE, style).apply()
++    }
++
++    fun isMinimalStartPage(context: Context): Boolean =
++        startPageStyle(context) == START_PAGE_MINIMAL
++}
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 270b5a8ad7..7f147ad30f 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -599,12 +599,14 @@ class LadybirdActivity : AppCompatActivity() {
+         popup.menu.add(0, 2, 1, getString(R.string.action_reload))
+         popup.menu.add(0, 3, 2, "История")
+         popup.menu.add(0, 4, 3, "Новая вкладка")
++        popup.menu.add(0, 5, 4, "Настройки")
+         popup.setOnMenuItemClickListener { item ->
+             when (item.itemId) {
+                 1 -> view.goForward()
+                 2 -> view.reload()
+                 3 -> showHistoryDialog()
+                 4 -> openNewTab()
++                5 -> showSettingsDialog()
+             }
+             true
+         }
+@@ -647,6 +649,86 @@ class LadybirdActivity : AppCompatActivity() {
+             .show()
+     }
+ 
++    // ------------------------------------------------------------------
++    // Настройки
++    // ------------------------------------------------------------------
++
++    private fun showSettingsDialog() {
++        val items = arrayOf(
++            "Поисковик: " + SearchEngine.active(this).title,
++            "Стартовая страница: " + if (BrowserPrefs.isMinimalStartPage(this)) "минимальная" else "обычная",
++            "Очистить журнал посещений"
++        )
++        androidx.appcompat.app.AlertDialog.Builder(this)
++            .setTitle("Настройки")
++            .setItems(items) { _, which ->
++                when (which) {
++                    0 -> showSearchEngineDialog()
++                    1 -> showStartPageDialog()
++                    2 -> clearVisits()
++                }
++            }
++            .setNegativeButton("Закрыть", null)
++            .show()
++    }
++
++    private fun showSearchEngineDialog() {
++        val engines = SearchEngine.engines
++        val labels = engines.map { engine ->
++            (if (engine.id == SearchEngine.activeId(this)) "● " else "○ ") + engine.title
++        }.toTypedArray()
++        androidx.appcompat.app.AlertDialog.Builder(this)
++            .setTitle("Поисковик по умолчанию")
++            .setItems(labels) { _, which ->
++                SearchEngine.setActiveId(this, engines[which].id)
++                android.widget.Toast.makeText(
++                    this,
++                    "Поисковик: " + engines[which].title,
++                    android.widget.Toast.LENGTH_SHORT
++                ).show()
++            }
++            .setNegativeButton("Отмена", null)
++            .show()
++    }
++
++    private fun showStartPageDialog() {
++        val full = "Обычная: поиск, 8 сайтов, недавно"
++        val minimal = "Минимальная: поиск и 4 сайта"
++        val current = BrowserPrefs.startPageStyle(this)
++        val labels = arrayOf(
++            (if (current == BrowserPrefs.START_PAGE_FULL) "● " else "○ ") + full,
++            (if (current == BrowserPrefs.START_PAGE_MINIMAL) "● " else "○ ") + minimal
++        )
++        androidx.appcompat.app.AlertDialog.Builder(this)
++            .setTitle("Стартовая страница")
++            .setItems(labels) { _, which ->
++                BrowserPrefs.setStartPageStyle(
++                    this,
++                    if (which == 0) BrowserPrefs.START_PAGE_FULL else BrowserPrefs.START_PAGE_MINIMAL
++                )
++                val active = tabs.getOrNull(activeIndex)
++                if (active != null && active.atStartPage)
++                    startPage.refresh(visitStore)
++            }
++            .setNegativeButton("Отмена", null)
++            .show()
++    }
++
++    private fun clearVisits() {
++        androidx.appcompat.app.AlertDialog.Builder(this)
++            .setTitle("Очистить журнал?")
++            .setMessage("Плитки частых сайтов и список «недавно» опустеют. Сайты останутся в закладках браузера.")
++            .setPositiveButton("Очистить") { _, _ ->
++                visitStore.clear()
++                File(filesDir, "favicons").deleteRecursively()
++                val active = tabs.getOrNull(activeIndex)
++                if (active != null && active.atStartPage)
++                    startPage.refresh(visitStore)
++            }
++            .setNegativeButton("Отмена", null)
++            .show()
++    }
++
+     private fun hideSoftKeyboard() {
+         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+index 84ea48e094..4409d8fccc 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/StartPageView.kt
+@@ -89,7 +89,8 @@ class StartPageView(context: Context) : LinearLayout(context) {
+ 
+     /** Пересобирает плитки и «недавно» из локального журнала посещений. */
+     fun refresh(store: VisitStore) {
+-        val frequent = store.frequent(TILE_COUNT)
++        val minimal = BrowserPrefs.isMinimalStartPage(context)
++        val frequent = store.frequent(if (minimal) MINIMAL_TILE_COUNT else TILE_COUNT)
+         tiles.removeAllViews()
+         tiles.visibility = if (frequent.isEmpty()) View.GONE else View.VISIBLE
+         tilesTitle.visibility = tiles.visibility
+@@ -114,7 +115,8 @@ class StartPageView(context: Context) : LinearLayout(context) {
+             }
+         }
+ 
+-        val recent = store.recent(RECENT_COUNT)
++        // В минимальном виде список «недавно» не показываем — только поиск и плитки.
++        val recent = if (minimal) emptyList() else store.recent(RECENT_COUNT)
+         recentContainer.removeAllViews()
+         recentContainer.visibility = if (recent.isEmpty()) View.GONE else View.VISIBLE
+         recentTitle.visibility = recentContainer.visibility
+@@ -279,6 +281,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
+ 
+     private companion object {
+         const val COLUMNS = 4
++        const val MINIMAL_TILE_COUNT = 4
+         const val TILE_COUNT = 8
+         const val RECENT_COUNT = 3
+     }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt b/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+index 4fa3d9f7a0..923b851dc0 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/VisitStore.kt
+@@ -101,6 +101,11 @@ class VisitStore(context: Context) {
+         save(visits)
+     }
+ 
++    /** Полностью очищает журнал посещений. */
++    fun clear() {
++        prefs.edit().remove(KEY).apply()
++    }
++
+     /** Самые частые сайты — для плиток. */
+     fun frequent(limit: Int): List<Visit> =
+         load().sortedWith(compareByDescending<Visit> { it.count }.thenByDescending { it.lastVisit }).take(limit)

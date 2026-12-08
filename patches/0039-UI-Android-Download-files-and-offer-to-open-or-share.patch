@@ -1,0 +1,296 @@
+From 12d8d55ca2440b2c3c71152c390c08af6e33072e Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Tue, 8 Dec 2026 00:38:13 +1000
+Subject: [PATCH 39/73] UI/Android: Download files and offer to open or share
+ them
+
+---
+ UI/Android/src/main/AndroidManifest.xml       | 10 +++
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  | 84 ++++++++++++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 85 +++++++++++++++++++
+ UI/Android/src/main/res/xml/file_paths.xml    |  6 ++
+ 4 files changed, 185 insertions(+)
+ create mode 100644 UI/Android/src/main/res/xml/file_paths.xml
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 034870db0b..55ffe6e370 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -14,6 +14,7 @@
+     <uses-permission android:name="com.android.browser.permission.READ_HISTORY_BOOKMARKS" />
+     <uses-permission android:name="android.permission.INTERNET"/>
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
++    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+ 
+     <application
+         android:allowBackup="true"
+@@ -47,6 +48,15 @@
+                 android:name="android.app.extract_android_style"
+                 android:value="minimal" />
+         </activity>
++        <provider
++            android:name="androidx.core.content.FileProvider"
++            android:authorities="${applicationId}.files"
++            android:exported="false"
++            android:grantUriPermissions="true">
++            <meta-data
++                android:name="android.support.FILE_PROVIDER_PATHS"
++                android:resource="@xml/file_paths" />
++        </provider>
+         <service
+             android:name=".WebContentService"
+             android:enabled="true"
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 456f152674..5e71ff18d6 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -14,6 +14,7 @@
+ #include <LibCore/DirIterator.h>
+ #include <LibCore/Directory.h>
+ #include <LibCore/EventLoop.h>
++#include <LibCore/Promise.h>
+ #include <LibCore/System.h>
+ #include <LibCore/Timer.h>
+ #include <LibFileSystem/FileSystem.h>
+@@ -35,6 +36,9 @@ static jobject s_java_instance;
+ static jmethodID s_schedule_event_loop_method;
+ // Внешние ссылки (tel:, mailto:, market:, tg:, intent://) открываем через Android Intent.
+ static jmethodID s_open_external_url_method;
++// Скачивание: куда сохранять и сообщение о готовом файле.
++static jmethodID s_download_path_method;
++static jmethodID s_download_finished_method;
+ 
+ // Внешняя ссылка: единственное, что нужно движку — знать, открылось ли приложение.
+ class AndroidExternalURLHandler final : public WebView::ExternalURLHandler {
+@@ -56,11 +60,39 @@ public:
+     }
+ };
+ 
++// Движок сообщает о прогрессе загрузок; нас интересует момент, когда файл готов,
++// чтобы показать пользователю «Открыть/Поделиться».
++class AndroidDownloadObserver final : public WebView::FileDownloaderObserver {
++public:
++    AndroidDownloadObserver() = default;
++
++    virtual void download_updated(WebView::FileDownloader::Download const& download) override
++    {
++        if (download.status != WebView::FileDownloader::DownloadStatus::Completed)
++            return;
++        Ladybird::JavaEnvironment env(global_vm);
++        auto name = String::from_utf8(StringView { download.destination.basename() });
++        auto path = String::from_utf8(StringView { download.destination.string() });
++        if (name.is_error() || path.is_error())
++            return;
++        auto jname = env.jstring_from_ak_string(name.value());
++        auto jpath = env.jstring_from_ak_string(path.value());
++        warnln("ANDROID download: готов файл {} ({})", path.value(), name.value());
++        env.get()->CallVoidMethod(s_java_instance, s_download_finished_method, jname, jpath);
++        env.get()->DeleteLocalRef(jname);
++        env.get()->DeleteLocalRef(jpath);
++    }
++};
++
+ class Application : public WebView::Application {
+     WEB_VIEW_APPLICATION(Application);
+ 
+ public:
+     explicit Application();
++    ~Application() override;
++    void install_download_observer() { m_download_observer = new AndroidDownloadObserver(); }
++
++    AndroidDownloadObserver* m_download_observer { nullptr };
+ 
+ private:
+     virtual bool should_coordinate_browser_process() const override { return false; }
+@@ -76,10 +108,51 @@ private:
+     {
+         warnln("ANDROID external: {}", message);
+     }
++
++    // Скачивание: Android спрашивает, куда сохранить файл, у Kotlin
++    // (каталог приложения — писать в общий Downloads без MediaStore нельзя).
++    virtual NonnullRefPtr<Core::Promise<ByteString>> ask_user_for_download_path(ByteString const& file) const override
++    {
++        Ladybird::JavaEnvironment env(global_vm);
++        auto name = String::from_utf8(StringView { file });
++        if (name.is_error())
++            return Core::Promise<ByteString>::rejected(Error::from_string_literal("bad file name"));
++        auto jname = env.jstring_from_ak_string(name.value());
++        auto result = env.get()->CallObjectMethod(s_java_instance, s_download_path_method, jname);
++        env.get()->DeleteLocalRef(jname);
++        if (!result)
++            return Core::Promise<ByteString>::rejected(Error::from_string_literal("no download path"));
++        auto* string = static_cast<jstring>(result);
++        auto const* chars = env.get()->GetStringUTFChars(string, nullptr);
++        ByteString path { chars ? chars : "" };
++        if (chars)
++            env.get()->ReleaseStringUTFChars(string, chars);
++        env.get()->DeleteLocalRef(result);
++        warnln("ANDROID download: сохраняю в {}", path);
++        return Core::Promise<ByteString>::resolved(path);
++    }
++
++    virtual void display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const override
++    {
++        Ladybird::JavaEnvironment env(global_vm);
++        auto name = String::from_utf8(download_name);
++        if (name.is_error())
++            return;
++        auto jname = env.jstring_from_ak_string(name.value());
++        auto jpath = env.jstring_from_ak_string(MUST(String::from_utf8(StringView { path.string() })));
++        env.get()->CallVoidMethod(s_java_instance, s_download_finished_method, jname, jpath);
++        env.get()->DeleteLocalRef(jname);
++        env.get()->DeleteLocalRef(jpath);
++    }
+ };
+ 
+ Application::Application() = default;
+ 
++Application::~Application()
++{
++    delete m_download_observer;
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv*, jobject, jstring, jstring, jobject, jstring);
+ 
+@@ -101,6 +174,11 @@ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobjec
+     setenv("XDG_RUNTIME_DIR", runtime_dir.characters(), 1);
+     setenv("TMPDIR", runtime_dir.characters(), 1);
+ 
++    // Стандартный каталог загрузок движка: <files>/Downloads. Без него любое
++    // скачивание файла падает с «Unable to find download folder».
++    auto downloads_dir = ByteString::formatted("{}/Downloads", raw_user_dir);
++    (void)mkdir(downloads_dir.characters(), 0700);
++
+     // Android: у процесса нет нормального HOME, а StandardPaths строит от него кэш и профиль.
+     setenv("HOME", raw_user_dir, 1);
+     auto cache_dir = ByteString::formatted("{}/cache", raw_user_dir);
+@@ -133,6 +211,11 @@ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobjec
+ 
+     s_open_external_url_method = env->GetMethodID(clazz, "openExternalUrl", "(Ljava/lang/String;)Z");
+     VERIFY(s_open_external_url_method);
++
++    s_download_path_method = env->GetMethodID(clazz, "downloadPathFor", "(Ljava/lang/String;)Ljava/lang/String;");
++    VERIFY(s_download_path_method);
++    s_download_finished_method = env->GetMethodID(clazz, "onDownloadFinished", "(Ljava/lang/String;Ljava/lang/String;)V");
++    VERIFY(s_download_finished_method);
+     env->DeleteLocalRef(clazz);
+ 
+     jobject timer_service_ref = env->NewGlobalRef(timer_service);
+@@ -167,6 +250,7 @@ Java_org_serenityos_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobjec
+         return;
+     }
+     s_application = application_or_error.release_value();
++    static_cast<Application&>(*s_application).install_download_observer();
+ 
+     s_main_event_loop = Core::EventLoop::current_weak();
+ /*     warnln("ANDROID uiloop: главный цикл сохранён для execMainEventLoop"); */
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 4c6daf763c..63dd389dd2 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -1067,6 +1067,91 @@ class LadybirdActivity : AppCompatActivity() {
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+     }
+ 
++    /**
++     * Куда сохранить скачиваемый файл. Пишем в каталог приложения для загрузок:
++     * в общий Downloads на Android 10+ без MediaStore не записать.
++     */
++    fun downloadPathFor(suggestedName: String): String {
++        val dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir
++        if (!dir.exists())
++            dir.mkdirs()
++        val safe = suggestedName.replace(Regex("[^A-Za-zА-Яа-я0-9._ -]"), "_").ifEmpty { "download.bin" }
++        val dot = safe.lastIndexOf('.')
++        val base = if (dot > 0) safe.substring(0, dot) else safe
++        val extension = if (dot > 0) safe.substring(dot) else ""
++        var file = File(dir, safe)
++        var index = 1
++        while (file.exists()) {
++            file = File(dir, "$base-$index$extension")
++            index++
++        }
++        return file.absolutePath
++    }
++
++    /** Файл скачался: предлагаем сразу открыть его. */
++    fun onDownloadFinished(name: String, path: String) {
++        android.util.Log.i("LadybirdDownload", "скачан $name -> $path")
++        val items = listOf(
++            LucentDialogs.Item("Открыть файл", subtitle = name, iconRes = R.drawable.ic_plus),
++            LucentDialogs.Item("Поделиться файлом", iconRes = R.drawable.ic_plus),
++        )
++        LucentDialogs.sheet(this, "Скачано", items) { index ->
++            when (index) {
++                0 -> openDownloadedFile(name, path)
++                1 -> shareDownloadedFile(name, path)
++            }
++        }
++    }
++
++    /** MIME по расширению — чтобы система открыла файл нужным приложением. */
++    private fun mimeTypeFor(name: String): String {
++        return when (name.substringAfterLast('.', "").lowercase()) {
++            "apk" -> "application/vnd.android.package-archive"
++            "pdf" -> "application/pdf"
++            "jpg", "jpeg" -> "image/jpeg"
++            "png" -> "image/png"
++            "webp" -> "image/webp"
++            "gif" -> "image/gif"
++            "mp4" -> "video/mp4"
++            "mp3" -> "audio/mpeg"
++            "zip" -> "application/zip"
++            "txt" -> "text/plain"
++            "html", "htm" -> "text/html"
++            "json" -> "application/json"
++            else -> "*/*"
++        }
++    }
++
++    private fun fileUriFor(path: String): android.net.Uri {
++        return androidx.core.content.FileProvider.getUriForFile(this, "$packageName.files", File(path))
++    }
++
++    private fun openDownloadedFile(name: String, path: String) {
++        try {
++            val intent = Intent(Intent.ACTION_VIEW).apply {
++                setDataAndType(fileUriFor(path), mimeTypeFor(name))
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
++            }
++            startActivity(intent)
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdDownload", "не удалось открыть $path: ${error.message}")
++            Toast.makeText(this, "Нет приложения для этого файла", Toast.LENGTH_SHORT).show()
++        }
++    }
++
++    private fun shareDownloadedFile(name: String, path: String) {
++        try {
++            val intent = Intent(Intent.ACTION_SEND).apply {
++                type = mimeTypeFor(name)
++                putExtra(Intent.EXTRA_STREAM, fileUriFor(path))
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
++            }
++            startActivity(Intent.createChooser(intent, "Поделиться файлом"))
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdDownload", "не удалось поделиться $path: ${error.message}")
++        }
++    }
++
+     /**
+      * Внешняя ссылка (tel:, mailto:, market:, tg:, intent://) — отдаём системе.
+      * Возвращаем true, если какое-то приложение согласилось её открыть.
+diff --git a/UI/Android/src/main/res/xml/file_paths.xml b/UI/Android/src/main/res/xml/file_paths.xml
+new file mode 100644
+index 0000000000..765d7c7939
+--- /dev/null
++++ b/UI/Android/src/main/res/xml/file_paths.xml
+@@ -0,0 +1,6 @@
++<?xml version="1.0" encoding="utf-8"?>
++<paths>
++    <!-- Скачанные браузером файлы лежат в files/Downloads приложения. -->
++    <external-files-path name="downloads" path="Downloads/" />
++    <files-path name="files" path="." />
++</paths>

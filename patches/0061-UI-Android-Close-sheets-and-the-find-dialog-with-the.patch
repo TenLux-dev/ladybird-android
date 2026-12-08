@@ -1,0 +1,93 @@
+From bbb92873b41085de3d1e095b731b4cfaf24539c6 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 10:37:28 +1000
+Subject: [PATCH 61/73] UI/Android: Close sheets and the find dialog with the
+ activity
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt    | 12 ++++++++++++
+ .../java/tech/tenlux/ladybird/LucentDialogs.kt  | 17 +++++++++++++++++
+ 2 files changed, 29 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 355aa16bff..8c10168428 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -633,6 +633,9 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     override fun onDestroy() {
++        LucentDialogs.dismissCurrent()
++        findDialog?.dismiss()
++        findDialog = null
+         for (tab in tabs)
+             tab.webView.dispose()
+         disposeNativeCode()
+@@ -847,8 +850,14 @@ class LadybirdActivity : AppCompatActivity() {
+      * Поиск по странице: поле ввода и кнопки «дальше/назад».
+      * Диалог в стиле Lucent, чтобы не выбиваться из интерфейса.
+      */
++    // Диалог поиска держим полем, чтобы закрыть его при onDestroy (иначе WindowLeaked и Watcher на мёртвую вкладку).
++    private var findDialog: Dialog? = null
++
+     private fun showFindDialog() {
+         val tab = tabs.getOrNull(activeIndex) ?: return
++        if (isFinishing || isDestroyed)
++            return
++        findDialog?.dismiss()
+         val dialog = Dialog(this, R.style.Theme_Ladybird_Sheet)
+         val content = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+@@ -917,7 +926,10 @@ class LadybirdActivity : AppCompatActivity() {
+         dialog.setOnDismissListener {
+             tab.webView.endFindInPage()
+             findStatusView = null
++            if (findDialog === dialog)
++                findDialog = null
+         }
++        findDialog = dialog
+         dialog.show()
+         val width = (resources.displayMetrics.widthPixels * 0.92f).toInt()
+         dialog.window?.setLayout(width, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index 942149d4cf..476f449342 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -42,6 +42,14 @@ object LucentDialogs {
+         val enabled: Boolean = true,
+     )
+ 
++    // Последняя показанная шторка: нужна, чтобы закрыть её при onDestroy, а не ловить WindowLeaked.
++    private var currentDialog: Dialog? = null
++
++    fun dismissCurrent() {
++        currentDialog?.dismiss()
++        currentDialog = null
++    }
++
+     fun sheet(
+         activity: Activity,
+         title: String?,
+@@ -49,6 +57,10 @@ object LucentDialogs {
+         onLongPick: ((Int) -> Unit)? = null,
+         onPick: (Int) -> Unit,
+     ) {
++        // Activity уже уходит — показывать окно нельзя (BadTokenException).
++        if (activity.isFinishing || activity.isDestroyed)
++            return
++        dismissCurrent()
+         val dialog = Dialog(activity, R.style.Theme_Ladybird_Sheet)
+         val root = LinearLayout(activity).apply {
+             orientation = LinearLayout.VERTICAL
+@@ -169,6 +181,11 @@ object LucentDialogs {
+             window.setDimAmount(0.6f)
+             window.decorView.setPadding(dp(activity, 10), 0, dp(activity, 10), dp(activity, 10))
+         }
++        dialog.setOnDismissListener {
++            if (currentDialog === dialog)
++                currentDialog = null
++        }
++        currentDialog = dialog
+         dialog.show()
+     }
+ 

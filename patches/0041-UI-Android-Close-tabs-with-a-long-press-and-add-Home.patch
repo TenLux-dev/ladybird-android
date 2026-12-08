@@ -1,0 +1,143 @@
+From 15c7dc4df4d6181e62bea16cf66cd973cf76f43d Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Tue, 8 Dec 2026 00:52:01 +1000
+Subject: [PATCH 41/73] UI/Android: Close tabs with a long press and add Home
+ to the menu
+
+---
+ .../serenityos/ladybird/LadybirdActivity.kt   | 57 +++++++++++++++----
+ .../org/serenityos/ladybird/LucentDialogs.kt  | 17 +++++-
+ 2 files changed, 61 insertions(+), 13 deletions(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index a4bf0d476a..95d39b8089 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -565,12 +565,26 @@ class LadybirdActivity : AppCompatActivity() {
+                 checked = index == activeIndex,
+             )
+         } + LucentDialogs.Item("Новая вкладка", iconRes = R.drawable.ic_plus, accent = true)
+-        LucentDialogs.sheet(this, "Вкладки", dialogItems) { index ->
+-            if (index == tabs.size)
+-                openNewTab()
+-            else
+-                switchToTab(index)
+-        }
++        LucentDialogs.sheet(
++            this,
++            "Вкладки",
++            dialogItems,
++            onPick = { index ->
++                if (index == tabs.size)
++                    openNewTab()
++                else
++                    switchToTab(index)
++            },
++            onLongPick = { index ->
++                // Долгое нажатие на вкладке закрывает её (одна вкладка остаётся всегда).
++                if (index < tabs.size) {
++                    if (tabs.size > 1)
++                        closeTab(index)
++                    else
++                        Toast.makeText(this, "Последнюю вкладку закрыть нельзя", Toast.LENGTH_SHORT).show()
++                }
++            },
++        )
+     }
+ 
+     // ------------------------------------------------------------------
+@@ -769,6 +783,8 @@ class LadybirdActivity : AppCompatActivity() {
+             items += LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_copy)
+             actions += { copyToClipboard(selectedText) }
+         }
++        items += LucentDialogs.Item("Выделить всё", iconRes = R.drawable.ic_select)
++        actions += { view.selectAll() }
+         items += LucentDialogs.Item("Копировать адрес страницы", iconRes = R.drawable.ic_copy)
+         actions += { copyToClipboard(pageUrl) }
+         items += LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share)
+@@ -899,10 +915,14 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item("Обновить", iconRes = R.drawable.ic_reload),
+                 LucentDialogs.Item("История", iconRes = R.drawable.ic_history),
+                 LucentDialogs.Item("Найти на странице", iconRes = R.drawable.ic_search),
+-                LucentDialogs.Item("Выделить всё", iconRes = R.drawable.ic_select),
+-                LucentDialogs.Item("Копировать выделенное", iconRes = R.drawable.ic_copy),
+                 LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share),
++                LucentDialogs.Item("На главную", iconRes = R.drawable.ic_globe),
+                 LucentDialogs.Item("Новая вкладка", iconRes = R.drawable.ic_plus),
++                LucentDialogs.Item(
++                    "Закрыть вкладку",
++                    iconRes = R.drawable.ic_close,
++                    enabled = tabs.size > 1,
++                ),
+                 LucentDialogs.Item("Настройки", iconRes = R.drawable.ic_settings),
+             )
+         ) { index ->
+@@ -911,16 +931,29 @@ class LadybirdActivity : AppCompatActivity() {
+                 1 -> view.reload()
+                 2 -> showHistoryDialog()
+                 3 -> showFindDialog()
+-                4 -> tabs.getOrNull(activeIndex)?.webView?.selectAll()
+-                5 -> tabs.getOrNull(activeIndex)?.webView?.copySelectedText()
+-                6 -> shareCurrentPage()
+-                7 -> openNewTab()
++                4 -> shareCurrentPage()
++                5 -> goToStartPageInCurrentTab()
++                6 -> openNewTab()
++                7 -> closeTab(activeIndex)
+                 8 -> showSettingsDialog()
+             }
+         }
+     }
+ 
+ 
++    /** Возвращаем текущую вкладку на стартовую страницу, не создавая новую. */
++    private fun goToStartPageInCurrentTab() {
++        val tab = tabs.getOrNull(activeIndex) ?: return
++        tab.atStartPage = true
++        tab.lastCommittedUrl = ""
++        tab.webView.visibility = View.GONE
++        urlEditText.setText("", TextView.BufferType.EDITABLE)
++        urlEditText.clearFocus()
++        showStartPage(tab)
++        binding.progressBar.finishLoading()
++        updateTabsButton()
++    }
++
+     /**
+      * Показывает историю текущей вкладки (движок отдаёт её как JSON).
+      * Тап по записи переводит вкладку на нужный шаг истории.
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LucentDialogs.kt
+index 2d54e7afb3..6ae371f9f3 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LucentDialogs.kt
+@@ -42,7 +42,13 @@ object LucentDialogs {
+         val enabled: Boolean = true,
+     )
+ 
+-    fun sheet(activity: Activity, title: String?, items: List<Item>, onPick: (Int) -> Unit) {
++    fun sheet(
++        activity: Activity,
++        title: String?,
++        items: List<Item>,
++        onLongPick: ((Int) -> Unit)? = null,
++        onPick: (Int) -> Unit,
++    ) {
+         val dialog = Dialog(activity, R.style.Theme_Ladybird_Sheet)
+         val root = LinearLayout(activity).apply {
+             orientation = LinearLayout.VERTICAL
+@@ -140,6 +146,15 @@ object LucentDialogs {
+                 dialog.dismiss()
+                 onPick(index)
+             }
++            if (onLongPick != null) {
++                row.setOnLongClickListener {
++                    if (!item.enabled)
++                        return@setOnLongClickListener false
++                    dialog.dismiss()
++                    onLongPick.invoke(index)
++                    true
++                }
++            }
+             root.addView(row, LinearLayout.LayoutParams(
+                 ViewGroup.LayoutParams.MATCH_PARENT,
+                 ViewGroup.LayoutParams.WRAP_CONTENT

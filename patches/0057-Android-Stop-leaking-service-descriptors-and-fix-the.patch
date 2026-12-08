@@ -1,0 +1,207 @@
+From 880f38c91aa725f26c41560cedefb4a4ee27ff84 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 10:08:16 +1000
+Subject: [PATCH 57/73] Android: Stop leaking service descriptors and fix the
+ rotation snapshot bounds
+
+---
+ .../MediaCodec/MediaCodecAudioDecoder.cpp     | 10 ++++++---
+ .../MediaCodec/MediaCodecVideoDecoder.cpp     | 10 ++++++---
+ .../src/main/cpp/AndroidHelperServices.cpp    |  3 +++
+ .../src/main/cpp/ImageDecoderService.cpp      |  5 ++++-
+ .../src/main/cpp/RequestServerService.cpp     |  1 +
+ UI/Android/src/main/cpp/WebContentService.cpp |  2 ++
+ .../main/cpp/WebViewImplementationNative.cpp  | 11 +++++-----
+ .../main/cpp/WebViewImplementationNative.h    |  3 +++
+ .../ladybird/LadybirdServiceConnection.kt     | 21 +++++++++++++------
+ 9 files changed, 48 insertions(+), 18 deletions(-)
+
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
+index d978b4a1d0..d7fe9901af 100644
+--- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
+@@ -424,10 +424,14 @@ DecoderErrorOr<void> MediaCodecAudioDecoder::queue_input(ReadonlyBytes data, AK:
+             auto buffer_index = static_cast<size_t>(index);
+             size_t capacity = 0;
+             auto* buffer = AMediaCodec_getInputBuffer(m_codec, buffer_index, &capacity);
+-            if (!buffer)
+-                return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an input buffer"sv);
+-            if (data.size() > capacity)
++            if (!buffer || data.size() > capacity) {
++                // Буфер уже выдан кодеком: возвращаем его пустым, иначе очередь входа вычерпывается
++                // и каждый следующий кадр ждёт до секунды.
++                (void)AMediaCodec_queueInputBuffer(m_codec, buffer_index, 0, 0, 0, 0);
++                if (!buffer)
++                    return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an input buffer"sv);
+                 return DecoderError::format(DecoderErrorCategory::NotImplemented, "A coded frame of {} bytes does not fit the {} byte input buffer MediaCodec offers", data.size(), capacity);
++            }
+             if (!data.is_empty())
+                 memcpy(buffer, data.data(), data.size());
+ 
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+index d6c747cbd8..130eab039f 100644
+--- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+@@ -766,10 +766,14 @@ DecoderErrorOr<void> MediaCodecVideoDecoder::queue_input(ReadonlyBytes data, AK:
+             auto buffer_index = static_cast<size_t>(index);
+             size_t capacity = 0;
+             auto* buffer = AMediaCodec_getInputBuffer(m_codec, buffer_index, &capacity);
+-            if (!buffer)
+-                return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an input buffer"sv);
+-            if (data.size() > capacity)
++            if (!buffer || data.size() > capacity) {
++                // Буфер уже выдан кодеком: возвращаем его пустым, иначе очередь входа вычерпывается
++                // и каждый следующий кадр ждёт до секунды.
++                (void)AMediaCodec_queueInputBuffer(m_codec, buffer_index, 0, 0, 0, 0);
++                if (!buffer)
++                    return DecoderError::with_description(DecoderErrorCategory::Invalid, "MediaCodec decoder did not provide an input buffer"sv);
+                 return DecoderError::format(DecoderErrorCategory::NotImplemented, "A coded frame of {} bytes does not fit the {} byte input buffer MediaCodec offers", data.size(), capacity);
++            }
+             if (!data.is_empty())
+                 memcpy(buffer, data.data(), data.size());
+ 
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+index 809d8b2f65..0a278bd8b0 100755
+--- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -80,6 +80,9 @@ static ErrorOr<NonnullOwnPtr<IPC::Transport>> launch_helper_service(WebView::Pro
+         }
+         env->CallStaticVoidMethod(s_launcher_class, s_bind_method, s_activity, j_service_name, java_fd, s_resource_dir);
+         env->DeleteLocalRef(j_service_name);
++        // Java владеет копией fd (dup) и закроет её сама после adoptFd; наш оригинал socket_fds[1]
++        // больше не нужен — закрываем, иначе течёт по fd на каждый запуск сервиса.
++        MUST(Core::System::close(socket_fds[1]));
+ 
+         if (env->ExceptionCheck()) {
+             env->ExceptionDescribe();
+diff --git a/UI/Android/src/main/cpp/ImageDecoderService.cpp b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+index e1ab517762..856abd7d59 100644
+--- a/UI/Android/src/main/cpp/ImageDecoderService.cpp
++++ b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+@@ -11,6 +11,7 @@
+ #include <AK/NeverDestroyed.h>
+ #include <ImageDecoder/ConnectionFromClient.h>
+ #include <LibCore/EventLoop.h>
++#include <LibCore/System.h>
+ #include <LibIPC/SingleServer.h>
+ 
+ namespace {
+@@ -44,8 +45,10 @@ ErrorOr<int> service_main(int ipc_socket)
+     static Atomic<bool> s_initialized { false };
+     if (s_initialized.exchange(true)) {
+         auto loop_ref = *s_loop_weak;
+-        if (!loop_ref)
++        if (!loop_ref) {
++            MUST(Core::System::close(ipc_socket));
+             return 0;
++        }
+         if (auto strong_loop = loop_ref->take())
+             strong_loop->deferred_invoke([fd = ipc_socket] { setup_connection(fd); });
+         return 0;
+diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
+index 9e952d36bf..27c6bf79c7 100644
+--- a/UI/Android/src/main/cpp/RequestServerService.cpp
++++ b/UI/Android/src/main/cpp/RequestServerService.cpp
+@@ -46,6 +46,7 @@ ErrorOr<int> service_main(int ipc_socket)
+     // второе управляющее соединение создавать нельзя, иначе срабатывает VERIFY.
+     if (RequestServer::ControlConnectionFromClient::the().has_value()) {
+         warnln("RequestServer уже обслуживает управляющее соединение, второй сокет игнорируем");
++        MUST(Core::System::close(ipc_socket));
+         return event_loop.exec();
+     }
+ 
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 3e49cf3e6f..bc93893d72 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -180,6 +180,8 @@ int run_web_content_process(int ipc_socket)
+         // Передаём сокет на поток первого соединения, где живут LibWeb и агент.
+         auto loop_ref = *s_loop_weak;
+         if (!loop_ref) {
++            // Сокет некому обслуживать — закрываем, иначе течёт fd и вкладка повисает без IPC.
++            MUST(Core::System::close(ipc_socket));
+             return 0;
+         }
+         if (auto strong_loop = loop_ref->take())
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 87b9a33312..58540cbf50 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -234,15 +234,16 @@ void WebViewImplementationNative::did_accept_presented_backing_store(i32, Gfx::I
+         if (auto frame_bitmap = frame->shared_image_buffer->bitmap_if_present(); frame_bitmap) {
+             // Держим ссылки на последние кадры (защита от двойного unmap при отзыве буфера).
+             // Два кадра достаточно: 8 штук — это ~80 МБ лишней памяти на телефоне.
+-            static Vector<RefPtr<Gfx::Bitmap>> s_kept_frames;
+-            if (s_kept_frames.size() >= 2)
+-                (void)s_kept_frames.take_first();
+-            s_kept_frames.append(frame_bitmap);
++            if (m_kept_frames.size() >= 2)
++                (void)m_kept_frames.take_first();
++            m_kept_frames.append(frame_bitmap);
+             auto const source_size = frame_bitmap->size();
+             if (!source_size.is_empty()) {
+                 MutexLocker locker(m_snapshot_mutex);
+                 auto const needed_size = static_cast<size_t>(source_size.width()) * static_cast<size_t>(source_size.height()) * 4;
+-                if (m_snapshot.size() != needed_size) {
++                // Сравниваем именно размеры: при повороте 1080x2400 ↔ 2400x1080 байтовый размер тот же,
++                // и старые m_snapshot_width/height привели бы к чтению за границей нового битмапа.
++                if (m_snapshot.size() != needed_size || m_snapshot_width != source_size.width() || m_snapshot_height != source_size.height()) {
+                     m_snapshot = MUST(ByteBuffer::create_uninitialized(needed_size));
+                     m_snapshot_width = source_size.width();
+                     m_snapshot_height = source_size.height();
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index db2fdc8539..57605f865f 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -97,6 +97,9 @@ private:
+     int m_finished_requests { 0 };
+     Gfx::IntSize m_bitmap_size;
+     // Собственная копия последнего кадра (RGBA8888): читать буфер кадра в момент Java-отрисовки небезопасно.
++    // Последние кадры вкладки: защита от двойного unmap при отзыве буфера Compositor. Живут вместе
++    // с вкладкой, а не в статике процесса (иначе после закрытия вкладки висели ~20 МБ).
++    Vector<RefPtr<Gfx::Bitmap>> m_kept_frames;
+     ByteBuffer m_snapshot;
+     int m_snapshot_width { 0 };
+     // Снимок согласован только после копирования целого кадра.
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+index 203db5d41c..0f9faa7d8e 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+@@ -22,6 +22,13 @@ class LadybirdServiceConnection(
+     var onDisconnect: () -> Unit = {}
+     private var service: Messenger? = null
+ 
++    // Значения совпадают с константами LadybirdServiceBase (1 и 2); локальные копии нужны,
++    // чтобы не зависеть от top-level констант из другого файла при инкрементальной компиляции.
++    private companion object {
++        const val MSG_SET_RESOURCE_ROOT_LOCAL = 1
++        const val MSG_TRANSFER_SOCKET_LOCAL = 2
++    }
++
+     override fun onServiceConnected(className: ComponentName, svc: IBinder) {
+         // This is called when the connection with the service has been
+         // established, giving us the object we can use to
+@@ -31,15 +38,17 @@ class LadybirdServiceConnection(
+         service = Messenger(svc)
+         boundToService = true
+ 
+-        val init = Message.obtain(null, MSG_SET_RESOURCE_ROOT)
++        val init = Message.obtain(null, MSG_SET_RESOURCE_ROOT_LOCAL)
+         init.data.putString("PATH", resourceDir)
+         service!!.send(init)
+ 
+-        val parcel = ParcelFileDescriptor.adoptFd(ipcFd)
+-        val msg = Message.obtain(null, MSG_TRANSFER_SOCKET)
+-        msg.data.putParcelable("IPC_SOCKET", parcel)
+-        service!!.send(msg)
+-        parcel.detachFd()
++        // Binder копирует fd в процесс сервиса при send(); после этого локальную обёртку надо закрыть,
++        // иначе дескриптор утекает на каждый запуск сервиса (detachFd() как раз оставлял его открытым).
++        ParcelFileDescriptor.adoptFd(ipcFd).use { parcel ->
++            val msg = Message.obtain(null, MSG_TRANSFER_SOCKET_LOCAL)
++            msg.data.putParcelable("IPC_SOCKET", parcel)
++            service!!.send(msg)
++        }
+     }
+ 
+     override fun onServiceDisconnected(className: ComponentName) {

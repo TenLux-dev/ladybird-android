@@ -1,0 +1,245 @@
+From dfaf47855910fac4ab4959df0a0ca34b3502e8c3 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 15:16:46 +1000
+Subject: [PATCH 07/73] UI/Android: forward button, navigation state callback
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  |  8 ++++++
+ .../main/cpp/WebViewImplementationNative.h    |  3 +++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 26 +++++++++++++++++++
+ .../serenityos/ladybird/LadybirdActivity.kt   | 14 ++++++++++
+ .../java/org/serenityos/ladybird/WebView.kt   |  7 +++++
+ .../ladybird/WebViewImplementation.kt         | 13 ++++++++++
+ .../src/main/res/layout/activity_main.xml     |  8 ++++++
+ UI/Android/src/main/res/values/strings.xml    |  1 +
+ 8 files changed, 80 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 673c2f65eb..36682f78c6 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -176,6 +176,14 @@ void WebViewImplementationNative::paint_into_bitmap(void* android_bitmap_raw, An
+     }
+ }
+ 
++void WebViewImplementationNative::did_change_state()
++{
++    JavaEnvironment env(global_vm);
++    env.get()->CallVoidMethod(m_java_instance, on_navigation_state_method,
++        can_navigate_back() ? JNI_TRUE : JNI_FALSE,
++        can_navigate_forward() ? JNI_TRUE : JNI_FALSE);
++}
++
+ void WebViewImplementationNative::set_viewport_geometry(int width, int height)
+ {
+     reset_viewport_size({ width, height });
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index e0992239d8..37bdadca59 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -42,12 +42,15 @@ public:
+     static jmethodID on_load_start_method;
+     static jmethodID on_ime_state_method;
+     static jmethodID on_loading_state_method;
++    static jmethodID on_navigation_state_method;
+ 
+ private:
+     WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size);
+ 
+     // ^WebView::ViewImplementation
+     virtual void did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage_rect) override;
++    // Движок сообщает о смене состояния вкладки: обновляем доступность кнопок назад/вперёд.
++    virtual void did_change_state() override;
+ 
+     jobject m_java_instance;
+     Gfx::IntSize m_bitmap_size;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index fddc3e575c..02058f1f5d 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -14,6 +14,7 @@ jmethodID WebViewImplementationNative::invalidate_layout_method;
+ jmethodID WebViewImplementationNative::on_load_start_method;
+ jmethodID WebViewImplementationNative::on_ime_state_method;
+ jmethodID WebViewImplementationNative::on_loading_state_method;
++jmethodID WebViewImplementationNative::on_navigation_state_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -46,6 +47,11 @@ Java_org_serenityos_ladybird_WebViewImplementation_00024Companion_nativeClassIni
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_loading_state_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onNavigationStateChanged", "(ZZ)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_navigation_state_method = method;
+ }
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+@@ -246,6 +252,26 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoBack(JNIEnv*, jobj
+     return impl->can_navigate_back() ? JNI_TRUE : JNI_FALSE;
+ }
+ 
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoForward(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeCanGoForward(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    return impl->can_navigate_forward() ? JNI_TRUE : JNI_FALSE;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeGoForward(JNIEnv*, jobject /* thiz */, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_org_serenityos_ladybird_WebViewImplementation_nativeGoForward(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->traverse_the_history_by_delta(1);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /* thiz */, jlong);
+ 
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 124ef89223..16bce32d6e 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -100,7 +100,14 @@ class LadybirdActivity : AppCompatActivity() {
+         setSupportActionBar(binding.toolbar)
+         urlEditText = binding.urlEditText
+         view = binding.webView
++        view.onNavigationStateChanged = { canGoBack, canGoForward ->
++            runOnUiThread {
++                binding.buttonBack.isEnabled = canGoBack
++                binding.buttonForward.isEnabled = canGoForward
++            }
++        }
+         binding.buttonBack.setOnClickListener { view.goBack() }
++        binding.buttonForward.setOnClickListener { view.goForward() }
+         binding.buttonReload.setOnClickListener { view.reload() }
+         view.onLoadingStateChanged = { loading ->
+             runOnUiThread {
+@@ -109,6 +116,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 if (!loading) {
+                     urlEditText.clearFocus()
+                     hideSoftKeyboard()
++                    updateNavigationButtons()
+                     // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
+                     // Теперь он свободен — открываем отложенный переход.
+                     pendingNavigationUrl?.let { pending ->
+@@ -126,6 +134,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 if (url.isNotEmpty() && !url.startsWith("about:")) {
+                     lastCommittedUrl = url
+                     urlEditText.setText(url, TextView.BufferType.EDITABLE)
++                    updateNavigationButtons()
+                 }
+             }
+         }
+@@ -254,6 +263,11 @@ class LadybirdActivity : AppCompatActivity() {
+         return "https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(input, "UTF-8")
+     }
+ 
++    private fun updateNavigationButtons() {
++        binding.buttonBack.isEnabled = view.canGoBack()
++        binding.buttonForward.isEnabled = view.canGoForward()
++    }
++
+     private fun hideSoftKeyboard() {
+         val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+index e5b82d668e..d2a6798147 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebView.kt
+@@ -41,6 +41,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     }
+     var onLoadStart: (url: String, isRedirect: Boolean) -> Unit = { _, _ -> }
+     var onLoadingStateChanged: (isLoading: Boolean) -> Unit = { }
++    var onNavigationStateChanged: (canGoBack: Boolean, canGoForward: Boolean) -> Unit = { _, _ -> }
+ 
+     fun initialize(resourceDir: String) {
+         viewImpl.initialize(resourceDir)
+@@ -56,6 +57,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     fun canGoBack(): Boolean = viewImpl.canGoBack()
+ 
++    fun canGoForward(): Boolean = viewImpl.canGoForward()
++
++    fun goForward() {
++        viewImpl.goForward()
++    }
++
+     fun goBack() {
+         viewImpl.goBack()
+     }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index 6619a30cd3..ab18768747 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -60,6 +60,12 @@ class WebViewImplementation(private val view: WebView) {
+ 
+     fun canGoBack(): Boolean = nativeCanGoBack(nativeInstance)
+ 
++    fun canGoForward(): Boolean = nativeCanGoForward(nativeInstance)
++
++    fun goForward() {
++        nativeGoForward(nativeInstance)
++    }
++
+     // Состояние IME по данным движка: true — сфокусировано поле ввода.
+     fun isImeEnabled(): Boolean = nativeIsImeEnabled(nativeInstance)
+ 
+@@ -145,6 +151,11 @@ class WebViewImplementation(private val view: WebView) {
+         view.onLoadingStateChanged(isLoading)
+     }
+ 
++    // Вызывается из native: изменилась доступность переходов по истории.
++    fun onNavigationStateChanged(canGoBack: Boolean, canGoForward: Boolean) {
++        view.onNavigationStateChanged(canGoBack, canGoForward)
++    }
++
+     // Functions implemented in native code
+     private external fun nativeObjectInit(): Long
+     private external fun nativeObjectDispose(instance: Long)
+@@ -156,6 +167,8 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float)
+     private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float)
+     private external fun nativeCanGoBack(instance: Long): Boolean
++    private external fun nativeCanGoForward(instance: Long): Boolean
++    private external fun nativeGoForward(instance: Long)
+     private external fun nativeIsImeEnabled(instance: Long): Boolean
+     private external fun nativeReload(instance: Long)
+     private external fun nativeStopLoading(instance: Long)
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index 6844af2b32..58698ccb3a 100644
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -32,6 +32,14 @@
+                     android:contentDescription="@string/action_back"
+                     android:src="@android:drawable/ic_media_previous" />
+ 
++                <ImageButton
++                    android:id="@+id/button_forward"
++                    android:layout_width="40dp"
++                    android:layout_height="40dp"
++                    android:background="?attr/selectableItemBackgroundBorderless"
++                    android:contentDescription="@string/action_forward"
++                    android:src="@android:drawable/ic_media_next" />
++
+                 <ImageButton
+                     android:id="@+id/button_reload"
+                     android:layout_width="40dp"
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 076c248a54..257c725e71 100644
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -3,4 +3,5 @@
+     <string name="url_edit_default">Enter URL...</string>
+     <string name="action_back">Back</string>
+     <string name="action_reload">Reload</string>
++    <string name="action_forward">Forward</string>
+ </resources>

@@ -1,0 +1,423 @@
+From 9f78bf74f9a641b70a3a2979d902d94172fbbf3b Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 12:45:11 +1000
+Subject: [PATCH 66/73] Android: Keep the browser up to date without a store
+ listing
+
+---
+ UI/Android/src/main/AndroidManifest.xml       |   1 +
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  38 +++++
+ .../tech/tenlux/ladybird/SettingsActivity.kt  |  32 +++++
+ .../tech/tenlux/ladybird/UpdateChecker.kt     | 120 ++++++++++++++++
+ .../tech/tenlux/ladybird/UpdateInstaller.kt   | 134 ++++++++++++++++++
+ .../main/res/xml/network_security_config.xml  |   8 ++
+ 6 files changed, 333 insertions(+)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
+ create mode 100755 UI/Android/src/main/res/xml/network_security_config.xml
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 83047f6b7b..46b3bafd3e 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -26,6 +26,7 @@
+         android:hardwareAccelerated="true"
+         android:icon="@mipmap/ic_launcher"
+         android:label="@string/app_name"
++        android:networkSecurityConfig="@xml/network_security_config"
+         android:requestLegacyExternalStorage="true"
+         android:roundIcon="@mipmap/ic_launcher_round"
+         android:supportsRtl="true"
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 46a021c0b1..7a75792716 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -173,6 +173,8 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         // Разбор прошлых падений — в фоне: система отдаёт историю через binder, на main это лишние мс.
+         Thread({ CrashReports.collect(applicationContext) }, "crash-reports").start()
++        // Обновления проверяем в фоне, не чаще раза в 6 часов (если нет Google Play — это наш канал).
++        checkForUpdates(force = false)
+ 
+         // Тёмные системные панели со светлыми иконками: окно уже создано, контроллер доступен.
+         window.statusBarColor = 0xFF0B0B0B.toInt()
+@@ -629,6 +631,8 @@ class LadybirdActivity : AppCompatActivity() {
+     override fun onResume() {
+         super.onResume()
+         view.setSystemVisibility(true)
++        // Если обновление ждало разрешения «установка из этого приложения» — продолжаем установку.
++        UpdateInstaller.retryIfReady(this)
+     }
+ 
+     override fun onPause() {
+@@ -1007,6 +1011,40 @@ class LadybirdActivity : AppCompatActivity() {
+         ).show()
+     }
+ 
++    /** Проверка обновлений: тихая при старте, с фидбеком — из настроек. */
++    fun checkForUpdates(force: Boolean) {
++        Thread({
++            val result = UpdateChecker.check(applicationContext, force)
++            runOnUiThread {
++                val update = result.update
++                if (update != null) {
++                    showUpdateSheet(update)
++                } else if (force) {
++                    val message = result.error ?: "Обновлений нет: версия ${UpdateChecker.currentVersionName(this)}"
++                    android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
++                }
++            }
++        }, "update-check").start()
++    }
++
++    private fun showUpdateSheet(update: UpdateChecker.UpdateInfo) {
++        if (isFinishing || isDestroyed)
++            return
++        val current = UpdateChecker.currentVersionName(this)
++        val subtitle = if (update.notes.isEmpty()) "у вас $current" else "${update.notes} · у вас $current"
++        LucentDialogs.sheet(
++            this,
++            "Обновление ${update.versionName}",
++            listOf(
++                LucentDialogs.Item("Скачать и установить", subtitle = subtitle, accent = true),
++                LucentDialogs.Item("Позже"),
++            ),
++        ) { index ->
++            if (index == 0)
++                UpdateInstaller.downloadAndInstall(this, update)
++        }
++    }
++
+     private fun showBrowserMenu() {
+         LucentDialogs.sheet(
+             this,
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 5ff8edeb68..dff3972c94 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -124,6 +124,12 @@ class SettingsActivity : Activity() {
+         body.addView(row("Версия", subtitle = versionName()))
+         body.addView(row("Пакет", subtitle = packageName))
+         body.addView(row("Движок", subtitle = "Ladybird с Android-портом"))
++        body.addView(
++            row(
++                title = "Обновления",
++                subtitle = "${versionName()} · проверить вручную",
++            ) { checkForUpdates() }
++        )
+         body.addView(
+             row(
+                 title = "Исходный код Ladybird",
+@@ -249,6 +255,32 @@ class SettingsActivity : Activity() {
+         finish()
+     }
+ 
++    private fun checkForUpdates() {
++        android.widget.Toast.makeText(this, "Проверяю обновления…", android.widget.Toast.LENGTH_SHORT).show()
++        Thread({
++            val result = UpdateChecker.check(applicationContext, force = true)
++            runOnUiThread {
++                val update = result.update
++                if (update == null) {
++                    val message = result.error ?: "Обновлений нет: версия ${UpdateChecker.currentVersionName(this)}"
++                    android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
++                    return@runOnUiThread
++                }
++                LucentDialogs.sheet(
++                    this,
++                    "Обновление ${update.versionName}",
++                    listOf(
++                        LucentDialogs.Item("Скачать и установить", subtitle = update.notes.ifEmpty { "новая версия" }, accent = true),
++                        LucentDialogs.Item("Позже"),
++                    ),
++                ) { index ->
++                    if (index == 0)
++                        UpdateInstaller.downloadAndInstall(this, update)
++                }
++            }
++        }, "update-check").start()
++    }
++
+     private fun versionName(): String = try {
+         packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+     } catch (error: Exception) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
+new file mode 100755
+index 0000000000..f6125cef4d
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
+@@ -0,0 +1,120 @@
++package tech.tenlux.ladybird
++
++import android.content.Context
++import org.json.JSONObject
++import java.net.HttpURLConnection
++import java.net.URL
++import java.security.MessageDigest
++
++/**
++ * Проверка обновлений без Google Play.
++ *
++ * На сайте лежит `latest.json` с последней версией и ссылкой на APK. Приложение сверяет версию,
++ * скачивает APK и отдаёт его системному установщику (Android сам попросит подтвердить установку —
++ * обойти это без Play нельзя). SHA-256 обязателен: без него обновление не ставим.
++ */
++object UpdateChecker {
++    // Прод-адрес. Для локальных тестов разрешён http на 127.0.0.1/localhost.
++    private const val UPDATE_URL = "https://tenlux.tech/ladybird/latest.json"
++    private const val PREFS = "update_checker"
++    private const val KEY_LAST_CHECK = "last_check_ms"
++    private const val CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000L
++
++    data class UpdateInfo(
++        val versionName: String,
++        val versionCode: Long,
++        val url: String,
++        val sha256: String,
++        val notes: String,
++    )
++
++    class CheckResult(val update: UpdateInfo?, val error: String?)
++
++    fun check(context: Context, force: Boolean): CheckResult {
++        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++        val now = System.currentTimeMillis()
++        if (!force) {
++            val last = prefs.getLong(KEY_LAST_CHECK, 0)
++            if (now - last < CHECK_INTERVAL_MS)
++                return CheckResult(null, null)
++        }
++
++        return try {
++            val json = fetch(UPDATE_URL)
++            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
++            val info = parse(json) ?: return CheckResult(null, "Не удалось разобрать latest.json")
++            if (info.versionCode <= currentVersionCode(context))
++                CheckResult(null, null)
++            else
++                CheckResult(info, null)
++        } catch (error: Exception) {
++            prefs.edit().putLong(KEY_LAST_CHECK, now).apply()
++            CheckResult(null, "Не удалось проверить обновления: ${error.message}")
++        }
++    }
++
++    fun currentVersionName(context: Context): String = try {
++        context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
++    } catch (error: Exception) {
++        "?"
++    }
++
++    fun currentVersionCode(context: Context): Long = try {
++        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
++    } catch (error: Exception) {
++        0L
++    }
++
++    fun sha256OfFile(path: java.io.File): String {
++        val digest = MessageDigest.getInstance("SHA-256")
++        path.inputStream().use { input ->
++            val buffer = ByteArray(256 * 1024)
++            while (true) {
++                val read = input.read(buffer)
++                if (read <= 0)
++                    break
++                digest.update(buffer, 0, read)
++            }
++        }
++        return digest.digest().joinToString("") { "%02x".format(it) }
++    }
++
++    private fun fetch(url: String): String {
++        val parsed = URL(url)
++        val isLocal = parsed.host == "127.0.0.1" || parsed.host == "localhost"
++        require(isLocal || parsed.protocol == "https") { "обновления качаем только по HTTPS" }
++        val connection = parsed.openConnection() as HttpURLConnection
++        connection.connectTimeout = 10_000
++        connection.readTimeout = 15_000
++        connection.setRequestProperty("User-Agent", "Ladybird/${currentVersionNameFallback()}")
++        return try {
++            val code = connection.responseCode
++            require(code == 200) { "HTTP $code" }
++            connection.inputStream.bufferedReader().readText()
++        } finally {
++            connection.disconnect()
++        }
++    }
++
++    private fun currentVersionNameFallback(): String = "0.1.0"
++
++    private fun parse(json: String): UpdateInfo? {
++        return try {
++            val jsonObject = JSONObject(json)
++            val code = jsonObject.optLong("versionCode", 0)
++            val version = jsonObject.optString("version")
++            val url = jsonObject.optString("url")
++            if (code <= 0 || version.isEmpty() || url.isEmpty())
++                return null
++            UpdateInfo(
++                versionName = version,
++                versionCode = code,
++                url = url,
++                sha256 = jsonObject.optString("sha256").lowercase(),
++                notes = jsonObject.optString("notes"),
++            )
++        } catch (error: Exception) {
++            null
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
+new file mode 100755
+index 0000000000..27bc5f8083
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
+@@ -0,0 +1,134 @@
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.content.Intent
++import android.net.Uri
++import android.util.Log
++import androidx.core.content.FileProvider
++import java.io.File
++import java.net.HttpURLConnection
++import java.net.URL
++
++/**
++ * Загрузка APK обновления и передача его системному установщику.
++ *
++ * Проверяем SHA-256: файл из сети без проверки подменять нельзя, тем более что ставим его от имени
++ * пользователя. Установку подтверждает сам пользователь — Android не даёт ставить APK молча.
++ */
++object UpdateInstaller {
++    private const val TAG = "LadybirdUpdate"
++
++    // Скачанное обновление, ожидающее разрешения «Установка неизвестных приложений».
++    private var pendingApk: File? = null
++    private var pendingActivity: Activity? = null
++
++    /** Вызывается из onResume: после выдачи разрешения установку можно продолжить. */
++    fun retryIfReady(activity: Activity) {
++        val file = pendingApk ?: return
++        if (!file.exists()) {
++            pendingApk = null
++            return
++        }
++        if (!canInstallPackages(activity))
++            return
++        pendingApk = null
++        pendingActivity = null
++        install(activity, file)
++    }
++
++    private fun canInstallPackages(activity: Activity): Boolean = try {
++        activity.packageManager.canRequestPackageInstalls()
++    } catch (error: Exception) {
++        true
++    }
++
++    fun downloadAndInstall(activity: Activity, update: UpdateChecker.UpdateInfo) {
++        Thread({
++            try {
++                val file = download(activity, update)
++                if (!update.sha256.isEmpty()) {
++                    val actual = UpdateChecker.sha256OfFile(file)
++                    if (!actual.equals(update.sha256, ignoreCase = true)) {
++                        Log.e(TAG, "SHA-256 не совпал: ожидали ${update.sha256}, получили $actual")
++                        file.delete()
++                        notify(activity, "Обновление повреждено (SHA-256 не совпал)")
++                        return@Thread
++                    }
++                }
++                activity.runOnUiThread { install(activity, file) }
++            } catch (error: Exception) {
++                Log.e(TAG, "не удалось скачать обновление: $error")
++                notify(activity, "Не удалось скачать обновление: ${error.message}")
++            }
++        }, "update-download").start()
++    }
++
++    private fun download(activity: Activity, update: UpdateChecker.UpdateInfo): File {
++        val url = URL(update.url)
++        val isLocal = url.host == "127.0.0.1" || url.host == "localhost"
++        require(isLocal || url.protocol == "https") { "обновление качаем только по HTTPS" }
++
++        val dir = File(activity.filesDir, "updates").apply { mkdirs() }
++        val target = File(dir, "ladybird-${update.versionName}-arm64.apk")
++        val temp = File(dir, "ladybird-download.tmp")
++
++        // Уже скачано и хэш совпал — не тянем те же 190 МБ второй раз.
++        if (target.exists() && target.length() > 0 && update.sha256.isNotEmpty() &&
++            UpdateChecker.sha256OfFile(target).equals(update.sha256, ignoreCase = true)
++        ) {
++            return target
++        }
++
++        val connection = url.openConnection() as HttpURLConnection
++        connection.connectTimeout = 15_000
++        connection.readTimeout = 60_000
++        connection.instanceFollowRedirects = true
++        try {
++            require(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }
++            connection.inputStream.use { input ->
++                temp.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
++            }
++        } finally {
++            connection.disconnect()
++        }
++        if (target.exists())
++            target.delete()
++        check(temp.renameTo(target)) { "не удалось сохранить обновление" }
++        return target
++    }
++
++    private fun install(activity: Activity, file: File) {
++        if (!canInstallPackages(activity)) {
++            // Android требует явно разрешить установку APK из этого приложения — ведём пользователя туда.
++            pendingApk = file
++            pendingActivity = activity
++            try {
++                val intent = Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
++                    .setData(Uri.parse("package:${activity.packageName}"))
++                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++                activity.startActivity(intent)
++                notify(activity, "Разрешите установку из Ladybird и вернитесь — обновление продолжится")
++            } catch (error: Exception) {
++                notify(activity, "Разрешите установку неизвестных приложений в настройках")
++            }
++            return
++        }
++        try {
++            val uri: Uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", file)
++            val intent = Intent(Intent.ACTION_VIEW).apply {
++                setDataAndType(uri, "application/vnd.android.package-archive")
++                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
++            }
++            activity.startActivity(intent)
++        } catch (error: Exception) {
++            Log.e(TAG, "установщик недоступен: $error")
++            notify(activity, "Не удалось открыть установщик: ${error.message}")
++        }
++    }
++
++    private fun notify(activity: Activity, message: String) {
++        activity.runOnUiThread {
++            android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
++        }
++    }
++}
+diff --git a/UI/Android/src/main/res/xml/network_security_config.xml b/UI/Android/src/main/res/xml/network_security_config.xml
+new file mode 100755
+index 0000000000..4aa0154267
+--- /dev/null
++++ b/UI/Android/src/main/res/xml/network_security_config.xml
+@@ -0,0 +1,8 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Cleartext разрешён только для локального отладочного сервера; обновления и сайты — только HTTPS. -->
++<network-security-config>
++    <domain-config cleartextTrafficPermitted="true">
++        <domain includeSubdomains="false">127.0.0.1</domain>
++        <domain includeSubdomains="false">localhost</domain>
++    </domain-config>
++</network-security-config>

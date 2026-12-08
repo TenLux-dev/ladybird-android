@@ -1,0 +1,36 @@
+From 969773110dd42efc2f0f00a3c0302b14e1ad8966 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 10:28:09 +1000
+Subject: [PATCH 59/73] Android: Keep the original descriptor transfer for
+ service bindings
+
+---
+ .../tenlux/ladybird/LadybirdServiceConnection.kt  | 15 ++++++++-------
+ 1 file changed, 8 insertions(+), 7 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+index 0f9faa7d8e..72d2c50460 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
+@@ -42,13 +42,14 @@ class LadybirdServiceConnection(
+         init.data.putString("PATH", resourceDir)
+         service!!.send(init)
+ 
+-        // Binder копирует fd в процесс сервиса при send(); после этого локальную обёртку надо закрыть,
+-        // иначе дескриптор утекает на каждый запуск сервиса (detachFd() как раз оставлял его открытым).
+-        ParcelFileDescriptor.adoptFd(ipcFd).use { parcel ->
+-            val msg = Message.obtain(null, MSG_TRANSFER_SOCKET_LOCAL)
+-            msg.data.putParcelable("IPC_SOCKET", parcel)
+-            service!!.send(msg)
+-        }
++        // NB: detachFd(), а не close(): запись fd в Message меняет владельца под fdsan, и закрытие
++        // ParcelFileDescriptor после send() роняет процесс (exchange_owner_tag). Утечку fd здесь
++        // пока не закрываем — см. задачу в tasks/ladybird-android-tech-debt.md.
++        val parcel = ParcelFileDescriptor.adoptFd(ipcFd)
++        val msg = Message.obtain(null, MSG_TRANSFER_SOCKET_LOCAL)
++        msg.data.putParcelable("IPC_SOCKET", parcel)
++        service!!.send(msg)
++        parcel.detachFd()
+     }
+ 
+     override fun onServiceDisconnected(className: ComponentName) {

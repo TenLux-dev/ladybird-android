@@ -1,0 +1,656 @@
+From 0eb183e0fbcf584f81cb70ba6141e014ac213bb6 Mon Sep 17 00:00:00 2001
+From: TenLux Agent <agent@tenlux.tech>
+Date: Mon, 7 Dec 2026 15:59:55 +1000
+Subject: [PATCH 10/73] UI/Android: multi-tab UI (WIP), fix WebContent
+ second-client event loop crash
+
+---
+ Services/WebContent/ConnectionFromClient.cpp  |   1 +
+ UI/Android/src/main/cpp/WebContentService.cpp |  48 +--
+ .../main/cpp/WebViewImplementationNative.cpp  |   4 +
+ .../cpp/WebViewImplementationNativeJNI.cpp    |   3 +
+ .../serenityos/ladybird/LadybirdActivity.kt   | 311 ++++++++++++------
+ .../ladybird/WebViewImplementation.kt         |   6 +
+ .../src/main/res/layout/activity_main.xml     |  11 +
+ .../src/main/res/layout/tab_webview.xml       |   5 +
+ UI/Android/src/main/res/values-ru/strings.xml |   1 +
+ UI/Android/src/main/res/values/strings.xml    |   1 +
+ 10 files changed, 274 insertions(+), 117 deletions(-)
+ create mode 100644 UI/Android/src/main/res/layout/tab_webview.xml
+
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index f8636588c1..bb043dff34 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -198,6 +198,7 @@ void ConnectionFromClient::set_font_service(IPC::TransportHandle handle, IPC::Fi
+ 
+ void ConnectionFromClient::initialize(Web::PageId initial_page_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::CrossProcessIdAllocator cross_process_id_allocator, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId initial_document_id, Web::HTML::VisibilityState system_visibility_state)
+ {
++    warnln("ANDROID wcs: initialize page={} remote_navigables={}", initial_page_id.value(), remote_navigables.size());
+     m_page_host->initialize(initial_page_id, move(remote_navigables), root_navigable_id, cross_process_id_allocator, move(initial_history_entry), initial_document_id, system_visibility_state);
+ }
+ 
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 0b52e18012..3e003fb34e 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -53,8 +53,10 @@ static NeverDestroyed<RefPtr<Core::WeakEventLoopReference>> s_loop_weak;
+ // Подключает очередной клиент (UI-процесс) к этому WebContent-процессу.
+ static void setup_client_connection(int ipc_socket)
+ {
++    warnln("ANDROID wcs: setup_client_connection fd={}", ipc_socket);
+     auto webcontent_socket = MUST(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto webcontent_client = IPC::new_client_connection<WebContent::ConnectionFromClient>(make<IPC::Transport>(move(webcontent_socket)), true);
++    warnln("ANDROID wcs: клиент создан");
+ 
+     auto& heap = Web::Bindings::main_thread_vm().heap();
+ 
+@@ -80,36 +82,36 @@ int run_web_content_process(int ipc_socket)
+     // Инициализацию агента/плагинов делаем один раз на процесс: повторный bindService приходит вторым
+     // соединением и падал бы на VERIFY(!main_thread_vm_ptr()). Но само соединение обслуживаем всегда —
+     // иначе повторный сокет «съедает» навигацию нового UI-процесса.
+-    auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+-
+     static Atomic<bool> s_globals_initialized { false };
+     auto const first_run_in_process = !s_globals_initialized.exchange(true);
+ 
+-    // Идемпотентно: при повторном bindService/повторном вызове service_main в том же процессе
+-    // повторная установка падает на VERIFY(!s_the) в EventLoopPlugin.cpp.
+-    if (first_run_in_process) {
+-        Web::Platform::EventLoopPlugin::install(*new Web::Platform::EventLoopPlugin);
+-
+-        Web::HTML::Window::set_enable_test_mode(false);
+-        Web::Bindings::initialize_agent(Web::HTML::AgentType::SimilarOriginWindow);
+-        auto& agent = Web::HTML::surrounding_agent();
+-        agent.fetch_executor = Web::Fetch::Fetching::create_inline_fetch_executor(agent.network_activity_observers);
+-    } else {
+-        // Второе подключение принимаем на потоке первого соединения: LibWeb/агент живут именно там,
+-        // и любой LibWeb-вызов с чужого потока падает на VERIFY(vm) в MainThreadVM.cpp.
+-/*         warnln("ANDROID loop: второе подключение — передаём на поток цикла (fd={})", ipc_socket); */
+-        {
+-            auto loop_ref = *s_loop_weak;
+-            if (!loop_ref) {
+-/*                 warnln("ANDROID loop: цикла ещё нет — соединение fd={} пропускаем", ipc_socket); */
+-                return 0;
+-            }
+-            if (auto strong_loop = loop_ref->take())
+-                strong_loop->deferred_invoke([fd = ipc_socket] { setup_client_connection(fd); });
++    if (!first_run_in_process) {
++        // Второе подключение (новая вкладка) приходит на другом потоке пула. Создавать там цикл
++        // событий нельзя: поток мог уже обслуживать предыдущее подключение и у него остался
++        // зарегистрированный цикл — получаем VERIFICATION FAILED и падение процесса WebContent.
++        // Передаём сокет на поток первого соединения, где живут LibWeb и агент.
++        warnln("ANDROID loop: второе подключение fd={} — перенаправляем на поток цикла", ipc_socket);
++        auto loop_ref = *s_loop_weak;
++        if (!loop_ref) {
++            warnln("ANDROID loop: цикла нет, соединение потеряно");
++            return 0;
+         }
++        if (auto strong_loop = loop_ref->take())
++            strong_loop->deferred_invoke([fd = ipc_socket] { setup_client_connection(fd); });
+         return 0;
+     }
+ 
++    auto& event_loop = Core::EventLoop::initialize_for_current_thread();
++
++    // Идемпотентно: при повторном bindService/повторном вызове service_main в том же процессе
++    // повторная установка падает на VERIFY(!s_the) в EventLoopPlugin.cpp.
++    Web::Platform::EventLoopPlugin::install(*new Web::Platform::EventLoopPlugin);
++
++    Web::HTML::Window::set_enable_test_mode(false);
++    Web::Bindings::initialize_agent(Web::HTML::AgentType::SimilarOriginWindow);
++    auto& agent = Web::HTML::surrounding_agent();
++    agent.fetch_executor = Web::Fetch::Fetching::create_inline_fetch_executor(agent.network_activity_observers);
++
+     // Диагностический таймер (2 с) убран: он шумел в logcat и тратил батарею.
+     // Event loop сервиса по-прежнему прокачивается через ALooperEventLoopImplementation.
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 36682f78c6..1decd236ec 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -22,11 +22,15 @@ namespace Ladybird {
+ 
+ NonnullOwnPtr<WebViewImplementationNative> WebViewImplementationNative::create(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+ {
++    warnln("ANDROID tab: create() старт");
+     auto view = adopt_own(*new WebViewImplementationNative(thiz, move(theme), viewport_size));
++    warnln("ANDROID tab: конструктор отработал");
+     view->initialize_tab(Web::HTML::VisibilityState::Visible);
++    warnln("ANDROID tab: initialize_tab отработал");
+     // На Android процесса Compositor нет: кадры должны приходить в CPU-память
+     // (backing store), иначе рисовать нечего.
+     view->set_presents_from_cpu_memory(true);
++    warnln("ANDROID tab: create() готов");
+     return view;
+ }
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index c29aab97fd..2229d1bdf2 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -60,9 +60,11 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, job
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv* env, jobject thiz)
+ {
++    warnln("ANDROID tab: nativeObjectInit старт");
+     auto ref = env->NewGlobalRef(thiz);
+     // Пустая тема: Android-вью использует системные цвета по умолчанию.
+     auto view = WebViewImplementationNative::create(ref, {}, { 1, 1 }).leak_ptr();
++    warnln("ANDROID tab: nativeObjectInit готов");
+     return reinterpret_cast<jlong>(view);
+ }
+ 
+@@ -111,6 +113,7 @@ Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv*, jobjec
+ extern "C" JNIEXPORT void JNICALL
+ Java_org_serenityos_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jobject /* thiz */, jlong instance, jstring url)
+ {
++    warnln("ANDROID tab: loadURL вызван");
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     char const* raw_url = env->GetStringUTFChars(url, nullptr);
+     auto raw_url_string = StringView { raw_url, strlen(raw_url) };
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index 335baff9a2..af6dcbc892 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -11,6 +11,7 @@ import android.content.Intent
+ import android.os.Bundle
+ import android.view.KeyEvent
+ import android.view.View
++import android.view.LayoutInflater
+ import android.view.inputmethod.InputMethodManager
+ import android.view.inputmethod.EditorInfo
+ import android.widget.EditText
+@@ -28,34 +29,46 @@ import kotlin.io.path.isDirectory
+ import kotlin.io.path.outputStream
+ 
+ class LadybirdActivity : AppCompatActivity() {
+-    @Deprecated("Deprecated in Java")
++    /** Состояние одной вкладки: своя web-view, своя история и свой движок. */
++    private inner class TabState(val webView: WebView) {
++        var lastCommittedUrl: String = ""
++        var canGoForward: Boolean = false
++        var isLoading: Boolean = false
++        var pendingNavigationUrl: String? = null
++        var lastNavigatedUrl: String = ""
++        var lastNavigatedAt: Long = 0L
++
++        val title: String
++            get() = when {
++                lastCommittedUrl.isNotEmpty() -> lastCommittedUrl
++                else -> "Новая вкладка"
++            }
++    }
++
++    private lateinit var binding: ActivityMainBinding
++    private lateinit var resourceDir: String
++    private lateinit var urlEditText: EditText
++    private var timerService = TimerExecutorService()
++
++    private val tabs = mutableListOf<TabState>()
++    private var activeIndex = 0
++
++    private val view: WebView
++        get() = tabs[activeIndex].webView
++
+     override fun onBackPressed() {
+         if (view.canGoBack()) {
+             view.goBack()
+             return
+         }
++        if (tabs.size > 1) {
++            closeTab(activeIndex)
++            return
++        }
+         @Suppress("DEPRECATION")
+         super.onBackPressed()
+     }
+ 
+-
+-    private lateinit var binding: ActivityMainBinding
+-    private lateinit var resourceDir: String
+-    private lateinit var view: WebView
+-    private lateinit var urlEditText: EditText
+-    private var timerService = TimerExecutorService()
+-    // Защита от двойного запуска навигации: Enter приходит и как IME-действие,
+-    // и как обычное нажатие клавиши.
+-    private var lastNavigatedUrl: String = ""
+-    private var lastNavigatedAt: Long = 0L
+-    // Последний адрес, который движок реально закоммитил (из on_url_change).
+-    private var lastCommittedUrl: String = ""
+-    // Адрес, который нужно открыть, как только движок освободится.
+-    private var pendingNavigationUrl: String? = null
+-    private var isLoading: Boolean = false
+-    // Доступен ли переход вперёд (для пункта меню).
+-    private var canGoForwardNow: Boolean = false
+-
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
+ 
+@@ -100,42 +113,11 @@ class LadybirdActivity : AppCompatActivity() {
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)
+         urlEditText = binding.urlEditText
+-        view = binding.webView
+-        view.onNavigationStateChanged = { _, canGoForward ->
+-            runOnUiThread { canGoForwardNow = canGoForward }
+-        }
++
+         binding.buttonMenu.setOnClickListener { showBrowserMenu() }
+-        view.onScrollDirection = { direction ->
+-            runOnUiThread { onPageScrolled(direction) }
+-        }
+         binding.buttonReload.setOnClickListener { view.reload() }
+-        view.onLoadingStateChanged = { loading ->
+-            runOnUiThread {
+-                binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
+-                isLoading = loading
+-                if (!loading) {
+-                    urlEditText.clearFocus()
+-                    hideSoftKeyboard()
+-                    // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
+-                    // Теперь он свободен — открываем отложенный переход.
+-                    pendingNavigationUrl?.let { pending ->
+-                        pendingNavigationUrl = null
+-                        if (lastCommittedUrl != pending)
+-                            doNavigate(pending)
+-                    }
+-                }
+-            }
+-        }
+-        view.onLoadStart = { url: String, _ ->
+-            // Колбэк приходит из нативного потока движка: трогать UI можно только в main.
+-            runOnUiThread {
+-                // about:blank прилетает как промежуточное состояние и затирает реальный адрес.
+-                if (url.isNotEmpty() && !url.startsWith("about:")) {
+-                    lastCommittedUrl = url
+-                    urlEditText.setText(url, TextView.BufferType.EDITABLE)
+-                }
+-            }
+-        }
++        binding.buttonTabs.setOnClickListener { showTabsDialog() }
++
+         urlEditText.setOnFocusChangeListener { _, hasFocus ->
+             if (hasFocus)
+                 showBottomBar()
+@@ -158,41 +140,174 @@ class LadybirdActivity : AppCompatActivity() {
+                 false
+             }
+         }
+-        view.initialize(resourceDir)
+-        // WebContent-процесс стартует асинхронно: если позвать load() сразу, навигация
+-        // теряется (клиент ещё не готов). Даём процессу подняться и грузим после layout.
++
++        // Первая вкладка использует web-view из разметки.
+         val startUrl = intent.dataString ?: "https://ladybird.dev"
+-        binding.webView.postDelayed({
+-            // Сразу показываем адрес в строке: колбэк on_url_change может прийти позже
+-            // (или не прийти при первом переходе), и тогда там остаётся about:blank.
+-            urlEditText.setText(startUrl, TextView.BufferType.EDITABLE)
+-            // Без clearFocus() строка адреса остаётся в фокусе и клавиатура выезжает сразу.
+-            urlEditText.clearFocus()
+-            view.loadURL(startUrl)
+-        }, 1500)
++        bindTab(TabState(binding.webView), startUrl, isFirst = true)
++        updateTabsButton()
++    }
++
++    // ------------------------------------------------------------------
++    // Вкладки
++    // ------------------------------------------------------------------
++
++    /** Подписывает колбэки движка вкладки и грузит в неё адрес. */
++    private fun bindTab(tab: TabState, url: String, isFirst: Boolean = false) {
++        tabs.add(tab)
++        activeIndex = tabs.size - 1
++
++        tab.webView.onLoadStart = { loadedUrl: String, _ ->
++            runOnUiThread {
++                // about:blank прилетает как промежуточное состояние и затирает реальный адрес.
++                if (loadedUrl.isNotEmpty() && !loadedUrl.startsWith("about:")) {
++                    tab.lastCommittedUrl = loadedUrl
++                    if (tab === tabs.getOrNull(activeIndex)) {
++                        urlEditText.setText(loadedUrl, TextView.BufferType.EDITABLE)
++                        showBottomBar()
++                    }
++                }
++            }
++        }
++        tab.webView.onLoadingStateChanged = { loading ->
++            runOnUiThread {
++                tab.isLoading = loading
++                if (tab === tabs.getOrNull(activeIndex)) {
++                    binding.progressBar.visibility = if (loading) View.VISIBLE else View.GONE
++                    if (!loading) {
++                        urlEditText.clearFocus()
++                        hideSoftKeyboard()
++                        // Пока грузилась предыдущая страница, движок игнорировал новый адрес.
++                        tab.pendingNavigationUrl?.let { pending ->
++                            tab.pendingNavigationUrl = null
++                            if (tab.lastCommittedUrl != pending)
++                                doNavigate(tab, pending)
++                        }
++                    }
++                }
++            }
++        }
++        tab.webView.onNavigationStateChanged = { _, canGoForward ->
++            runOnUiThread {
++                tab.canGoForward = canGoForward
++            }
++        }
++        tab.webView.onScrollDirection = { direction ->
++            runOnUiThread {
++                if (tab === tabs.getOrNull(activeIndex))
++                    onPageScrolled(direction)
++            }
++        }
++
++        tab.webView.initialize(resourceDir)
++        tab.webView.postDelayed({
++            android.util.Log.i("LadybirdTab", "отложенный doNavigate")
++            if (isFirst) {
++                urlEditText.setText(url, TextView.BufferType.EDITABLE)
++                urlEditText.clearFocus()
++            }
++            doNavigate(tab, url)
++        }, if (isFirst) 1500 else 600)
++    }
++
++    private fun inflateTabView(): WebView {
++        val inflater = LayoutInflater.from(this)
++        val inflated = inflater.inflate(R.layout.tab_webview, binding.webViewContainer, false)
++        return inflated as WebView
++    }
++
++    private fun openNewTab(url: String = "https://ladybird.dev") {
++        android.util.Log.i("LadybirdTab", "openNewTab: инфлейт")
++        val webView = inflateTabView()
++        android.util.Log.i("LadybirdTab", "openNewTab: addView")
++        binding.webViewContainer.addView(webView)
++        for (tab in tabs)
++            tab.webView.visibility = View.GONE
++        webView.visibility = View.VISIBLE
++        // Сначала поднимаем нативный объект вкладки: setSystemVisibility до инициализации
++        // обращается к нулевому указателю и валит процесс.
++        android.util.Log.i("LadybirdTab", "openNewTab: bindTab")
++        bindTab(TabState(webView), url)
++        android.util.Log.i("LadybirdTab", "openNewTab: setSystemVisibility")
++        webView.setSystemVisibility(true)
++        android.util.Log.i("LadybirdTab", "openNewTab: готово")
++        urlEditText.setText("", TextView.BufferType.EDITABLE)
++        binding.progressBar.visibility = View.VISIBLE
++        updateTabsButton()
++        showBottomBar()
++    }
++
++    private fun switchToTab(index: Int) {
++        if (index !in tabs.indices || index == activeIndex)
++            return
++        tabs[activeIndex].webView.visibility = View.GONE
++        tabs[activeIndex].webView.setSystemVisibility(false)
++        activeIndex = index
++        val tab = tabs[index]
++        tab.webView.visibility = View.VISIBLE
++        tab.webView.setSystemVisibility(true)
++        urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
++        urlEditText.clearFocus()
++        hideSoftKeyboard()
++        binding.progressBar.visibility = if (tab.isLoading) View.VISIBLE else View.GONE
++        updateTabsButton()
++        showBottomBar()
+     }
+ 
+-    override fun onStart() {
+-        super.onStart()
++    private fun closeTab(index: Int) {
++        if (index !in tabs.indices)
++            return
++        val closing = tabs[index]
++        closing.webView.visibility = View.GONE
++        binding.webViewContainer.removeView(closing.webView)
++        closing.webView.dispose()
++        tabs.removeAt(index)
++
++        if (tabs.isEmpty()) {
++            finish()
++            return
++        }
++
++        if (activeIndex >= tabs.size)
++            activeIndex = tabs.size - 1
++        else if (index < activeIndex)
++            activeIndex -= 1
++
++        val tab = tabs[activeIndex]
++        tab.webView.visibility = View.VISIBLE
++        tab.webView.setSystemVisibility(true)
++        urlEditText.setText(tab.lastCommittedUrl, TextView.BufferType.EDITABLE)
++        binding.progressBar.visibility = if (tab.isLoading) View.VISIBLE else View.GONE
++        updateTabsButton()
++    }
++
++    private fun updateTabsButton() {
++        binding.buttonTabs.text = tabs.size.toString()
+     }
+ 
++    private fun showTabsDialog() {
++        val labels = tabs.mapIndexed { index, tab ->
++            val marker = if (index == activeIndex) "● " else "○ "
++            marker + tab.title
++        }.toTypedArray()
++
++        androidx.appcompat.app.AlertDialog.Builder(this)
++            .setTitle("Вкладки")
++            .setItems(labels) { _, which -> switchToTab(which) }
++            .setPositiveButton("＋ Новая") { _, _ -> openNewTab() }
++            .setNegativeButton("Закрыть", null)
++            .show()
++    }
++
++    // ------------------------------------------------------------------
++    // Навигация
++    // ------------------------------------------------------------------
++
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
+         setIntent(intent)
+-        // Ссылка из другого приложения должна открыться в уже запущенном браузере.
++        // Ссылка из другого приложения открывается в активной вкладке.
+         val url = resolveUserInput(intent.dataString ?: return)
+-        urlEditText.setText(url, TextView.BufferType.EDITABLE)
+-        urlEditText.clearFocus()
+-        hideSoftKeyboard()
+-        android.util.Log.i("LadybirdNav", "вызываем loadURL('$url')")
+-        view.loadURL(url)
+-        android.util.Log.i("LadybirdNav", "loadURL вернулся")
+-        // Движок может проигнорировать переход, если предыдущая загрузка ещё не закоммичена.
+-        // Проверяем через 1.5 секунды: если адрес так и не сменился — повторяем запрос.
+-        binding.webView.postDelayed({
+-            if (lastCommittedUrl != url && urlEditText.text.toString() == url)
+-                view.loadURL(url)
+-        }, 1500)
++        navigateToUserInput(url)
+     }
+ 
+     override fun onResume() {
+@@ -202,12 +317,14 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     override fun onPause() {
+         // Скрытый браузер не должен тратить CPU на таймеры и отрисовку.
+-        view.setSystemVisibility(false)
++        for (tab in tabs)
++            tab.webView.setSystemVisibility(false)
+         super.onPause()
+     }
+ 
+     override fun onDestroy() {
+-        view.dispose()
++        for (tab in tabs)
++            tab.webView.dispose()
+         disposeNativeCode()
+         super.onDestroy()
+     }
+@@ -216,18 +333,19 @@ class LadybirdActivity : AppCompatActivity() {
+      * Превращает то, что ввёл пользователь, в URL.
+      * - полный URL со схемой — как есть;
+      * - похоже на домен («tenlux.tech», «example.com/path») — добавляем https://;
+-     * - всё остальное — поисковый запрос в Яндексе.
++     * - всё остальное — поисковый запрос.
+      */
+     private fun navigateToUserInput(raw: String) {
++        val tab = tabs.getOrNull(activeIndex) ?: return
+         val url = resolveUserInput(raw)
+         android.util.Log.i("LadybirdNav", "навигация: ввод='$raw' url='$url'")
+         if (url.isEmpty())
+             return
+         val now = System.currentTimeMillis()
+-        if (url == lastNavigatedUrl && now - lastNavigatedAt < 700)
++        if (url == tab.lastNavigatedUrl && now - tab.lastNavigatedAt < 700)
+             return
+-        lastNavigatedUrl = url
+-        lastNavigatedAt = now
++        tab.lastNavigatedUrl = url
++        tab.lastNavigatedAt = now
+ 
+         urlEditText.setText(url, TextView.BufferType.EDITABLE)
+         urlEditText.clearFocus()
+@@ -235,20 +353,19 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         // Движок не принимает browser-UI-навигацию, пока предыдущая загрузка не завершена:
+         // begin_navigation уходит в никуда, а повторные вызовы отменяют уже начатый запрос.
+-        // Поэтому либо грузим сразу, либо ждём окончания текущей загрузки.
+-        if (isLoading) {
+-            pendingNavigationUrl = url
++        if (tab.isLoading) {
++            tab.pendingNavigationUrl = url
+             android.util.Log.i("LadybirdNav", "страница грузится — переход отложен")
+             return
+         }
+-        doNavigate(url)
++        doNavigate(tab, url)
+     }
+ 
+-    private fun doNavigate(url: String) {
++    private fun doNavigate(tab: TabState, url: String) {
+         android.util.Log.i("LadybirdNav", "loadURL($url)")
+-        lastNavigatedUrl = url
+-        lastNavigatedAt = System.currentTimeMillis()
+-        view.loadURL(url)
++        tab.lastNavigatedUrl = url
++        tab.lastNavigatedAt = System.currentTimeMillis()
++        tab.webView.loadURL(url)
+     }
+ 
+     private fun resolveUserInput(raw: String): String {
+@@ -265,6 +382,10 @@ class LadybirdActivity : AppCompatActivity() {
+         return "https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(input, "UTF-8")
+     }
+ 
++    // ------------------------------------------------------------------
++    // Интерфейс
++    // ------------------------------------------------------------------
++
+     /**
+      * Панель навигации сворачивается при прокрутке вниз и возвращается при прокрутке вверх,
+      * как в современных мобильных браузерах.
+@@ -288,14 +409,16 @@ class LadybirdActivity : AppCompatActivity() {
+     private fun showBrowserMenu() {
+         val popup = androidx.appcompat.widget.PopupMenu(this, binding.buttonMenu)
+         val forward = popup.menu.add(0, 1, 0, getString(R.string.action_forward))
+-        forward.isEnabled = canGoForwardNow
++        forward.isEnabled = tabs.getOrNull(activeIndex)?.canGoForward == true
+         popup.menu.add(0, 2, 1, getString(R.string.action_reload))
+         popup.menu.add(0, 3, 2, "История")
++        popup.menu.add(0, 4, 3, "Новая вкладка")
+         popup.setOnMenuItemClickListener { item ->
+             when (item.itemId) {
+                 1 -> view.goForward()
+                 2 -> view.reload()
+                 3 -> showHistoryDialog()
++                4 -> openNewTab()
+             }
+             true
+         }
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+index f30895ee53..797e30d56d 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/WebViewImplementation.kt
+@@ -30,11 +30,15 @@ class WebViewImplementation(private val view: WebView) {
+     }
+ 
+     fun dispose() {
++        if (nativeInstance == 0L)
++            return
+         nativeObjectDispose(nativeInstance)
+         nativeInstance = 0
+     }
+ 
+     fun loadURL(url: String) {
++        if (nativeInstance == 0L)
++            return
+         nativeLoadURL(nativeInstance, url)
+     }
+ 
+@@ -88,6 +92,8 @@ class WebViewImplementation(private val view: WebView) {
+ 
+     // Сообщает движку, виден ли браузер: при скрытии страница перестаёт тратить CPU.
+     fun setSystemVisibility(visible: Boolean) {
++        if (nativeInstance == 0L)
++            return
+         nativeSetSystemVisibility(nativeInstance, visible)
+     }
+ 
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index 7879d40935..4827c8da82 100644
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -66,6 +66,17 @@
+                 android:inputType="textUri"
+                 android:singleLine="true" />
+ 
++            <TextView
++                android:id="@+id/button_tabs"
++                android:layout_width="38dp"
++                android:layout_height="38dp"
++                android:gravity="center"
++                android:text="1"
++                android:textSize="14sp"
++                android:textColor="?attr/colorOnSurface"
++                android:background="?attr/selectableItemBackgroundBorderless"
++                android:contentDescription="@string/action_tabs" />
++
+             <ImageButton
+                 android:id="@+id/button_menu"
+                 android:layout_width="40dp"
+diff --git a/UI/Android/src/main/res/layout/tab_webview.xml b/UI/Android/src/main/res/layout/tab_webview.xml
+new file mode 100644
+index 0000000000..e1c3a33e04
+--- /dev/null
++++ b/UI/Android/src/main/res/layout/tab_webview.xml
+@@ -0,0 +1,5 @@
++<?xml version="1.0" encoding="utf-8"?>
++<org.serenityos.ladybird.WebView xmlns:android="http://schemas.android.com/apk/res/android"
++    android:id="@+id/tab_web_view"
++    android:layout_width="match_parent"
++    android:layout_height="match_parent" />
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 6837ddf16d..7c49815bf8 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -5,4 +5,5 @@
+     <string name="action_forward">Вперёд</string>
+     <string name="action_reload">Обновить</string>
+     <string name="action_menu">Меню</string>
++    <string name="action_tabs">Вкладки</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index f4570d5880..cd68e67204 100644
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -5,4 +5,5 @@
+     <string name="action_reload">Reload</string>
+     <string name="action_forward">Forward</string>
+     <string name="action_menu">Menu</string>
++    <string name="action_tabs">Tabs</string>
+ </resources>

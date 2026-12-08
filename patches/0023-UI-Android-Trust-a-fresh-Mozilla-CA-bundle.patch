@@ -1,0 +1,54 @@
+From c06d5b7e2be4ff00541d9cf6d085b111ccb1d26a Mon Sep 17 00:00:00 2001
+From: root <root@DESKTOP-P6VKDA6.localdomain>
+Date: Mon, 7 Dec 2026 19:53:18 +1000
+Subject: [PATCH 23/73] UI/Android: Trust a fresh Mozilla CA bundle
+
+---
+ .../serenityos/ladybird/LadybirdActivity.kt   | 28 ++++++++++++++-----
+ 1 file changed, 21 insertions(+), 7 deletions(-)
+
+diff --git a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+index d837d7098c..54a3c4c2f2 100644
+--- a/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/org/serenityos/ladybird/LadybirdActivity.kt
+@@ -120,19 +120,33 @@ class LadybirdActivity : AppCompatActivity() {
+                 }
+             }
+ 
+-            // curl has some issues with the Android's way of storing certificates.
+-            // We need to do this in order to make curl happy.
+-            val certMain = File("$resourceDir/cacert.pem")
++        }
++        // curl на Android не видит системное хранилище: готовим файл доверенных корней сами.
++        // Системные корни Android 12 устарели (нет, например, GlobalSign Root R46 — из-за него
++        // не грузились картинки с CDN Яндекса), поэтому берём набор Mozilla из ассетов и
++        // дописываем к нему корни устройства (корпоративные и вендорские).
++        val certMain = File("$resourceDir/cacert.pem")
++        val certIsFresh = certMain.exists() && certMain.length() > 100_000 &&
++            certMain.readText().contains("GlobalSign Root R46")
++        if (!certIsFresh) {
+             certMain.outputStream().use { output ->
+-                Files.walk(Path("/system/etc/security/cacerts")).forEach { certPath ->
+-                    if (!certPath.isDirectory()) {
+-                        certPath.inputStream().use { input ->
+-                            input.copyTo(output)
++                try {
++                    assets.open("mozilla-cacert.pem").use { input -> input.copyTo(output) }
++                } catch (error: Exception) {
++                    android.util.Log.w("Ladybird", "не удалось открыть набор корней Mozilla: $error")
++                }
++                try {
++                    Files.walk(Path("/system/etc/security/cacerts")).forEach { certPath ->
++                        if (!certPath.isDirectory()) {
++                            certPath.inputStream().use { input -> input.copyTo(output) }
+                         }
+                     }
++                } catch (error: Exception) {
++                    android.util.Log.w("Ladybird", "системные корни не добавились: $error")
+                 }
+             }
+         }
++
+         val userDir = applicationContext.getExternalFilesDir(null)!!.absolutePath;
+         initNativeCode(resourceDir, "Ladybird", timerService, userDir)
+ 

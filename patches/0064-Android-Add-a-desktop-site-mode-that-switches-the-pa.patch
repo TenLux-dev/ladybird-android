@@ -1,0 +1,402 @@
+From a1379f0d27d09ab9bb0160686a6443924527ee14 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 12:19:21 +1000
+Subject: [PATCH 64/73] Android: Add a desktop site mode that switches the page
+ process user agent
+
+---
+ Libraries/LibWebView/ViewImplementation.cpp   |  9 ++++++
+ Libraries/LibWebView/ViewImplementation.h     |  5 ++++
+ Services/WebContent/ConnectionFromClient.cpp  | 15 ++++++++++
+ Services/WebContent/ConnectionFromClient.h    |  1 +
+ Services/WebContent/WebContentServer.ipc      |  1 +
+ .../main/cpp/WebViewImplementationNative.cpp  | 13 ++++++++
+ .../main/cpp/WebViewImplementationNative.h    |  3 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 12 ++++++++
+ .../java/tech/tenlux/ladybird/BrowserPrefs.kt | 11 +++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 30 +++++++++++++++++--
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 22 ++++++++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 17 +++++++++--
+ .../tenlux/ladybird/WebViewImplementation.kt  |  9 ++++++
+ 13 files changed, 143 insertions(+), 5 deletions(-)
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 06d4e116fe..7d6734911b 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -1945,6 +1945,7 @@ void ViewImplementation::send_preferences_to_page(WebContentPage& page)
+     page.async_set_preferred_motion(motion_for_pages(m_preferred_motion));
+     page.async_set_preferred_languages(Application::settings().languages());
+     page.async_set_zoom_level(m_zoom_level);
++    page.async_set_desktop_mode(m_desktop_mode);
+     send_browsing_behavior(page);
+     send_autoplay_settings(page);
+     send_global_privacy_control(page);
+@@ -3078,6 +3079,14 @@ void ViewImplementation::js_console_input(String const& js_source)
+     page().async_js_console_input(js_source);
+ }
+ 
++void ViewImplementation::set_desktop_mode(bool desktop)
++{
++    if (m_desktop_mode == desktop)
++        return;
++    m_desktop_mode = desktop;
++    page().async_set_desktop_mode(desktop);
++}
++
+ void ViewImplementation::exit_fullscreen()
+ {
+     page().async_exit_fullscreen();
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index a86041acdc..45983c4292 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -527,6 +527,10 @@ public:
+     void run_javascript(String const&);
+     void js_console_input(String const&);
+     void exit_fullscreen();
++
++    // «Версия для ПК»: переключает UA в процессе страницы.
++    void set_desktop_mode(bool);
++    bool desktop_mode() const { return m_desktop_mode; }
+     void deny_fullscreen_window();
+ 
+     void set_is_fullscreen(Web::ViewportIsFullscreen is_fullscreen);
+@@ -960,6 +964,7 @@ protected:
+ 
+     String m_window_handle;
+     NonnullOwnPtr<PageBackingStores> m_backing_stores { make<PageBackingStores>() };
++    bool m_desktop_mode { false };
+     bool m_pinch_gesture_was_canceled { false };
+     bool m_presents_from_cpu_memory { false };
+     bool m_hosts_remote_layer { false };
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index f8636588c1..6a9a16145c 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -9,6 +9,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/String.h>
+ #include <AK/Debug.h>
+ #include <AK/JsonArray.h>
+ #include <AK/JsonObject.h>
+@@ -3626,6 +3627,20 @@ void ConnectionFromClient::set_is_scripting_enabled(Web::PageId page_id, bool is
+         page->set_is_scripting_enabled(is_scripting_enabled);
+ }
+ 
++// «Версия для ПК»: UA — процесс-глобальная настройка движка, поэтому переключаем loader config
++// процесса WebContent. Из неё же движок берёт navigator.userAgent, Sec-CH-UA-Mobile и заголовок запросов.
++void ConnectionFromClient::set_desktop_mode(Web::PageId, bool enabled)
++{
++    Web::update_loader_config([enabled](Web::LoaderConfig& config) {
++        auto user_agent = MUST(String::from_utf8(Web::default_user_agent));
++        if (enabled) {
++            user_agent = MUST(user_agent.replace(" Mobile"sv, ""sv, ReplaceMode::All));
++            user_agent = MUST(user_agent.replace("Linux; Android 10; K"sv, "X11; Linux x86_64"sv, ReplaceMode::All));
++        }
++        config.user_agent = move(user_agent);
++    });
++}
++
+ void ConnectionFromClient::set_zoom_level(Web::PageId page_id, double zoom_level)
+ {
+     if (auto page = this->page(page_id); page.has_value())
+diff --git a/Services/WebContent/ConnectionFromClient.h b/Services/WebContent/ConnectionFromClient.h
+index 651a4efd5a..433142f631 100644
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -278,6 +278,7 @@ private:
+     virtual void notify_about_user_activation(Web::PageId page_id, Web::HTML::CrossProcessId document_id) override;
+     virtual void set_is_scripting_enabled(Web::PageId page_id, bool) override;
+     virtual void set_zoom_level(Web::PageId page_id, double zoom_level) override;
++    virtual void set_desktop_mode(Web::PageId page_id, bool enabled) override;
+     virtual void set_maximum_frames_per_second(Web::PageId page_id, double) override;
+     virtual void set_screen_shows_high_dynamic_range(Web::PageId page_id, bool) override;
+     virtual void set_frame_rate_capped(Web::PageId page_id, bool) override;
+diff --git a/Services/WebContent/WebContentServer.ipc b/Services/WebContent/WebContentServer.ipc
+index 46ec057afe..34669d582a 100644
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -287,6 +287,7 @@ endpoint WebContentServer routed by Web::PageId page_id
+     notify_about_user_activation(Web::PageId page_id, Web::HTML::CrossProcessId document_id) =|
+     set_is_scripting_enabled(Web::PageId page_id, bool is_scripting_enabled) =|
+     set_zoom_level(Web::PageId page_id, double zoom_level) =|
++    set_desktop_mode(Web::PageId page_id, bool enabled) =|
+     set_maximum_frames_per_second(Web::PageId page_id, double maximum_frames_per_second) =|
+     set_screen_shows_high_dynamic_range(Web::PageId page_id, bool screen_shows_high_dynamic_range) =|
+     set_frame_rate_capped(Web::PageId page_id, bool capped) =|
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 58540cbf50..8720633b7d 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -4,6 +4,9 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/String.h>
++#include <LibWebCommon/Loader/UserAgent.h>
++#include <LibWeb/Loader/LoaderConfig.h>
+ #include "WebViewImplementationNative.h"
+ #include "JNIHelpers.h"
+ #include <AK/Format.h>
+@@ -45,6 +48,16 @@ void WebViewImplementationNative::attach_traversable(WebView::CanonicalTraversab
+     initialize_tab(Web::HTML::VisibilityState::Visible, traversable);
+ }
+ 
++// «Версия для ПК»: Android-сборка по умолчанию притворяется мобильным браузером, поэтому
++// для десктопного режима убираем токен Mobile и отдаём платформу как Linux. Настройка живёт в
++// loader config процесса, поэтому действует на все вкладки и все запросы, включая navigator.userAgent
++// и Sec-CH-UA-Mobile (движок вычисляет их из этой же строки).
++void WebViewImplementationNative::set_desktop_mode(bool desktop)
++{
++    // UA живёт в процессе WebContent, поэтому режим уходит туда IPC-сообщением.
++    WebView::ViewImplementation::set_desktop_mode(desktop);
++}
++
+ void WebViewImplementationNative::finish_setup()
+ {
+     // Консоль JS приходит в UI только по запросу: просим сообщения и ошибки,
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 57605f865f..d6b97ad1e0 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -54,6 +54,9 @@ public:
+     // Выход из полноэкранного режима видео (по кнопке Back).
+     void exit_fullscreen() { WebView::ViewImplementation::exit_fullscreen(); }
+ 
++    // «Версия для ПК»: UA процесса переключается между мобильным и десктопным.
++    void set_desktop_mode(bool desktop);
++
+     static jclass global_class_reference;
+     static jmethodID invalidate_layout_method;
+     static jmethodID on_load_start_method;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 8bbf918e10..6734f41783 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -422,6 +422,18 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobjec
+     impl->mouse_event(Web::UIEvents::MouseButton::Primary, pressed, x, y, raw_x, raw_y, click_count);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDesktopMode(JNIEnv*, jobject, jlong, jboolean);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDesktopMode(JNIEnv*, jobject /* thiz */, jlong instance, jboolean desktop)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    if (!impl)
++        return;
++    impl->set_desktop_mode(desktop == JNI_TRUE);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeExitFullscreen(JNIEnv*, jobject, jlong);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
+index aec863f97e..4090888afc 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
+@@ -15,6 +15,7 @@ object BrowserPrefs {
+ 
+     const val START_PAGE_FULL = "full"
+     const val START_PAGE_MINIMAL = "minimal"
++    private const val KEY_DESKTOP_MODE = "desktop_mode"
+ 
+     fun startPageStyle(context: Context): String =
+         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+@@ -27,4 +28,14 @@ object BrowserPrefs {
+ 
+     fun isMinimalStartPage(context: Context): Boolean =
+         startPageStyle(context) == START_PAGE_MINIMAL
++
++    /** «Версия для ПК»: десктопный User-Agent и широкий вьюпорт. */
++    fun isDesktopMode(context: Context): Boolean =
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            .getBoolean(KEY_DESKTOP_MODE, false)
++
++    fun setDesktopMode(context: Context, enabled: Boolean) {
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            .edit().putBoolean(KEY_DESKTOP_MODE, enabled).apply()
++    }
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 9bde300acb..39651c2492 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -309,6 +309,7 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     /** Подписка вкладки на события движка: общая часть для обычных вкладок и всплывающих окон. */
+     private fun attachTabListeners(tab: TabState) {
++        tab.webView.applyDesktopMode()
+         tab.webView.onLoadStart = { loadedUrl: String, _ ->
+             runOnUiThread {
+                 // about:blank прилетает как промежуточное состояние и затирает реальный адрес.
+@@ -411,6 +412,7 @@ class LadybirdActivity : AppCompatActivity() {
+         attachTabListeners(tab)
+ 
+         tab.webView.initialize(resourceDir)
++        tab.webView.applyDesktopMode()
+         if (url.isEmpty()) {
+             // Новая вкладка без адреса — стартовая страница.
+             tab.atStartPage = true
+@@ -473,6 +475,7 @@ class LadybirdActivity : AppCompatActivity() {
+         tabs.add(tab)
+         attachTabListeners(tab)
+         webView.initializeForPopup(resourceDir, traversable)
++        webView.applyDesktopMode()
+         tab.atStartPage = false
+         webView.visibility = View.GONE
+         if (activate) {
+@@ -941,6 +944,22 @@ class LadybirdActivity : AppCompatActivity() {
+         field.post { hideSoftKeyboard() }
+     }
+ 
++    /** Переключает режим «Версия для ПК» и перезагружает текущую вкладку. */
++    private fun toggleDesktopMode() {
++        val desktop = !BrowserPrefs.isDesktopMode(this)
++        BrowserPrefs.setDesktopMode(this, desktop)
++        for (tab in tabs)
++            tab.webView.applyDesktopMode()
++        val tab = tabs.getOrNull(activeIndex)
++        if (tab != null && tab.lastCommittedUrl.isNotEmpty())
++            tab.webView.reload()
++        android.widget.Toast.makeText(
++            this,
++            if (desktop) "Версия для ПК включена" else "Мобильная версия включена",
++            android.widget.Toast.LENGTH_SHORT,
++        ).show()
++    }
++
+     private fun showBrowserMenu() {
+         LucentDialogs.sheet(
+             this,
+@@ -952,6 +971,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 LucentDialogs.Item("Найти на странице", iconRes = R.drawable.ic_search),
+                 LucentDialogs.Item("Поделиться", iconRes = R.drawable.ic_share),
+                 LucentDialogs.Item("На главную", iconRes = R.drawable.ic_globe),
++                LucentDialogs.Item(
++                    if (BrowserPrefs.isDesktopMode(this)) "Версия для телефона" else "Версия для ПК",
++                    iconRes = R.drawable.ic_globe,
++                ),
+                 LucentDialogs.Item("Новая вкладка", iconRes = R.drawable.ic_plus),
+                 LucentDialogs.Item(
+                     "Закрыть вкладку",
+@@ -968,9 +991,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 3 -> showFindDialog()
+                 4 -> shareCurrentPage()
+                 5 -> goToStartPageInCurrentTab()
+-                6 -> openNewTab()
+-                7 -> closeTab(activeIndex)
+-                8 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
++                6 -> toggleDesktopMode()
++                7 -> openNewTab()
++                8 -> closeTab(activeIndex)
++                9 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
+             }
+         }
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 36040c5c56..5ff8edeb68 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -105,6 +105,13 @@ class SettingsActivity : Activity() {
+             ) { showStartPageSheet() }
+         )
+ 
++        body.addView(
++            row(
++                title = "Версия сайта",
++                subtitle = if (BrowserPrefs.isDesktopMode(this)) "полная (как на ПК)" else "мобильная",
++            ) { showDesktopModeSheet() }
++        )
++
+         body.addView(section("Данные"))
+         body.addView(
+             row(
+@@ -205,6 +212,21 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
++    private fun showDesktopModeSheet() {
++        val desktop = BrowserPrefs.isDesktopMode(this)
++        LucentDialogs.sheet(
++            this,
++            "Версия сайта",
++            listOf(
++                LucentDialogs.Item("Мобильная", subtitle = "как на телефоне — по умолчанию", checked = !desktop),
++                LucentDialogs.Item("Полная (как на ПК)", subtitle = "десктопная вёрстка и UA", checked = desktop),
++            )
++        ) { index ->
++            BrowserPrefs.setDesktopMode(this, index == 1)
++            rebuild()
++        }
++    }
++
+     private fun confirmClearVisits() {
+         LucentDialogs.confirm(
+             this,
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 35ea73d2ab..4f7073c9c0 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -85,6 +85,20 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.initializeForPopup(traversable)
+     }
+ 
++    /** Применяет настройку «Версия для ПК»: десктопный UA и плотность 1 (широкий вьюпорт). */
++    fun applyDesktopMode() {
++        val desktop = BrowserPrefs.isDesktopMode(context)
++        viewImpl.setDesktopMode(desktop)
++        applyDevicePixelRatio()
++    }
++
++    // В режиме ПК плотность 1: те же физические пиксели дают широкий CSS-вьюпорт (~980–1080 px).
++    private fun applyDevicePixelRatio() {
++        viewImpl.setDevicePixelRatio(
++            if (BrowserPrefs.isDesktopMode(context)) 1f else resources.displayMetrics.density
++        )
++    }
++
+     fun selectAll() = viewImpl.selectAll()
+ 
+     /** Выход из полноэкранного видео. */
+@@ -438,8 +452,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         super.onSizeChanged(w, h, oldw, oldh)
+         contentBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+ 
+-        val pixelDensity = context.resources.displayMetrics.density
+-        viewImpl.setDevicePixelRatio(pixelDensity)
++        applyDevicePixelRatio()
+ 
+         // FIXME: Account for scroll offset when view supports scrolling
+         viewImpl.setViewportGeometry(w, h)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index cd64a630ca..147587cbf7 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -90,6 +90,13 @@ class WebViewImplementation(private val view: WebView) {
+         nativeMouseEvent(nativeInstance, eventType, x, y, rawX, rawY, clickCount)
+     }
+ 
++    /** «Версия для ПК»: переключает UA процесса между мобильным и десктопным. */
++    fun setDesktopMode(enabled: Boolean) {
++        if (nativeInstance == 0L)
++            return
++        nativeSetDesktopMode(nativeInstance, enabled)
++    }
++
+     /** Выход из полноэкранного видео (по кнопке Back). */
+     fun exitFullscreen() {
+         if (nativeInstance == 0L)
+@@ -310,6 +317,8 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeContextMenuEvent(instance: Long, x: Float, y: Float)
+ 
+     private external fun nativeExitFullscreen(instance: Long)
++
++    private external fun nativeSetDesktopMode(instance: Long, enabled: Boolean)
+     private external fun nativeSetZoomLevel(instance: Long, level: Double)
+ 
+     private external fun nativeObjectInit(): Long

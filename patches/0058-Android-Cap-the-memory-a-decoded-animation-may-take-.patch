@@ -1,0 +1,40 @@
+From 30f26feced992b113678ba8c666df8caacce39c0 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Tue, 8 Dec 2026 10:09:54 +1000
+Subject: [PATCH 58/73] Android: Cap the memory a decoded animation may take in
+ the WebContent process
+
+---
+ UI/Android/src/main/cpp/WebContentService.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index bc93893d72..3580b3b0d0 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -122,9 +122,25 @@ private:
+         decoded.frame_count = decoder->frame_count();
+         decoded.color_space = TRY(decoder->color_space());
+ 
++        // Android: процесса ImageDecoder здесь нет, кадры держим в памяти страницы. Длинная
++        // анимация (сотни кадров по несколько мегабайт) иначе выедает память и роняет WebContent,
++        // поэтому останавливаемся, когда суммарный размер кадров превышает лимит, и показываем
++        // первый кадр как статичную картинку.
++        constexpr size_t ANIMATION_MEMORY_LIMIT = 32 * MiB;
+         size_t const frames_to_decode = max<size_t>(1, decoder->frame_count());
++        size_t decoded_bytes = 0;
+         for (size_t index = 0; index < frames_to_decode; ++index) {
+             auto frame = TRY(decoder->frame(index));
++            auto const frame_bytes = frame.image->size_in_bytes();
++            if (index > 0 && decoded_bytes + frame_bytes > ANIMATION_MEMORY_LIMIT) {
++                dbgln("WebContent: анимация не влезает в лимит памяти ({} кадров), показываем первый кадр", frames_to_decode);
++                decoded.is_animated = false;
++                decoded.frame_count = 1;
++                decoded.frames.shrink(1, true);
++                decoded.all_durations.shrink(1, true);
++                return decoded;
++            }
++            decoded_bytes += frame_bytes;
+             decoded.all_durations.append(static_cast<u32>(frame.duration));
+             decoded.frames.empend(move(frame.image), static_cast<size_t>(frame.duration));
+         }
