@@ -1,0 +1,106 @@
+From be8bf7412a36ef80b670dc3b2dce909a2a1ad449 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 11:58:52 +1000
+Subject: [PATCH] UI/Android: add an IzzyOnDroid flavor without the
+ self-updater
+
+---
+ UI/Android/build.gradle.kts                   | 21 +++++++++++++++++++
+ UI/Android/src/izzy/AndroidManifest.xml       | 10 +++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  5 ++++-
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 14 +++++++------
+ 4 files changed, 43 insertions(+), 7 deletions(-)
+ create mode 100644 UI/Android/src/izzy/AndroidManifest.xml
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 63c0f9b9cb..10f1fa08ad 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -50,6 +50,27 @@ android {
+         }
+     }
+ 
++    buildFeatures {
++        // Нужен BuildConfig.IZZY_BUILD, чтобы сборка для IzzyOnDroid не показывала апдейтер.
++        buildConfig = true
++    }
++
++    // Два варианта поставки: обычный (со своим апдейтером) и izzy (обновления приходят из
++    // репозитория F-Droid, поэтому встроенный апдейтер и разрешение на установку APK не нужны).
++    flavorDimensions += "distribution"
++    productFlavors {
++        create("standard") {
++            dimension = "distribution"
++            buildConfigField("boolean", "IZZY_BUILD", "false")
++        }
++        create("izzy") {
++            dimension = "distribution"
++            versionCode = 1007
++            versionNameSuffix = "-izzy"
++            buildConfigField("boolean", "IZZY_BUILD", "true")
++        }
++    }
++
+     sourceSets {
+         getByName("main") {
+             if (System.getenv("LB_ASAN") == "1") {
+diff --git a/UI/Android/src/izzy/AndroidManifest.xml b/UI/Android/src/izzy/AndroidManifest.xml
+new file mode 100644
+index 0000000000..47d39aa802
+--- /dev/null
++++ b/UI/Android/src/izzy/AndroidManifest.xml
+@@ -0,0 +1,10 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!--
++  Вариант для IzzyOnDroid: обновления приходят из репозитория F-Droid, поэтому встроенный
++  апдейтер и разрешение на установку APK не нужны. IzzyOnDroid требует выключенный по умолчанию
++  самоапдейт; проще убрать его совсем.
++-->
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools">
++    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
++</manifest>
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index b6a8e1babd..fde9110be7 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -213,7 +213,10 @@ class LadybirdActivity : AppCompatActivity() {
+         // Разбор прошлых падений — в фоне: система отдаёт историю через binder, на main это лишние мс.
+         Thread({ CrashReports.collect(applicationContext) }, "crash-reports").start()
+         // Обновления проверяем в фоне, не чаще раза в 6 часов (если нет Google Play — это наш канал).
+-        checkForUpdates(force = false)
++        // В сборке для IzzyOnDroid обновлениями занимается F-Droid, свой апдейтер там выключен.
++        if (!BuildConfig.IZZY_BUILD) {
++            checkForUpdates(force = false)
++        }
+         // Если сервисный процесс умрёт, вкладки зависнут — лучше честно предложить перезапуск.
+         HelperServiceLauncher.onServiceDied = { name ->
+             runOnUiThread { handleServiceDied(name) }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 7ef8a544a0..b8f6810208 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -154,12 +154,14 @@ class SettingsActivity : Activity() {
+                 subtitle = getString(R.string.settings_diagnostics_sub),
+             ) { startActivity(android.content.Intent(this, DiagnosticsActivity::class.java)) },
+         )
+-        body.addView(
+-            row(
+-                title = getString(R.string.settings_updates),
+-                subtitle = getString(R.string.settings_updates_sub, versionName()),
+-            ) { checkForUpdates() }
+-        )
++        if (!BuildConfig.IZZY_BUILD) {
++            body.addView(
++                row(
++                    title = getString(R.string.settings_updates),
++                    subtitle = getString(R.string.settings_updates_sub, versionName()),
++                ) { checkForUpdates() }
++            )
++        }
+         body.addView(
+             row(
+                 title = getString(R.string.settings_source_code),
+-- 
+2.53.0
+
