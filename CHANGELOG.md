@@ -2,6 +2,20 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.7 — 2026-12-10
+
+- The page is now composited on the GPU by default. Vulkan and Skia draw each frame straight into the
+  window's swapchain, so frames reach the screen without a round trip through CPU memory. Scrolling and
+  page loads hold more frames per second and leave the CPU free for the rest of the system, and idle CPU
+  stays at zero. Devices without Vulkan keep the previous CPU compositor automatically.
+- If the GPU path misbehaves on a particular device, it can be switched off without reinstalling: create
+  an empty file named `gpu-compositor-off.flag` (and/or `swapchain-present-off.flag`) in the app's files
+  directory and restart the browser.
+- Ladybird can now be picked as the default browser: it registers for the browser role and for system
+  web search, so links from other apps and the system search open here.
+- A crash is reported once. The system keeps the history of past process deaths, and every app start
+  used to log those records again; now only new crashes reach the log and the diagnostics screen.
+
 ## 0.1.6 — 2026-12-09
 
 - Battery and heat: the app no longer keeps the CPU busy while idle. Every frame the engine delivered
