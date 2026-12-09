@@ -1,0 +1,396 @@
+From dbff609a492e1a45bb87b619c94b0c78b9807eaf Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 19:55:39 +1000
+Subject: [PATCH 111/128] Compositor: accept a UI Surface and create a Vulkan
+ swapchain for zero-copy presentation
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 151 ++++++++++++++++++
+ .../Compositor/AndroidHardwareBufferSurface.h |  38 +++++
+ UI/Android/src/main/cpp/CompositorService.cpp |  42 +++++
+ .../tech/tenlux/ladybird/CompositorService.kt |  11 ++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  29 ++++
+ 5 files changed, 271 insertions(+)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index cf230e9b0e..81b8022179 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -7,6 +7,7 @@
+ #include <AK/Platform.h>
+ 
+ #ifdef AK_OS_ANDROID
++#define VK_USE_PLATFORM_ANDROID_KHR 1
+ 
+ #include "AndroidHardwareBufferSurface.h"
+ 
+@@ -18,6 +19,7 @@
+ #include <Compositor/SkiaBackendContext.h>
+ #include <LibGfx/VulkanContext.h>
+ #include <arm_neon.h>
++#include <android/native_window.h>
+ #include <dlfcn.h>
+ 
+ #include <core/SkCanvas.h>
+@@ -81,9 +83,14 @@ ErrorOr<NonnullOwnPtr<Device>> Device::create()
+     application_info.pApplicationName = "Ladybird";
+     application_info.apiVersion = VK_API_VERSION_1_1;
+ 
++    // Surface/swapchain нужны для презентации без readback (zero-copy в SurfaceView).
++    char const* instance_extensions[] = { "VK_KHR_surface", "VK_KHR_android_surface" };
++
+     VkInstanceCreateInfo instance_info {};
+     instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+     instance_info.pApplicationInfo = &application_info;
++    instance_info.enabledExtensionCount = 2;
++    instance_info.ppEnabledExtensionNames = instance_extensions;
+ 
+     auto create_instance = load_instance<PFN_vkCreateInstance>(nullptr, device->m_get_instance_proc, "vkCreateInstance");
+     if (!create_instance || create_instance(&instance_info, nullptr, &device->m_instance) != VK_SUCCESS)
+@@ -155,6 +162,10 @@ ErrorOr<NonnullOwnPtr<Device>> Device::create()
+     ycbcr_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES;
+     ycbcr_features.samplerYcbcrConversion = extension_present(enumerate_extensions, device->m_physical_device, "VK_KHR_sampler_ycbcr_conversion") ? VK_TRUE : VK_FALSE;
+ 
++    bool const has_swapchain = extension_present(enumerate_extensions, device->m_physical_device, "VK_KHR_swapchain");
++    if (has_swapchain)
++        device->m_enabled_extensions.append("VK_KHR_swapchain");
++
+     VkDeviceCreateInfo device_info {};
+     device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+     device_info.pNext = ycbcr_features.samplerYcbcrConversion == VK_TRUE ? &ycbcr_features : nullptr;
+@@ -471,7 +482,147 @@ ErrorOr<void> HardwareBufferSurface::copy_into_bitmap_bgra(Gfx::Bitmap& destinat
+     return {};
+ }
+ 
++
++ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindow* window)
++{
++    if (!window)
++        return Error::from_string_literal("SWAPCHAIN: нет ANativeWindow");
++
++    auto swapchain = adopt_own(*new Swapchain());
++    swapchain->m_device = device.device();
++    swapchain->m_queue = device.queue();
++    swapchain->m_instance = device.instance();
++    swapchain->m_get_device_proc = device.get_device_proc();
++
++    auto get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(RTLD_DEFAULT, "vkGetInstanceProcAddr"));
++    auto create_android_surface = get_instance_proc ? reinterpret_cast<PFN_vkCreateAndroidSurfaceKHR>(get_instance_proc(swapchain->m_instance, "vkCreateAndroidSurfaceKHR")) : nullptr;
++    auto get_surface_capabilities = get_instance_proc ? reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(get_instance_proc(swapchain->m_instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) : nullptr;
++    auto get_surface_formats = get_instance_proc ? reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(get_instance_proc(swapchain->m_instance, "vkGetPhysicalDeviceSurfaceFormatsKHR")) : nullptr;
++    auto get_surface_present_modes = get_instance_proc ? reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(get_instance_proc(swapchain->m_instance, "vkGetPhysicalDeviceSurfacePresentModesKHR")) : nullptr;
++    swapchain->m_destroy_surface = get_instance_proc ? reinterpret_cast<PFN_vkDestroySurfaceKHR>(get_instance_proc(swapchain->m_instance, "vkDestroySurfaceKHR")) : nullptr;
++    auto create_swapchain_fn = load_device<PFN_vkCreateSwapchainKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkCreateSwapchainKHR");
++    auto get_swapchain_images = load_device<PFN_vkGetSwapchainImagesKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkGetSwapchainImagesKHR");
++    swapchain->m_destroy_swapchain = load_device<PFN_vkDestroySwapchainKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkDestroySwapchainKHR");
++    swapchain->m_acquire_next_image = load_device<PFN_vkAcquireNextImageKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkAcquireNextImageKHR");
++    swapchain->m_queue_present = load_device<PFN_vkQueuePresentKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkQueuePresentKHR");
++    if (!create_android_surface || !get_surface_capabilities || !create_swapchain_fn || !get_swapchain_images)
++        return Error::from_string_literal("SWAPCHAIN: не хватает функций для swapchain");
++
++    VkAndroidSurfaceCreateInfoKHR surface_info {};
++    surface_info.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
++    surface_info.window = window;
++    if (create_android_surface(swapchain->m_instance, &surface_info, nullptr, &swapchain->m_surface) != VK_SUCCESS)
++        return Error::from_string_literal("SWAPCHAIN: vkCreateAndroidSurfaceKHR не удался");
++
++    VkSurfaceCapabilitiesKHR capabilities {};
++    if (get_surface_capabilities(device.physical_device(), swapchain->m_surface, &capabilities) != VK_SUCCESS)
++        return Error::from_string_literal("SWAPCHAIN: не удалось получить capabilities");
++
++    uint32_t format_count = 0;
++    if (get_surface_formats)
++        get_surface_formats(device.physical_device(), swapchain->m_surface, &format_count, nullptr);
++    auto* formats = static_cast<VkSurfaceFormatKHR*>(__builtin_alloca(sizeof(VkSurfaceFormatKHR) * (format_count ? format_count : 1)));
++    if (format_count > 0)
++        get_surface_formats(device.physical_device(), swapchain->m_surface, &format_count, formats);
++
++    VkSurfaceFormatKHR chosen_format { VK_FORMAT_R8G8B8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR };
++    for (uint32_t index = 0; index < format_count; ++index) {
++        if (formats[index].format == VK_FORMAT_R8G8B8A8_UNORM || formats[index].format == VK_FORMAT_B8G8R8A8_UNORM) {
++            chosen_format = formats[index];
++            break;
++        }
++    }
++    swapchain->m_format = chosen_format.format;
++
++    VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
++    if (get_surface_present_modes) {
++        uint32_t mode_count = 0;
++        get_surface_present_modes(device.physical_device(), swapchain->m_surface, &mode_count, nullptr);
++        auto* modes = static_cast<VkPresentModeKHR*>(__builtin_alloca(sizeof(VkPresentModeKHR) * (mode_count ? mode_count : 1)));
++        if (mode_count > 0) {
++            get_surface_present_modes(device.physical_device(), swapchain->m_surface, &mode_count, modes);
++            for (uint32_t index = 0; index < mode_count; ++index) {
++                if (modes[index] == VK_PRESENT_MODE_MAILBOX_KHR) {
++                    present_mode = VK_PRESENT_MODE_MAILBOX_KHR;
++                    break;
++                }
++            }
++        }
++    }
++
++    uint32_t image_count = capabilities.minImageCount + 1;
++    if (capabilities.maxImageCount > 0 && image_count > capabilities.maxImageCount)
++        image_count = capabilities.maxImageCount;
++
++    auto extent = capabilities.currentExtent;
++    if (extent.width == UINT32_MAX) {
++        extent.width = capabilities.minImageExtent.width;
++        extent.height = capabilities.minImageExtent.height;
++    }
++    swapchain->m_extent = extent;
++
++    VkSwapchainCreateInfoKHR swapchain_info {};
++    swapchain_info.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
++    swapchain_info.surface = swapchain->m_surface;
++    swapchain_info.minImageCount = image_count;
++    swapchain_info.imageFormat = chosen_format.format;
++    swapchain_info.imageColorSpace = chosen_format.colorSpace;
++    swapchain_info.imageExtent = extent;
++    swapchain_info.imageArrayLayers = 1;
++    swapchain_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++    swapchain_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
++    swapchain_info.preTransform = capabilities.currentTransform;
++    swapchain_info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
++    swapchain_info.presentMode = present_mode;
++    swapchain_info.clipped = VK_TRUE;
++    if (create_swapchain_fn(swapchain->m_device, &swapchain_info, nullptr, &swapchain->m_swapchain) != VK_SUCCESS)
++        return Error::from_string_literal("SWAPCHAIN: vkCreateSwapchainKHR не удался");
++
++    uint32_t actual_count = 0;
++    get_swapchain_images(swapchain->m_device, swapchain->m_swapchain, &actual_count, nullptr);
++    swapchain->m_images.resize(actual_count);
++    if (actual_count > 0)
++        get_swapchain_images(swapchain->m_device, swapchain->m_swapchain, &actual_count, swapchain->m_images.data());
++    warnln("SWAPCHAIN: готов, {}x{}, images={}, format={}, presentMode={}", extent.width, extent.height, actual_count,
++        static_cast<int>(chosen_format.format), static_cast<int>(present_mode));
++    return swapchain;
++}
++
++Swapchain::~Swapchain()
++{
++    if (m_destroy_swapchain && m_swapchain)
++        m_destroy_swapchain(m_device, m_swapchain, nullptr);
++    if (m_destroy_surface && m_surface)
++        m_destroy_surface(m_instance, m_surface, nullptr);
++}
++
++ErrorOr<VkImage> Swapchain::acquire_next_image()
++{
++    if (!m_acquire_next_image || m_images.is_empty())
++        return Error::from_string_literal("SWAPCHAIN: нет изображений");
++    auto result = m_acquire_next_image(m_device, m_swapchain, UINT64_MAX, VK_NULL_HANDLE, VK_NULL_HANDLE, &m_current_image_index);
++    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
++        return Error::from_string_literal("SWAPCHAIN: acquire не удался");
++    return m_images[m_current_image_index];
++}
++
++ErrorOr<void> Swapchain::present()
++{
++    if (!m_queue_present)
++        return Error::from_string_literal("SWAPCHAIN: нет vkQueuePresentKHR");
++    VkPresentInfoKHR present_info {};
++    present_info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
++    present_info.swapchainCount = 1;
++    present_info.pSwapchains = &m_swapchain;
++    present_info.pImageIndices = &m_current_image_index;
++    auto result = m_queue_present(m_queue, &present_info);
++    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
++        return Error::from_string_literal("SWAPCHAIN: present не удался");
++    return {};
++}
++
+ Device* shared_device()
++
+ {
+     static Device* device = nullptr;
+     static bool attempted = false;
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index bef7a00405..9422cc6099 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -31,6 +31,7 @@
+ 
+ class SkCanvas;
+ class SkSurface;
++struct ANativeWindow;
+ 
+ namespace AndroidVulkan {
+ 
+@@ -121,6 +122,43 @@ private:
+ // Общее Vulkan-устройство для GPU-пути (создаётся лениво, nullptr при неудаче).
+ Device* shared_device();
+ 
++// Презентация кадров прямо в Surface (VkSurfaceKHR + swapchain), без readback в CPU.
++class Swapchain {
++    AK_MAKE_NONCOPYABLE(Swapchain);
++    AK_MAKE_NONMOVABLE(Swapchain);
++    AK_ALLOC_WITH_KMALLOC;
++
++public:
++    static ErrorOr<NonnullOwnPtr<Swapchain>> create(Device&, ANativeWindow*);
++    ~Swapchain();
++
++    VkFormat format() const { return m_format; }
++    VkExtent2D extent() const { return m_extent; }
++    Vector<VkImage> const& images() const { return m_images; }
++
++    // Забирает следующее изображение и презентует его в Surface.
++    ErrorOr<VkImage> acquire_next_image();
++    ErrorOr<void> present();
++
++private:
++    Swapchain() = default;
++
++    VkDevice m_device { VK_NULL_HANDLE };
++    VkSurfaceKHR m_surface { VK_NULL_HANDLE };
++    VkSwapchainKHR m_swapchain { VK_NULL_HANDLE };
++    VkFormat m_format { VK_FORMAT_UNDEFINED };
++    VkExtent2D m_extent {};
++    Vector<VkImage> m_images;
++    uint32_t m_current_image_index { 0 };
++    PFN_vkDestroySurfaceKHR m_destroy_surface { nullptr };
++    PFN_vkDestroySwapchainKHR m_destroy_swapchain { nullptr };
++    PFN_vkAcquireNextImageKHR m_acquire_next_image { nullptr };
++    PFN_vkQueuePresentKHR m_queue_present { nullptr };
++    VkQueue m_queue { VK_NULL_HANDLE };
++    PFN_vkGetDeviceProcAddr m_get_device_proc { nullptr };
++    VkInstance m_instance { VK_NULL_HANDLE };
++};
++
+ // Смоук-тест модуля: рисует 30 кадров, забирает кадр через lock+memcpy, логирует тайминги.
+ bool run_hardware_buffer_surface_smoke_test();
+ 
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index d0d4d83a5b..20d10a63fb 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -12,7 +12,9 @@
+ #include <Compositor/ConnectionFromClient.h>
+ #include <LibCore/EventLoop.h>
+ #include <Compositor/SkiaBackendContext.h>
++#include <Compositor/AndroidHardwareBufferSurface.h>
+ #include <Compositor/SkiaVulkanTest.h>
++#include <android/native_window_jni.h>
+ #include <LibIPC/SingleServer.h>
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+@@ -45,3 +47,43 @@ Java_tech_tenlux_ladybird_CompositorService_nativeInit(JNIEnv*, jobject)
+     // Всё нужное делает LadybirdServiceBase::initNativeCode по сообщению MSG_SET_RESOURCE_ROOT.
+ }
+ 
++
++
++// Презентация в Surface из UI: сохраняем ANativeWindow и поднимаем swapchain на общем устройстве.
++static ANativeWindow* s_present_window = nullptr;
++static OwnPtr<AndroidVulkan::Swapchain> s_swapchain;
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface);
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface)
++{
++    if (s_present_window) {
++        ANativeWindow_release(s_present_window);
++        s_present_window = nullptr;
++    }
++    s_swapchain = nullptr;
++    if (!surface) {
++        warnln("SWAPCHAIN: Surface сброшен");
++        return JNI_FALSE;
++    }
++    s_present_window = ANativeWindow_fromSurface(env, surface);
++    if (!s_present_window) {
++        warnln("SWAPCHAIN: ANativeWindow_fromSurface вернул null");
++        return JNI_FALSE;
++    }
++    auto* device = AndroidVulkan::shared_device();
++    if (!device) {
++        warnln("SWAPCHAIN: общего Vulkan-устройства нет");
++        return JNI_FALSE;
++    }
++    auto swapchain = AndroidVulkan::Swapchain::create(*device, s_present_window);
++    if (swapchain.is_error()) {
++        warnln("SWAPCHAIN: создать swapchain не удалось");
++        return JNI_FALSE;
++    }
++    s_swapchain = swapchain.release_value();
++    warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
++    return JNI_TRUE;
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+index 327162c391..e07c2a5c41 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+@@ -13,11 +13,22 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
+         return false
+     }
+ 
++    override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
++        // UI может передать Surface для zero-copy презентации кадров (Extra в Intent).
++        val surface = intent?.getParcelableExtra<android.view.Surface>("present_surface")
++        if (surface != null) {
++            val ok = nativeSetPresentSurface(surface)
++            android.util.Log.i("CompositorService", "SWAPCHAIN: поверхность принята, ok=$ok")
++        }
++        return super.onStartCommand(intent, flags, startId)
++    }
++
+     init {
+         nativeInit()
+     }
+ 
+     external fun nativeInit()
++    external fun nativeSetPresentSurface(surface: android.view.Surface?): Boolean
+ 
+     companion object {
+         init {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index eecd8c85cc..867895302f 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -207,6 +207,7 @@ class LadybirdActivity : AppCompatActivity() {
+         setContentView(binding.root)
+ 
+         maybeRunVulkanSwapchainTest()
++        maybeOfferPresentSurface()
+         appliedLocaleTag = currentLocaleTag()
+ 
+         // Watchdog: раз в 5 секунд смотрим, не зависла ли загрузка активной вкладки.
+@@ -1655,6 +1656,34 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+ 
++
++    /**
++     * Zero-copy презентация: если включён GPU-композитор, отдаём Surface процесса :Compositor
++     * через Intent (Surface — Parcelable), чтобы он поднял там swapchain и рисовал кадры прямо в него.
++     */
++    private fun maybeOfferPresentSurface() {
++        val flag = java.io.File(getExternalFilesDir(null), "gpu-compositor.flag")
++        if (!flag.exists()) return
++        val surfaceView = android.view.SurfaceView(this)
++        surfaceView.holder.addCallback(object : android.view.SurfaceHolder.Callback {
++            override fun surfaceCreated(holder: android.view.SurfaceHolder) {
++                try {
++                    val intent = android.content.Intent(this@LadybirdActivity, CompositorService::class.java)
++                    intent.putExtra("present_surface", holder.surface)
++                    startService(intent)
++                    android.util.Log.i("Ladybird", "SWAPCHAIN: Surface отправлен композитору")
++                } catch (error: Throwable) {
++                    android.util.Log.w("Ladybird", "SWAPCHAIN: не удалось отдать Surface: $error")
++                }
++            }
++
++            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
++            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {}
++        })
++        // Для теста достаточно маленькой поверхности: swapchain проверит путь present.
++        addContentView(surfaceView, android.view.ViewGroup.LayoutParams(64, 64))
++    }
++
+     /**
+      * Разовый тест zero-copy презентации: если рядом с файлами приложения лежит
+      * vulkan-swapchain-test.flag, создаём маленький SurfaceView и проверяем, что Vulkan

@@ -1,0 +1,110 @@
+From 5dcc9b4116b5a3b1af5f969550bfb503fe082b5d Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 20:25:47 +1000
+Subject: [PATCH 114/128] Compositor: log AHB import failure details for
+ cross-process buffers
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 27 ++++++++++++-------
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  4 ++-
+ 2 files changed, 21 insertions(+), 10 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index b64f4384eb..ee075d06cb 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -233,7 +233,7 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_with
+ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl(Device& device, RefPtr<Gfx::SkiaBackendContext> backend_context, Gfx::IntSize size, AHardwareBuffer* external_buffer)
+ {
+     if (!backend_context)
+-        return Error::from_string_literal("AHB: нет Skia-бэкенда");
++        { warnln("AHB-STEP: нет Skia-бэкенда"); return Error::from_string_literal("AHB: нет Skia-бэкенда"); }
+ 
+     auto surface = adopt_own(*new HardwareBufferSurface());
+     surface->m_backend_context = move(backend_context);
+@@ -253,7 +253,7 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl
+         description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+         description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
+         if (AHardwareBuffer_allocate(&description, &surface->m_buffer) != 0 || !surface->m_buffer)
+-            return Error::from_string_literal("AHB: AHardwareBuffer_allocate не удался");
++            { warnln("AHB-STEP: AHardwareBuffer_allocate не удался"); return Error::from_string_literal("AHB: AHardwareBuffer_allocate не удался"); }
+     }
+ 
+     auto get_device_proc = device.get_device_proc();
+@@ -274,7 +274,7 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl
+     surface->m_destroy_command_pool = load_device<PFN_vkDestroyCommandPool>(surface->m_device, get_device_proc, "vkDestroyCommandPool");
+     surface->m_queue_wait_idle = queue_wait_idle;
+     if (!create_image || !allocate_memory || !bind_image_memory || !get_ahb_properties || !queue_wait_idle)
+-        return Error::from_string_literal("AHB: не удалось получить функции устройства");
++        { warnln("AHB-STEP: не удалось получить функции устройства"); return Error::from_string_literal("AHB: не удалось получить функции устройства"); }
+ 
+     VkExternalFormatANDROID external_format {};
+     external_format.sType = VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID;
+@@ -299,12 +299,21 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl
+     image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+     image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+     if (create_image(surface->m_device, &image_info, nullptr, &surface->m_image) != VK_SUCCESS)
+-        return Error::from_string_literal("AHB: vkCreateImage не удался");
++        { warnln("AHB-STEP: vkCreateImage не удался"); return Error::from_string_literal("AHB: vkCreateImage не удался"); }
+ 
+     VkAndroidHardwareBufferPropertiesANDROID buffer_properties {};
+     buffer_properties.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
+     if (get_ahb_properties(surface->m_device, surface->m_buffer, &buffer_properties) != VK_SUCCESS)
+-        return Error::from_string_literal("AHB: vkGetAndroidHardwareBufferPropertiesANDROID не удался");
++        {
++        auto properties_result = get_ahb_properties(surface->m_device, surface->m_buffer, &buffer_properties);
++        if (properties_result != VK_SUCCESS) {
++            AHardwareBuffer_Desc describe {};
++            AHardwareBuffer_describe(surface->m_buffer, &describe);
++            warnln("AHB-STEP: vkGetAndroidHardwareBufferPropertiesANDROID вернул {} (буфер {}x{}, format={}, usage={}, layers={})",
++                static_cast<int>(properties_result), describe.width, describe.height, describe.format, describe.usage, describe.layers);
++            return Error::from_string_literal("AHB: vkGetAndroidHardwareBufferPropertiesANDROID не удался");
++        }
++    }
+ 
+     VkMemoryRequirements requirements {};
+     if (get_image_memory_requirements)
+@@ -333,16 +342,16 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl
+     reinterpret_cast<MemoryAllocateInfoCompat*>(&allocate_info)->memoryTypeBits = buffer_properties.memoryTypeBits;
+ 
+     if (allocate_memory(surface->m_device, &allocate_info, nullptr, &surface->m_memory) != VK_SUCCESS)
+-        return Error::from_string_literal("AHB: vkAllocateMemory не удался");
++        { warnln("AHB-STEP: vkAllocateMemory не удался"); return Error::from_string_literal("AHB: vkAllocateMemory не удался"); }
+     if (bind_image_memory(surface->m_device, surface->m_image, surface->m_memory, 0) != VK_SUCCESS)
+-        return Error::from_string_literal("AHB: vkBindImageMemory не удался");
++        { warnln("AHB-STEP: vkBindImageMemory не удался"); return Error::from_string_literal("AHB: vkBindImageMemory не удался"); }
+ 
+     // Переводим изображение в GENERAL и передаём владение графической очереди.
+     auto command_pool_info = VkCommandPoolCreateInfo {};
+     command_pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+     command_pool_info.queueFamilyIndex = device.graphics_queue_family();
+     if (create_command_pool(surface->m_device, &command_pool_info, nullptr, &surface->m_command_pool) != VK_SUCCESS)
+-        return Error::from_string_literal("AHB: command pool не создался");
++        { warnln("AHB-STEP: command pool не создался"); return Error::from_string_literal("AHB: command pool не создался"); }
+ 
+     VkCommandBufferAllocateInfo command_buffer_info {};
+     command_buffer_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+@@ -390,7 +399,7 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl
+     surface->m_surface = SkSurfaces::WrapBackendRenderTarget(
+         surface->m_backend_context->sk_context(), render_target, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
+     if (!surface->m_surface)
+-        return Error::from_string_literal("AHB: Skia не обернула буфер в SkSurface");
++        { warnln("AHB-STEP: Skia не обернула буфер в SkSurface"); return Error::from_string_literal("AHB: Skia не обернула буфер в SkSurface"); }
+     return surface;
+ }
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 35cabf45b1..b2cbd8c7aa 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1677,7 +1677,9 @@ class LadybirdActivity : AppCompatActivity() {
+             android.hardware.HardwareBuffer.RGBA_8888,
+             1,
+             android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
+-                android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
++                android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or
++                android.hardware.HardwareBuffer.USAGE_CPU_READ_OFTEN or
++                android.hardware.HardwareBuffer.USAGE_CPU_WRITE_OFTEN,
+         )
+         try {
+             val intent = android.content.Intent(this, CompositorService::class.java)

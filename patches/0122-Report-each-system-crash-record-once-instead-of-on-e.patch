@@ -1,0 +1,43 @@
+From ef770e755461ff66027768d39af9c0c1589d291e Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 23:26:31 +1000
+Subject: [PATCH 122/128] Report each system crash record once instead of on
+ every launch
+
+---
+ .../src/main/java/tech/tenlux/ladybird/CrashReports.kt   | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
+index 20b2683b4b..725c1dc961 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
+@@ -45,12 +45,20 @@ object CrashReports {
+             val infos = manager.getHistoricalProcessExitReasons(context.packageName, 0, MAX_REPORTS_SAVED)
+             val reportDir = File(context.filesDir, "crash-reports").apply { mkdirs() }
+ 
++            // Системная история завершений хранит старые падения и отдаёт их при каждом запуске.
++            // Помним, что уже отчитали, иначе один и тот же краш попадает в логи и на экран снова и снова.
++            val prefs = context.getSharedPreferences("crash-reports", Context.MODE_PRIVATE)
++            val reported = prefs.getStringSet("reportedCrashes", emptySet())?.toMutableSet() ?: mutableSetOf()
++
+             // packageName в ApplicationExitInfo нет: история уже запрошена по нашему пакету.
+             for (info in infos) {
+                 if (!isCrash(info.reason))
+                     continue
+ 
+                 val process = info.processName ?: "?"
++                val key = "${info.timestamp}-${process}"
++                if (!reported.add(key))
++                    continue
+                 Log.e(TAG, "падение процесса $process: reason=${reasonName(info.reason)} status=${info.status} ts=${info.timestamp}")
+ 
+                 val trace = readTrace(info) ?: continue
+@@ -62,6 +70,7 @@ object CrashReports {
+                 reportDir.listFiles()?.sortedByDescending { it.lastModified() }
+                     ?.drop(MAX_REPORTS_SAVED)?.forEach { it.delete() }
+             }
++            prefs.edit().putStringSet("reportedCrashes", reported).apply()
+         } catch (error: Exception) {
+             Log.w(TAG, "не удалось прочитать историю завершений: $error")
+         }

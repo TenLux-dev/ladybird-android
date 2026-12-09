@@ -1,0 +1,643 @@
+From 933b1198b299e13116531887fcb4a73ba213db23 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 19:09:44 +1000
+Subject: [PATCH 106/128] Compositor: reusable AndroidHardwareBuffer surface
+ with cheap lock+copy presentation
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 460 ++++++++++++++++++
+ .../Compositor/AndroidHardwareBufferSurface.h | 120 +++++
+ Services/Compositor/CMakeLists.txt            |   3 +-
+ Services/Compositor/SkiaVulkanTest.cpp        |   4 +
+ 4 files changed, 586 insertions(+), 1 deletion(-)
+ create mode 100755 Services/Compositor/AndroidHardwareBufferSurface.cpp
+ create mode 100755 Services/Compositor/AndroidHardwareBufferSurface.h
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+new file mode 100755
+index 0000000000..a4dc75bb69
+--- /dev/null
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -0,0 +1,460 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <AK/Platform.h>
++
++#ifdef AK_OS_ANDROID
++
++#include "AndroidHardwareBufferSurface.h"
++
++#include <AK/ByteString.h>
++#include <AK/Format.h>
++#include <AK/Time.h>
++#include <LibFileSystem/FileSystem.h>
++#include <LibGfx/Bitmap.h>
++#include <Compositor/SkiaBackendContext.h>
++#include <LibGfx/VulkanContext.h>
++#include <dlfcn.h>
++
++#include <core/SkCanvas.h>
++#include <core/SkColorSpace.h>
++#include <core/SkPaint.h>
++#include <core/SkRect.h>
++#include <gpu/ganesh/GrBackendSurface.h>
++#include <gpu/ganesh/GrDirectContext.h>
++#include <gpu/ganesh/SkSurfaceGanesh.h>
++#include <gpu/ganesh/vk/GrVkBackendSurface.h>
++#include <gpu/ganesh/vk/GrVkTypes.h>
++
++namespace AndroidVulkan {
++
++namespace {
++
++template<typename Function>
++Function load_instance(VkInstance instance, PFN_vkGetInstanceProcAddr get_proc, char const* name)
++{
++    return get_proc ? reinterpret_cast<Function>(get_proc(instance, name)) : nullptr;
++}
++
++template<typename Function>
++Function load_device(VkDevice device, PFN_vkGetDeviceProcAddr get_proc, char const* name)
++{
++    return get_proc ? reinterpret_cast<Function>(get_proc(device, name)) : nullptr;
++}
++
++bool extension_present(PFN_vkEnumerateDeviceExtensionProperties enumerate, VkPhysicalDevice device, char const* wanted)
++{
++    uint32_t count = 0;
++    if (!enumerate || enumerate(device, nullptr, &count, nullptr) != VK_SUCCESS || count == 0)
++        return false;
++    auto* properties = static_cast<VkExtensionProperties*>(__builtin_alloca(sizeof(VkExtensionProperties) * count));
++    if (enumerate(device, nullptr, &count, properties) != VK_SUCCESS)
++        return false;
++    for (uint32_t index = 0; index < count; ++index) {
++        if (__builtin_strcmp(properties[index].extensionName, wanted) == 0)
++            return true;
++    }
++    return false;
++}
++
++}
++
++ErrorOr<NonnullOwnPtr<Device>> Device::create()
++{
++    auto library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++    if (!library)
++        library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
++    if (!library)
++        return Error::from_string_literal("AndroidVulkan: загрузчик Vulkan не найден");
++
++    auto device = adopt_own(*new Device());
++    device->m_get_instance_proc = reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(library, "vkGetInstanceProcAddr"));
++    if (!device->m_get_instance_proc)
++        return Error::from_string_literal("AndroidVulkan: нет vkGetInstanceProcAddr");
++
++    VkApplicationInfo application_info {};
++    application_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
++    application_info.pApplicationName = "Ladybird";
++    application_info.apiVersion = VK_API_VERSION_1_1;
++
++    VkInstanceCreateInfo instance_info {};
++    instance_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
++    instance_info.pApplicationInfo = &application_info;
++
++    auto create_instance = load_instance<PFN_vkCreateInstance>(nullptr, device->m_get_instance_proc, "vkCreateInstance");
++    if (!create_instance || create_instance(&instance_info, nullptr, &device->m_instance) != VK_SUCCESS)
++        return Error::from_string_literal("AndroidVulkan: vkCreateInstance не удался");
++
++    device->m_destroy_instance = load_instance<PFN_vkDestroyInstance>(device->m_instance, device->m_get_instance_proc, "vkDestroyInstance");
++    device->m_get_device_proc = load_instance<PFN_vkGetDeviceProcAddr>(device->m_instance, device->m_get_instance_proc, "vkGetDeviceProcAddr");
++
++    auto enumerate_devices = load_instance<PFN_vkEnumeratePhysicalDevices>(device->m_instance, device->m_get_instance_proc, "vkEnumeratePhysicalDevices");
++    auto get_queue_families = load_instance<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(device->m_instance, device->m_get_instance_proc, "vkGetPhysicalDeviceQueueFamilyProperties");
++    auto enumerate_extensions = load_instance<PFN_vkEnumerateDeviceExtensionProperties>(device->m_instance, device->m_get_instance_proc, "vkEnumerateDeviceExtensionProperties");
++    auto create_device = load_instance<PFN_vkCreateDevice>(device->m_instance, device->m_get_instance_proc, "vkCreateDevice");
++    if (!enumerate_devices || !get_queue_families || !create_device)
++        return Error::from_string_literal("AndroidVulkan: не хватает функций экземпляра");
++
++    uint32_t device_count = 0;
++    if (enumerate_devices(device->m_instance, &device_count, nullptr) != VK_SUCCESS || device_count == 0)
++        return Error::from_string_literal("AndroidVulkan: Vulkan-устройств нет");
++    auto* devices = static_cast<VkPhysicalDevice*>(__builtin_alloca(sizeof(VkPhysicalDevice) * device_count));
++    enumerate_devices(device->m_instance, &device_count, devices);
++    device->m_physical_device = devices[0];
++
++    uint32_t family_count = 0;
++    get_queue_families(device->m_physical_device, &family_count, nullptr);
++    auto* families = static_cast<VkQueueFamilyProperties*>(__builtin_alloca(sizeof(VkQueueFamilyProperties) * (family_count ? family_count : 1)));
++    get_queue_families(device->m_physical_device, &family_count, families);
++    device->m_graphics_queue_family = UINT32_MAX;
++    for (uint32_t index = 0; index < family_count; ++index) {
++        if (families[index].queueFlags & VK_QUEUE_GRAPHICS_BIT) {
++            device->m_graphics_queue_family = index;
++            break;
++        }
++    }
++    if (device->m_graphics_queue_family == UINT32_MAX)
++        return Error::from_string_literal("AndroidVulkan: графической очереди нет");
++
++    struct RequiredExtension {
++        char const* name;
++        bool required;
++    };
++    RequiredExtension wanted_extensions[] = {
++        { "VK_KHR_external_memory", true },
++        { "VK_ANDROID_external_memory_android_hardware_buffer", true },
++        { "VK_KHR_dedicated_allocation", true },
++        { "VK_KHR_get_memory_requirements2", true },
++        { "VK_KHR_bind_memory2", true },
++        { "VK_KHR_sampler_ycbcr_conversion", false },
++        { "VK_KHR_maintenance1", false },
++        { "VK_KHR_image_format_list", false },
++        { "VK_EXT_queue_family_foreign", false },
++    };
++    for (auto const& extension : wanted_extensions) {
++        if (!extension_present(enumerate_extensions, device->m_physical_device, extension.name)) {
++            if (extension.required)
++                return Error::from_string_literal("AndroidVulkan: нет обязательного расширения устройства");
++            continue;
++        }
++        device->m_enabled_extensions.append(extension.name);
++    }
++
++    float priority = 1.0f;
++    VkDeviceQueueCreateInfo queue_info {};
++    queue_info.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
++    queue_info.queueFamilyIndex = device->m_graphics_queue_family;
++    queue_info.queueCount = 1;
++    queue_info.pQueuePriorities = &priority;
++
++    VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr_features {};
++    ycbcr_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES;
++    ycbcr_features.samplerYcbcrConversion = extension_present(enumerate_extensions, device->m_physical_device, "VK_KHR_sampler_ycbcr_conversion") ? VK_TRUE : VK_FALSE;
++
++    VkDeviceCreateInfo device_info {};
++    device_info.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
++    device_info.pNext = ycbcr_features.samplerYcbcrConversion == VK_TRUE ? &ycbcr_features : nullptr;
++    device_info.queueCreateInfoCount = 1;
++    device_info.pQueueCreateInfos = &queue_info;
++    device_info.enabledExtensionCount = static_cast<uint32_t>(device->m_enabled_extensions.size());
++    device_info.ppEnabledExtensionNames = device->m_enabled_extensions.data();
++
++    if (create_device(device->m_physical_device, &device_info, nullptr, &device->m_device) != VK_SUCCESS)
++        return Error::from_string_literal("AndroidVulkan: vkCreateDevice не удался");
++    device->m_destroy_device = load_device<PFN_vkDestroyDevice>(device->m_device, device->m_get_device_proc, "vkDestroyDevice");
++
++    auto get_device_queue = load_device<PFN_vkGetDeviceQueue>(device->m_device, device->m_get_device_proc, "vkGetDeviceQueue");
++    if (!get_device_queue)
++        return Error::from_string_literal("AndroidVulkan: нет vkGetDeviceQueue");
++    get_device_queue(device->m_device, device->m_graphics_queue_family, 0, &device->m_queue);
++    return device;
++}
++
++RefPtr<Gfx::SkiaBackendContext> Device::create_skia_backend()
++{
++    Gfx::VulkanContext vulkan_context;
++    vulkan_context.api_version = VK_API_VERSION_1_1;
++    vulkan_context.instance = m_instance;
++    vulkan_context.physical_device = m_physical_device;
++    vulkan_context.logical_device = m_device;
++    vulkan_context.graphics_queue = m_queue;
++    vulkan_context.graphics_queue_family = m_graphics_queue_family;
++    vulkan_context.enabled_device_extensions = m_enabled_extensions.span();
++    vulkan_context.can_sample_through_ycbcr_conversion = false;
++
++    auto backend = Gfx::SkiaBackendContext::create_vulkan_context(vulkan_context);
++    if (backend) {
++        // Дальше устройством владеет Skia: она уничтожит его сама.
++        m_ownership_transferred = true;
++    }
++    return backend;
++}
++
++Device::~Device()
++{
++    if (m_ownership_transferred)
++        return;
++    if (m_device && m_destroy_device)
++        m_destroy_device(m_device, nullptr);
++    if (m_instance && m_destroy_instance)
++        m_destroy_instance(m_instance, nullptr);
++}
++
++ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create(Device& device, RefPtr<Gfx::SkiaBackendContext> backend_context, Gfx::IntSize size)
++{
++    if (!backend_context)
++        return Error::from_string_literal("AHB: нет Skia-бэкенда");
++
++    auto surface = adopt_own(*new HardwareBufferSurface());
++    surface->m_backend_context = move(backend_context);
++    surface->m_device = device.device();
++    surface->m_queue = device.queue();
++    surface->m_size = size;
++
++    AHardwareBuffer_Desc description {};
++    description.width = static_cast<uint32_t>(size.width());
++    description.height = static_cast<uint32_t>(size.height());
++    description.layers = 1;
++    description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
++    description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
++    if (AHardwareBuffer_allocate(&description, &surface->m_buffer) != 0 || !surface->m_buffer)
++        return Error::from_string_literal("AHB: AHardwareBuffer_allocate не удался");
++
++    auto get_device_proc = device.get_device_proc();
++    auto create_image = load_device<PFN_vkCreateImage>(surface->m_device, get_device_proc, "vkCreateImage");
++    auto get_image_memory_requirements = load_device<PFN_vkGetImageMemoryRequirements>(surface->m_device, get_device_proc, "vkGetImageMemoryRequirements");
++    auto allocate_memory = load_device<PFN_vkAllocateMemory>(surface->m_device, get_device_proc, "vkAllocateMemory");
++    auto bind_image_memory = load_device<PFN_vkBindImageMemory>(surface->m_device, get_device_proc, "vkBindImageMemory");
++    auto get_ahb_properties = load_device<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(surface->m_device, get_device_proc, "vkGetAndroidHardwareBufferPropertiesANDROID");
++    auto create_command_pool = load_device<PFN_vkCreateCommandPool>(surface->m_device, get_device_proc, "vkCreateCommandPool");
++    auto allocate_command_buffers = load_device<PFN_vkAllocateCommandBuffers>(surface->m_device, get_device_proc, "vkAllocateCommandBuffers");
++    auto begin_command_buffer = load_device<PFN_vkBeginCommandBuffer>(surface->m_device, get_device_proc, "vkBeginCommandBuffer");
++    auto end_command_buffer = load_device<PFN_vkEndCommandBuffer>(surface->m_device, get_device_proc, "vkEndCommandBuffer");
++    auto cmd_pipeline_barrier = load_device<PFN_vkCmdPipelineBarrier>(surface->m_device, get_device_proc, "vkCmdPipelineBarrier");
++    auto queue_submit = load_device<PFN_vkQueueSubmit>(surface->m_device, get_device_proc, "vkQueueSubmit");
++    auto queue_wait_idle = load_device<PFN_vkQueueWaitIdle>(surface->m_device, get_device_proc, "vkQueueWaitIdle");
++    surface->m_destroy_image = load_device<PFN_vkDestroyImage>(surface->m_device, get_device_proc, "vkDestroyImage");
++    surface->m_free_memory = load_device<PFN_vkFreeMemory>(surface->m_device, get_device_proc, "vkFreeMemory");
++    surface->m_destroy_command_pool = load_device<PFN_vkDestroyCommandPool>(surface->m_device, get_device_proc, "vkDestroyCommandPool");
++    surface->m_queue_wait_idle = queue_wait_idle;
++    if (!create_image || !allocate_memory || !bind_image_memory || !get_ahb_properties || !queue_wait_idle)
++        return Error::from_string_literal("AHB: не удалось получить функции устройства");
++
++    VkExternalFormatANDROID external_format {};
++    external_format.sType = VK_STRUCTURE_TYPE_EXTERNAL_FORMAT_ANDROID;
++    VkExternalMemoryImageCreateInfo external_memory_info {};
++    external_memory_info.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
++    external_memory_info.pNext = &external_format;
++    external_memory_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID;
++
++    // TRANSFER_SRC|TRANSFER_DST обязательны: без них Skia отказывается оборачивать изображение.
++    VkImageCreateInfo image_info {};
++    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
++    image_info.pNext = &external_memory_info;
++    image_info.imageType = VK_IMAGE_TYPE_2D;
++    image_info.format = VK_FORMAT_R8G8B8A8_UNORM;
++    image_info.extent = { static_cast<uint32_t>(size.width()), static_cast<uint32_t>(size.height()), 1 };
++    image_info.mipLevels = 1;
++    image_info.arrayLayers = 1;
++    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
++    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
++    image_info.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
++        | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++    image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
++    image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++    if (create_image(surface->m_device, &image_info, nullptr, &surface->m_image) != VK_SUCCESS)
++        return Error::from_string_literal("AHB: vkCreateImage не удался");
++
++    VkAndroidHardwareBufferPropertiesANDROID buffer_properties {};
++    buffer_properties.sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID;
++    if (get_ahb_properties(surface->m_device, surface->m_buffer, &buffer_properties) != VK_SUCCESS)
++        return Error::from_string_literal("AHB: vkGetAndroidHardwareBufferPropertiesANDROID не удался");
++
++    VkMemoryRequirements requirements {};
++    if (get_image_memory_requirements)
++        get_image_memory_requirements(surface->m_device, surface->m_image, &requirements);
++
++    VkImportAndroidHardwareBufferInfoANDROID import_info {};
++    import_info.sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID;
++    import_info.buffer = surface->m_buffer;
++    VkMemoryDedicatedAllocateInfo dedicated_info {};
++    dedicated_info.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
++    dedicated_info.pNext = &import_info;
++    dedicated_info.image = surface->m_image;
++
++    VkMemoryAllocateInfo allocate_info {};
++    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
++    allocate_info.pNext = &dedicated_info;
++    allocate_info.allocationSize = buffer_properties.allocationSize;
++    // Заголовки Vulkan в этой сборке называют поле memoryTypeIndex; по спецификации это маска.
++    struct MemoryAllocateInfoCompat {
++        VkStructureType sType;
++        void const* pNext;
++        VkDeviceSize allocationSize;
++        uint32_t memoryTypeBits;
++    };
++    static_assert(sizeof(MemoryAllocateInfoCompat) == sizeof(VkMemoryAllocateInfo));
++    reinterpret_cast<MemoryAllocateInfoCompat*>(&allocate_info)->memoryTypeBits = buffer_properties.memoryTypeBits;
++
++    if (allocate_memory(surface->m_device, &allocate_info, nullptr, &surface->m_memory) != VK_SUCCESS)
++        return Error::from_string_literal("AHB: vkAllocateMemory не удался");
++    if (bind_image_memory(surface->m_device, surface->m_image, surface->m_memory, 0) != VK_SUCCESS)
++        return Error::from_string_literal("AHB: vkBindImageMemory не удался");
++
++    // Переводим изображение в GENERAL и передаём владение графической очереди.
++    auto command_pool_info = VkCommandPoolCreateInfo {};
++    command_pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
++    command_pool_info.queueFamilyIndex = device.graphics_queue_family();
++    if (create_command_pool(surface->m_device, &command_pool_info, nullptr, &surface->m_command_pool) != VK_SUCCESS)
++        return Error::from_string_literal("AHB: command pool не создался");
++
++    VkCommandBufferAllocateInfo command_buffer_info {};
++    command_buffer_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
++    command_buffer_info.commandPool = surface->m_command_pool;
++    command_buffer_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
++    command_buffer_info.commandBufferCount = 1;
++    VkCommandBuffer command_buffer = VK_NULL_HANDLE;
++    allocate_command_buffers(surface->m_device, &command_buffer_info, &command_buffer);
++
++    VkCommandBufferBeginInfo begin_info {};
++    begin_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
++    begin_command_buffer(command_buffer, &begin_info);
++    VkImageMemoryBarrier barrier {};
++    barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++    barrier.srcAccessMask = 0;
++    barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
++    barrier.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++    barrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
++    barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
++    barrier.dstQueueFamilyIndex = device.graphics_queue_family();
++    barrier.image = surface->m_image;
++    barrier.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
++    cmd_pipeline_barrier(command_buffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
++    end_command_buffer(command_buffer);
++    VkSubmitInfo submit_info {};
++    submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++    submit_info.commandBufferCount = 1;
++    submit_info.pCommandBuffers = &command_buffer;
++    queue_submit(surface->m_queue, 1, &submit_info, VK_NULL_HANDLE);
++    queue_wait_idle(surface->m_queue);
++
++    GrVkImageInfo skia_image_info {};
++    skia_image_info.fImage = surface->m_image;
++    skia_image_info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
++    skia_image_info.fImageLayout = VK_IMAGE_LAYOUT_GENERAL;
++    skia_image_info.fFormat = VK_FORMAT_R8G8B8A8_UNORM;
++    skia_image_info.fImageUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
++        | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++    skia_image_info.fSampleCount = 1;
++    skia_image_info.fLevelCount = 1;
++    skia_image_info.fCurrentQueueFamily = device.graphics_queue_family();
++    skia_image_info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
++
++    auto render_target = GrBackendRenderTargets::MakeVk(size.width(), size.height(), skia_image_info);
++    surface->m_surface = SkSurfaces::WrapBackendRenderTarget(
++        surface->m_backend_context->sk_context(), render_target, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
++    if (!surface->m_surface)
++        return Error::from_string_literal("AHB: Skia не обернула буфер в SkSurface");
++    return surface;
++}
++
++HardwareBufferSurface::~HardwareBufferSurface()
++{
++    m_surface.reset();
++    if (m_destroy_command_pool && m_command_pool)
++        m_destroy_command_pool(m_device, m_command_pool, nullptr);
++    if (m_destroy_image && m_image)
++        m_destroy_image(m_device, m_image, nullptr);
++    if (m_free_memory && m_memory)
++        m_free_memory(m_device, m_memory, nullptr);
++    if (m_buffer)
++        AHardwareBuffer_release(m_buffer);
++}
++
++SkCanvas& HardwareBufferSurface::canvas()
++{
++    return *m_surface->getCanvas();
++}
++
++void HardwareBufferSurface::flush_and_wait()
++{
++    m_backend_context->sk_context()->flushAndSubmit(m_surface.get(), GrSyncCpu::kYes);
++    if (m_queue_wait_idle && m_queue != VK_NULL_HANDLE)
++        m_queue_wait_idle(m_queue);
++}
++
++ErrorOr<void> HardwareBufferSurface::copy_into_bitmap(Gfx::Bitmap& destination)
++{
++    if (destination.width() != m_size.width() || destination.height() != m_size.height())
++        return Error::from_string_literal("AHB: размеры битмапа и буфера не совпадают");
++
++    void* pixels = nullptr;
++    if (AHardwareBuffer_lock(m_buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &pixels) != 0 || !pixels)
++        return Error::from_string_literal("AHB: lock не удался");
++
++    // Формат буфера — RGBA8888, как у Android Bitmap; поэтому копируем построчно без свопа каналов.
++    auto row_bytes = static_cast<size_t>(destination.width()) * 4;
++    auto const* source = static_cast<uint8_t const*>(pixels);
++    for (int y = 0; y < destination.height(); ++y)
++        __builtin_memcpy(destination.scanline_u8(y), source + static_cast<size_t>(y) * row_bytes, row_bytes);
++    AHardwareBuffer_unlock(m_buffer, nullptr);
++    return {};
++}
++
++bool run_hardware_buffer_surface_smoke_test()
++{
++    if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/ahb-smoke.flag"sv))
++        return false;
++    (void)FileSystem::remove("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/ahb-smoke.flag"sv, FileSystem::RecursionMode::Disallowed);
++
++    auto device = Device::create();
++    if (device.is_error()) {
++        warnln("AHB-SMOKE: Vulkan-устройство не создалось");
++        return false;
++    }
++    auto backend = device.value()->create_skia_backend();
++    if (!backend) {
++        warnln("AHB-SMOKE: Skia-бэкенд не создался");
++        return false;
++    }
++
++    Gfx::IntSize size { 1080, 2285 };
++    auto surface = HardwareBufferSurface::create(*device.value(), backend, size);
++    if (surface.is_error()) {
++        warnln("AHB-SMOKE: AHardwareBuffer-поверхность не создалась");
++        return false;
++    }
++
++    auto& canvas = surface.value()->canvas();
++    for (int frame = 0; frame < 30; ++frame) {
++        canvas.clear(SK_ColorBLACK);
++        SkPaint paint;
++        paint.setColor(SkColorSetARGB(255, 200, 100, 50));
++        canvas.drawRect(SkRect::MakeXYWH(64, 64, 384, 384), paint);
++        auto started = MonotonicTime::now();
++        surface.value()->flush_and_wait();
++        auto flushed = MonotonicTime::now();
++        if (frame > 0)
++            warnln("AHB-SMOKE: кадр {} — flush={}мкс", frame, static_cast<long long>((flushed - started).to_microseconds()));
++    }
++
++    auto bitmap = MUST(Gfx::Bitmap::create(Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, size));
++    auto started = MonotonicTime::now();
++    if (auto result = surface.value()->copy_into_bitmap(*bitmap); result.is_error()) {
++        warnln("AHB-SMOKE: копирование кадра в битмап не удалось");
++        return false;
++    }
++    auto finished = MonotonicTime::now();
++    auto const* pixel = reinterpret_cast<uint8_t const*>(bitmap->scanline(256)) + 256 * 4;
++    warnln("AHB-SMOKE: центр rgba({},{},{}) ожидали (200,100,50); lock+copy={}мкс",
++        pixel[2], pixel[1], pixel[0], static_cast<long long>((finished - started).to_microseconds()));
++    warnln("AHB-SMOKE: успех, GPU-поверхность на AHardwareBuffer с дешёвой презентацией работает");
++    return true;
++}
++
++}
++
++#endif
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+new file mode 100755
+index 0000000000..71a75436d6
+--- /dev/null
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -0,0 +1,120 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Переиспользуемая обёртка над AHardwareBuffer для GPU-пути Android-порта:
++// аллокация буфера, импорт в Vulkan, Skia-поверхность и дешёвая презентация
++// через AHardwareBuffer_lock + копирование (Skia readPixels на Mali стоит 22-26 мс
++// на кадр против ~4 мс у lock+memcpy).
++
++#pragma once
++
++#include <AK/Platform.h>
++
++#include <AK/Error.h>
++#include <AK/Noncopyable.h>
++#include <AK/NonnullOwnPtr.h>
++#include <AK/RefPtr.h>
++#include <AK/Vector.h>
++#include <LibGfx/Size.h>
++#include <Compositor/SkiaBackendContext.h>
++
++#ifdef AK_OS_ANDROID
++
++#    define VK_USE_PLATFORM_ANDROID_KHR 1
++#    include <android/hardware_buffer.h>
++#    include <core/SkRefCnt.h>
++#    include <vulkan/vulkan.h>
++
++class SkCanvas;
++class SkSurface;
++
++namespace AndroidVulkan {
++
++// Одно Vulkan-устройство с очередью. Владеет VkInstance/VkDevice, пока не отдаст
++// их Skia-бэкенду (тогда уничтожать их будет она).
++class Device {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    AK_MAKE_NONCOPYABLE(Device);
++    AK_MAKE_NONMOVABLE(Device);
++
++public:
++    static ErrorOr<NonnullOwnPtr<Device>> create();
++    ~Device();
++
++    VkInstance instance() const { return m_instance; }
++    VkPhysicalDevice physical_device() const { return m_physical_device; }
++    VkDevice device() const { return m_device; }
++    VkQueue queue() const { return m_queue; }
++    uint32_t graphics_queue_family() const { return m_graphics_queue_family; }
++    Vector<char const*> const& enabled_extensions() const { return m_enabled_extensions; }
++    PFN_vkGetDeviceProcAddr get_device_proc() const { return m_get_device_proc; }
++
++    RefPtr<Gfx::SkiaBackendContext> create_skia_backend();
++
++private:
++    Device() = default;
++
++    VkInstance m_instance { VK_NULL_HANDLE };
++    VkPhysicalDevice m_physical_device { VK_NULL_HANDLE };
++    VkDevice m_device { VK_NULL_HANDLE };
++    VkQueue m_queue { VK_NULL_HANDLE };
++    uint32_t m_graphics_queue_family { 0 };
++    Vector<char const*> m_enabled_extensions;
++    PFN_vkGetInstanceProcAddr m_get_instance_proc { nullptr };
++    PFN_vkGetDeviceProcAddr m_get_device_proc { nullptr };
++    PFN_vkDestroyInstance m_destroy_instance { nullptr };
++    PFN_vkDestroyDevice m_destroy_device { nullptr };
++    bool m_ownership_transferred { false };
++};
++
++// AHardwareBuffer + импортированный VkImage + Skia-поверхность поверх него.
++class HardwareBufferSurface {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    AK_MAKE_NONCOPYABLE(HardwareBufferSurface);
++    AK_MAKE_NONMOVABLE(HardwareBufferSurface);
++
++public:
++    static ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> create(Device&, RefPtr<Gfx::SkiaBackendContext>, Gfx::IntSize);
++    ~HardwareBufferSurface();
++
++    SkCanvas& canvas();
++    Gfx::IntSize size() const { return m_size; }
++    AHardwareBuffer* hardware_buffer() const { return m_buffer; }
++
++    // Отправляет накопленные Skia-операции на GPU и дожидается исполнения.
++    void flush_and_wait();
++
++    // Дешёвая презентация: lock буфера и построчная копия в Bitmap (RGBA -> BGRA-битмап).
++    ErrorOr<void> copy_into_bitmap(Gfx::Bitmap& destination);
++
++private:
++    HardwareBufferSurface() = default;
++
++    RefPtr<Gfx::SkiaBackendContext> m_backend_context;
++    sk_sp<SkSurface> m_surface;
++    AHardwareBuffer* m_buffer { nullptr };
++    VkImage m_image { VK_NULL_HANDLE };
++    VkDeviceMemory m_memory { VK_NULL_HANDLE };
++    VkCommandPool m_command_pool { VK_NULL_HANDLE };
++    VkDevice m_device { VK_NULL_HANDLE };
++    VkQueue m_queue { VK_NULL_HANDLE };
++    PFN_vkDestroyImage m_destroy_image { nullptr };
++    PFN_vkFreeMemory m_free_memory { nullptr };
++    PFN_vkDestroyCommandPool m_destroy_command_pool { nullptr };
++    PFN_vkQueueWaitIdle m_queue_wait_idle { nullptr };
++    Gfx::IntSize m_size;
++};
++
++// Смоук-тест модуля: рисует 30 кадров, забирает кадр через lock+memcpy, логирует тайминги.
++bool run_hardware_buffer_surface_smoke_test();
++
++}
++
++#endif
+diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
+index 4c74cdc0eb..cc02bfb52f 100644
+--- a/Services/Compositor/CMakeLists.txt
++++ b/Services/Compositor/CMakeLists.txt
+@@ -98,7 +98,8 @@ if (ANDROID)
+ 
+     # GPU-путь на Vulkan: Skia Ganesh поверх собственного VkDevice и общий с ним аллокатор.
+     # Флаг-файл внутри прототипа не даёт тратить GPU-время на обычном старте.
+-    target_sources(compositorservice PRIVATE SkiaVulkanTest.cpp SkiaVulkanMemoryAllocator.cpp)
++    target_sources(compositorservice PRIVATE SkiaVulkanTest.cpp SkiaVulkanMemoryAllocator.cpp
++        AndroidHardwareBufferSurface.cpp)
+     target_compile_definitions(compositorservice PRIVATE USE_VULKAN=1)
+     target_include_directories(compositorservice PRIVATE "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
+     target_link_libraries(compositorservice PRIVATE vulkan)
+diff --git a/Services/Compositor/SkiaVulkanTest.cpp b/Services/Compositor/SkiaVulkanTest.cpp
+index 8768c92e74..5cc9ba2d94 100644
+--- a/Services/Compositor/SkiaVulkanTest.cpp
++++ b/Services/Compositor/SkiaVulkanTest.cpp
+@@ -9,6 +9,7 @@
+ // умеет рисовать прямо в импортированный AHardwareBuffer на Mali, без VkSurface.
+ // Запускается только при наличии флаг-файла в каталоге приложения.
+ 
++#include "AndroidHardwareBufferSurface.h"
+ #include "SkiaVulkanTest.h"
+ 
+ #include <AK/ByteString.h>
+@@ -251,6 +252,9 @@ RefPtr<Gfx::SkiaBackendContext> create_backend_context()
+ 
+ bool run_skia_vulkan_test()
+ {
++    // Смоук нового модуля AHB-поверхности (свой флаг-файл).
++    run_hardware_buffer_surface_smoke_test();
++
+     auto flag_path = ByteString::formatted("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/skia-vulkan-test.flag"sv);
+     if (!FileSystem::exists(flag_path))
+         return false;

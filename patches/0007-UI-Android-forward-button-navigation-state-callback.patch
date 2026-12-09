@@ -1,7 +1,7 @@
 From dfaf47855910fac4ab4959df0a0ca34b3502e8c3 Mon Sep 17 00:00:00 2001
 From: TenLux Agent <agent@tenlux.tech>
 Date: Mon, 7 Dec 2026 15:16:46 +1000
-Subject: [PATCH 07/89] UI/Android: forward button, navigation state callback
+Subject: [PATCH 007/128] UI/Android: forward button, navigation state callback
 
 ---
  .../main/cpp/WebViewImplementationNative.cpp  |  8 ++++++

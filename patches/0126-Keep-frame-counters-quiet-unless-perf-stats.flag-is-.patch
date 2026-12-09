@@ -1,0 +1,103 @@
+From f0efb54986fc432694e5806476f859c11c4e6130 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 01:12:15 +1000
+Subject: [PATCH 126/128] Keep frame counters quiet unless perf-stats.flag is
+ present
+
+---
+ Services/Compositor/AndroidHardwareBufferSurface.cpp  | 11 +++++++++--
+ Services/Compositor/DisplayListPlayerSkia.cpp         |  4 ++++
+ .../src/main/java/tech/tenlux/ladybird/WebView.kt     | 11 +++++++++--
+ 3 files changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index adb22f28db..bfde6caea7 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -837,6 +837,13 @@ SkCanvas& SwapchainSurface::canvas()
+ 
+ namespace {
+ 
++// Отладочные счётчики включаются файлом perf-stats.flag: в обычном запуске они молчат.
++bool perf_stats_enabled()
++{
++    static bool enabled = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
++    return enabled;
++}
++
+ // Статистика реально презентованных кадров: интервалы между present, p50/p95.
+ struct PresentStats {
+     u64 count { 0 };
+@@ -850,7 +857,7 @@ struct PresentStats {
+             intervals_microseconds.append((now - last).to_microseconds());
+         last = now;
+         count += 1;
+-        if (count % 120 == 0 && !intervals_microseconds.is_empty()) {
++        if (count % 120 == 0 && !intervals_microseconds.is_empty() && perf_stats_enabled()) {
+             auto copy = intervals_microseconds;
+             quick_sort(copy);
+             auto p50 = copy[copy.size() / 2];
+@@ -894,7 +901,7 @@ void SwapchainSurface::flush_and_present()
+     static Vector<long long> s_flush_costs;
+     s_flush_costs.append((flushed - started).to_microseconds());
+     s_frame_costs.append((presented - started).to_microseconds());
+-    if (s_frame_costs.size() >= 120) {
++    if (s_frame_costs.size() >= 120 && perf_stats_enabled()) {
+         auto copy = s_frame_costs;
+         quick_sort(copy);
+         auto flush_copy = s_flush_costs;
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index 7c1f5f269d..06edd09596 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -1,3 +1,4 @@
++#include <LibFileSystem/FileSystem.h>
+ /*
+  * Copyright (c) 2024-2026, Aliaksandr Kalenik <kalenik.aliaksandr@gmail.com>
+  * Copyright (c) 2025, Jelle Raaijmakers <jelle@ladybird.org>
+@@ -155,6 +156,9 @@ RustFFI::FfiRasterPainter DisplayListPlayerSkia::begin_painting(Gfx::PaintingSur
+ 
+ void DisplayListPlayerSkia::end_painting()
+ {
++    static bool const s_perf_stats = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
++    if (!s_perf_stats)
++        return;
+     auto paint_microseconds = (MonotonicTime::now() - s_paint_started).to_microseconds();
+     if (paint_microseconds >= 100000 && s_slow_paints_logged < 30) {
+         s_slow_paints_logged += 1;
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 4965f44807..075d01db8f 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -470,6 +470,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var drawIntervals = ArrayList<Long>()
+ 
+     private fun recordDraw() {
++        if (!perfStatsEnabled) return
+         val now = System.nanoTime()
+         if (lastDrawNanos != 0L) drawIntervals.add((now - lastDrawNanos) / 1000)
+         lastDrawNanos = now
+@@ -488,6 +489,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     }
+ 
+     private val frameCosts = ArrayList<Long>()
++    // Отладочные счётчики кадров: только если рядом лежит perf-stats.flag.
++    private val perfStatsEnabled: Boolean by lazy {
++        java.io.File(context.getExternalFilesDir(null), "perf-stats.flag").exists()
++    }
+ 
+     override fun onDraw(canvas: Canvas) {
+         super.onDraw(canvas)
+@@ -497,8 +502,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+             viewImpl.drawIntoBitmap(contentBitmap)
+             canvas.drawBitmap(contentBitmap, 0f, 0f, null)
+         }
+-        frameCosts.add((System.nanoTime() - frameStarted) / 1000)
+-        if (frameCosts.size >= 120) {
++        if (perfStatsEnabled) {
++            frameCosts.add((System.nanoTime() - frameStarted) / 1000)
++        }
++        if (perfStatsEnabled && frameCosts.size >= 120) {
+             val sorted = frameCosts.sorted()
+             val p50 = sorted[sorted.size / 2]
+             val p95 = sorted[(sorted.size * 95) / 100]

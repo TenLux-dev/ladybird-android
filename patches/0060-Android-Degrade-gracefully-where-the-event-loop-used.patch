@@ -1,7 +1,7 @@
 From 45491aafba4827e1dbd88bd58912a1c134af5c32 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 10:30:46 +1000
-Subject: [PATCH 60/89] Android: Degrade gracefully where the event loop used
+Subject: [PATCH 060/128] Android: Degrade gracefully where the event loop used
  to abort
 
 ---

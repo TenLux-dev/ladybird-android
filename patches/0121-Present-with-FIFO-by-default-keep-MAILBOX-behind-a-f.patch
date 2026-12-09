@@ -1,0 +1,36 @@
+From fd86d8163ee986175c638bf7e81d445bb8a3bd00 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 23:17:57 +1000
+Subject: [PATCH 121/128] Present with FIFO by default, keep MAILBOX behind a
+ flag
+
+---
+ Services/Compositor/AndroidHardwareBufferSurface.cpp | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 66b178b91c..c1fecb18c4 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -565,8 +565,10 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+     }
+     swapchain->m_format = chosen_format.format;
+ 
++    // По умолчанию FIFO (vsync): кадры идут ровно, без лишней задержки на лишних изображениях.
+     VkPresentModeKHR present_mode = VK_PRESENT_MODE_FIFO_KHR;
+-    if (get_surface_present_modes) {
++    auto prefer_fifo = !FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/swapchain-mailbox.flag"sv);
++    if (!prefer_fifo && get_surface_present_modes) {
+         uint32_t mode_count = 0;
+         get_surface_present_modes(device.physical_device(), swapchain->m_surface, &mode_count, nullptr);
+         auto* modes = static_cast<VkPresentModeKHR*>(__builtin_alloca(sizeof(VkPresentModeKHR) * (mode_count ? mode_count : 1)));
+@@ -581,7 +583,8 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+         }
+     }
+ 
+-    uint32_t image_count = capabilities.minImageCount + 1;
++    // При FIFO хватает минимума изображений: лишние только увеличивают задержку.
++    uint32_t image_count = prefer_fifo ? capabilities.minImageCount : capabilities.minImageCount + 1;
+     if (capabilities.maxImageCount > 0 && image_count > capabilities.maxImageCount)
+         image_count = capabilities.maxImageCount;
+ 

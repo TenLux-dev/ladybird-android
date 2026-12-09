@@ -1,0 +1,64 @@
+From b047a18d27e8430b7ff1714f3867fc5515303245 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 18:56:42 +1000
+Subject: [PATCH 104/128] Compositor: measure GPU-to-CPU readback cost per
+ frame
+
+---
+ Services/Compositor/BackingStoreManager.cpp | 30 +++++++++++++++++++++
+ 1 file changed, 30 insertions(+)
+
+diff --git a/Services/Compositor/BackingStoreManager.cpp b/Services/Compositor/BackingStoreManager.cpp
+index 1fb572bc3c..7167ecf342 100644
+--- a/Services/Compositor/BackingStoreManager.cpp
++++ b/Services/Compositor/BackingStoreManager.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <AK/AnyOf.h>
++#include <AK/Time.h>
+ #include <Compositor/BackingStoreManager.h>
+ #include <Compositor/PaintingSurface.h>
+ #include <Compositor/SkiaBackendContext.h>
+@@ -24,12 +25,41 @@
+ namespace Compositor {
+ 
+ #if defined(USE_DIRECTX) || defined(USE_VULKAN)
++// READBACK-METRICS: считаем, сколько времени уходит на обратное копирование GPU->CPU.
++// Нужно, чтобы решить по цифрам, стоит ли делать zero-copy презентацию (фаза 1 плана).
++struct ReadbackMetrics {
++    u64 flushes { 0 };
++    u64 total_microseconds { 0 };
++    u64 worst_microseconds { 0 };
++};
++
++static ReadbackMetrics& readback_metrics()
++{
++    static ReadbackMetrics metrics;
++    return metrics;
++}
++
++static void record_readback(u64 microseconds)
++{
++    auto& metrics = readback_metrics();
++    metrics.flushes += 1;
++    metrics.total_microseconds += microseconds;
++    if (microseconds > metrics.worst_microseconds)
++        metrics.worst_microseconds = microseconds;
++    if (metrics.flushes % 60 == 0) {
++        auto average = metrics.total_microseconds / metrics.flushes;
++        warnln("READBACK-METRICS: копий={} среднее={}мкс худшее={}мкс", metrics.flushes, average, metrics.worst_microseconds);
++    }
++}
++
+ static NonnullRefPtr<Gfx::PaintingSurface> create_gpu_painting_surface_with_bitmap_flush(Gfx::IntSize size, Gfx::SharedImageBuffer& buffer, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context)
+ {
+     auto surface = Gfx::PaintingSurface::create_with_size(size, Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, skia_backend_context, {}, Gfx::PaintingSurface::TextAntialiasing::LCD);
+     auto bitmap = buffer.bitmap();
+     surface->on_flush = [bitmap = move(bitmap)](auto& surface) {
++        auto started = MonotonicTime::now();
+         surface.read_into_bitmap(*bitmap);
++        record_readback((MonotonicTime::now() - started).to_microseconds());
+     };
+     return surface;
+ }

@@ -1,8 +1,8 @@
 From 159f2d79dc94d32ef53419b1ad9be2f247b52f60 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 17:13:19 +1000
-Subject: [PATCH 75/89] UI/Android: Copy frames straight into the target bitmap
- with a NEON swizzle
+Subject: [PATCH 075/128] UI/Android: Copy frames straight into the target
+ bitmap with a NEON swizzle
 
 ---
  .../main/cpp/WebViewImplementationNative.cpp  | 102 +++++++++++++++++-

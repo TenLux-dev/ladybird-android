@@ -1,0 +1,102 @@
+From 8ba3d3a412f27439e41e451e3cb7fa61da731b3e Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 23:08:34 +1000
+Subject: [PATCH 120/128] Measure paint time distribution for CPU and GPU
+ compositing paths
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 25 ++++++++++++-------
+ Services/Compositor/DisplayListPlayerSkia.cpp | 22 +++++++++++++---
+ 2 files changed, 35 insertions(+), 12 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 492e729b75..66b178b91c 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -871,29 +871,36 @@ void SwapchainSurface::flush_and_present()
+ {
+     if (!m_current_surface)
+         return;
++
+     auto started = MonotonicTime::now();
+     // kNo: не блокируем CPU на завершении GPU; презентация синхронизируется очередью.
+     m_backend->sk_context()->flushAndSubmit(m_current_surface, GrSyncCpu::kNo);
++    auto flushed = MonotonicTime::now();
+     if (auto result = m_swapchain->present(); result.is_error()) {
+         warnln("SWAPCHAIN-SURFACE: present не удался");
+         return;
+     }
++    auto presented = MonotonicTime::now();
+     present_stats().record();
+ 
+-    // FRAME-COST: сколько реально стоит отдать кадр (GPU flush + present).
++    // FRAME-COST: раздельно Skia flush и vkQueuePresentKHR.
+     static Vector<long long> s_frame_costs;
+-    s_frame_costs.append((MonotonicTime::now() - started).to_microseconds());
++    static Vector<long long> s_flush_costs;
++    s_flush_costs.append((flushed - started).to_microseconds());
++    s_frame_costs.append((presented - started).to_microseconds());
+     if (s_frame_costs.size() >= 120) {
+         auto copy = s_frame_costs;
+         quick_sort(copy);
+-        auto p50 = copy[copy.size() / 2];
+-        auto p95 = copy[(copy.size() * 95) / 100];
+-        long long average = 0;
+-        for (auto value : copy)
+-            average += value;
+-        average /= static_cast<long long>(copy.size());
+-        warnln("FRAME-COST(compositor): n={} среднее={}мкс p50={}мкс p95={}мкс", copy.size(), average, p50, p95);
++        auto flush_copy = s_flush_costs;
++        quick_sort(flush_copy);
++        auto frame_p50 = copy[copy.size() / 2];
++        auto frame_p95 = copy[(copy.size() * 95) / 100];
++        auto flush_p50 = flush_copy[flush_copy.size() / 2];
++        auto flush_p95 = flush_copy[(flush_copy.size() * 95) / 100];
++        warnln("FRAME-COST(compositor): n={} кадр p50={}мкс p95={}мкс; flush p50={}мкс p95={}мкс; present p50={}мкс",
++            copy.size(), frame_p50, frame_p95, flush_p50, flush_p95, frame_p50 - flush_p50);
+         s_frame_costs.clear();
++        s_flush_costs.clear();
+     }
+ }
+ 
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index 1ca716c9ca..7c1f5f269d 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -8,6 +8,7 @@
+ #include <AK/NeverDestroyed.h>
+ #include <AK/StringHash.h>
+ #include <AK/TemporaryChange.h>
++#include <AK/QuickSort.h>
+ #include <AK/Time.h>
+ #include <core/SkBitmap.h>
+ #include <core/SkBlurTypes.h>
+@@ -154,10 +155,25 @@ RustFFI::FfiRasterPainter DisplayListPlayerSkia::begin_painting(Gfx::PaintingSur
+ 
+ void DisplayListPlayerSkia::end_painting()
+ {
+-    auto paint_milliseconds = (MonotonicTime::now() - s_paint_started).to_milliseconds();
+-    if (paint_milliseconds >= 100 && s_slow_paints_logged < 30) {
++    auto paint_microseconds = (MonotonicTime::now() - s_paint_started).to_microseconds();
++    if (paint_microseconds >= 100000 && s_slow_paints_logged < 30) {
+         s_slow_paints_logged += 1;
+-        warnln("SLOW-PAINT: растеризация {} мс", paint_milliseconds);
++        warnln("SLOW-PAINT: растеризация {} мс", paint_microseconds / 1000);
++    }
++
++    // PAINT-STATS: распределение времени растеризации (для сравнения CPU и GPU путей).
++    static Vector<long long> s_paint_costs;
++    s_paint_costs.append(paint_microseconds);
++    if (s_paint_costs.size() >= 120) {
++        auto copy = s_paint_costs;
++        quick_sort(copy);
++        long long average = 0;
++        for (auto value : copy)
++            average += value;
++        average /= static_cast<long long>(copy.size());
++        warnln("PAINT-STATS: n={} среднее={}мкс p50={}мкс p95={}мкс", copy.size(), average,
++            copy[copy.size() / 2], copy[(copy.size() * 95) / 100]);
++        s_paint_costs.clear();
+     }
+     VERIFY(m_surfaces.size() == 1);
+     VERIFY(m_raster_state->tile_rasters_in_progress.is_empty());

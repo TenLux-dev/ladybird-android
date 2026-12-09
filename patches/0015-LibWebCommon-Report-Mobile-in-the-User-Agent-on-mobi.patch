@@ -1,8 +1,8 @@
 From 7cfffadc4dfcce78c2f3c0ac9e2ae0d8b1083fba Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 18:30:41 +1000
-Subject: [PATCH 15/89] LibWebCommon: Report Mobile in the User-Agent on mobile
- platforms
+Subject: [PATCH 015/128] LibWebCommon: Report Mobile in the User-Agent on
+ mobile platforms
 
 ---
  Libraries/LibWebCommon/Loader/UserAgent.h | 10 +++++++++-

@@ -1,0 +1,113 @@
+From 18645c7d4271c2972f2320d5465315abebcaec33 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 18:30:47 +1000
+Subject: [PATCH 103/128] Compositor: opt-in Vulkan Skia backend for the
+ Android compositor (prototype)
+
+---
+ Services/Compositor/SkiaVulkanTest.cpp        | 48 +++++++++++++++++++
+ Services/Compositor/SkiaVulkanTest.h          |  8 ++++
+ UI/Android/src/main/cpp/CompositorService.cpp |  5 +-
+ 3 files changed, 60 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/SkiaVulkanTest.cpp b/Services/Compositor/SkiaVulkanTest.cpp
+index 6d5f90419c..cce3873fdc 100644
+--- a/Services/Compositor/SkiaVulkanTest.cpp
++++ b/Services/Compositor/SkiaVulkanTest.cpp
+@@ -201,6 +201,54 @@ bool create_vulkan_state(VulkanState& state, void* library)
+ 
+ }
+ 
++RefPtr<Gfx::SkiaBackendContext> create_backend_context()
++{
++    // Включаем GPU-композитор только вручную: обычный запуск остаётся на CPU.
++    if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/gpu-compositor.flag"sv))
++        return nullptr;
++
++    void* library = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
++    if (!library)
++        library = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
++    if (!library) {
++        warnln("GPU-COMPOSITOR: загрузчик Vulkan не найден, остаёмся на CPU");
++        return nullptr;
++    }
++
++    auto* state = new VulkanState();
++    if (!create_vulkan_state(*state, library)) {
++        warnln("GPU-COMPOSITOR: Vulkan-устройство не поднялось, остаёмся на CPU");
++        dlclose(library);
++        return nullptr;
++    }
++
++    Gfx::VulkanContext vulkan_context;
++    vulkan_context.api_version = VK_API_VERSION_1_1;
++    vulkan_context.instance = state->instance;
++    vulkan_context.physical_device = state->physical_device;
++    vulkan_context.logical_device = state->device;
++    vulkan_context.graphics_queue = state->queue;
++    vulkan_context.graphics_queue_family = state->graphics_family;
++    vulkan_context.enabled_device_extensions = state->enabled_extensions.span();
++    vulkan_context.can_sample_through_ycbcr_conversion = false;
++
++    auto backend = Gfx::SkiaBackendContext::create_vulkan_context(vulkan_context);
++    if (!backend) {
++        warnln("GPU-COMPOSITOR: Skia не создала контекст, остаёмся на CPU");
++        if (state->destroy_device)
++            state->destroy_device(state->device, nullptr);
++        if (state->destroy_instance)
++            state->destroy_instance(state->instance, nullptr);
++        delete state;
++        dlclose(library);
++        return nullptr;
++    }
++    warnln("GPU-COMPOSITOR: Skia Vulkan-контекст готов, композитор пойдёт через GPU");
++    // VulkanState намеренно утекает: устройством владеет Skia, а она его уничтожит сама.
++    // state намеренно не удаляем.
++    return backend;
++}
++
+ bool run_skia_vulkan_test()
+ {
+     auto flag_path = ByteString::formatted("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/skia-vulkan-test.flag"sv);
+diff --git a/Services/Compositor/SkiaVulkanTest.h b/Services/Compositor/SkiaVulkanTest.h
+index 78e5a4b56e..d5c65df921 100644
+--- a/Services/Compositor/SkiaVulkanTest.h
++++ b/Services/Compositor/SkiaVulkanTest.h
+@@ -6,10 +6,18 @@
+ 
+ #pragma once
+ 
++#include <Compositor/SkiaBackendContext.h>
++#include <AK/RefPtr.h>
++#include <AK/NonnullOwnPtr.h>
++
+ namespace AndroidVulkan {
+ 
+ // Этап 2 прототипа GPU-пути: рисование Skia в AHardwareBuffer через собственный VkDevice.
+ // Возвращает true, если пиксель на месте; флаг-файл проверяется внутри.
+ bool run_skia_vulkan_test();
+ 
++// Этап 3: Skia-бэкенд на нашем Vulkan-устройстве для настоящего композитора.
++// nullptr — если флаг-файла нет или устройство не поднялось. VkDevice принадлежит Skia.
++RefPtr<Gfx::SkiaBackendContext> create_backend_context();
++
+ }
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index cc786ccaad..d0d4d83a5b 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -22,10 +22,13 @@ ErrorOr<int> service_main(int ipc_socket)
+     // Прототип GPU-рендера (этап 2): запускается только по флаг-файлу, ошибки не фатальны.
+     AndroidVulkan::run_skia_vulkan_test();
+ 
++    // Этап 3: GPU-бэкенд для настоящего композитора (по флаг-файлу, иначе CPU).
++    auto gpu_backend = AndroidVulkan::create_backend_context();
++
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto client = IPC::new_client_connection<Compositor::ConnectionFromClient>(
+         make<IPC::Transport>(move(socket)),
+-        nullptr,
++        move(gpu_backend),
+         false);
+ 
+     return event_loop.exec();

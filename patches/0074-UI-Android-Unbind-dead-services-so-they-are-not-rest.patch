@@ -1,7 +1,7 @@
 From 893090fd4d4ccdf8b3988dfa8f414289ff946eb4 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 16:47:21 +1000
-Subject: [PATCH 74/89] UI/Android: Unbind dead services so they are not
+Subject: [PATCH 074/128] UI/Android: Unbind dead services so they are not
  restarted blindly
 
 ---

@@ -1,0 +1,142 @@
+From 7a911439f50a7b28326b2bf7d5c8fd17e7202ca2 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 20:18:27 +1000
+Subject: [PATCH 113/128] Compositor: cache Skia surfaces per swapchain image,
+ gate swapchain path behind its own flag
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 57 +++++++++++++------
+ .../Compositor/AndroidHardwareBufferSurface.h |  5 ++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  4 +-
+ 3 files changed, 47 insertions(+), 19 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index f288b53bf2..b64f4384eb 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -611,6 +611,7 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+ 
+ Swapchain::~Swapchain()
+ {
++    m_image_surfaces.clear();
+     if (m_destroy_swapchain && m_swapchain)
+         m_destroy_swapchain(m_device, m_swapchain, nullptr);
+     if (m_destroy_surface && m_surface)
+@@ -659,6 +660,38 @@ Device* shared_device()
+ }
+ 
+ 
++
++SkSurface* Swapchain::surface_for_current_image(RefPtr<Gfx::SkiaBackendContext> const& backend)
++{
++    if (!backend || m_current_image_index >= m_images.size())
++        return nullptr;
++
++    if (m_image_surfaces.size() != m_images.size())
++        m_image_surfaces.resize(m_images.size());
++
++    auto& cached = m_image_surfaces[m_current_image_index];
++    if (cached)
++        return cached.get();
++
++    GrVkImageInfo image_info {};
++    image_info.fImage = m_images[m_current_image_index];
++    image_info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
++    image_info.fImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++    image_info.fFormat = m_format;
++    image_info.fImageUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++    image_info.fSampleCount = 1;
++    image_info.fLevelCount = 1;
++    image_info.fCurrentQueueFamily = VK_QUEUE_FAMILY_IGNORED;
++    image_info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
++
++    auto render_target = GrBackendRenderTargets::MakeVk(static_cast<int>(m_extent.width), static_cast<int>(m_extent.height), image_info);
++    auto surface = SkSurfaces::WrapBackendRenderTarget(backend->sk_context(), render_target, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
++    if (!surface)
++        return nullptr;
++    cached = surface;
++    return cached.get();
++}
++
+ bool render_swapchain_test_frame(Swapchain& swapchain)
+ {
+     auto* device = shared_device();
+@@ -677,34 +710,22 @@ bool render_swapchain_test_frame(Swapchain& swapchain)
+         warnln("SWAPCHAIN-FRAME: не удалось получить изображение");
+         return false;
+     }
+-    auto image = image_result.value();
+     auto extent = swapchain.extent();
+ 
+-    GrVkImageInfo image_info {};
+-    image_info.fImage = image;
+-    image_info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
+-    image_info.fImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+-    image_info.fFormat = swapchain.format();
+-    image_info.fImageUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+-    image_info.fSampleCount = 1;
+-    image_info.fLevelCount = 1;
+-    image_info.fCurrentQueueFamily = VK_QUEUE_FAMILY_IGNORED;
+-    image_info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+-
+-    auto render_target = GrBackendRenderTargets::MakeVk(static_cast<int>(extent.width), static_cast<int>(extent.height), image_info);
+-    auto surface = SkSurfaces::WrapBackendRenderTarget(backend->sk_context(), render_target, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
+-    if (!surface) {
+-        warnln("SWAPCHAIN-FRAME: Skia не обернула swapchain-изображение");
++    auto* surface_pointer = swapchain.surface_for_current_image(backend);
++    if (!surface_pointer) {
++        warnln("SWAPCHAIN-FRAME: нет Skia-поверхности для изображения");
+         return false;
+     }
++    auto& surface = *surface_pointer;
+ 
+     auto started = MonotonicTime::now();
+-    auto& canvas = *surface->getCanvas();
++    auto& canvas = *surface.getCanvas();
+     canvas.clear(SK_ColorBLACK);
+     SkPaint paint;
+     paint.setColor(SkColorSetARGB(255, 200, 100, 50));
+     canvas.drawRect(SkRect::MakeXYWH(0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height)), paint);
+-    backend->sk_context()->flushAndSubmit(surface.get(), GrSyncCpu::kYes);
++    backend->sk_context()->flushAndSubmit(&surface, GrSyncCpu::kYes);
+     auto flushed = MonotonicTime::now();
+ 
+     if (auto result = swapchain.present(); result.is_error()) {
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index e756b35533..22b4391d83 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -146,6 +146,10 @@ public:
+     ErrorOr<VkImage> acquire_next_image();
+     ErrorOr<void> present();
+ 
++    // Skia-поверхность текущего изображения: создаётся один раз на изображение и живёт
++    // до уничтожения swapchain (иначе разрушение обёртки между кадрами роняет Skia).
++    SkSurface* surface_for_current_image(RefPtr<Gfx::SkiaBackendContext> const&);
++
+ private:
+     Swapchain() = default;
+ 
+@@ -156,6 +160,7 @@ private:
+     VkExtent2D m_extent {};
+     Vector<VkImage> m_images;
+     uint32_t m_current_image_index { 0 };
++    Vector<sk_sp<SkSurface>> m_image_surfaces;
+     PFN_vkDestroySurfaceKHR m_destroy_surface { nullptr };
+     PFN_vkDestroySwapchainKHR m_destroy_swapchain { nullptr };
+     PFN_vkAcquireNextImageKHR m_acquire_next_image { nullptr };
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 299fda7c07..35cabf45b1 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1711,7 +1711,9 @@ class LadybirdActivity : AppCompatActivity() {
+      * через Intent (Surface — Parcelable), чтобы он поднял там swapchain и рисовал кадры прямо в него.
+      */
+     private fun maybeOfferPresentSurface() {
+-        val flag = java.io.File(getExternalFilesDir(null), "gpu-compositor.flag")
++        // Отдельный флаг: swapchain-презентация ещё в разработке (падает на teardown),
++        // поэтому не включаем её вместе с рабочим GPU-режимом.
++        val flag = java.io.File(getExternalFilesDir(null), "swapchain-present.flag")
+         if (!flag.exists()) return
+         val surfaceView = android.view.SurfaceView(this)
+         surfaceView.holder.addCallback(object : android.view.SurfaceHolder.Callback {

@@ -1,8 +1,8 @@
 From 26b1c233be997f6ca74cc25b64196d0760d7e8b5 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 12:47:27 +1000
-Subject: [PATCH] UI/Android: pass key modifiers to the page and survive
- non-UTF8 selections
+Subject: [PATCH 097/128] UI/Android: pass key modifiers to the page and
+ survive non-UTF8 selections
 
 ---
  .../main/cpp/WebViewImplementationNative.cpp  | 27 ++++++++++++++++---
@@ -53,6 +53,3 @@ index d4b2467694..dad675d9f2 100644
          env.get()->CallVoidMethod(m_java_instance, on_selected_text_method, string);
          env.get()->DeleteLocalRef(string);
      });
--- 
-2.53.0
-

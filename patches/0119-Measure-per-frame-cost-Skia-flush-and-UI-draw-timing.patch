@@ -1,0 +1,122 @@
+From 97e5999a1dc920706914dc7ab4bb814530545635 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 22:58:42 +1000
+Subject: [PATCH 119/128] Measure per-frame cost: Skia flush and UI draw
+ timings
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 20 +++++++++++++++-
+ Services/Compositor/DisplayListPlayerSkia.cpp | 11 +++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 23 +++++++++++++++----
+ 3 files changed, 48 insertions(+), 6 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index d1fb29df37..492e729b75 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -871,12 +871,30 @@ void SwapchainSurface::flush_and_present()
+ {
+     if (!m_current_surface)
+         return;
+-    m_backend->sk_context()->flushAndSubmit(m_current_surface, GrSyncCpu::kYes);
++    auto started = MonotonicTime::now();
++    // kNo: не блокируем CPU на завершении GPU; презентация синхронизируется очередью.
++    m_backend->sk_context()->flushAndSubmit(m_current_surface, GrSyncCpu::kNo);
+     if (auto result = m_swapchain->present(); result.is_error()) {
+         warnln("SWAPCHAIN-SURFACE: present не удался");
+         return;
+     }
+     present_stats().record();
++
++    // FRAME-COST: сколько реально стоит отдать кадр (GPU flush + present).
++    static Vector<long long> s_frame_costs;
++    s_frame_costs.append((MonotonicTime::now() - started).to_microseconds());
++    if (s_frame_costs.size() >= 120) {
++        auto copy = s_frame_costs;
++        quick_sort(copy);
++        auto p50 = copy[copy.size() / 2];
++        auto p95 = copy[(copy.size() * 95) / 100];
++        long long average = 0;
++        for (auto value : copy)
++            average += value;
++        average /= static_cast<long long>(copy.size());
++        warnln("FRAME-COST(compositor): n={} среднее={}мкс p50={}мкс p95={}мкс", copy.size(), average, p50, p95);
++        s_frame_costs.clear();
++    }
+ }
+ 
+ 
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index ba0c400cdb..1ca716c9ca 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -48,6 +48,11 @@
+ 
+ namespace Compositor {
+ 
++// SLOW-PAINT: длительность растеризации кадра.
++static MonotonicTime s_paint_started;
++static int s_slow_paints_logged = 0;
++
++
+ using namespace Compositing;
+ 
+ struct DisplayListPlayerSkia::RasterState {
+@@ -134,6 +139,7 @@ struct DisplayListPlayerSkia::PainterCallbacks {
+ 
+ RustFFI::FfiRasterPainter DisplayListPlayerSkia::begin_painting(Gfx::PaintingSurface& surface, DrawnFonts const& fonts, DrawnImageFrames const* image_frames, DisplayListRasterCache& raster_cache, OwnedCanvasSurfaces const* canvas_surfaces, CurrentVideoFrame current_video_frame, bool allows_lcd_text)
+ {
++    s_paint_started = MonotonicTime::now();
+     VERIFY(m_surfaces.is_empty());
+     m_surfaces.append(surface);
+     m_fonts = &fonts;
+@@ -148,6 +154,11 @@ RustFFI::FfiRasterPainter DisplayListPlayerSkia::begin_painting(Gfx::PaintingSur
+ 
+ void DisplayListPlayerSkia::end_painting()
+ {
++    auto paint_milliseconds = (MonotonicTime::now() - s_paint_started).to_milliseconds();
++    if (paint_milliseconds >= 100 && s_slow_paints_logged < 30) {
++        s_slow_paints_logged += 1;
++        warnln("SLOW-PAINT: растеризация {} мс", paint_milliseconds);
++    }
+     VERIFY(m_surfaces.size() == 1);
+     VERIFY(m_raster_state->tile_rasters_in_progress.is_empty());
+     VERIFY(m_raster_state->vector_images_in_progress.is_empty());
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index a991b671cf..4965f44807 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -487,15 +487,28 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         }
+     }
+ 
++    private val frameCosts = ArrayList<Long>()
++
+     override fun onDraw(canvas: Canvas) {
+         super.onDraw(canvas)
++        val frameStarted = System.nanoTime()
+         recordDraw()
+-        if (externalPresentationActive) {
+-            // Кадр приходит из композитора напрямую в SurfaceView, копировать в битмап не нужно.
+-            return
++        if (!externalPresentationActive) {
++            viewImpl.drawIntoBitmap(contentBitmap)
++            canvas.drawBitmap(contentBitmap, 0f, 0f, null)
++        }
++        frameCosts.add((System.nanoTime() - frameStarted) / 1000)
++        if (frameCosts.size >= 120) {
++            val sorted = frameCosts.sorted()
++            val p50 = sorted[sorted.size / 2]
++            val p95 = sorted[(sorted.size * 95) / 100]
++            val average = sorted.average().toLong()
++            android.util.Log.i(
++                "Ladybird",
++                "FRAME-COST(ui): n=${sorted.size} среднее=${average}мкс p50=${p50}мкс p95=${p95}мкс",
++            )
++            frameCosts.clear()
+         }
+-        viewImpl.drawIntoBitmap(contentBitmap);
+-        canvas.drawBitmap(contentBitmap, 0f, 0f, null)
+     }
+ 
+ }

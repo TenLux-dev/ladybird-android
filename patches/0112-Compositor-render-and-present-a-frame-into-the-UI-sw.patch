@@ -1,0 +1,367 @@
+From 662b94a5a47b34447fd5a0b51111da1638669daf Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 20:11:17 +1000
+Subject: [PATCH 112/128] Compositor: render and present a frame into the UI
+ swapchain (zero-copy mechanics)
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 100 ++++++++++++++++--
+ .../Compositor/AndroidHardwareBufferSurface.h |  10 ++
+ UI/Android/src/main/cpp/CompositorService.cpp |  49 +++++++++
+ .../tech/tenlux/ladybird/CompositorService.kt |   6 ++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  49 +++++++++
+ 5 files changed, 205 insertions(+), 9 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 81b8022179..f288b53bf2 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -187,6 +187,10 @@ ErrorOr<NonnullOwnPtr<Device>> Device::create()
+ 
+ RefPtr<Gfx::SkiaBackendContext> Device::create_skia_backend()
+ {
++    // Один Skia-контекст на устройство: второй контекст при уничтожении сносит общий VkDevice.
++    if (m_skia_backend)
++        return m_skia_backend;
++
+     Gfx::VulkanContext vulkan_context;
+     vulkan_context.api_version = VK_API_VERSION_1_1;
+     vulkan_context.instance = m_instance;
+@@ -201,6 +205,7 @@ RefPtr<Gfx::SkiaBackendContext> Device::create_skia_backend()
+     if (backend) {
+         // Дальше устройством владеет Skia: она уничтожит его сама.
+         m_ownership_transferred = true;
++        m_skia_backend = backend;
+     }
+     return backend;
+ }
+@@ -216,6 +221,16 @@ Device::~Device()
+ }
+ 
+ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create(Device& device, RefPtr<Gfx::SkiaBackendContext> backend_context, Gfx::IntSize size)
++{
++    return create_impl(device, move(backend_context), size, nullptr);
++}
++
++ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_with_external_buffer(Device& device, RefPtr<Gfx::SkiaBackendContext> backend_context, Gfx::IntSize size, AHardwareBuffer* external_buffer)
++{
++    return create_impl(device, move(backend_context), size, external_buffer);
++}
++
++ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl(Device& device, RefPtr<Gfx::SkiaBackendContext> backend_context, Gfx::IntSize size, AHardwareBuffer* external_buffer)
+ {
+     if (!backend_context)
+         return Error::from_string_literal("AHB: нет Skia-бэкенда");
+@@ -226,14 +241,20 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create(Devi
+     surface->m_queue = device.queue();
+     surface->m_size = size;
+ 
+-    AHardwareBuffer_Desc description {};
+-    description.width = static_cast<uint32_t>(size.width());
+-    description.height = static_cast<uint32_t>(size.height());
+-    description.layers = 1;
+-    description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
+-    description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
+-    if (AHardwareBuffer_allocate(&description, &surface->m_buffer) != 0 || !surface->m_buffer)
+-        return Error::from_string_literal("AHB: AHardwareBuffer_allocate не удался");
++    if (external_buffer) {
++        // Буфер создан в UI-процессе и пришёл через Binder: владение остаётся у него.
++        surface->m_buffer = external_buffer;
++        surface->m_owns_buffer = false;
++    } else {
++        AHardwareBuffer_Desc description {};
++        description.width = static_cast<uint32_t>(size.width());
++        description.height = static_cast<uint32_t>(size.height());
++        description.layers = 1;
++        description.format = AHARDWAREBUFFER_FORMAT_R8G8B8A8_UNORM;
++        description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
++        if (AHardwareBuffer_allocate(&description, &surface->m_buffer) != 0 || !surface->m_buffer)
++            return Error::from_string_literal("AHB: AHardwareBuffer_allocate не удался");
++    }
+ 
+     auto get_device_proc = device.get_device_proc();
+     auto create_image = load_device<PFN_vkCreateImage>(surface->m_device, get_device_proc, "vkCreateImage");
+@@ -382,7 +403,7 @@ HardwareBufferSurface::~HardwareBufferSurface()
+         m_destroy_image(m_device, m_image, nullptr);
+     if (m_free_memory && m_memory)
+         m_free_memory(m_device, m_memory, nullptr);
+-    if (m_buffer)
++    if (m_buffer && m_owns_buffer)
+         AHardwareBuffer_release(m_buffer);
+ }
+ 
+@@ -637,6 +658,67 @@ Device* shared_device()
+     return device;
+ }
+ 
++
++bool render_swapchain_test_frame(Swapchain& swapchain)
++{
++    auto* device = shared_device();
++    if (!device) {
++        warnln("SWAPCHAIN-FRAME: нет устройства");
++        return false;
++    }
++    auto backend = device->create_skia_backend();
++    if (!backend) {
++        warnln("SWAPCHAIN-FRAME: нет Skia-бэкенда");
++        return false;
++    }
++
++    auto image_result = swapchain.acquire_next_image();
++    if (image_result.is_error()) {
++        warnln("SWAPCHAIN-FRAME: не удалось получить изображение");
++        return false;
++    }
++    auto image = image_result.value();
++    auto extent = swapchain.extent();
++
++    GrVkImageInfo image_info {};
++    image_info.fImage = image;
++    image_info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
++    image_info.fImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++    image_info.fFormat = swapchain.format();
++    image_info.fImageUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++    image_info.fSampleCount = 1;
++    image_info.fLevelCount = 1;
++    image_info.fCurrentQueueFamily = VK_QUEUE_FAMILY_IGNORED;
++    image_info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
++
++    auto render_target = GrBackendRenderTargets::MakeVk(static_cast<int>(extent.width), static_cast<int>(extent.height), image_info);
++    auto surface = SkSurfaces::WrapBackendRenderTarget(backend->sk_context(), render_target, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
++    if (!surface) {
++        warnln("SWAPCHAIN-FRAME: Skia не обернула swapchain-изображение");
++        return false;
++    }
++
++    auto started = MonotonicTime::now();
++    auto& canvas = *surface->getCanvas();
++    canvas.clear(SK_ColorBLACK);
++    SkPaint paint;
++    paint.setColor(SkColorSetARGB(255, 200, 100, 50));
++    canvas.drawRect(SkRect::MakeXYWH(0, 0, static_cast<float>(extent.width), static_cast<float>(extent.height)), paint);
++    backend->sk_context()->flushAndSubmit(surface.get(), GrSyncCpu::kYes);
++    auto flushed = MonotonicTime::now();
++
++    if (auto result = swapchain.present(); result.is_error()) {
++        warnln("SWAPCHAIN-FRAME: present не удался");
++        return false;
++    }
++    auto presented = MonotonicTime::now();
++    warnln("SWAPCHAIN-FRAME: нарисовано {}x{}, flush={}мкс, present={}мкс",
++        extent.width, extent.height,
++        static_cast<long long>((flushed - started).to_microseconds()),
++        static_cast<long long>((presented - flushed).to_microseconds()));
++    return true;
++}
++
+ bool run_hardware_buffer_surface_smoke_test()
+ {
+     if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/ahb-smoke.flag"sv))
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index 9422cc6099..e756b35533 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -72,6 +72,7 @@ private:
+     PFN_vkDestroyInstance m_destroy_instance { nullptr };
+     PFN_vkDestroyDevice m_destroy_device { nullptr };
+     bool m_ownership_transferred { false };
++    RefPtr<Gfx::SkiaBackendContext> m_skia_backend;
+ };
+ 
+ // AHardwareBuffer + импортированный VkImage + Skia-поверхность поверх него.
+@@ -84,6 +85,8 @@ public:
+ 
+ public:
+     static ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> create(Device&, RefPtr<Gfx::SkiaBackendContext>, Gfx::IntSize);
++    // Обёртка буфера, созданного в другом процессе (UI): владение остаётся у вызывающего.
++    static ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> create_with_external_buffer(Device&, RefPtr<Gfx::SkiaBackendContext>, Gfx::IntSize, AHardwareBuffer*);
+     ~HardwareBufferSurface();
+ 
+     SkCanvas& canvas();
+@@ -104,6 +107,8 @@ public:
+ private:
+     HardwareBufferSurface() = default;
+ 
++    static ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> create_impl(Device&, RefPtr<Gfx::SkiaBackendContext>, Gfx::IntSize, AHardwareBuffer* external_buffer);
++
+     RefPtr<Gfx::SkiaBackendContext> m_backend_context;
+     sk_sp<SkSurface> m_surface;
+     AHardwareBuffer* m_buffer { nullptr };
+@@ -117,6 +122,7 @@ private:
+     PFN_vkDestroyCommandPool m_destroy_command_pool { nullptr };
+     PFN_vkQueueWaitIdle m_queue_wait_idle { nullptr };
+     Gfx::IntSize m_size;
++    bool m_owns_buffer { true };
+ };
+ 
+ // Общее Vulkan-устройство для GPU-пути (создаётся лениво, nullptr при неудаче).
+@@ -159,6 +165,10 @@ private:
+     VkInstance m_instance { VK_NULL_HANDLE };
+ };
+ 
++// Рисует тестовый кадр прямо в swapchain-изображение и презентует в Surface.
++// Проверяет путь zero-copy презентации внутри процесса композитора.
++bool render_swapchain_test_frame(Swapchain&);
++
+ // Смоук-тест модуля: рисует 30 кадров, забирает кадр через lock+memcpy, логирует тайминги.
+ bool run_hardware_buffer_surface_smoke_test();
+ 
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 20d10a63fb..5613dfbf2e 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -14,7 +14,11 @@
+ #include <Compositor/SkiaBackendContext.h>
+ #include <Compositor/AndroidHardwareBufferSurface.h>
+ #include <Compositor/SkiaVulkanTest.h>
++#include <android/hardware_buffer_jni.h>
+ #include <android/native_window_jni.h>
++#include <core/SkCanvas.h>
++#include <core/SkPaint.h>
++#include <core/SkRect.h>
+ #include <LibIPC/SingleServer.h>
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+@@ -85,5 +89,50 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+     }
+     s_swapchain = swapchain.release_value();
+     warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
++    AndroidVulkan::render_swapchain_test_frame(*s_swapchain);
++    return JNI_TRUE;
++}
++
++
++// Zero-copy: рисуем в HardwareBuffer, который создал UI-процесс (fd переносится через Binder).
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativePaintIntoHardwareBuffer(JNIEnv* env, jobject, jobject hardware_buffer);
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativePaintIntoHardwareBuffer(JNIEnv* env, jobject, jobject hardware_buffer)
++{
++    if (!hardware_buffer) {
++        warnln("AHB-SHARE: буфер не передан");
++        return JNI_FALSE;
++    }
++    auto* buffer = AHardwareBuffer_fromHardwareBuffer(env, hardware_buffer);
++    if (!buffer) {
++        warnln("AHB-SHARE: AHardwareBuffer_fromHardwareBuffer вернул null");
++        return JNI_FALSE;
++    }
++    auto* device = AndroidVulkan::shared_device();
++    if (!device) {
++        warnln("AHB-SHARE: нет Vulkan-устройства");
++        return JNI_FALSE;
++    }
++    auto backend = device->create_skia_backend();
++    if (!backend) {
++        warnln("AHB-SHARE: нет Skia-бэкенда");
++        return JNI_FALSE;
++    }
++    AHardwareBuffer_Desc description {};
++    AHardwareBuffer_describe(buffer, &description);
++    auto surface = AndroidVulkan::HardwareBufferSurface::create_with_external_buffer(*device, backend, Gfx::IntSize { static_cast<int>(description.width), static_cast<int>(description.height) }, buffer);
++    if (surface.is_error()) {
++        warnln("AHB-SHARE: не удалось обернуть буфер");
++        return JNI_FALSE;
++    }
++    auto& canvas = surface.value()->canvas();
++    canvas.clear(SK_ColorBLACK);
++    SkPaint paint;
++    paint.setColor(SkColorSetARGB(255, 200, 100, 50));
++    canvas.drawRect(SkRect::MakeXYWH(16, 16, 224, 224), paint);
++    surface.value()->flush_and_wait();
++    warnln("AHB-SHARE: нарисовано в буфер UI-процесса");
+     return JNI_TRUE;
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+index e07c2a5c41..cbbb646e3b 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+@@ -15,6 +15,11 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
+ 
+     override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
+         // UI может передать Surface для zero-copy презентации кадров (Extra в Intent).
++        val buffer = intent?.getParcelableExtra<android.hardware.HardwareBuffer>("paint_buffer")
++        if (buffer != null) {
++            val ok = nativePaintIntoHardwareBuffer(buffer)
++            android.util.Log.i("CompositorService", "AHB-SHARE: рисование в буфер, ok=$ok")
++        }
+         val surface = intent?.getParcelableExtra<android.view.Surface>("present_surface")
+         if (surface != null) {
+             val ok = nativeSetPresentSurface(surface)
+@@ -29,6 +34,7 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
+ 
+     external fun nativeInit()
+     external fun nativeSetPresentSurface(surface: android.view.Surface?): Boolean
++    external fun nativePaintIntoHardwareBuffer(buffer: android.hardware.HardwareBuffer?): Boolean
+ 
+     companion object {
+         init {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 867895302f..299fda7c07 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -208,6 +208,7 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         maybeRunVulkanSwapchainTest()
+         maybeOfferPresentSurface()
++        maybeRunHardwareBufferShareTest()
+         appliedLocaleTag = currentLocaleTag()
+ 
+         // Watchdog: раз в 5 секунд смотрим, не зависла ли загрузка активной вкладки.
+@@ -1657,6 +1658,54 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+ 
+ 
++
++    /**
++     * Zero-copy примитивы: создаём HardwareBuffer (RGBA), отдаём композитору по Binder (Parcelable
++     * HardwareBuffer переносит fd), композитор рисует в него через Vulkan, а UI показывает
++     * результат как hardware Bitmap — без копирования через CPU.
++     */
++    private fun maybeRunHardwareBufferShareTest() {
++        val flag = java.io.File(getExternalFilesDir(null), "ahb-share-test.flag")
++        if (!flag.exists()) return
++        flag.delete()
++        if (android.os.Build.VERSION.SDK_INT < 26) return
++        val width = 256
++        val height = 256
++        val buffer = android.hardware.HardwareBuffer.create(
++            width,
++            height,
++            android.hardware.HardwareBuffer.RGBA_8888,
++            1,
++            android.hardware.HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE or
++                android.hardware.HardwareBuffer.USAGE_GPU_COLOR_OUTPUT,
++        )
++        try {
++            val intent = android.content.Intent(this, CompositorService::class.java)
++            intent.putExtra("paint_buffer", buffer)
++            startService(intent)
++        } catch (error: Throwable) {
++            android.util.Log.w("Ladybird", "AHB-SHARE: не удалось отдать буфер: $error")
++            buffer.close()
++            return
++        }
++        // Показываем результат через hardware Bitmap: HWUI семплирует текстуру на GPU.
++        android.os.Handler(mainLooper).postDelayed({
++            try {
++                val hardwareBitmap = android.graphics.Bitmap.wrapHardwareBuffer(buffer, android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB))
++                if (hardwareBitmap == null) {
++                    android.util.Log.w("Ladybird", "AHB-SHARE: wrapHardwareBuffer вернул null")
++                } else {
++                    val image = android.widget.ImageView(this)
++                    image.setImageBitmap(hardwareBitmap)
++                    addContentView(image, android.view.ViewGroup.LayoutParams(256, 256))
++                    android.util.Log.i("Ladybird", "AHB-SHARE: hardware Bitmap показан")
++                }
++            } catch (error: Throwable) {
++                android.util.Log.w("Ladybird", "AHB-SHARE: не удалось показать bitmap: $error")
++            }
++        }, 2500)
++    }
++
+     /**
+      * Zero-copy презентация: если включён GPU-композитор, отдаём Surface процесса :Compositor
+      * через Intent (Surface — Parcelable), чтобы он поднял там swapchain и рисовал кадры прямо в него.

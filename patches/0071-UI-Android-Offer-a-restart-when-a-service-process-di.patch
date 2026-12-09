@@ -1,7 +1,8 @@
 From 138d6cd9805040671e73f871d99f9bec96d71d29 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 15:58:52 +1000
-Subject: [PATCH 71/89] UI/Android: Offer a restart when a service process dies
+Subject: [PATCH 071/128] UI/Android: Offer a restart when a service process
+ dies
 
 ---
  .../tenlux/ladybird/HelperServiceLauncher.kt  |  5 ++++

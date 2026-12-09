@@ -1,0 +1,238 @@
+From 00d8d041379a43f73d8de502a87053b98bb7c580 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 22:16:51 +1000
+Subject: [PATCH 116/128] Compositor: present frames straight into the UI
+ swapchain and skip the CPU readback
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 29 +++++++++++++++++
+ .../Compositor/AndroidHardwareBufferSurface.h |  6 ++++
+ Services/Compositor/BackingStoreManager.cpp   |  3 ++
+ Services/Compositor/PaintingSurface.cpp       | 24 ++++++++++++++
+ Services/Compositor/PaintingSurface.h         |  3 ++
+ UI/Android/src/main/cpp/CompositorService.cpp | 31 ++-----------------
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  8 ++++-
+ .../main/java/tech/tenlux/ladybird/WebView.kt |  7 +++++
+ 8 files changed, 82 insertions(+), 29 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 3549004dde..20068edf81 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -809,6 +809,20 @@ Gfx::IntSize SwapchainSurface::size()
+     return { static_cast<int>(extent.width), static_cast<int>(extent.height) };
+ }
+ 
++bool SwapchainSurface::begin_frame()
++{
++    if (auto image = m_swapchain->acquire_next_image(); image.is_error()) {
++        warnln("SWAPCHAIN-SURFACE: acquire не удался");
++        return false;
++    }
++    m_current_surface = m_swapchain->surface_for_current_image(m_backend);
++    if (!m_current_surface) {
++        warnln("SWAPCHAIN-SURFACE: нет поверхности для изображения");
++        return false;
++    }
++    return true;
++}
++
+ SkCanvas& SwapchainSurface::canvas()
+ {
+     return *m_current_surface->getCanvas();
+@@ -823,6 +837,21 @@ void SwapchainSurface::flush_and_present()
+         warnln("SWAPCHAIN-SURFACE: present не удался");
+ }
+ 
++
++namespace {
++OwnPtr<SwapchainSurface> s_shared_swapchain_surface;
++}
++
++void set_shared_swapchain_surface(OwnPtr<SwapchainSurface> surface)
++{
++    s_shared_swapchain_surface = move(surface);
++}
++
++SwapchainSurface* shared_swapchain_surface()
++{
++    return s_shared_swapchain_surface.ptr();
++}
++
+ bool run_hardware_buffer_surface_smoke_test()
+ {
+     if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/ahb-smoke.flag"sv))
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index e59905f2fe..8d0d501759 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -189,6 +189,8 @@ public:
+     ~SwapchainSurface();
+ 
+     Gfx::IntSize size();
++    // Забирает следующее изображение swapchain; вызывать перед canvas().
++    bool begin_frame();
+     SkCanvas& canvas();
+     void flush_and_present();
+ 
+@@ -200,6 +202,10 @@ private:
+     SkSurface* m_current_surface { nullptr };
+ };
+ 
++// Общая поверхность презентации: её создаёт JNI, когда UI передал Surface.
++void set_shared_swapchain_surface(OwnPtr<SwapchainSurface>);
++SwapchainSurface* shared_swapchain_surface();
++
+ // Смоук-тест модуля: рисует 30 кадров, забирает кадр через lock+memcpy, логирует тайминги.
+ bool run_hardware_buffer_surface_smoke_test();
+ 
+diff --git a/Services/Compositor/BackingStoreManager.cpp b/Services/Compositor/BackingStoreManager.cpp
+index ca16538f7a..328015e6a6 100644
+--- a/Services/Compositor/BackingStoreManager.cpp
++++ b/Services/Compositor/BackingStoreManager.cpp
+@@ -60,6 +60,9 @@ static NonnullRefPtr<Gfx::PaintingSurface> create_gpu_painting_surface_with_bitm
+     if (auto surface = Gfx::PaintingSurface::create_with_android_hardware_buffer(size, skia_backend_context)) {
+         auto bitmap = buffer.bitmap();
+         surface->on_flush = [bitmap = move(bitmap)](auto& surface) {
++            // С swapchain-презентацией кадр уходит прямо в Surface: readback в битмап не нужен.
++            if (surface.present_into_swapchain())
++                return;
+             if (readback_metrics().flushes < 3)
+                 warnln("FLUSH-DIAG: AHB-флаш #{}, поверхность {}x{}, битмап {}x{}",
+                     readback_metrics().flushes, surface.size().width(), surface.size().height(), bitmap->width(), bitmap->height());
+diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
+index 383b50e858..b95e39ad26 100644
+--- a/Services/Compositor/PaintingSurface.cpp
++++ b/Services/Compositor/PaintingSurface.cpp
+@@ -199,6 +199,30 @@ RefPtr<PaintingSurface> PaintingSurface::create_with_android_hardware_buffer(Int
+ }
+ #endif
+ 
++
++#ifdef AK_OS_ANDROID
++bool PaintingSurface::present_into_swapchain()
++{
++    auto* presentation = AndroidVulkan::shared_swapchain_surface();
++    if (!presentation)
++        return false;
++    if (!presentation->begin_frame())
++        return false;
++    if (auto* context = m_impl->context.ptr()) {
++        auto image = m_impl->surface->makeImageSnapshot();
++        if (!image)
++            return false;
++        // Один и тот же кадр в swapchain: GPU->GPU без участия CPU.
++        presentation->canvas().clear(SK_ColorBLACK);
++        presentation->canvas().drawImage(image, 0, 0);
++        presentation->flush_and_present();
++        (void)context;
++        return true;
++    }
++    return false;
++}
++#endif
++
+ NonnullRefPtr<PaintingSurface> PaintingSurface::wrap_bitmap(Bitmap& bitmap, TextAntialiasing text_antialiasing)
+ {
+     static bool logged_readpixels = false;
+diff --git a/Services/Compositor/PaintingSurface.h b/Services/Compositor/PaintingSurface.h
+index 3162cfdda5..e6d3add191 100644
+--- a/Services/Compositor/PaintingSurface.h
++++ b/Services/Compositor/PaintingSurface.h
+@@ -65,6 +65,9 @@ public:
+     static NonnullRefPtr<PaintingSurface> wrap_bitmap(Bitmap&, TextAntialiasing = TextAntialiasing::Grayscale);
+ 
+ #ifdef AK_OS_ANDROID
++    // Рисует содержимое этой поверхности в общую swapchain-поверхность и презентует кадр.
++    bool present_into_swapchain();
++
+     // GPU-поверхность на AHardwareBuffer: рисование на GPU, презентация через lock+copy
+     // (дешевле Skia readPixels в разы). nullptr, если Vulkan-устройство не поднялось.
+     static RefPtr<PaintingSurface> create_with_android_hardware_buffer(IntSize, RefPtr<SkiaBackendContext>, TextAntialiasing = TextAntialiasing::LCD);
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 19820f7b1e..f21a4029fa 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -94,40 +94,15 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+     s_swapchain = swapchain.release_value();
+     warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
+ 
+-    // Тест 30 кадров: поверхности созданы заранее, каждая живёт до конца работы.
++    // Общая поверхность презентации: с этого момента композитор блитит кадры прямо в Surface.
+     auto backend = device->create_skia_backend();
+     auto swapchain_surface = AndroidVulkan::SwapchainSurface::create(*s_swapchain, backend);
+     if (swapchain_surface.is_error()) {
+         warnln("SWAPCHAIN: поверхность не создалась");
+         return JNI_TRUE;
+     }
+-    (void)swapchain_surface;
+-    for (int frame = 0; frame < 30; ++frame) {
+-        if (auto image = s_swapchain->acquire_next_image(); image.is_error()) {
+-            warnln("SWAPCHAIN: acquire не удался на кадре {}", frame);
+-            break;
+-        }
+-        auto* surface = s_swapchain->surface_for_current_image(backend);
+-        if (!surface) {
+-            warnln("SWAPCHAIN: нет поверхности для кадра {}", frame);
+-            break;
+-        }
+-        auto& canvas = *surface->getCanvas();
+-        canvas.clear(SK_ColorBLACK);
+-        SkPaint paint;
+-        paint.setColor(SkColorSetARGB(255, 200, 100, 50));
+-        auto extent = s_swapchain->extent();
+-        canvas.drawRect(SkRect::MakeXYWH(0, 0, static_cast<float>(extent.width) / 2.0f, static_cast<float>(extent.height)), paint);
+-        auto started = MonotonicTime::now();
+-        backend->sk_context()->flushAndSubmit(surface, GrSyncCpu::kYes);
+-        if (auto result = s_swapchain->present(); result.is_error()) {
+-            warnln("SWAPCHAIN: present не удался на кадре {}", frame);
+-            break;
+-        }
+-        if (frame % 10 == 0)
+-            warnln("SWAPCHAIN: кадр {} за {}мкс", frame, static_cast<long long>((MonotonicTime::now() - started).to_microseconds()));
+-    }
+-    warnln("SWAPCHAIN: тест 30 кадров завершён");
++    AndroidVulkan::set_shared_swapchain_surface(swapchain_surface.release_value());
++    warnln("SWAPCHAIN: презентация включена, композитор блитит кадры в Surface");
+     return JNI_TRUE;
+ }
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index b2cbd8c7aa..2f37ca1de8 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1734,7 +1734,13 @@ class LadybirdActivity : AppCompatActivity() {
+             override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {}
+         })
+         // Для теста достаточно маленькой поверхности: swapchain проверит путь present.
+-        addContentView(surfaceView, android.view.ViewGroup.LayoutParams(64, 64))
++        // Полноэкранная поверхность: страница приходит из композитора напрямую, без копирования.
++        addContentView(surfaceView, android.view.ViewGroup.LayoutParams(
++            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
++            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
++        ))
++        // Страницу рисует композитор — UI-битмап больше не нужен.
++        runCatching { view.externalPresentationActive = true }
+     }
+ 
+     /**
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 5912718e3f..3f16519d64 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -462,8 +462,15 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         invalidate()
+     }
+ 
++    /** Страницу показывае�� внешняя swapchain-презентация: свой битмап не трогаем. */
++    var externalPresentationActive: Boolean = false
++
+     override fun onDraw(canvas: Canvas) {
+         super.onDraw(canvas)
++        if (externalPresentationActive) {
++            // Кадр приходит из композитора напрямую в SurfaceView, копировать в битмап не нужно.
++            return
++        }
+         viewImpl.drawIntoBitmap(contentBitmap);
+         canvas.drawBitmap(contentBitmap, 0f, 0f, null)
+     }

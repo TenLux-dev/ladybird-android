@@ -1,8 +1,8 @@
 From 8c710a7714754576cb18f3d34b9c65f9a5034383 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Tue, 8 Dec 2026 00:44:10 +1000
-Subject: [PATCH 40/89] UI/Android: Use proper menu icons and handle http links
- from other apps
+Subject: [PATCH 040/128] UI/Android: Use proper menu icons and handle http
+ links from other apps
 
 ---
  UI/Android/src/main/AndroidManifest.xml        | 11 +++++++++++

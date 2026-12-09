@@ -1,0 +1,213 @@
+From 69ca5282a634e7b8859a189b857c216ce839a524 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 22:02:40 +1000
+Subject: [PATCH 115/128] Compositor: stable swapchain presentation with
+ eagerly created Skia surfaces
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 74 +++++++++++++++++++
+ .../Compositor/AndroidHardwareBufferSurface.h | 26 +++++++
+ UI/Android/src/main/cpp/CompositorService.cpp | 40 +++++++++-
+ 3 files changed, 139 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index ee075d06cb..3549004dde 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -627,6 +627,14 @@ Swapchain::~Swapchain()
+         m_destroy_surface(m_instance, m_surface, nullptr);
+ }
+ 
++void Swapchain::register_image_surface(size_t index, sk_sp<SkSurface> surface)
++{
++    if (m_image_surfaces.size() != m_images.size())
++        m_image_surfaces.resize(m_images.size());
++    if (index < m_image_surfaces.size())
++        m_image_surfaces[index] = move(surface);
++}
++
+ ErrorOr<VkImage> Swapchain::acquire_next_image()
+ {
+     if (!m_acquire_next_image || m_images.is_empty())
+@@ -749,6 +757,72 @@ bool render_swapchain_test_frame(Swapchain& swapchain)
+     return true;
+ }
+ 
++
++ErrorOr<NonnullOwnPtr<SwapchainSurface>> SwapchainSurface::create(Swapchain& swapchain, RefPtr<Gfx::SkiaBackendContext> backend)
++{
++    if (!backend)
++        return Error::from_string_literal("SWAPCHAIN-SURFACE: нет Skia-бэкенда");
++    if (swapchain.images().is_empty())
++        return Error::from_string_literal("SWAPCHAIN-SURFACE: нет изображений");
++
++    auto surface = adopt_own(*new SwapchainSurface());
++    surface->m_swapchain = &swapchain;
++    surface->m_backend = move(backend);
++
++    // Создаём поверхности для всех изображений заранее: обёртка должна жить, пока живо изображение.
++    auto extent = swapchain.extent();
++    for (size_t index = 0; index < swapchain.images().size(); ++index) {
++        GrVkImageInfo image_info {};
++        image_info.fImage = swapchain.images()[index];
++        image_info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
++        image_info.fImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
++        image_info.fFormat = swapchain.format();
++        image_info.fImageUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
++        image_info.fSampleCount = 1;
++        image_info.fLevelCount = 1;
++        image_info.fCurrentQueueFamily = VK_QUEUE_FAMILY_IGNORED;
++        image_info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
++
++        auto render_target = GrBackendRenderTargets::MakeVk(static_cast<int>(extent.width), static_cast<int>(extent.height), image_info);
++        auto sk_surface = SkSurfaces::WrapBackendRenderTarget(surface->m_backend->sk_context(), render_target, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
++        if (!sk_surface)
++            return Error::from_string_literal("SWAPCHAIN-SURFACE: Skia не обернула изображение");
++        surface->m_swapchain->register_image_surface(index, sk_surface);
++    }
++    warnln("SWAPCHAIN-SURFACE: поверхности готовы {}x{}", extent.width, extent.height);
++    return surface;
++}
++
++SwapchainSurface::~SwapchainSurface()
++{
++    m_current_surface = nullptr;
++    if (m_backend) {
++        m_backend->sk_context()->flushAndSubmit(GrSyncCpu::kYes);
++        m_backend->sk_context()->performDeferredCleanup(std::chrono::milliseconds(0));
++    }
++    m_backend = nullptr;
++}
++
++Gfx::IntSize SwapchainSurface::size()
++{
++    auto extent = m_swapchain->extent();
++    return { static_cast<int>(extent.width), static_cast<int>(extent.height) };
++}
++
++SkCanvas& SwapchainSurface::canvas()
++{
++    return *m_current_surface->getCanvas();
++}
++
++void SwapchainSurface::flush_and_present()
++{
++    if (!m_current_surface)
++        return;
++    m_backend->sk_context()->flushAndSubmit(m_current_surface, GrSyncCpu::kYes);
++    if (auto result = m_swapchain->present(); result.is_error())
++        warnln("SWAPCHAIN-SURFACE: present не удался");
++}
++
+ bool run_hardware_buffer_surface_smoke_test()
+ {
+     if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/ahb-smoke.flag"sv))
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index 22b4391d83..e59905f2fe 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -149,6 +149,8 @@ public:
+     // Skia-поверхность текущего изображения: создаётся один раз на изображение и живёт
+     // до уничтожения swapchain (иначе разрушение обёртки между кадрами роняет Skia).
+     SkSurface* surface_for_current_image(RefPtr<Gfx::SkiaBackendContext> const&);
++    // Зарегистрировать Skia-поверхность для изображения (создаётся один раз и живёт долго).
++    void register_image_surface(size_t index, sk_sp<SkSurface> surface);
+ 
+ private:
+     Swapchain() = default;
+@@ -174,6 +176,30 @@ private:
+ // Проверяет путь zero-copy презентации внутри процесса композитора.
+ bool render_swapchain_test_frame(Swapchain&);
+ 
++// Поверхность, которая рисует прямо в swapchain-изображение и презентует его.
++// Все Skia-обёртки создаются заранее и живут до уничтожения поверхности: разрушение обёрток
++// на ходу роняло Skia (SIGSEGV / pure virtual function called).
++class SwapchainSurface {
++    AK_MAKE_NONCOPYABLE(SwapchainSurface);
++    AK_MAKE_NONMOVABLE(SwapchainSurface);
++    AK_ALLOC_WITH_KMALLOC;
++
++public:
++    static ErrorOr<NonnullOwnPtr<SwapchainSurface>> create(Swapchain&, RefPtr<Gfx::SkiaBackendContext>);
++    ~SwapchainSurface();
++
++    Gfx::IntSize size();
++    SkCanvas& canvas();
++    void flush_and_present();
++
++private:
++    SwapchainSurface() = default;
++
++    Swapchain* m_swapchain { nullptr };
++    RefPtr<Gfx::SkiaBackendContext> m_backend;
++    SkSurface* m_current_surface { nullptr };
++};
++
+ // Смоук-тест модуля: рисует 30 кадров, забирает кадр через lock+memcpy, логирует тайминги.
+ bool run_hardware_buffer_surface_smoke_test();
+ 
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 5613dfbf2e..19820f7b1e 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -8,6 +8,7 @@
+ // но без аргументов командной строки и без sandbox. GPU-бэкенд не поднимаем — рисуем в CPU.
+ 
+ #include "LadybirdServiceBase.h"
++#include <AK/Time.h>
+ #include <jni.h>
+ #include <Compositor/ConnectionFromClient.h>
+ #include <LibCore/EventLoop.h>
+@@ -17,6 +18,9 @@
+ #include <android/hardware_buffer_jni.h>
+ #include <android/native_window_jni.h>
+ #include <core/SkCanvas.h>
++#include <core/SkSurface.h>
++#include <gpu/ganesh/GrDirectContext.h>
++#include <gpu/ganesh/GrTypes.h>
+ #include <core/SkPaint.h>
+ #include <core/SkRect.h>
+ #include <LibIPC/SingleServer.h>
+@@ -89,7 +93,41 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+     }
+     s_swapchain = swapchain.release_value();
+     warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
+-    AndroidVulkan::render_swapchain_test_frame(*s_swapchain);
++
++    // Тест 30 кадров: поверхности созданы заранее, каждая живёт до конца работы.
++    auto backend = device->create_skia_backend();
++    auto swapchain_surface = AndroidVulkan::SwapchainSurface::create(*s_swapchain, backend);
++    if (swapchain_surface.is_error()) {
++        warnln("SWAPCHAIN: поверхность не создалась");
++        return JNI_TRUE;
++    }
++    (void)swapchain_surface;
++    for (int frame = 0; frame < 30; ++frame) {
++        if (auto image = s_swapchain->acquire_next_image(); image.is_error()) {
++            warnln("SWAPCHAIN: acquire не удался на кадре {}", frame);
++            break;
++        }
++        auto* surface = s_swapchain->surface_for_current_image(backend);
++        if (!surface) {
++            warnln("SWAPCHAIN: нет поверхности для кадра {}", frame);
++            break;
++        }
++        auto& canvas = *surface->getCanvas();
++        canvas.clear(SK_ColorBLACK);
++        SkPaint paint;
++        paint.setColor(SkColorSetARGB(255, 200, 100, 50));
++        auto extent = s_swapchain->extent();
++        canvas.drawRect(SkRect::MakeXYWH(0, 0, static_cast<float>(extent.width) / 2.0f, static_cast<float>(extent.height)), paint);
++        auto started = MonotonicTime::now();
++        backend->sk_context()->flushAndSubmit(surface, GrSyncCpu::kYes);
++        if (auto result = s_swapchain->present(); result.is_error()) {
++            warnln("SWAPCHAIN: present не удался на кадре {}", frame);
++            break;
++        }
++        if (frame % 10 == 0)
++            warnln("SWAPCHAIN: кадр {} за {}мкс", frame, static_cast<long long>((MonotonicTime::now() - started).to_microseconds()));
++    }
++    warnln("SWAPCHAIN: тест 30 кадров завершён");
+     return JNI_TRUE;
+ }
+ 

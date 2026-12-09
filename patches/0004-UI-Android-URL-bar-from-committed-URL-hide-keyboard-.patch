@@ -1,7 +1,7 @@
 From e0c25709630a3524fd0f204fafd1131da306e892 Mon Sep 17 00:00:00 2001
 From: TenLux Agent <agent@tenlux.tech>
 Date: Mon, 7 Dec 2026 13:51:57 +1000
-Subject: [PATCH 04/89] UI/Android: URL bar from committed URL, hide keyboard
+Subject: [PATCH 004/128] UI/Android: URL bar from committed URL, hide keyboard
  after load
 
 ---

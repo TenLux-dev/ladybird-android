@@ -1,7 +1,7 @@
 From 8104460b1e5a7517f890c4735de03653e97ad83c Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 23:18:32 +1000
-Subject: [PATCH 33/89] UI/Android: Keep tabs and the active tab across
+Subject: [PATCH 033/128] UI/Android: Keep tabs and the active tab across
  restarts
 
 ---

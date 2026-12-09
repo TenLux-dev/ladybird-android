@@ -1,0 +1,48 @@
+From 7c81e294a01b15dc3c21cfd562a22c2cab07eadd Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 19:02:40 +1000
+Subject: [PATCH 105/128] Compositor: measure AHardwareBuffer presentation cost
+
+---
+ Services/Compositor/SkiaVulkanTest.cpp | 28 ++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/Services/Compositor/SkiaVulkanTest.cpp b/Services/Compositor/SkiaVulkanTest.cpp
+index cce3873fdc..8768c92e74 100644
+--- a/Services/Compositor/SkiaVulkanTest.cpp
++++ b/Services/Compositor/SkiaVulkanTest.cpp
+@@ -549,6 +549,34 @@ bool run_skia_vulkan_test()
+             best_microseconds,
+             worst_microseconds);
+ 
++        // AHB-PRESENT: дешёвая альтернатива Skia readPixels — забрать кадр через lock и скопировать.
++        // Если это в разы дешевле 23 мс read_into_bitmap, значит промежуточная фаза 1 даст выигрыш сразу.
++        {
++            void* present_pixels = nullptr;
++            auto lock_started = MonotonicTime::now();
++            if (AHardwareBuffer_lock(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &present_pixels) == 0 && present_pixels) {
++                auto lock_finished = MonotonicTime::now();
++                auto frame_bytes = static_cast<size_t>(WIDTH) * static_cast<size_t>(HEIGHT) * 4;
++                auto* destination = new uint8_t[frame_bytes];
++                auto copy_started = MonotonicTime::now();
++                __builtin_memcpy(destination, present_pixels, frame_bytes);
++                // Контрольная сумма, иначе компилятор выбросит копирование как мёртвый код.
++                uint8_t checksum = 0;
++                for (size_t offset = 0; offset < frame_bytes; offset += 4096)
++                    checksum ^= destination[offset];
++                auto copy_finished = MonotonicTime::now();
++                delete[] destination;
++                (void)checksum;
++                AHardwareBuffer_unlock(buffer, nullptr);
++                warnln("AHB-PRESENT: lock={}мкс, memcpy={}мкс, всего={}мкс",
++                    static_cast<long long>((lock_finished - lock_started).to_microseconds()),
++                    static_cast<long long>((copy_finished - copy_started).to_microseconds()),
++                    static_cast<long long>((copy_finished - lock_started).to_microseconds()));
++            } else {
++                warnln("AHB-PRESENT: lock не удался");
++            }
++        }
++
+         void* pixels = nullptr;
+         if (AHardwareBuffer_lock(buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &pixels) != 0 || !pixels) {
+             warnln("SKIA-VULKAN: AHardwareBuffer_lock не удался");

@@ -1,0 +1,143 @@
+From 5aaeb5874bc561894b39d20946e8d9aed9ef9bac Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 19:43:56 +1000
+Subject: [PATCH 109/128] Compositor: make the AHB GPU path actually present
+ frames (strided NEON readback)
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 60 +++++++++++++++----
+ Services/Compositor/BackingStoreManager.cpp   | 13 +++-
+ Services/Compositor/CompositorState.cpp       |  5 ++
+ 3 files changed, 65 insertions(+), 13 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 70b6982c31..cf230e9b0e 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -17,6 +17,7 @@
+ #include <LibGfx/Bitmap.h>
+ #include <Compositor/SkiaBackendContext.h>
+ #include <LibGfx/VulkanContext.h>
++#include <arm_neon.h>
+ #include <dlfcn.h>
+ 
+ #include <core/SkCanvas.h>
+@@ -410,28 +411,63 @@ SkSurface& HardwareBufferSurface::sk_surface()
+     return *m_surface;
+ }
+ 
++
++namespace {
++
++// Обмен каналов R и B при копировании: буфер AHardwareBuffer в RGBA, битмап BGRA8888.
++// NEON обрабатывает 4 пикселя за итерацию.
++void swap_red_and_blue_channel(u32* destination, u32 const* source, size_t count)
++{
++#if defined(__aarch64__)
++    auto const lanes = 4;
++    size_t index = 0;
++    auto const vector_end = count > 0 ? count - (count % lanes) : 0;
++    auto const mask_00ff_00ff = vdupq_n_u32(0x00FF00FFu);
++    auto const mask_ff00_ff00 = vdupq_n_u32(0xFF00FF00u);
++    for (; index < vector_end; index += lanes) {
++        auto value = vld1q_u32(source + index);
++        auto bones = vandq_u32(value, mask_00ff_00ff);
++        auto swapped = vorrq_u32(vshlq_n_u32(bones, 16), vshrq_n_u32(bones, 16));
++        vst1q_u32(destination + index, vorrq_u32(vandq_u32(value, mask_ff00_ff00), swapped));
++    }
++    for (; index < count; ++index) {
++        auto value = source[index];
++        destination[index] = (value & 0xFF00FF00u) | ((value & 0x000000FFu) << 16) | ((value >> 16) & 0x000000FFu);
++    }
++#else
++    for (size_t index = 0; index < count; ++index) {
++        auto value = source[index];
++        destination[index] = (value & 0xFF00FF00u) | ((value & 0x000000FFu) << 16) | ((value >> 16) & 0x000000FFu);
++    }
++#endif
++}
++
++}
++
+ ErrorOr<void> HardwareBufferSurface::copy_into_bitmap_bgra(Gfx::Bitmap& destination)
+ {
+     if (destination.width() != m_size.width() || destination.height() != m_size.height())
+         return Error::from_string_literal("AHB: размеры битмапа и буфера не совпадают");
+ 
+     void* pixels = nullptr;
+-    if (AHardwareBuffer_lock(m_buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &pixels) != 0 || !pixels)
+-        return Error::from_string_literal("AHB: lock не удался");
++    int32_t bytes_per_pixel = 4;
++    int32_t bytes_per_stride = 0;
++    // lockAndGetInfo отдаёт настоящий шаг строки: у AHardwareBuffer он бывает выровнен
++    // (например 1080*4 -> 4352), и без этого копия уезжает по диагонали.
++    if (AHardwareBuffer_lockAndGetInfo(m_buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &pixels, &bytes_per_pixel, &bytes_per_stride) != 0 || !pixels) {
++        // Старое API без информации о шаге: считаем шаг равным ширине строки.
++        if (AHardwareBuffer_lock(m_buffer, AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN, -1, nullptr, &pixels) != 0 || !pixels)
++            return Error::from_string_literal("AHB: lock не удался");
++        bytes_per_stride = static_cast<int32_t>(m_size.width() * 4);
++    }
+ 
+-    auto pixel_count = static_cast<size_t>(m_size.width()) * static_cast<size_t>(m_size.height());
+-    auto const* source_pixels = static_cast<u32 const*>(pixels);
+-    // Кадр в буфере RGBA, битмап BGRA8888: меняем местами R и B побайтово (32-битные слова).
++    auto const* source = static_cast<u32 const*>(pixels);
+     for (int y = 0; y < m_size.height(); ++y) {
+-        auto* destination_pixels = reinterpret_cast<u32*>(destination.scanline_u8(y));
+-        auto const* row = source_pixels + static_cast<size_t>(y) * static_cast<size_t>(m_size.width());
+-        for (int x = 0; x < m_size.width(); ++x) {
+-            auto value = row[x];
+-            destination_pixels[x] = (value & 0xFF00FF00u) | ((value & 0x000000FFu) << 16) | ((value >> 16) & 0x000000FFu);
+-        }
++        auto const* source_row = reinterpret_cast<u32 const*>(reinterpret_cast<uint8_t const*>(source) + static_cast<size_t>(y) * static_cast<size_t>(bytes_per_stride));
++        auto* destination_row = reinterpret_cast<u32*>(destination.scanline_u8(y));
++        swap_red_and_blue_channel(destination_row, source_row, static_cast<size_t>(m_size.width()));
+     }
+     AHardwareBuffer_unlock(m_buffer, nullptr);
+-    (void)pixel_count;
+     return {};
+ }
+ 
+diff --git a/Services/Compositor/BackingStoreManager.cpp b/Services/Compositor/BackingStoreManager.cpp
+index ff474b482e..ca16538f7a 100644
+--- a/Services/Compositor/BackingStoreManager.cpp
++++ b/Services/Compositor/BackingStoreManager.cpp
+@@ -56,8 +56,19 @@ static NonnullRefPtr<Gfx::PaintingSurface> create_gpu_painting_surface_with_bitm
+ {
+ #ifdef AK_OS_ANDROID
+     // На Android рисуем в AHardwareBuffer: readback через lock+copy в разы дешевле Skia readPixels.
+-    if (auto surface = Gfx::PaintingSurface::create_with_android_hardware_buffer(size, skia_backend_context))
++    // ВАЖНО: on_flush нужно повесить и на AHB-поверхность, иначе кадр не попадёт в битмап.
++    if (auto surface = Gfx::PaintingSurface::create_with_android_hardware_buffer(size, skia_backend_context)) {
++        auto bitmap = buffer.bitmap();
++        surface->on_flush = [bitmap = move(bitmap)](auto& surface) {
++            if (readback_metrics().flushes < 3)
++                warnln("FLUSH-DIAG: AHB-флаш #{}, поверхность {}x{}, битмап {}x{}",
++                    readback_metrics().flushes, surface.size().width(), surface.size().height(), bitmap->width(), bitmap->height());
++            auto started = MonotonicTime::now();
++            surface.read_into_bitmap(*bitmap);
++            record_readback((MonotonicTime::now() - started).to_microseconds());
++        };
+         return surface.release_nonnull();
++    }
+ #endif
+     auto surface = Gfx::PaintingSurface::create_with_size(size, Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, skia_backend_context, {}, Gfx::PaintingSurface::TextAntialiasing::LCD);
+     auto bitmap = buffer.bitmap();
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index e34ab43af6..ddb89e4081 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -1701,8 +1701,13 @@ RustFFI::FfiRasterHost CompositorState::raster_host(CompositorState& state)
+         .invalidate_stores = [](void* host, u64 context_id) { state_of(host).presented_context(Context { context_id }).raster_targets.backing_stores().invalidate(); },
+         .acquire_store = [](void* host, u64 context_id, RustFFI::FfiAcquiredStore* acquired) {
+             auto render_target = state_of(host).presented_context(Context { context_id }).raster_targets.backing_stores().acquire_render_target();
++            static int attempts = 0;
++            if (attempts < 6)
++                warnln("ACQ-DIAG: попытка {} -> {}", ++attempts, render_target.has_value() ? "стор выдан" : "сторов нет");
+             if (!render_target.has_value())
+                 return false;
++            if (attempts <= 6)
++                warnln("ACQ-DIAG: поверхность {}x{}, bitmap_id={}", render_target->surface.size().width(), render_target->surface.size().height(), render_target->bitmap_id);
+             acquired->bitmap_id = render_target->bitmap_id;
+             acquired->surface = &render_target->surface;
+             return true; },

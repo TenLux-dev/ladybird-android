@@ -1,0 +1,232 @@
+From 7682ae0487eddd91f151e1f3c3a5c5da73e0888d Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 00:26:30 +1000
+Subject: [PATCH 124/128] Swapchain: recreate on surface resize, stop
+ presenting when the surface goes away, shut the device down cleanly
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 26 ++++++++---
+ .../Compositor/AndroidHardwareBufferSurface.h |  2 +
+ UI/Android/src/main/cpp/CompositorService.cpp | 33 ++++++++++++++
+ .../tech/tenlux/ladybird/CompositorService.kt | 13 ++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 43 ++++++++++++++++++-
+ 5 files changed, 109 insertions(+), 8 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index c1fecb18c4..adb22f28db 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -664,20 +664,23 @@ ErrorOr<void> Swapchain::present()
+     return {};
+ }
+ 
++namespace {
++Device* s_shared_device = nullptr;
++bool s_shared_device_attempted = false;
++}
++
+ Device* shared_device()
+ 
+ {
+-    static Device* device = nullptr;
+-    static bool attempted = false;
+-    if (!attempted) {
+-        attempted = true;
++    if (!s_shared_device_attempted) {
++        s_shared_device_attempted = true;
+         auto created = Device::create();
+         if (!created.is_error())
+-            device = created.value().leak_ptr();
++            s_shared_device = created.value().leak_ptr();
+         else
+             warnln("AHB: общее Vulkan-устройство не создалось");
+     }
+-    return device;
++    return s_shared_device;
+ }
+ 
+ 
+@@ -922,6 +925,17 @@ SwapchainSurface* shared_swapchain_surface()
+     return s_shared_swapchain_surface.ptr();
+ }
+ 
++void shutdown_vulkan_device()
++{
++    // Явное уничтожение: иначе статики умирают в случайном порядке и Mali ругается
++    // «pthread_mutex_lock called on a destroyed mutex» при выходе процесса.
++    if (s_shared_device) {
++        delete s_shared_device;
++        s_shared_device = nullptr;
++    }
++    s_shared_device_attempted = true;
++}
++
+ bool run_hardware_buffer_surface_smoke_test()
+ {
+     if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/ahb-smoke.flag"sv))
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index 8d0d501759..a1338f5d5a 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -127,6 +127,8 @@ private:
+ 
+ // Общее Vulkan-устройство для GPU-пути (создаётся лениво, nullptr при неудаче).
+ Device* shared_device();
++// Уничтожает общее Vulkan-устройство (вызывать при завершении процесса-сервиса).
++void shutdown_vulkan_device();
+ 
+ // Презентация кадров прямо в Surface (VkSurfaceKHR + swapchain), без readback в CPU.
+ class Swapchain {
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index f21a4029fa..420d831245 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -63,10 +63,43 @@ static OwnPtr<AndroidVulkan::Swapchain> s_swapchain;
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativeClearPresentSurface(JNIEnv*, jobject);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativeShutdown(JNIEnv*, jobject);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativeClearPresentSurface(JNIEnv*, jobject)
++{
++    // Surface пропал (например, SurfaceView уничтожен): презентовать больше некуда.
++    AndroidVulkan::set_shared_swapchain_surface(nullptr);
++    if (s_present_window) {
++        ANativeWindow_release(s_present_window);
++        s_present_window = nullptr;
++    }
++    s_swapchain = nullptr;
++    warnln("SWAPCHAIN: презентация остановлена, Surface освобождён");
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_CompositorService_nativeShutdown(JNIEnv*, jobject)
++{
++    AndroidVulkan::set_shared_swapchain_surface(nullptr);
++    s_swapchain = nullptr;
++    if (s_present_window) {
++        ANativeWindow_release(s_present_window);
++        s_present_window = nullptr;
++    }
++    AndroidVulkan::shutdown_vulkan_device();
++    warnln("SWAPCHAIN: композитор завершил работу, Vulkan-устройство уничтожено");
++}
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface)
+ {
++    // Сначала отпускаем поверхность презентации, только потом swapchain: иначе она держит
++    // указатели на изображения уничтоженного swapchain.
++    AndroidVulkan::set_shared_swapchain_surface(nullptr);
+     if (s_present_window) {
+         ANativeWindow_release(s_present_window);
+         s_present_window = nullptr;
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+index cbbb646e3b..0f342ee743 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+@@ -20,6 +20,10 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
+             val ok = nativePaintIntoHardwareBuffer(buffer)
+             android.util.Log.i("CompositorService", "AHB-SHARE: рисование в буфер, ok=$ok")
+         }
++        if (intent?.action == "clear_present_surface") {
++            nativeClearPresentSurface()
++            return START_NOT_STICKY
++        }
+         val surface = intent?.getParcelableExtra<android.view.Surface>("present_surface")
+         if (surface != null) {
+             val ok = nativeSetPresentSurface(surface)
+@@ -28,12 +32,21 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
+         return super.onStartCommand(intent, flags, startId)
+     }
+ 
++    override fun onDestroy() {
++        // Аккуратно отпускаем Vulkan-устройство и swapchain: иначе на выходе процесса
++        // драйвер Mali падает на уничтоженном мьютексе.
++        runCatching { nativeShutdown() }
++        super.onDestroy()
++    }
++
+     init {
+         nativeInit()
+     }
+ 
+     external fun nativeInit()
+     external fun nativeSetPresentSurface(surface: android.view.Surface?): Boolean
++    external fun nativeClearPresentSurface()
++    external fun nativeShutdown()
+     external fun nativePaintIntoHardwareBuffer(buffer: android.hardware.HardwareBuffer?): Boolean
+ 
+     companion object {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 8eb16aaaa5..5205af3b89 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1712,6 +1712,9 @@ class LadybirdActivity : AppCompatActivity() {
+      * Zero-copy презентация: если включён GPU-композитор, отдаём Surface процесса :Compositor
+      * через Intent (Surface — Parcelable), чтобы он поднял там swapchain и рисовал кадры прямо в него.
+      */
++    private var lastPresentSurfaceWidth = 0
++    private var lastPresentSurfaceHeight = 0
++
+     private fun maybeOfferPresentSurface() {
+         // Отдельный флаг: swapchain-презентация ещё в разработке (падает на teardown),
+         // поэтому не включаем её вместе с рабочим GPU-режимом.
+@@ -1723,6 +1726,9 @@ class LadybirdActivity : AppCompatActivity() {
+                 try {
+                     val intent = android.content.Intent(this@LadybirdActivity, CompositorService::class.java)
+                     intent.putExtra("present_surface", holder.surface)
++                    val frame = holder.surfaceFrame
++                    lastPresentSurfaceWidth = frame.width()
++                    lastPresentSurfaceHeight = frame.height()
+                     startService(intent)
+                     android.util.Log.i("Ladybird", "SWAPCHAIN: Surface отправлен композитору")
+                 } catch (error: Throwable) {
+@@ -1730,8 +1736,41 @@ class LadybirdActivity : AppCompatActivity() {
+                 }
+             }
+ 
+-            override fun surfaceChanged(holder: android.view.SurfaceHolder, format: Int, width: Int, height: Int) {}
+-            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {}
++            override fun surfaceChanged(
++                holder: android.view.SurfaceHolder,
++                format: Int,
++                width: Int,
++                height: Int,
++            ) {
++                if (width <= 0 || height <= 0)
++                    return
++                if (width == lastPresentSurfaceWidth && height == lastPresentSurfaceHeight)
++                    return
++                // Размер изменился: старый swapchain невалиден, отдаём Surface заново.
++                lastPresentSurfaceWidth = width
++                lastPresentSurfaceHeight = height
++                try {
++                    val intent = android.content.Intent(this@LadybirdActivity, CompositorService::class.java)
++                    intent.putExtra("present_surface", holder.surface)
++                    startService(intent)
++                    android.util.Log.i("Ladybird", "SWAPCHAIN: Surface обновлён под новый размер ${width}x${height}")
++                } catch (error: Throwable) {
++                    android.util.Log.w("Ladybird", "SWAPCHAIN: не удалось обновить Surface: $error")
++                }
++            }
++
++            override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {
++                // Surface уничтожен: композитор должен освободить swapchain, иначе будет
++                // презентовать в мёртвую поверхность и падать.
++                try {
++                    val intent = android.content.Intent(this@LadybirdActivity, CompositorService::class.java)
++                    intent.action = "clear_present_surface"
++                    startService(intent)
++                    android.util.Log.i("Ladybird", "SWAPCHAIN: Surface уничтожен, презентация остановлена")
++                } catch (error: Throwable) {
++                    android.util.Log.w("Ladybird", "SWAPCHAIN: не удалось остановить презентацию: $error")
++                }
++            }
+         })
+         // Для теста достаточно маленькой поверхности: swapchain проверит путь present.
+         // Поверхность страницы: только область контента, панель браузера остаётся видимой.

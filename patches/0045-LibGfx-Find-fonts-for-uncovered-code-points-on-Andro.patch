@@ -1,7 +1,8 @@
 From f7e0b26dd6f510257a618d58fd18e5b9dfd072fe Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 05:43:59 +1000
-Subject: [PATCH 45/89] LibGfx: Find fonts for uncovered code points on Android
+Subject: [PATCH 045/128] LibGfx: Find fonts for uncovered code points on
+ Android
 
 ---
  Libraries/LibGfx/Font/PathFontProvider.cpp | 62 +++++++++++++++++++++-

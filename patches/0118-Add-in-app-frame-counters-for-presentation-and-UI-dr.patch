@@ -1,0 +1,140 @@
+From 22c41ac4f901d1e7945362b0d3109760c0dbea2c Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 22:42:57 +1000
+Subject: [PATCH 118/128] Add in-app frame counters for presentation and UI
+ draws
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 44 ++++++++++++++++++-
+ UI/Android/build.gradle.kts                   |  6 +--
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 23 ++++++++++
+ 3 files changed, 69 insertions(+), 4 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 20068edf81..d1fb29df37 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -13,6 +13,7 @@
+ 
+ #include <AK/ByteString.h>
+ #include <AK/Format.h>
++#include <AK/QuickSort.h>
+ #include <AK/Time.h>
+ #include <LibFileSystem/FileSystem.h>
+ #include <LibGfx/Bitmap.h>
+@@ -828,13 +829,54 @@ SkCanvas& SwapchainSurface::canvas()
+     return *m_current_surface->getCanvas();
+ }
+ 
++namespace {
++
++// Статистика реально презентованных кадров: интервалы между present, p50/p95.
++struct PresentStats {
++    u64 count { 0 };
++    MonotonicTime last {};
++    Vector<long long> intervals_microseconds;
++
++    void record()
++    {
++        auto now = MonotonicTime::now();
++        if (count > 0)
++            intervals_microseconds.append((now - last).to_microseconds());
++        last = now;
++        count += 1;
++        if (count % 120 == 0 && !intervals_microseconds.is_empty()) {
++            auto copy = intervals_microseconds;
++            quick_sort(copy);
++            auto p50 = copy[copy.size() / 2];
++            auto p95 = copy[(copy.size() * 95) / 100];
++            auto average = 0;
++            for (auto value : copy)
++                average += static_cast<int>(value);
++            average /= static_cast<int>(copy.size());
++            warnln("PRESENT-STATS: кадров={} средний_интервал={}мкс p50={}мкс p95={}мкс", count, average, p50, p95);
++            intervals_microseconds.clear();
++        }
++    }
++};
++
++PresentStats& present_stats()
++{
++    static PresentStats stats;
++    return stats;
++}
++
++}
++
+ void SwapchainSurface::flush_and_present()
+ {
+     if (!m_current_surface)
+         return;
+     m_backend->sk_context()->flushAndSubmit(m_current_surface, GrSyncCpu::kYes);
+-    if (auto result = m_swapchain->present(); result.is_error())
++    if (auto result = m_swapchain->present(); result.is_error()) {
+         warnln("SWAPCHAIN-SURFACE: present не удался");
++        return;
++    }
++    present_stats().record();
+ }
+ 
+ 
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 18763ec0c6..a3e7627363 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 7
+-        versionName = "0.1.6"
++        versionCode = 8
++        versionName = "0.1.7"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         externalNativeBuild {
+@@ -65,7 +65,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1007
++            versionCode = 1008
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 3f16519d64..a991b671cf 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -465,8 +465,31 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     /** Страницу показывае�� внешняя swapchain-презентация: свой битмап не трогаем. */
+     var externalPresentationActive: Boolean = false
+ 
++    private var drawCount = 0L
++    private var lastDrawNanos = 0L
++    private var drawIntervals = ArrayList<Long>()
++
++    private fun recordDraw() {
++        val now = System.nanoTime()
++        if (lastDrawNanos != 0L) drawIntervals.add((now - lastDrawNanos) / 1000)
++        lastDrawNanos = now
++        drawCount += 1
++        if (drawCount % 120 == 0L && drawIntervals.isNotEmpty()) {
++            val sorted = drawIntervals.sorted()
++            val p50 = sorted[sorted.size / 2]
++            val p95 = sorted[(sorted.size * 95) / 100]
++            val average = sorted.average().toLong()
++            android.util.Log.i(
++                "Ladybird",
++                "DRAW-STATS: кадров=$drawCount средний_интервал=${average}мкс p50=${p50}мкс p95=${p95}мкс",
++            )
++            drawIntervals = ArrayList()
++        }
++    }
++
+     override fun onDraw(canvas: Canvas) {
+         super.onDraw(canvas)
++        recordDraw()
+         if (externalPresentationActive) {
+             // Кадр приходит из композитора напрямую в SurfaceView, копировать в битмап не нужно.
+             return

@@ -1,7 +1,7 @@
 From 773258fc00d707a895589f0413f8b654bec53d4f Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 18:43:57 +1000
-Subject: [PATCH 17/89] UI/Android: Native start page, home navigation and
+Subject: [PATCH 017/128] UI/Android: Native start page, home navigation and
  double-back to exit
 
 ---

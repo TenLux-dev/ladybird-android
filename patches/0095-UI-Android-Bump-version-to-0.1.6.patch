@@ -1,7 +1,7 @@
 From ab353a40d66bea67813b1ab5f82198a1ac7796bb Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 06:18:46 +1000
-Subject: [PATCH 95/95] UI/Android: Bump version to 0.1.6
+Subject: [PATCH 095/128] UI/Android: Bump version to 0.1.6
 
 ---
  UI/Android/build.gradle.kts | 4 ++--
@@ -22,6 +22,3 @@ index 0c1eb67e89..63c0f9b9cb 100644
  
          testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
          externalNativeBuild {
--- 
-2.53.0
-

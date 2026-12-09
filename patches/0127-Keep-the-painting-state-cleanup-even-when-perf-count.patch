@@ -1,0 +1,64 @@
+From 24d6b0f9832133cd62d8f1cd54872130b856fe45 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 01:51:37 +1000
+Subject: [PATCH 127/128] Keep the painting state cleanup even when perf
+ counters are disabled
+
+---
+ Services/Compositor/DisplayListPlayerSkia.cpp | 41 ++++++++++---------
+ 1 file changed, 21 insertions(+), 20 deletions(-)
+
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index 06edd09596..526ef4981b 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -156,28 +156,29 @@ RustFFI::FfiRasterPainter DisplayListPlayerSkia::begin_painting(Gfx::PaintingSur
+ 
+ void DisplayListPlayerSkia::end_painting()
+ {
++    // Статистика не должна мешать очистке состояния ниже.
+     static bool const s_perf_stats = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
+-    if (!s_perf_stats)
+-        return;
+-    auto paint_microseconds = (MonotonicTime::now() - s_paint_started).to_microseconds();
+-    if (paint_microseconds >= 100000 && s_slow_paints_logged < 30) {
+-        s_slow_paints_logged += 1;
+-        warnln("SLOW-PAINT: растеризация {} мс", paint_microseconds / 1000);
+-    }
++    if (s_perf_stats) {
++        auto paint_microseconds = (MonotonicTime::now() - s_paint_started).to_microseconds();
++        if (paint_microseconds >= 100000 && s_slow_paints_logged < 30) {
++            s_slow_paints_logged += 1;
++            warnln("SLOW-PAINT: растеризация {} мс", paint_microseconds / 1000);
++        }
+ 
+-    // PAINT-STATS: распределение времени растеризации (для сравнения CPU и GPU путей).
+-    static Vector<long long> s_paint_costs;
+-    s_paint_costs.append(paint_microseconds);
+-    if (s_paint_costs.size() >= 120) {
+-        auto copy = s_paint_costs;
+-        quick_sort(copy);
+-        long long average = 0;
+-        for (auto value : copy)
+-            average += value;
+-        average /= static_cast<long long>(copy.size());
+-        warnln("PAINT-STATS: n={} среднее={}мкс p50={}мкс p95={}мкс", copy.size(), average,
+-            copy[copy.size() / 2], copy[(copy.size() * 95) / 100]);
+-        s_paint_costs.clear();
++        // PAINT-STATS: распределение времени растеризации (для сравнения CPU и GPU путей).
++        static Vector<long long> s_paint_costs;
++        s_paint_costs.append(paint_microseconds);
++        if (s_paint_costs.size() >= 120) {
++            auto copy = s_paint_costs;
++            quick_sort(copy);
++            long long average = 0;
++            for (auto value : copy)
++                average += value;
++            average /= static_cast<long long>(copy.size());
++            warnln("PAINT-STATS: n={} среднее={}мкс p50={}мкс p95={}мкс", copy.size(), average,
++                copy[copy.size() / 2], copy[(copy.size() * 95) / 100]);
++            s_paint_costs.clear();
++        }
+     }
+     VERIFY(m_surfaces.size() == 1);
+     VERIFY(m_raster_state->tile_rasters_in_progress.is_empty());

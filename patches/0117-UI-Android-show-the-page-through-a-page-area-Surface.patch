@@ -1,0 +1,34 @@
+From b00436c18176eb6e2635076e587e04e375f19c2a Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 22:20:56 +1000
+Subject: [PATCH 117/128] UI/Android: show the page through a page-area
+ SurfaceView while the chrome stays visible
+
+---
+ .../java/tech/tenlux/ladybird/LadybirdActivity.kt   | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 2f37ca1de8..8eb16aaaa5 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1734,11 +1734,14 @@ class LadybirdActivity : AppCompatActivity() {
+             override fun surfaceDestroyed(holder: android.view.SurfaceHolder) {}
+         })
+         // Для теста достаточно маленькой поверхности: swapchain проверит путь present.
+-        // Полноэкранная поверхность: страница приходит из композитора напрямую, без копирования.
+-        addContentView(surfaceView, android.view.ViewGroup.LayoutParams(
+-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+-            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+-        ))
++        // Поверхность страницы: только область контента, панель браузера остаётся видимой.
++        binding.webViewContainer.addView(
++            surfaceView,
++            android.widget.FrameLayout.LayoutParams(
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++            ),
++        )
+         // Страницу рисует композитор — UI-битмап больше не нужен.
+         runCatching { view.externalPresentationActive = true }
+     }

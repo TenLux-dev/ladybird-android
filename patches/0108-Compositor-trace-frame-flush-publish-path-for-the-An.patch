@@ -1,0 +1,40 @@
+From b2d877babb784df1fc7283487e8d69d779c7e04a Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 9 Dec 2026 19:32:49 +1000
+Subject: [PATCH 108/128] Compositor: trace frame flush/publish path for the
+ Android GPU experiment
+
+---
+ Services/Compositor/BackingStoreManager.cpp   | 3 +++
+ Services/Compositor/DisplayListPlayerSkia.cpp | 4 ++++
+ 2 files changed, 7 insertions(+)
+
+diff --git a/Services/Compositor/BackingStoreManager.cpp b/Services/Compositor/BackingStoreManager.cpp
+index 6b1cf5a3d3..ff474b482e 100644
+--- a/Services/Compositor/BackingStoreManager.cpp
++++ b/Services/Compositor/BackingStoreManager.cpp
+@@ -305,6 +305,9 @@ BackingStoreManager::BackingStore BackingStoreManager::create_offscreen_backing_
+ BackingStoreManager::BackingStore BackingStoreManager::create_shareable_backing_store(Gfx::IntSize size, i32 bitmap_id, BufferState state, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context)
+ {
+     auto shared_image_buffer = make<Gfx::SharedImageBuffer>(Gfx::SharedImageBuffer::create(size));
++    static int created = 0;
++    if (created < 5)
++        warnln("FRAME-DIAG: shareable backing store {}x{}, gpu_context={} (#{})", size.width(), size.height(), skia_backend_context ? "да" : "нет", ++created);
+     auto surface = create_shareable_bitmap_backing_store(size, *shared_image_buffer, skia_backend_context);
+     return {
+         .surface = move(surface),
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index 3c68155d36..ba0c400cdb 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -232,6 +232,10 @@ static Gfx::FloatMatrix4x4 to_gfx_matrix4x4(SkM44 const& matrix)
+ 
+ void DisplayListPlayerSkia::flush(Gfx::PaintingSurface& surface)
+ {
++    static int flushed = 0;
++    if (flushed < 3)
++        warnln("FRAME-DIAG: flush surface {}x{}, gpu_context={}, flush#{}", surface.size().width(), surface.size().height(),
++            surface.skia_backend_context() ? "да" : "нет", ++flushed);
+     if (auto context = surface.skia_backend_context())
+         context->flush_and_submit(surface);
+     surface.flush();

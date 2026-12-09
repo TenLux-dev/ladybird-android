@@ -1,7 +1,7 @@
 From be8bf7412a36ef80b670dc3b2dce909a2a1ad449 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 11:58:52 +1000
-Subject: [PATCH] UI/Android: add an IzzyOnDroid flavor without the
+Subject: [PATCH 096/128] UI/Android: add an IzzyOnDroid flavor without the
  self-updater
 
 ---
@@ -101,6 +101,3 @@ index 7ef8a544a0..b8f6810208 100755
          body.addView(
              row(
                  title = getString(R.string.settings_source_code),
--- 
-2.53.0
-

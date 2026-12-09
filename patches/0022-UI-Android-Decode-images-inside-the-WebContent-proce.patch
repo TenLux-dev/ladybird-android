@@ -1,7 +1,8 @@
 From 5a94b7926006792cc27e1ea9157c730173222fc4 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 19:52:05 +1000
-Subject: [PATCH 22/89] UI/Android: Decode images inside the WebContent process
+Subject: [PATCH 022/128] UI/Android: Decode images inside the WebContent
+ process
 
 ---
  Services/WebContent/CMakeLists.txt            |  2 +-
