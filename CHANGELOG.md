@@ -2,6 +2,25 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## Unreleased
+
+- **A light theme, chosen in the app.** Settings gained an Appearance row: follow the system, always light or
+  always dark. The choice applies to every screen and to the system bars, so the app no longer has to be dark.
+- **Pages load from disk the second time.** RequestServer keeps an HTTP disk cache in the app's files directory,
+  as upstream's does on the desktop. Reloading a page serves most requests from it: about 24 of 27 requests on a
+  Wikipedia article came from the cache, and a load of habr.com put 10 MB there.
+- **No certificate error at startup.** A preconnect checked certificates against the system store, which Android
+  does not have, so the first two connections of every run failed and were retried. Preconnects now use the same
+  CA file as ordinary fetches.
+- **Eleven fixes from upstream.** A click no longer fires on an element removed during pointer capture; LibJS
+  closes array-pattern and `yield*` iterators properly, keeps computed-property reads writing to their destination
+  and picks `this` the same way for every call kind; history runs its unload check on a page without a traversable.
+  First content on a Wikipedia article fell from 5.4-5.5 s to 5.0 s.
+- **The media process gives its memory back.** It held freed pages in the allocator, up to 349 MB on a page with a
+  large autoplaying video. It now returns them right away: 172 MB on the same page, and 37 MB when nothing decodes.
+- **Menus and other sheets scroll.** A list taller than the screen (history, with a large system font) used to be
+  clipped, leaving its last items unreachable.
+
 ## 0.1.9 — 2026-12-11
 
 - Glitches that only the eye could see are gone. The swapchain presented a frame without waiting for the
