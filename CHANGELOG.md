@@ -2,6 +2,25 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.9 — 2026-12-11
+
+- Glitches that only the eye could see are gone. The swapchain presented a frame without waiting for the
+  drawing queue: present now waits on a Vulkan semaphore that the drawing queue signals, and the image is
+  moved to the present layout before it is shown. Screenshots never caught the artefact because they read a
+  finished frame; the tear lived in the moment of presentation.
+- A video whose decoder fails no longer keeps hundreds of megabytes. The pipeline used to stop in its error
+  state with the hardware decoder and the frames it queued still alive; it now releases them, and a later
+  seek recreates the decoder. On a failed HEVC video the media process dropped from 301 MB to 262 MB, and the
+  codec buffers from 146 MB to 19 MB.
+- The compositor's Skia resource cache is capped at 96 MB on Android instead of 256 MB: while loading a heavy
+  site the cache filled its whole limit, and the peak of the compositor process fell from 449 MB to 299 MB.
+- The bottom bar no longer slides in and out by itself. Whether to hide it is decided by the distance the
+  finger travelled, not by the sign of a single event, and its state is a flag rather than a guess from the
+  animation in flight.
+- The raster tile cache grew a tested bookkeeping core and was hardened where it could misbehave: saturated
+  coordinate arithmetic, non-finite scales, and invalidation that no longer drops tiles of another scrolling
+  box. The cache itself stays parked: painting it measured more expensive than replaying the display list.
+- Memory diagnostics for the compositor, the media process and WebContent report under the perf-stats flag.
 ## 0.1.8 — 2026-12-10
 
 - Scrolling now runs through the Compositor: wheel steps are sent with gesture phases, so the Compositor
