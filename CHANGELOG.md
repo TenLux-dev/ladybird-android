@@ -4,6 +4,14 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+- **File uploads work.** A page's `<input type=file>` now opens the system picker; the chosen file reaches the
+  engine as a file descriptor, so it is never copied through the UI process. Returning from the picker, or from
+  any other app, no longer leaves the page black until the first touch.
+- **JavaScript dialogs and `<select>`.** `alert`, `confirm` and `prompt` show as app sheets and answer the page;
+  a `<select>` opens a list with the current option marked instead of doing nothing.
+- **Form fields pick their values.** `<input type=date|time|datetime-local>` opens the system date and time
+  dialogs, `<input type=color>` opens a palette, and a page title now reaches the tab list.
+
 - **A light theme, chosen in the app.** Settings gained an Appearance row: follow the system, always light or
   always dark. The choice applies to every screen and to the system bars, so the app no longer has to be dark.
 - **Pages load from disk the second time.** RequestServer keeps an HTTP disk cache in the app's files directory,
