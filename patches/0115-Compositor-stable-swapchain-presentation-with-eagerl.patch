@@ -1,7 +1,7 @@
 From 69ca5282a634e7b8859a189b857c216ce839a524 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 22:02:40 +1000
-Subject: [PATCH 115/128] Compositor: stable swapchain presentation with
+Subject: [PATCH 115/139] Compositor: stable swapchain presentation with
  eagerly created Skia surfaces
 
 ---

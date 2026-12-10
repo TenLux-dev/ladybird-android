@@ -1,7 +1,7 @@
 From 4873faa0ce4c4325fd2981f2d754fe21c4100e4d Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 12:25:39 +1000
-Subject: [PATCH 065/128] UI/Android: Float the toolbar, use a house icon for
+Subject: [PATCH 065/139] UI/Android: Float the toolbar, use a house icon for
  home, show the connection security
 
 ---

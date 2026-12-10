@@ -1,0 +1,140 @@
+From e5f95761ae270ca96f9a21686a573045561dbff2 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 04:00:59 +1000
+Subject: [PATCH 131/139] UI/Android: deliver taps to pages as real touch
+ events
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 29 +++++++++++++++++++
+ .../main/cpp/WebViewImplementationNative.h    |  3 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 10 +++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt |  7 +++--
+ .../tenlux/ladybird/WebViewImplementation.kt  |  8 +++++
+ 5 files changed, 54 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 3b1f90cadd..a2ccc87543 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -705,6 +705,35 @@ void WebViewImplementationNative::find_in_page_end()
+     ViewImplementation::find_in_page_end();
+ }
+ 
++void WebViewImplementationNative::touch_event(int type, float x, float y, float raw_x, float raw_y)
++{
++    Web::MouseEvent event {};
++    event.type = type == 2 ? Web::MouseEvent::Type::MouseUp : Web::MouseEvent::Type::MouseDown;
++    if (type == 1)
++        event.type = Web::MouseEvent::Type::MouseMove;
++    event.position = Gfx::IntPoint { static_cast<int>(x), static_cast<int>(y) }.to_type<Web::DevicePixels>();
++    event.screen_position = Gfx::IntPoint { static_cast<int>(raw_x), static_cast<int>(raw_y) }.to_type<Web::DevicePixels>();
++    event.button = Web::UIEvents::MouseButton::Primary;
++    event.buttons = type == 2 ? Web::UIEvents::MouseButton::None : Web::UIEvents::MouseButton::Primary;
++    event.modifiers = Web::UIEvents::KeyModifier::Mod_None;
++    event.wheel_delta_x = 0;
++    event.wheel_delta_y = 0;
++    event.wheel_delta_precision = Web::WheelDeltaPrecision::Discrete;
++    event.click_count = 1;
++
++    // Помечаем указатель как палец: LibWeb тогда сам отправит странице touchstart/touchmove/touchend
++    // (и синтезирует совместимые mouse-события, если страница не отменила touch).
++    Web::PointerProperties properties {};
++    properties.pointer_id = 1;
++    properties.pointer_type = Web::PointerType::Touch;
++    properties.width = 1;
++    properties.height = 1;
++    properties.pressure = type == 2 ? 0.0 : 1.0;
++    event.pointer_data = Web::PointerInputData(properties);
++
++    enqueue_input_event(move(event));
++}
++
+ void WebViewImplementationNative::wheel_event(float x, float y, double delta_x, double delta_y, int)
+ {
+     Web::MouseEvent event {};
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index c46b2e5045..730a890f92 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -42,6 +42,9 @@ public:
+     // code_point — печатный символ (event.unicodeChar), pressed — true для down.
+     void key_event(int android_key_code, u32 code_point, u32 modifier_state, bool pressed);
+     void wheel_event(float x, float y, double delta_x, double delta_y, int modifiers);
++
++    // Настоящие touch-события: 0 = touchstart, 1 = touchmove, 2 = touchend.
++    void touch_event(int type, float x, float y, float raw_x, float raw_y);
+     // Выделение и копирование: результат приходит колбэком onSelectedText в Kotlin.
+     void select_all();
+     void copy_selected_text();
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index b586f516b7..98034f92ad 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -405,6 +405,9 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /*
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong, jfloat, jfloat, jfloat, jfloat);
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeTouchEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat);
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong instance, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y)
+ {
+@@ -412,6 +415,13 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobjec
+     impl->wheel_event(x, y, delta_x, delta_y, 0);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeTouchEvent(JNIEnv*, jobject /* thiz */, jlong instance, jint type, jfloat x, jfloat y, jfloat raw_x, jfloat raw_y)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->touch_event(static_cast<int>(type), x, y, raw_x, raw_y);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeMouseEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat, jint);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 3917fede30..5d70ef38e5 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -484,9 +484,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     return true
+                 }
+                 if (!touchSlopReached) {
+-                    // Короткое касание без движения — это тап: отправляем нажатие и отпускание.
+-                    viewImpl.mouseEvent(MotionEvent.ACTION_DOWN, downX, downY, event.rawX, event.rawY)
+-                    viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)
++                    // Короткое касание без движения — тап. Отправляем настоящий touch: страницы
++                    // получают touchstart/touchend, а клик LibWeb синтезирует сам.
++                    viewImpl.touchEvent(0, downX, downY, event.rawX, event.rawY)
++                    viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
+                     scheduleImeCheck()
+                 } else {
+                     // Жест был прокруткой: если палец ушёл со скоростью — докручиваем по инерции.
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 25526efb94..b2ae7c4309 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -117,6 +117,13 @@ class WebViewImplementation(private val view: WebView) {
+         nativeMouseEvent(nativeInstance, 2, x, y, rawX, rawY, 1)
+     }
+ 
++    /** type: 0 = touchstart, 1 = touchmove, 2 = touchend. */
++    fun touchEvent(type: Int, x: Float, y: Float, rawX: Float, rawY: Float) {
++        if (nativeInstance == 0L)
++            return
++        nativeTouchEvent(nativeInstance, type, x, y, rawX, rawY)
++    }
++
+     fun wheelEvent(x: Float, y: Float, deltaX: Float, deltaY: Float) {
+         if (nativeInstance == 0L)
+             return
+@@ -341,6 +348,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeLoadURL(instance: Long, url: String)
+     private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int)
+     private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float)
++    private external fun nativeTouchEvent(instance: Long, type: Int, x: Float, y: Float, rawX: Float, rawY: Float)
+     private external fun nativeCanGoBack(instance: Long): Boolean
+     private external fun nativeCanGoForward(instance: Long): Boolean
+     private external fun nativeHistoryJson(instance: Long): String?

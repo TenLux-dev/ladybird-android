@@ -2,6 +2,21 @@
 
 All notable changes to the Android port. The engine itself lives upstream.
 
+## 0.1.8 — 2026-12-10
+
+- Scrolling now runs through the Compositor: wheel steps are sent with gesture phases, so the Compositor
+  scrolls the page asynchronously and synthesises the momentum itself when the gesture ends. A finger drag
+  moves the page 1:1, and the fling after release is the engine's own, not an emulation in the UI layer.
+- Maps and other pages that claim the gesture themselves now receive the whole touch stream. Panning an
+  OpenStreetMap map no longer zooms it or scrolls the page underneath.
+- A swipe that starts on a link no longer opens it: the touch contact is cancelled as soon as the gesture
+  becomes a scroll.
+- Back now follows the page history on Android 13 and newer. Predictable-back reporting is enabled in the
+  manifest, and the activity used the deprecated callback, so the system closed the browser instead.
+- Pages no longer stay blank after a fling on heavy sites: once momentum ends the visible area is repainted.
+- Slow drags keep their fractional wheel deltas instead of losing sub-pixel scroll distance.
+- If the GPU compositor is switched off with the flag file, the browser now falls back to CPU compositing
+  properly instead of showing a black window.
 ## 0.1.7 — 2026-12-10
 
 - The page is now composited on the GPU by default. Vulkan and Skia draw each frame straight into the

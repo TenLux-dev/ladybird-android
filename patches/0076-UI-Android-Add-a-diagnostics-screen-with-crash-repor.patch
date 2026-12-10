@@ -1,7 +1,7 @@
 From f014c1513bbb3c9a08fdd2ab99af076ab5e5e893 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 17:21:41 +1000
-Subject: [PATCH 076/128] UI/Android: Add a diagnostics screen with crash
+Subject: [PATCH 076/139] UI/Android: Add a diagnostics screen with crash
  reports
 
 ---

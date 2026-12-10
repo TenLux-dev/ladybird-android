@@ -1,0 +1,171 @@
+From 53aa227371c7bda3bab7fa45d27ec1e32b9fff93 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 05:57:41 +1000
+Subject: [PATCH 133/139] UI/Android: let the compositor scroll asynchronously
+ and synthesize the fling from wheel gesture phases
+
+---
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  4 ++++
+ .../main/cpp/WebViewImplementationNative.cpp  | 16 +++++++++++++++-
+ .../main/cpp/WebViewImplementationNative.h    |  2 +-
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  6 +++---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 19 ++++++++-----------
+ .../tenlux/ladybird/WebViewImplementation.kt  |  6 +++---
+ 6 files changed, 34 insertions(+), 19 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index aa00f937e1..78a83950e0 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -121,6 +121,10 @@ public:
+ private:
+     virtual bool should_coordinate_browser_process() const override { return false; }
+ 
++    // Android присылает прокрутку шагами жеста, но momentum-событий не шлёт:
++    // пусть инерцию после конца жеста синтезирует композитор.
++    virtual bool platform_reports_scroll_momentum() const override { return false; }
++
+     // Схемы вроде tel:, mailto:, market:, tg:, intent:// отдаём системе.
+     virtual void resolve_external_url_handler(URL::URL const& url, WebView::ExternalURLHandlerCallback callback) const override
+     {
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 26ea095a1b..10360c64ce 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -734,7 +734,7 @@ void WebViewImplementationNative::touch_event(int type, float x, float y, float
+     enqueue_input_event(move(event));
+ }
+ 
+-void WebViewImplementationNative::wheel_event(float x, float y, double delta_x, double delta_y, int)
++void WebViewImplementationNative::wheel_event(float x, float y, double delta_x, double delta_y, int, int gesture_phase)
+ {
+     Web::MouseEvent event {};
+     event.type = Web::MouseEvent::Type::MouseWheel;
+@@ -748,6 +748,20 @@ void WebViewImplementationNative::wheel_event(float x, float y, double delta_x,
+     event.wheel_delta_x = delta_x;
+     event.wheel_delta_y = delta_y;
+     event.wheel_delta_precision = Web::WheelDeltaPrecision::Precise;
++    switch (gesture_phase) {
++    case 1:
++        event.scroll_gesture_phase = Web::ScrollGesturePhase::Ongoing;
++        break;
++    case 2:
++        event.scroll_gesture_phase = Web::ScrollGesturePhase::Momentum;
++        break;
++    case 3:
++        event.scroll_gesture_phase = Web::ScrollGesturePhase::Ended;
++        break;
++    default:
++        event.scroll_gesture_phase = Web::ScrollGesturePhase::None;
++        break;
++    }
+ 
+     enqueue_input_event(move(event));
+ }
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 730a890f92..ea0d017d83 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -41,7 +41,7 @@ public:
+     // Клавиатурное событие из Android: key_code — android.view.KeyEvent.KEYCODE_*,
+     // code_point — печатный символ (event.unicodeChar), pressed — true для down.
+     void key_event(int android_key_code, u32 code_point, u32 modifier_state, bool pressed);
+-    void wheel_event(float x, float y, double delta_x, double delta_y, int modifiers);
++    void wheel_event(float x, float y, double delta_x, double delta_y, int modifiers, int gesture_phase);
+ 
+     // Настоящие touch-события: 0 = touchstart, 1 = touchmove, 2 = touchend.
+     void touch_event(int type, float x, float y, float raw_x, float raw_y);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 98034f92ad..3fa525af8a 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -403,16 +403,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeGoBack(JNIEnv*, jobject /*
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong, jfloat, jfloat, jfloat, jfloat);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong, jfloat, jfloat, jfloat, jfloat, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeTouchEvent(JNIEnv*, jobject /* thiz */, jlong, jint, jfloat, jfloat, jfloat, jfloat);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong instance, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeWheelEvent(JNIEnv*, jobject /* thiz */, jlong instance, jfloat x, jfloat y, jfloat delta_x, jfloat delta_y, jint gesture_phase)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+-    impl->wheel_event(x, y, delta_x, delta_y, 0);
++    impl->wheel_event(x, y, delta_x, delta_y, 0, static_cast<int>(gesture_phase));
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 5d70ef38e5..53c4c0ecd9 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -276,6 +276,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     // Последняя позиция пальца: нужна, чтобы превращать drag в прокрутку колесом.
+     // Масштаб страницы и состояние жеста «щипок».
+     private var currentZoom = 1.0
++
++    // Движок ждёт дельты колеса в CSS-пикселях, а MotionEvent даёт device-пиксели.
++    private val cssPixelDensity: Float by lazy { resources.displayMetrics.density }
+     // Долгое нажатие: таймер и координаты.
+     private var longPressRunnable: Runnable? = null
+     private var longPressX = 0f
+@@ -465,8 +468,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     touchSlopReached = true
+                 }
+ 
+-                // Прокрутка: положительная дельта колеса прокручивает вниз.
+-                viewImpl.wheelEvent(event.x, event.y, -dx, -dy)
++                // Прокрутка колесом с фазой «жест идёт»: композитор сам скроллит асинхронно
++                // и считает скорость для инерции после отпускания.
++                viewImpl.wheelEvent(event.x, event.y, -dx / cssPixelDensity, -dy / cssPixelDensity, 1)
+                 if (dy != 0f)
+                     onScrollDirection(if (dy < 0f) -1 else 1)
+                 return true
+@@ -490,15 +494,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
+                     scheduleImeCheck()
+                 } else {
+-                    // Жест был прокруткой: если палец ушёл со скоростью — докручиваем по инерции.
+-                    velocityTracker?.let { tracker ->
+-                        tracker.addMovement(event)
+-                        tracker.computeCurrentVelocity(1000, 12000f)
+-                        val vx = tracker.xVelocity
+-                        val vy = tracker.yVelocity
+-                        if (kotlin.math.hypot(vx, vy) > 200f)
+-                            startFling(-vx, -vy)
+-                    }
++                    // Конец жеста: композитор синтезирует инерцию по скорости шагов.
++                    viewImpl.wheelEvent(event.x, event.y, 0f, 0f, 3)
+                 }
+                 velocityTracker?.recycle()
+                 velocityTracker = null
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index b2ae7c4309..8ad8ee28fb 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -124,10 +124,10 @@ class WebViewImplementation(private val view: WebView) {
+         nativeTouchEvent(nativeInstance, type, x, y, rawX, rawY)
+     }
+ 
+-    fun wheelEvent(x: Float, y: Float, deltaX: Float, deltaY: Float) {
++    fun wheelEvent(x: Float, y: Float, deltaX: Float, deltaY: Float, gesturePhase: Int = 0) {
+         if (nativeInstance == 0L)
+             return
+-        nativeWheelEvent(nativeInstance, x, y, deltaX, deltaY)
++        nativeWheelEvent(nativeInstance, x, y, deltaX, deltaY, gesturePhase)
+     }
+ 
+     fun canGoBack(): Boolean = nativeInstance != 0L && nativeCanGoBack(nativeInstance)
+@@ -347,7 +347,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeSetDevicePixelRatio(instance: Long, ratio: Float)
+     private external fun nativeLoadURL(instance: Long, url: String)
+     private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int)
+-    private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float)
++    private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float, gesturePhase: Int)
+     private external fun nativeTouchEvent(instance: Long, type: Int, x: Float, y: Float, rawX: Float, rawY: Float)
+     private external fun nativeCanGoBack(instance: Long): Boolean
+     private external fun nativeCanGoForward(instance: Long): Boolean

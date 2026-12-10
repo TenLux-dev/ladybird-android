@@ -1,7 +1,7 @@
 From 00d8d041379a43f73d8de502a87053b98bb7c580 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 22:16:51 +1000
-Subject: [PATCH 116/128] Compositor: present frames straight into the UI
+Subject: [PATCH 116/139] Compositor: present frames straight into the UI
  swapchain and skip the CPU readback
 
 ---

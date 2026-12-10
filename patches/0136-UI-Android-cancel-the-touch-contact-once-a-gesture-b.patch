@@ -1,0 +1,51 @@
+From 800f975dbee0ceb4b64e70882fdf7523cec0cd48 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 14:12:44 +1000
+Subject: [PATCH 136/139] UI/Android: cancel the touch contact once a gesture
+ becomes a scroll, so a link under the finger does not open
+
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt    | 16 +++++++++++++---
+ 1 file changed, 13 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 2064bfc4d4..10eef0d710 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -288,6 +288,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     // Кому принадлежит текущий жест: странице (карты, слайдеры) или нам (прокрутка).
+     private enum class GestureOwner { Undecided, Page, Scroll }
+     private var gestureOwner = GestureOwner.Undecided
++    // Контакт отменён (свайп): тогда touchend не шлём, иначе движок синтезирует клик по ссылке.
++    private var touchContactCanceled = false
+     // Долгое нажатие: таймер и координаты.
+     private var longPressRunnable: Runnable? = null
+     private var longPressX = 0f
+@@ -490,7 +492,13 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                         viewImpl.touchEvent(1, event.x, event.y, event.rawX, event.rawY)
+                     }
+                     GestureOwner.Scroll -> {
+-                        // Наш жест: композитор скроллит асинхронно и считает скорость для инерции.
++                        // Жест наш: отменяем touch-контакт, иначе движок синтезирует клик по ссылке,
++                        // на которую случайно попал палец в начале свайпа.
++                        if (!touchContactCanceled) {
++                            viewImpl.touchEvent(3, event.x, event.y, event.rawX, event.rawY)
++                            touchContactCanceled = true
++                        }
++                        // Композитор скроллит асинхронно и считает скорость для инерции.
+                         viewImpl.wheelEvent(event.x, event.y, -dx / cssPixelDensity, -dy / cssPixelDensity, 1)
+                     }
+                     GestureOwner.Undecided -> {
+@@ -520,8 +528,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
+                     scheduleImeCheck()
+                 } else {
+-                    // touchend нужен всегда: страница могла начать жест.
+-                    viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
++                    if (!touchContactCanceled) {
++                        // Контакт не отменяли — завершаем его (тап или жест страницы).
++                        viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
++                    }
+                     if (gestureOwner != GestureOwner.Page) {
+                         // Конец жеста прокрутки: композитор синтезирует инерцию по скорости шагов.
+                         viewImpl.wheelEvent(event.x, event.y, 0f, 0f, 3)

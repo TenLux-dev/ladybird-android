@@ -1,7 +1,7 @@
 From c1e05244f2471052a00e3fe861281d7d808f97f7 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 15:49:43 +1000
-Subject: [PATCH 099/128] UI/Android: probe Vulkan capabilities on startup
+Subject: [PATCH 099/139] UI/Android: probe Vulkan capabilities on startup
 
 ---
  UI/Android/CMakeLists.txt                    |   1 +

@@ -1,0 +1,59 @@
+From b92d3b925742342f427edfebd71614fd51cb2982 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 14:29:09 +1000
+Subject: [PATCH 137/139] UI/Android: handle Back through OnBackInvokedCallback
+ so Android 13+ does not close the browser
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 23 +++++++++++++++++++
+ 1 file changed, 23 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index ffec3b9972..28bd3abcef 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -83,6 +83,7 @@ class LadybirdActivity : AppCompatActivity() {
+     private lateinit var visitStore: VisitStore
+     private lateinit var bookmarksStore: BookmarksStore
+     private var lastBackPressAt = 0L
++    private var backCallbackRegistered = false
+ 
+     private val view: WebView
+         get() = tabs[activeIndex].webView
+@@ -90,7 +91,28 @@ class LadybirdActivity : AppCompatActivity() {
+     // Полноэкранный режим видео: Back должен выходить из него, а не уходить со страницы.
+     private var isBrowserFullscreen = false
+ 
++    // Android 13+ (predictive back): система больше не зовёт onBackPressed, если в манифесте
++    // включён enableOnBackInvokedCallback — Activity просто закрывается. Регистрируем современный
++    // колбэк, а onBackPressed остаётся запасным путём для старых версий.
++    @Suppress("DEPRECATION")
+     override fun onBackPressed() {
++        handleBack()
++    }
++
++    private fun registerBackCallbackIfNeeded() {
++        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU)
++            return
++        if (backCallbackRegistered)
++            return
++        onBackInvokedDispatcher.registerOnBackInvokedCallback(
++            android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT
++        ) {
++            handleBack()
++        }
++        backCallbackRegistered = true
++    }
++
++    private fun handleBack() {
+         if (isBrowserFullscreen) {
+             tabs.getOrNull(activeIndex)?.webView?.exitFullscreen()
+             setBrowserFullscreen(false)
+@@ -701,6 +723,7 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     override fun onResume() {
+         super.onResume()
++        registerBackCallbackIfNeeded()
+         // Язык могли сменить в настройках, пока мы были в фоне: пересоздаёмся, чтобы строки обновились.
+         if (appliedLocaleTag != null && appliedLocaleTag != currentLocaleTag()) {
+             recreate()

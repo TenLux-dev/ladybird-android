@@ -1,0 +1,27 @@
+From fe515c2d8fc58f9ffa9fd374fc5e61fa8cf26b81 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 04:37:02 +1000
+Subject: [PATCH 132/139] UI/Android: keep fractional wheel deltas so slow
+ drags do not lose scroll distance
+
+---
+ UI/Android/src/main/cpp/WebViewImplementationNative.cpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index a2ccc87543..26ea095a1b 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -743,8 +743,10 @@ void WebViewImplementationNative::wheel_event(float x, float y, double delta_x,
+     event.button = Web::UIEvents::MouseButton::None;
+     event.buttons = Web::UIEvents::MouseButton::None;
+     event.modifiers = Web::UIEvents::KeyModifier::Mod_None;
+-    event.wheel_delta_x = static_cast<int>(delta_x);
+-    event.wheel_delta_y = static_cast<int>(delta_y);
++    // Дельта — в CSS-пикселях и может быть дробной: при медленном движении пальца каждый шаг
++    // меньше пикселя, и приведение к int молча съедало бы часть прокрутки.
++    event.wheel_delta_x = delta_x;
++    event.wheel_delta_y = delta_y;
+     event.wheel_delta_precision = Web::WheelDeltaPrecision::Precise;
+ 
+     enqueue_input_event(move(event));

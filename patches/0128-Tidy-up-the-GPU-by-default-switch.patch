@@ -1,7 +1,7 @@
 From dbb14b4455f475c5b696b788f428143f24b3d54e Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 01:56:03 +1000
-Subject: [PATCH 128/128] Tidy up the GPU-by-default switch
+Subject: [PATCH 128/139] Tidy up the GPU-by-default switch
 
 ---
  Services/Compositor/SkiaVulkanTest.cpp | 10 +++-------

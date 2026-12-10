@@ -1,7 +1,7 @@
 From 7682ae0487eddd91f151e1f3c3a5c5da73e0888d Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 00:26:30 +1000
-Subject: [PATCH 124/128] Swapchain: recreate on surface resize, stop
+Subject: [PATCH 124/139] Swapchain: recreate on surface resize, stop
  presenting when the surface goes away, shut the device down cleanly
 
 ---

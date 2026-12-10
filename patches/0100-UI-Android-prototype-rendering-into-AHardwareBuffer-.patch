@@ -1,7 +1,7 @@
 From a34a48739065b9792a1be2858070e12ce66ca26c Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 16:07:26 +1000
-Subject: [PATCH 100/128] UI/Android: prototype rendering into AHardwareBuffer
+Subject: [PATCH 100/139] UI/Android: prototype rendering into AHardwareBuffer
  through Vulkan
 
 ---

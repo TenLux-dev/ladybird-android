@@ -1,0 +1,33 @@
+From 6fe0309296e8327df4523d3efd5ae80c80b47d3d Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 15:26:16 +1000
+Subject: [PATCH 139/139] Version 0.1.8
+
+---
+ UI/Android/build.gradle.kts | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index a3e7627363..6995adc960 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 8
+-        versionName = "0.1.7"
++        versionCode = 9
++        versionName = "0.1.8"
+ 
+         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+         externalNativeBuild {
+@@ -65,7 +65,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1008
++            versionCode = 1009
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }

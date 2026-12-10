@@ -1,7 +1,7 @@
 From 11540cbc4c7cfd1ccddbd9819314d5e7eab8780b Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 16:25:17 +1000
-Subject: [PATCH 101/128] UI/Android: measure full-frame Vulkan rendering and
+Subject: [PATCH 101/139] UI/Android: measure full-frame Vulkan rendering and
  AHardwareBuffer lock cost
 
 ---

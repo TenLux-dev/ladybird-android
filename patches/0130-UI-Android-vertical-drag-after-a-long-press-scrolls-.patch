@@ -1,0 +1,47 @@
+From 99c347a4d9a1f67e805685668e8f9f99e2a90657 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 03:40:46 +1000
+Subject: [PATCH 130/139] UI/Android: vertical drag after a long press scrolls
+ instead of extending the selection
+
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index b0131ac083..3917fede30 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -305,6 +305,16 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var flingLastFrameMillis = 0L
+     private var velocityTracker: android.view.VelocityTracker? = null
+ 
++    /** Отменяет выделение и сразу начинает прокрутку с текущей позиции пальца. */
++    private fun cancelSelectionForScroll(event: android.view.MotionEvent) {
++        viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)
++        touchSlopReached = true
++        lastTouchY = event.y
++        lastTouchX = event.x
++        velocityTracker?.recycle()
++        velocityTracker = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
++    }
++
+     private fun cancelFling() {
+         flingCallback?.let { flingChoreographer.removeFrameCallback(it) }
+         flingCallback = null
+@@ -429,6 +439,15 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                 longPressRunnable = null
+                 if (isSelecting) {
++                    // Если после долгого нажатия палец пошёл вертикально — это попытка прокрутить,
++                    // а не продлить выделение. На телефоне прокрутка важнее: отменяем выделение.
++                    val movedY = event.y - lastTouchY
++                    val movedX = event.x - lastTouchX
++                    if (abs(movedY) > 24f && abs(movedY) > abs(movedX)) {
++                        isSelecting = false
++                        cancelSelectionForScroll(event)
++                        return true
++                    }
+                     viewImpl.mouseMove(event.x, event.y, event.rawX, event.rawY)
+                     lastTouchY = event.y
+                     lastTouchX = event.x

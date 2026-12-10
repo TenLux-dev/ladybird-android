@@ -1,7 +1,7 @@
 From 7a911439f50a7b28326b2bf7d5c8fd17e7202ca2 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 20:18:27 +1000
-Subject: [PATCH 113/128] Compositor: cache Skia surfaces per swapchain image,
+Subject: [PATCH 113/139] Compositor: cache Skia surfaces per swapchain image,
  gate swapchain path behind its own flag
 
 ---

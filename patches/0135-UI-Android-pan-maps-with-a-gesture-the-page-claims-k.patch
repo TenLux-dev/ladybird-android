@@ -1,0 +1,571 @@
+From f0260ed8e0102df8ac533ec68e31047355bff485 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 13:53:08 +1000
+Subject: [PATCH 135/139] UI/Android: pan maps with a gesture the page claims,
+ keep page scrolling for the rest
+
+---
+ Libraries/LibWeb/Bindings/MainThreadVM.cpp    |  2 +-
+ Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp | 12 ++---
+ Libraries/LibWeb/Page/EventHandler.cpp        |  3 ++
+ Libraries/LibWeb/Page/EventHandler.h          |  4 ++
+ Libraries/LibWeb/Page/Page.h                  |  2 +-
+ Libraries/LibWeb/SVG/SVGDecodedImageData.h    |  2 +-
+ Libraries/LibWebView/ViewImplementation.cpp   |  9 +++-
+ Libraries/LibWebView/ViewImplementation.h     |  6 ++-
+ Libraries/LibWebView/WebContentPage.cpp       | 14 +++---
+ Libraries/LibWebView/WebContentPage.h         |  4 +-
+ Services/WebContent/ConnectionFromClient.cpp  | 10 ++--
+ Services/WebContent/PageClient.cpp            |  4 +-
+ Services/WebContent/PageClient.h              |  2 +-
+ Services/WebContent/WebContentClient.ipc      |  2 +-
+ Services/WebContent/Worker/PageHost.h         |  2 +-
+ .../main/cpp/WebViewImplementationNative.cpp  | 11 +++++
+ .../main/cpp/WebViewImplementationNative.h    |  4 +-
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  6 +++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 46 +++++++++++++++----
+ .../tenlux/ladybird/WebViewImplementation.kt  | 11 ++++-
+ 20 files changed, 115 insertions(+), 41 deletions(-)
+
+diff --git a/Libraries/LibWeb/Bindings/MainThreadVM.cpp b/Libraries/LibWeb/Bindings/MainThreadVM.cpp
+index ea21741ce1..d0021ebfe9 100644
+--- a/Libraries/LibWeb/Bindings/MainThreadVM.cpp
++++ b/Libraries/LibWeb/Bindings/MainThreadVM.cpp
+@@ -1024,7 +1024,7 @@ public:
+     virtual CSS::PreferredMotion preferred_motion() const override { return CSS::PreferredMotion::NoPreference; }
+     virtual size_t screen_count() const override { return 1; }
+     virtual Queue<QueuedInputEvent>& input_event_queue() override { return m_input_event_queue; }
+-    virtual void report_finished_handling_input_event(Web::PageId, u64, EventResult) override { }
++    virtual void report_finished_handling_input_event(Web::PageId, u64, EventResult, bool) override { }
+     virtual void request_frame() override { }
+     virtual void request_file(FileRequest) override { }
+     virtual bool is_headless() const override { return true; }
+diff --git a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
+index b40d544840..597ed49135 100644
+--- a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
++++ b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
+@@ -534,13 +534,13 @@ void EventLoop::process_input_events() const
+         auto record_routing = [&](u64 event_id, InputRoutingDecision decision) {
+             page.input_trace().record({ .input_event_id = event_id, .stage = InputTraceStage::WebContent, .decision = decision });
+         };
+-        auto finish_handling_input_event = [&](u64 event_id, EventResult result, InputRoutingDecision decision) {
++        auto finish_handling_input_event = [&](u64 event_id, EventResult result, InputRoutingDecision decision, bool touch_default_action_canceled) {
+             record_routing(event_id, decision);
+-            page_client.report_finished_handling_input_event(page_client.id(), event_id, result);
++            page_client.report_finished_handling_input_event(page_client.id(), event_id, result, touch_default_action_canceled);
+         };
+         auto finish_handling_coalesced_input_events = [&](QueuedInputEvent const& event) {
+             for (auto coalesced_event_id : event.coalesced_event_ids)
+-                finish_handling_input_event(coalesced_event_id, EventResult::Dropped, InputRoutingDecision::CoalescedIntoLaterEvent);
++                finish_handling_input_event(coalesced_event_id, EventResult::Dropped, InputRoutingDecision::CoalescedIntoLaterEvent, false);
+         };
+ 
+         while (!input_events_queue.is_empty()) {
+@@ -564,7 +564,7 @@ void EventLoop::process_input_events() const
+ 
+             if (!root) {
+                 finish_handling_coalesced_input_events(event);
+-                finish_handling_input_event(input_event_id(event.event), EventResult::Dropped, InputRoutingDecision::DroppedWithoutLocalRoot);
++                finish_handling_input_event(input_event_id(event.event), EventResult::Dropped, InputRoutingDecision::DroppedWithoutLocalRoot, false);
+                 continue;
+             }
+ 
+@@ -581,7 +581,7 @@ void EventLoop::process_input_events() const
+                 // A move with a button held is a drag's, whose script hears every move: it is handled, as outdated.
+                 if (input_is_outdated && mouse_event->buttons == 0 && first_is_one_of(mouse_event->type, Web::MouseEvent::Type::MouseMove, Web::MouseEvent::Type::MouseLeave)) {
+                     finish_handling_coalesced_input_events(event);
+-                    finish_handling_input_event(mouse_event->id, EventResult::Dropped, InputRoutingDecision::DroppedOutdatedPointerMove);
++                    finish_handling_input_event(mouse_event->id, EventResult::Dropped, InputRoutingDecision::DroppedOutdatedPointerMove, false);
+                     continue;
+                 }
+             }
+@@ -653,7 +653,7 @@ void EventLoop::process_input_events() const
+             }
+ 
+             page_client.did_handle_input_event(event.page_id, event.event);
+-            finish_handling_input_event(input_event_id(event.event), result, input_routing_decision_for_finished_input_event(result));
++            finish_handling_input_event(input_event_id(event.event), result, input_routing_decision_for_finished_input_event(result), root->event_handler().touch_default_action_canceled());
+         }
+ 
+         // Re-enqueue events for other pages
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index c5ed700638..a95376b0a1 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -5398,6 +5398,9 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+             pointer.prevent_mouse_event = true;
+             pointer.suppress_click = true;
+         }
++        // Страница могла забрать жест (preventDefault) — сообщаем наружу, UI решает,
++        // прокручивать страницу самому или отдать жест странице (карты, слайдеры).
++        set_touch_default_action_canceled(!allowed);
+         if (m_navigable->active_document() != document)
+             return EventResult::Handled;
+     }
+diff --git a/Libraries/LibWeb/Page/EventHandler.h b/Libraries/LibWeb/Page/EventHandler.h
+index 029d71e80e..f697ee02d3 100644
+--- a/Libraries/LibWeb/Page/EventHandler.h
++++ b/Libraries/LibWeb/Page/EventHandler.h
+@@ -75,6 +75,9 @@ public:
+     void set_handling_input_event_id(u64 input_event_id) { m_handling_input_event_id = input_event_id; }
+     bool handling_outdated_input() const { return m_handling_outdated_input; }
+     u64 handling_input_event_id() const { return m_handling_input_event_id; }
++    // Отменила ли страница default action touch-события (preventDefault на touchstart/touchmove).
++    void set_touch_default_action_canceled(bool canceled) { m_touch_default_action_canceled = canceled; }
++    bool touch_default_action_canceled() const { return m_touch_default_action_canceled; }
+     EventResult handle_mouseup(CSSPixelPoint, CSSPixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, Optional<RemoteInputEventTarget>* remote_target = nullptr);
+     EventResult handle_mousewheel(CSSPixelPoint, CSSPixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, double wheel_delta_x, double wheel_delta_y, double wheel_tick_120ths_x, double wheel_tick_120ths_y, Web::WheelDeltaPrecision = Web::WheelDeltaPrecision::Discrete, Web::ScrollGesturePhase = Web::ScrollGesturePhase::None, bool async_scroll_performed_default_action = false, Optional<AsyncScrollOperation>* async_scroll_operation = nullptr, Optional<RemoteInputEventTarget>* remote_target = nullptr, Optional<Web::WheelGestureMark> = {});
+     EventResult handle_mouseleave();
+@@ -382,6 +385,7 @@ private:
+     bool m_handling_outdated_input { false };
+     // The UI process's id of the input event being handled, or 0.
+     u64 m_handling_input_event_id { 0 };
++    bool m_touch_default_action_canceled { false };
+     CSSPixelPoint m_last_known_mouse_screen_position;
+     unsigned m_last_known_mouse_buttons { 0 };
+     unsigned m_last_known_mouse_modifiers { 0 };
+diff --git a/Libraries/LibWeb/Page/Page.h b/Libraries/LibWeb/Page/Page.h
+index a9bc537190..809e34a135 100644
+--- a/Libraries/LibWeb/Page/Page.h
++++ b/Libraries/LibWeb/Page/Page.h
+@@ -808,7 +808,7 @@ public:
+     virtual size_t screen_count() const = 0;
+     virtual Queue<QueuedInputEvent>& input_event_queue() = 0;
+     virtual void did_handle_input_event([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] InputEvent const&) { }
+-    virtual void report_finished_handling_input_event(Web::PageId page_id, u64 event_id, EventResult event_was_handled) = 0;
++    virtual void report_finished_handling_input_event(Web::PageId page_id, u64 event_id, EventResult event_was_handled, bool touch_default_action_canceled) = 0;
+     // The event lands on content another process hosts, which handles it and finishes it.
+     virtual void forward_mouse_event_to_remote_navigable([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] Web::MouseEvent) { }
+     virtual void forward_pinch_event_to_remote_navigable([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] HTML::CrossProcessId navigable_id, [[maybe_unused]] Web::PinchEvent) { }
+diff --git a/Libraries/LibWeb/SVG/SVGDecodedImageData.h b/Libraries/LibWeb/SVG/SVGDecodedImageData.h
+index 993137927c..6e2df6c810 100644
+--- a/Libraries/LibWeb/SVG/SVGDecodedImageData.h
++++ b/Libraries/LibWeb/SVG/SVGDecodedImageData.h
+@@ -121,7 +121,7 @@ public:
+     virtual size_t screen_count() const override { return 1; }
+     virtual void request_file(FileRequest) override { }
+     virtual Queue<QueuedInputEvent>& input_event_queue() override { VERIFY_NOT_REACHED(); }
+-    virtual void report_finished_handling_input_event([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] u64 event_id, [[maybe_unused]] EventResult event_was_handled) override { }
++    virtual void report_finished_handling_input_event([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] u64 event_id, [[maybe_unused]] EventResult event_was_handled, [[maybe_unused]] bool touch_default_action_canceled) override { }
+     virtual void request_frame() override;
+     virtual void request_frame_for(DOM::Document const&) override;
+ 
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 7d6734911b..c8707eea4b 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -1608,7 +1608,7 @@ static bool is_history_traversal_key_event(Web::KeyEvent const& event)
+     return event.modifiers == modifier || event.modifiers == (modifier | Web::UIEvents::Mod_Keypad);
+ }
+ 
+-void ViewImplementation::did_finish_handling_input_event(Badge<WebContentPage>, WebContentPage const& reporting_page, u64 event_id, Web::EventResult event_result)
++void ViewImplementation::did_finish_handling_input_event(Badge<WebContentPage>, WebContentPage const& reporting_page, u64 event_id, Web::EventResult event_result, bool touch_default_action_canceled)
+ {
+     // Adjacent events can be handled by different processes, which finish them in no particular order.
+     auto index = m_pending_input_events.find_first_index_if([&](auto const& pending) { return Web::input_event_id(pending.event) == event_id; });
+@@ -1655,8 +1655,13 @@ void ViewImplementation::did_finish_handling_input_event(Badge<WebContentPage>,
+     // A view can decide what a mouse event goes on to do by whether the page handled it, such as whether the page
+     // claimed the press that starts a drag.
+     if (auto const* mouse_event = event.get_pointer<Web::MouseEvent>()) {
+-        if (mouse_event->pointer_data.ptr())
++        if (mouse_event->pointer_data.ptr()) {
++            // Touch-события тоже получают результат: по нему UI решает, отдать жест странице
++            // (страница вызвала preventDefault) или прокручивать самому.
++            if (on_finish_handling_touch_event)
++                on_finish_handling_touch_event(*mouse_event, touch_default_action_canceled ? Web::EventResult::Cancelled : event_result);
+             return;
++        }
+         if (on_finish_handling_mouse_event)
+             on_finish_handling_mouse_event(*mouse_event, event_result);
+ 
+diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
+index 45983c4292..87954c1430 100644
+--- a/Libraries/LibWebView/ViewImplementation.h
++++ b/Libraries/LibWebView/ViewImplementation.h
+@@ -351,7 +351,7 @@ public:
+     void enable_picture_in_picture_controls();
+     void enqueue_input_event(Web::InputEvent);
+     // The page reporting on an event must be the one handling it.
+-    void did_finish_handling_input_event(Badge<WebContentPage>, WebContentPage const& reporting_page, u64 event_id, Web::EventResult event_result);
++    void did_finish_handling_input_event(Badge<WebContentPage>, WebContentPage const& reporting_page, u64 event_id, Web::EventResult event_result, bool touch_default_action_canceled);
+     void did_forward_input_event(Badge<WebContentPage>, WebContentPage const& reporting_page, u64 event_id, WebContentPage& endpoint);
+     void did_forward_pinch_event(Badge<WebContentPage>, WebContentPage const& reporting_page, Web::PinchEvent const&, WebContentPage& endpoint);
+     // Whether the page has yet to finish handling input that gives it user activation.
+@@ -739,6 +739,10 @@ public:
+     Function<void(Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)> on_request_select_dropdown;
+     Function<void(Web::KeyEvent const&)> on_finish_handling_key_event;
+     Function<void(Web::MouseEvent const&, Web::EventResult)> on_finish_handling_mouse_event;
++
++    // Результат touch-события, которое увидела страница: Cancelled — страница вызвала
++    // preventDefault и владеет жестом (карты, слайдеры, карусели).
++    Function<void(Web::MouseEvent const&, Web::EventResult)> on_finish_handling_touch_event;
+     Function<void(Compositing::PictureInPictureControl)> on_picture_in_picture_control_activated;
+     Function<void(Web::DragEvent const&)> on_finish_handling_drag_event;
+     Function<void(String const&)> on_test_finish;
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+index bda499c386..8c6c79d372 100644
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -2166,22 +2166,22 @@ void WebContentPage::did_request_file_picker(Web::HTML::FileFilter accepted_file
+     view().did_request_file_picker({}, *this, accepted_file_types, allow_multiple_files);
+ }
+ 
+-void WebContentPage::did_finish_handling_input_event(u64 event_id, Web::EventResult event_result)
++void WebContentPage::did_finish_handling_input_event(u64 event_id, Web::EventResult event_result, bool touch_default_action_canceled)
+ {
+-    relay_finished_input_event(*this, event_id, event_result);
++    relay_finished_input_event(*this, event_id, event_result, touch_default_action_canceled);
+ }
+ 
+-void WebContentPage::relay_finished_input_event(WebContentPage const& reporting_page, u64 event_id, Web::EventResult event_result)
++void WebContentPage::relay_finished_input_event(WebContentPage const& reporting_page, u64 event_id, Web::EventResult event_result, bool touch_default_action_canceled)
+ {
+     if (displays_tab()) {
+-        view().did_finish_handling_input_event({}, reporting_page, event_id, event_result);
++        view().did_finish_handling_input_event({}, reporting_page, event_id, event_result, touch_default_action_canceled);
+         return;
+     }
+ 
+     // The view displaying the tab handed the event down; it hears the result.
+     if (auto display_page = traversable().display_page(); display_page) {
+         if (display_page->is_open() && display_page.ptr() != this)
+-            display_page->relay_finished_input_event(reporting_page, event_id, event_result);
++            display_page->relay_finished_input_event(reporting_page, event_id, event_result, touch_default_action_canceled);
+     }
+ }
+ 
+@@ -2932,7 +2932,7 @@ void WebContentPage::did_forward_mouse_event_to_child_frame(Web::HTML::CrossProc
+ {
+     auto child_frame = traversable().find(frame_id);
+     if (!child_frame.has_value() || !holds_container_of(*child_frame, "did_forward_mouse_event_to_child_frame"sv) || !child_frame->has_remote_host()) {
+-        did_finish_handling_input_event(event.id, Web::EventResult::Dropped);
++        did_finish_handling_input_event(event.id, Web::EventResult::Dropped, false);
+         return;
+     }
+ 
+@@ -2946,7 +2946,7 @@ void WebContentPage::did_forward_pinch_event_to_child_frame(Web::HTML::CrossProc
+ {
+     auto child_frame = traversable().find(frame_id);
+     if (!child_frame.has_value() || !holds_container_of(*child_frame, "did_forward_pinch_event_to_child_frame"sv) || !child_frame->has_remote_host()) {
+-        did_finish_handling_input_event(event.id, Web::EventResult::Dropped);
++        did_finish_handling_input_event(event.id, Web::EventResult::Dropped, false);
+         return;
+     }
+ 
+diff --git a/Libraries/LibWebView/WebContentPage.h b/Libraries/LibWebView/WebContentPage.h
+index 5993cc128e..9150071cf2 100644
+--- a/Libraries/LibWebView/WebContentPage.h
++++ b/Libraries/LibWebView/WebContentPage.h
+@@ -191,7 +191,7 @@ public:
+     void reset_state_for_testing();
+ 
+ private:
+-    void relay_finished_input_event(WebContentPage const& reporting_page, u64 event_id, Web::EventResult);
++    void relay_finished_input_event(WebContentPage const& reporting_page, u64 event_id, Web::EventResult, bool touch_default_action_canceled);
+     Optional<CanonicalNavigable&> population_worker_navigable(Web::HTML::CrossProcessId navigable_id) const;
+     bool holds_container_of(CanonicalNavigable const& child_frame, StringView message_name);
+     bool continue_navigation_population_in_selected_process(Web::HTML::CrossProcessId navigable_id, Utf16String navigation_id);
+@@ -308,7 +308,7 @@ private:
+     virtual void did_request_hold_next_notification_show_for_testing() override;
+     virtual void did_request_fail_held_notification_show_for_testing() override;
+     virtual void did_request_file_picker(Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) override;
+-    virtual void did_finish_handling_input_event(u64 event_id, Web::EventResult event_result) override;
++    virtual void did_finish_handling_input_event(u64 event_id, Web::EventResult event_result, bool touch_default_action_canceled) override;
+     virtual void did_update_input_method_state(Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor) override;
+     virtual void did_change_theme_color(Gfx::Color color) override;
+     virtual void did_change_background_color(Gfx::Color color) override;
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 6a9a16145c..1360c77504 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -715,8 +715,8 @@ void ConnectionFromClient::discard_embedded_page(Web::PageId page_id)
+             continue;
+         }
+         for (auto coalesced_event_id : event.coalesced_event_ids)
+-            async_did_finish_handling_input_event(page_id, coalesced_event_id, Web::EventResult::Dropped);
+-        async_did_finish_handling_input_event(page_id, Web::input_event_id(event.event), Web::EventResult::Dropped);
++            async_did_finish_handling_input_event(page_id, coalesced_event_id, Web::EventResult::Dropped, false);
++        async_did_finish_handling_input_event(page_id, Web::input_event_id(event.event), Web::EventResult::Dropped, false);
+     }
+     while (!events_for_other_pages.is_empty())
+         m_input_event_queue.enqueue(events_for_other_pages.dequeue());
+@@ -1038,7 +1038,7 @@ void ConnectionFromClient::enqueue_mouse_event(Web::PageId page_id, Optional<Web
+ {
+     auto page = m_page_host->page(page_id);
+     if (!page.has_value()) {
+-        async_did_finish_handling_input_event(page_id, event.id, Web::EventResult::Dropped);
++        async_did_finish_handling_input_event(page_id, event.id, Web::EventResult::Dropped, false);
+         return;
+     }
+ 
+@@ -1109,7 +1109,7 @@ void ConnectionFromClient::enqueue_pinch_event(Web::PageId page_id, Optional<Web
+ {
+     auto page = m_page_host->page(page_id);
+     if (!page.has_value()) {
+-        async_did_finish_handling_input_event(page_id, event.id, Web::EventResult::Dropped);
++        async_did_finish_handling_input_event(page_id, event.id, Web::EventResult::Dropped, false);
+         return;
+     }
+ 
+@@ -1154,7 +1154,7 @@ void ConnectionFromClient::enqueue_input_event(Web::QueuedInputEvent event)
+     auto page_id = event.page_id;
+     auto page = m_page_host->page(page_id);
+     if (!page.has_value()) {
+-        async_did_finish_handling_input_event(page_id, Web::input_event_id(event.event), Web::EventResult::Dropped);
++        async_did_finish_handling_input_event(page_id, Web::input_event_id(event.event), Web::EventResult::Dropped, false);
+         return;
+     }
+ 
+diff --git a/Services/WebContent/PageClient.cpp b/Services/WebContent/PageClient.cpp
+index 95795e1a72..206653f960 100644
+--- a/Services/WebContent/PageClient.cpp
++++ b/Services/WebContent/PageClient.cpp
+@@ -621,9 +621,9 @@ void PageClient::did_handle_input_event(Web::PageId page_id, Web::InputEvent con
+         client().update_input_method_state(page_id);
+ }
+ 
+-void PageClient::report_finished_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_was_handled)
++void PageClient::report_finished_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_was_handled, bool touch_default_action_canceled)
+ {
+-    client().async_did_finish_handling_input_event(page_id, event_id, event_was_handled);
++    client().async_did_finish_handling_input_event(page_id, event_id, event_was_handled, touch_default_action_canceled);
+ }
+ 
+ void PageClient::forward_mouse_event_to_remote_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::MouseEvent event)
+diff --git a/Services/WebContent/PageClient.h b/Services/WebContent/PageClient.h
+index 8f4b6bb72a..103d18cc87 100644
+--- a/Services/WebContent/PageClient.h
++++ b/Services/WebContent/PageClient.h
+@@ -75,7 +75,7 @@ public:
+ 
+     virtual Queue<Web::QueuedInputEvent>& input_event_queue() override;
+     virtual void did_handle_input_event(Web::PageId page_id, Web::InputEvent const&) override;
+-    virtual void report_finished_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_was_handled) override;
++    virtual void report_finished_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_was_handled, bool touch_default_action_canceled) override;
+     virtual Web::CompositorContextId allocate_compositor_context_id(Web::PagePresentationRegistration) override;
+     virtual Web::HTML::CrossProcessId allocate_cross_process_id() override;
+     virtual Web::HTML::CrossProcessId allocate_navigable_id() override;
+diff --git a/Services/WebContent/WebContentClient.ipc b/Services/WebContent/WebContentClient.ipc
+index 7ce5751800..ab0ae8195f 100644
+--- a/Services/WebContent/WebContentClient.ipc
++++ b/Services/WebContent/WebContentClient.ipc
+@@ -262,7 +262,7 @@ endpoint WebContentClient routed by Web::PageId page_id
+     did_request_fail_held_notification_show_for_testing(Web::PageId page_id) =|
+     did_request_file_picker(Web::PageId page_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) =|
+     did_request_select_dropdown(Web::PageId page_id, Web::HTML::CrossProcessId local_root_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items) =|
+-    did_finish_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_result) =|
++    did_finish_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_result, bool touch_default_action_canceled) =|
+     did_update_input_method_state(Web::PageId page_id, Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor) =|
+     did_change_theme_color(Web::PageId page_id, Gfx::Color color) =|
+     did_change_background_color(Web::PageId page_id, Gfx::Color color) =|
+diff --git a/Services/WebContent/Worker/PageHost.h b/Services/WebContent/Worker/PageHost.h
+index 7a521b13ea..802ca5e354 100644
+--- a/Services/WebContent/Worker/PageHost.h
++++ b/Services/WebContent/Worker/PageHost.h
+@@ -59,7 +59,7 @@ public:
+     virtual bool is_headless() const override { return false; }
+     // NB: No input reaches a worker, so its queue stays empty.
+     virtual Queue<Web::QueuedInputEvent>& input_event_queue() override { return m_input_event_queue; }
+-    virtual void report_finished_handling_input_event([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] u64 event_id, [[maybe_unused]] Web::EventResult event_was_handled) override { }
++    virtual void report_finished_handling_input_event([[maybe_unused]] Web::PageId page_id, [[maybe_unused]] u64 event_id, [[maybe_unused]] Web::EventResult event_was_handled, [[maybe_unused]] bool touch_default_action_canceled) override { }
+     // NB: A worker's event loop schedules its own rendering, and nothing else here asks for a frame.
+     virtual void request_frame() override { }
+     virtual double maximum_frames_per_second() const override { return m_maximum_frames_per_second; }
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 10360c64ce..08a4ed32d2 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -71,6 +71,15 @@ void WebViewImplementationNative::finish_setup()
+     // (backing store), иначе рисовать нечего.
+     set_presents_from_cpu_memory(true);
+ 
++    // Результат touchmove из страницы: UI должен узнать, забирает ли страница жест.
++    on_finish_handling_touch_event = [this](Web::MouseEvent const& event, Web::EventResult result) {
++        if (event.type != Web::MouseEvent::Type::MouseMove)
++            return;
++        Ladybird::JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_touch_move_handled_method,
++            result == Web::EventResult::Cancelled ? JNI_TRUE : JNI_FALSE);
++    };
++
+     // Видео просит полный экран: прячем панель браузера и системные бары (решает Kotlin-сторона).
+     on_fullscreen_window = [this] {
+         Ladybird::JavaEnvironment env(global_vm);
+@@ -711,6 +720,8 @@ void WebViewImplementationNative::touch_event(int type, float x, float y, float
+     event.type = type == 2 ? Web::MouseEvent::Type::MouseUp : Web::MouseEvent::Type::MouseDown;
+     if (type == 1)
+         event.type = Web::MouseEvent::Type::MouseMove;
++    if (type == 3)
++        event.type = Web::MouseEvent::Type::MouseCancel;
+     event.position = Gfx::IntPoint { static_cast<int>(x), static_cast<int>(y) }.to_type<Web::DevicePixels>();
+     event.screen_position = Gfx::IntPoint { static_cast<int>(raw_x), static_cast<int>(raw_y) }.to_type<Web::DevicePixels>();
+     event.button = Web::UIEvents::MouseButton::Primary;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index ea0d017d83..3834ba8eb6 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -43,7 +43,7 @@ public:
+     void key_event(int android_key_code, u32 code_point, u32 modifier_state, bool pressed);
+     void wheel_event(float x, float y, double delta_x, double delta_y, int modifiers, int gesture_phase);
+ 
+-    // Настоящие touch-события: 0 = touchstart, 1 = touchmove, 2 = touchend.
++    // Настоящие touch-события: 0 = touchstart, 1 = touchmove, 2 = touchend, 3 = touchcancel.
+     void touch_event(int type, float x, float y, float raw_x, float raw_y);
+     // Выделение и копирование: результат приходит колбэком onSelectedText в Kotlin.
+     void select_all();
+@@ -78,6 +78,8 @@ public:
+     // Поиск по странице: текущее совпадение и всего (всего = -1, если неизвестно).
+     static jmethodID on_find_in_page_method;
+     static jmethodID on_fullscreen_changed_method;
++    // Результат пробного touchmove: true — страница отменила touch и владеет жестом.
++    static jmethodID on_touch_move_handled_method;
+     // Контекстное меню (долгое нажатие): вид, ссылка, адрес страницы, выделенный текст.
+     static jmethodID on_context_menu_method;
+     // Окно закрыто страницей (window.close) — вкладку пора убрать.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 3fa525af8a..cfff4342e4 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -23,6 +23,7 @@ jmethodID WebViewImplementationNative::on_selected_text_method;
+ jmethodID WebViewImplementationNative::on_find_in_page_method;
+ jmethodID WebViewImplementationNative::on_context_menu_method;
+ jmethodID WebViewImplementationNative::on_fullscreen_changed_method;
++jmethodID WebViewImplementationNative::on_touch_move_handled_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(JNIEnv*, jobject /* thiz */);
+@@ -91,6 +92,11 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+         TODO();
+     WebViewImplementationNative::on_find_in_page_method = method;
+ 
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onTouchMoveHandled", "(Z)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_touch_move_handled_method = method;
++
+     method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onFullscreenChanged", "(Z)V");
+     if (!method)
+         TODO();
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 53c4c0ecd9..2064bfc4d4 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -36,6 +36,11 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var inputConnection: ImeInputConnection? = null
+ 
+     init {
++        // Страница сама скажет, забирает ли она жест: если вызвала preventDefault на пробном
++        // touchmove — отдаём все движения ей (нативные карты панорамируются, а не скроллят).
++        viewImpl.touchMoveHandledCallback = { cancelled ->
++            gestureOwner = if (cancelled) GestureOwner.Page else GestureOwner.Scroll
++        }
+         isFocusable = true
+         isFocusableInTouchMode = true
+     }
+@@ -279,6 +284,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     // Движок ждёт дельты колеса в CSS-пикселях, а MotionEvent даёт device-пиксели.
+     private val cssPixelDensity: Float by lazy { resources.displayMetrics.density }
++
++    // Кому принадлежит текущий жест: странице (карты, слайдеры) или нам (прокрутка).
++    private enum class GestureOwner { Undecided, Page, Scroll }
++    private var gestureOwner = GestureOwner.Undecided
+     // Долгое нажатие: таймер и координаты.
+     private var longPressRunnable: Runnable? = null
+     private var longPressX = 0f
+@@ -410,6 +419,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 if (!hasFocus())
+                     requestFocus()
+                 cancelFling()
++                gestureOwner = GestureOwner.Undecided
++                // touchstart на ACTION_DOWN: без него страница не получит полноценный жест,
++                // а движок выбрасывает touchmove без начатого контакта.
++                viewImpl.touchEvent(0, event.x, event.y, event.rawX, event.rawY)
+                 velocityTracker?.recycle()
+                 velocityTracker = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
+                 lastTouchY = event.y
+@@ -428,6 +441,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     if (touchSlopReached || isPinching)
+                         return@Runnable
+                     touchSlopReached = true
++                    // Завершаем touch-контакт: иначе движок считает жест незакрытым и не отдаёт
++                    // совместимые mouse-события, без которых не начать выделение.
++                    viewImpl.touchEvent(3, longPressX, longPressY, longPressX, longPressY)
+                     // Начинаем выделение: двойной клик выделяет слово под пальцем,
+                     // дальнейшее движение с зажатой кнопкой расширит выделение.
+                     isSelecting = true
+@@ -468,9 +484,20 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     touchSlopReached = true
+                 }
+ 
+-                // Прокрутка колесом с фазой «жест идёт»: композитор сам скроллит асинхронно
+-                // и считает скорость для инерции после отпускания.
+-                viewImpl.wheelEvent(event.x, event.y, -dx / cssPixelDensity, -dy / cssPixelDensity, 1)
++                when (gestureOwner) {
++                    GestureOwner.Page -> {
++                        // Страница владеет жестом: только touch, колесо не шлём.
++                        viewImpl.touchEvent(1, event.x, event.y, event.rawX, event.rawY)
++                    }
++                    GestureOwner.Scroll -> {
++                        // Наш жест: композитор скроллит асинхронно и считает скорость для инерции.
++                        viewImpl.wheelEvent(event.x, event.y, -dx / cssPixelDensity, -dy / cssPixelDensity, 1)
++                    }
++                    GestureOwner.Undecided -> {
++                        // Первый шаг — проба: страница увидит touchmove и ответит, забирает ли жест.
++                        viewImpl.touchEvent(1, event.x, event.y, event.rawX, event.rawY)
++                    }
++                }
+                 if (dy != 0f)
+                     onScrollDirection(if (dy < 0f) -1 else 1)
+                 return true
+@@ -488,14 +515,17 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     return true
+                 }
+                 if (!touchSlopReached) {
+-                    // Короткое касание без движения — тап. Отправляем настоящий touch: страницы
+-                    // получают touchstart/touchend, а клик LibWeb синтезирует сам.
+-                    viewImpl.touchEvent(0, downX, downY, event.rawX, event.rawY)
++                    // Короткое касание без движения — тап: touchstart уже ушёл на ACTION_DOWN,
++                    // теперь завершаем контакт, клик LibWeb синтезирует сам.
+                     viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
+                     scheduleImeCheck()
+                 } else {
+-                    // Конец жеста: композитор синтезирует инерцию по скорости шагов.
+-                    viewImpl.wheelEvent(event.x, event.y, 0f, 0f, 3)
++                    // touchend нужен всегда: страница могла начать жест.
++                    viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
++                    if (gestureOwner != GestureOwner.Page) {
++                        // Конец жеста прокрутки: композитор синтезирует инерцию по скорости шагов.
++                        viewImpl.wheelEvent(event.x, event.y, 0f, 0f, 3)
++                    }
+                 }
+                 velocityTracker?.recycle()
+                 velocityTracker = null
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 8ad8ee28fb..98a64f94c8 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -117,13 +117,22 @@ class WebViewImplementation(private val view: WebView) {
+         nativeMouseEvent(nativeInstance, 2, x, y, rawX, rawY, 1)
+     }
+ 
+-    /** type: 0 = touchstart, 1 = touchmove, 2 = touchend. */
++    /** type: 0 = touchstart, 1 = touchmove, 2 = touchend, 3 = touchcancel. */
+     fun touchEvent(type: Int, x: Float, y: Float, rawX: Float, rawY: Float) {
+         if (nativeInstance == 0L)
+             return
+         nativeTouchEvent(nativeInstance, type, x, y, rawX, rawY)
+     }
+ 
++    /** Результат пробного touchmove: true — страница отменила touch и владеет жестом. */
++    @Suppress("unused")
++    private fun onTouchMoveHandled(cancelled: Boolean) {
++        touchMoveHandledCallback?.invoke(cancelled)
++    }
++
++    /** Колбэк для WebView: сюда приходит вердикт страницы по пробному touchmove. */
++    var touchMoveHandledCallback: ((Boolean) -> Unit)? = null
++
+     fun wheelEvent(x: Float, y: Float, deltaX: Float, deltaY: Float, gesturePhase: Int = 0) {
+         if (nativeInstance == 0L)
+             return

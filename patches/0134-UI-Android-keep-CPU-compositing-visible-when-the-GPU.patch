@@ -1,0 +1,85 @@
+From 42448c77fb57ccfec366d784fdf0616e9c67f3c8 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 06:40:52 +1000
+Subject: [PATCH 134/139] UI/Android: keep CPU compositing visible when the GPU
+ compositor is off
+
+---
+ UI/Android/src/main/cpp/CompositorService.cpp | 13 ++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 25 +++++++++++++++++--
+ 2 files changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 420d831245..e3f9ae348d 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -24,6 +24,8 @@
+ #include <core/SkPaint.h>
+ #include <core/SkRect.h>
+ #include <LibIPC/SingleServer.h>
++#include <LibCore/File.h>
++#include <LibFileSystem/FileSystem.h>
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+ {
+@@ -35,6 +37,17 @@ ErrorOr<int> service_main(int ipc_socket)
+     // Этап 3: GPU-бэкенд для настоящего композитора (по флаг-файлу, иначе CPU).
+     auto gpu_backend = AndroidVulkan::create_backend_context();
+ 
++    // Маркер для UI: GPU-композитор реально работает. Без него zero-copy презентация
++    // не имеет смысла — кадры идут через CPU-битмап, и UI должен рисовать его сам.
++    {
++        auto const marker_path = "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/gpu-compositor-active.flag"sv;
++        if (gpu_backend) {
++            (void)Core::File::open(marker_path, Core::File::OpenMode::Write);
++        } else {
++            (void)FileSystem::remove(marker_path, FileSystem::RecursionMode::Disallowed);
++        }
++    }
++
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto client = IPC::new_client_connection<Compositor::ConnectionFromClient>(
+         make<IPC::Transport>(move(socket)),
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 16f10f6f34..ffec3b9972 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1722,6 +1722,12 @@ class LadybirdActivity : AppCompatActivity() {
+         // вытаскивать обратно в CPU. Выключатель — файл swapchain-present-off.flag.
+         val offFlag = java.io.File(getExternalFilesDir(null), "swapchain-present-off.flag")
+         if (offFlag.exists()) return
++        // GPU-композитор выключен аварийным флагом: рисуем как раньше, через CPU-битмап.
++        val gpuOffFlag = java.io.File(getExternalFilesDir(null), "gpu-compositor-off.flag")
++        if (gpuOffFlag.exists()) {
++            android.util.Log.i("Ladybird", "SWAPCHAIN: GPU-композитор выключен флагом, остаёмся на CPU-отрисовке")
++            return
++        }
+         // На устройствах без Vulkan этот путь не работает — остаёмся на обычной отрисовке.
+         if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_VULKAN_HARDWARE_VERSION)) {
+             android.util.Log.i("Ladybird", "SWAPCHAIN: Vulkan на устройстве недоступен, остаёмся на CPU-отрисовке")
+@@ -1788,8 +1794,23 @@ class LadybirdActivity : AppCompatActivity() {
+                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+             ),
+         )
+-        // Страницу рисует композитор — UI-битмап больше не нужен.
+-        runCatching { view.externalPresentationActive = true }
++        // Страницу рисует композитор — но только если GPU-бэкенд действительно поднялся.
++        // Композитор отмечает это файлом-маркером; без него кадры идут через CPU-битмап,
++        // и UI обязан рисовать его сам, иначе экран останется чёрным.
++        binding.root.postDelayed({
++            val marker = java.io.File(getExternalFilesDir(null), "gpu-compositor-active.flag")
++            if (marker.exists()) {
++                runCatching { view.externalPresentationActive = true }
++                android.util.Log.i("Ladybird", "SWAPCHAIN: GPU-композитор активен, включаем zero-copy презентацию")
++            } else {
++                android.util.Log.w("Ladybird", "SWAPCHAIN: GPU-композитор не поднялся, остаёмся на CPU-отрисовке")
++                runCatching { view.externalPresentationActive = false }
++                // Убираем SurfaceView: он бесполезен без GPU-кадров и закрывает CPU-битмап.
++                runCatching {
++                    (surfaceView.parent as? android.view.ViewGroup)?.removeView(surfaceView)
++                }
++            }
++        }, 1200)
+     }
+ 
+     /**

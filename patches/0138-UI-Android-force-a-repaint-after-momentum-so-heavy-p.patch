@@ -1,0 +1,46 @@
+From e84e56d271cda25d3c3eb6d02e982c54ca812fde Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 14:50:00 +1000
+Subject: [PATCH 138/139] UI/Android: force a repaint after momentum, so heavy
+ pages do not stay blank after a fling
+
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt  | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 10eef0d710..bad7ed0c0b 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -329,6 +329,20 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         velocityTracker = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
+     }
+ 
++    // Форсирует перерисовку видимой области: меняем высоту вьюпорта на 1px и обратно.
++    private fun forceRepaintAfterFling() {
++        flingRepaintHandler.removeCallbacks(flingRepaintRunnable)
++        flingRepaintHandler.postDelayed(flingRepaintRunnable, 900L)
++    }
++
++    private val flingRepaintHandler = android.os.Handler(android.os.Looper.getMainLooper())
++    private val flingRepaintRunnable = Runnable {
++        if (width <= 0 || height <= 0)
++            return@Runnable
++        viewImpl.setViewportGeometry(width, height + 1)
++        viewImpl.setViewportGeometry(width, height)
++    }
++
+     private fun cancelFling() {
+         flingCallback?.let { flingChoreographer.removeFrameCallback(it) }
+         flingCallback = null
+@@ -535,6 +549,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     if (gestureOwner != GestureOwner.Page) {
+                         // Конец жеста прокрутки: композитор синтезирует инерцию по скорости шагов.
+                         viewImpl.wheelEvent(event.x, event.y, 0f, 0f, 3)
++                        // Эксперимент: после инерции главный поток не всегда успевает перерисовать
++                        // новые участки (на github остаются белые полосы). Просим полную перерисовку,
++                        // когда инерция уже должна была закончиться.
++                        forceRepaintAfterFling()
+                     }
+                 }
+                 velocityTracker?.recycle()

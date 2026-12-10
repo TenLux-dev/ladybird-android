@@ -1,0 +1,117 @@
+From 7ee88cf080766eaf1bc34fe9b6b2f07169b51700 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 03:20:14 +1000
+Subject: [PATCH 129/139] UI/Android: fling inertia for touch scrolling
+
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 68 +++++++++++++++++++
+ 1 file changed, 68 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 075d01db8f..b0131ac083 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -297,6 +297,55 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         return kotlin.math.hypot(dx, dy)
+     }
+ 
++    // Инерция: после отпускания пальца колесо докручивается с затуханием по кадрам Vsync.
++    private val flingChoreographer = android.view.Choreographer.getInstance()
++    private var flingCallback: android.view.Choreographer.FrameCallback? = null
++    private var flingVelocityX = 0f
++    private var flingVelocityY = 0f
++    private var flingLastFrameMillis = 0L
++    private var velocityTracker: android.view.VelocityTracker? = null
++
++    private fun cancelFling() {
++        flingCallback?.let { flingChoreographer.removeFrameCallback(it) }
++        flingCallback = null
++        flingVelocityX = 0f
++        flingVelocityY = 0f
++    }
++
++    /** Скорость в пикселях в секунду; знак — как у колеса (вниз положительно). */
++    private fun startFling(velocityX: Float, velocityY: Float) {
++        if (kotlin.math.hypot(velocityX, velocityY) < 120f)
++            return
++        cancelFling()
++        flingVelocityX = velocityX
++        flingVelocityY = velocityY
++        flingLastFrameMillis = 0L
++        val centerX = width / 2f
++        val centerY = height / 2f
++        val callback = object : android.view.Choreographer.FrameCallback {
++            override fun doFrame(frameTimeNanos: Long) {
++                val now = android.os.SystemClock.uptimeMillis()
++                val last = flingLastFrameMillis
++                flingLastFrameMillis = now
++                val dtSeconds = if (last == 0L) 0.016f else ((now - last).coerceAtMost(50L)) / 1000f
++                val dx = flingVelocityX * dtSeconds
++                val dy = flingVelocityY * dtSeconds
++                viewImpl.wheelEvent(centerX, centerY, -dx, -dy)
++                onScrollDirection(if (flingVelocityY < 0f) -1 else 1)
++                val decay = Math.pow(0.96, dtSeconds * 60.0).toFloat()
++                flingVelocityX *= decay
++                flingVelocityY *= decay
++                if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 40f) {
++                    flingCallback = null
++                    return
++                }
++                flingChoreographer.postFrameCallback(this)
++            }
++        }
++        flingCallback = callback
++        flingChoreographer.postFrameCallback(callback)
++    }
++
+     private var lastTouchY: Float = 0f
+     private var lastTouchX: Float = 0f
+     private var touchSlopReached: Boolean = false
+@@ -347,6 +396,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 // к нашему InputConnection (mServedView = null в dumpsys input_method).
+                 if (!hasFocus())
+                     requestFocus()
++                cancelFling()
++                velocityTracker?.recycle()
++                velocityTracker = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
+                 lastTouchY = event.y
+                 lastTouchX = event.x
+                 touchSlopReached = false
+@@ -386,6 +438,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 val dx = event.x - lastTouchX
+                 lastTouchY = event.y
+                 lastTouchX = event.x
++                velocityTracker?.addMovement(event)
+ 
+                 if (!touchSlopReached) {
+                     if (abs(dy) < 8f && abs(dx) < 8f)
+@@ -416,7 +469,19 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     viewImpl.mouseEvent(MotionEvent.ACTION_DOWN, downX, downY, event.rawX, event.rawY)
+                     viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)
+                     scheduleImeCheck()
++                } else {
++                    // Жест был прокруткой: если палец ушёл со скоростью — докручиваем по инерции.
++                    velocityTracker?.let { tracker ->
++                        tracker.addMovement(event)
++                        tracker.computeCurrentVelocity(1000, 12000f)
++                        val vx = tracker.xVelocity
++                        val vy = tracker.yVelocity
++                        if (kotlin.math.hypot(vx, vy) > 200f)
++                            startFling(-vx, -vy)
++                    }
+                 }
++                velocityTracker?.recycle()
++                velocityTracker = null
+                 touchSlopReached = false
+                 return true
+             }
+@@ -428,6 +493,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     isSelecting = false
+                     viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)
+                 }
++                cancelFling()
++                velocityTracker?.recycle()
++                velocityTracker = null
+                 touchSlopReached = false
+                 return true
+             }
