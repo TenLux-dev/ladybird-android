@@ -1,0 +1,465 @@
+From c44aad6a8580796278d25280237254da1fed2cff Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 16:55:36 +1000
+Subject: [PATCH 141/149] Compositor: the tile grid and cache bookkeeping for
+ scroll raster tiles (stage one)
+
+---
+ Services/Compositor/Rust/src/lib.rs        |   1 +
+ Services/Compositor/Rust/src/tile_cache.rs | 435 +++++++++++++++++++++
+ 2 files changed, 436 insertions(+)
+ create mode 100755 Services/Compositor/Rust/src/tile_cache.rs
+
+diff --git a/Services/Compositor/Rust/src/lib.rs b/Services/Compositor/Rust/src/lib.rs
+index d9a4c4e83f..ad3db238a7 100644
+--- a/Services/Compositor/Rust/src/lib.rs
++++ b/Services/Compositor/Rust/src/lib.rs
+@@ -31,6 +31,7 @@ pub mod overlays;
+ pub mod presenting;
+ pub mod raster_host;
+ pub mod scroll_fling_controller;
++pub mod tile_cache;
+ pub mod scroll_snap_controller;
+ pub mod scrollbar_controller;
+ pub mod wheel_gesture_routing;
+diff --git a/Services/Compositor/Rust/src/tile_cache.rs b/Services/Compositor/Rust/src/tile_cache.rs
+new file mode 100755
+index 0000000000..a1d2aa39dc
+--- /dev/null
++++ b/Services/Compositor/Rust/src/tile_cache.rs
+@@ -0,0 +1,435 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! The raster tiles a scrolling page is shown from, and the cache that keeps them.
++//!
++//! Stage one: the grid and the cache bookkeeping, without rasterizing anything yet. A tile is a square
++//! of device pixels of the page's content at one scale. Scrolling moves the grid, which turns the tiles
++//! the view shows into other keys, so a tile that scrolled into view can come from the cache instead of
++//! being painted again, and a tile whose content changed is invalidated and painted again.
++
++use std::collections::HashMap;
++
++/// The side of a tile in device pixels. Chosen so that a 1080-pixel-wide phone shows whole tiles with
++/// little waste, while a tile stays small enough to paint and upload quickly.
++pub const TILE_SIDE: i32 = 512;
++
++/// A rectangle of device pixels. Kept local so the tile bookkeeping has no dependency on the painter.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct Rect {
++    pub x: i32,
++    pub y: i32,
++    pub width: i32,
++    pub height: i32,
++}
++
++impl Rect {
++    pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
++        Self { x, y, width, height }
++    }
++
++    pub const fn is_empty(self) -> bool {
++        self.width <= 0 || self.height <= 0
++    }
++
++    pub const fn right(self) -> i32 {
++        self.x + self.width
++    }
++
++    pub const fn bottom(self) -> i32 {
++        self.y + self.height
++    }
++}
++
++/// What identifies the content of one tile: where the grid of the page puts it, and at what scale.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
++pub struct TileKey {
++    /// The scrolling box of the page the tile belongs to.
++    pub scroll_node: u64,
++    /// The device-pixel scale the content was rasterized at, in 1/1024ths, so that the key stays an integer.
++    pub scale_bits: u32,
++    /// The column of the grid.
++    pub column: i32,
++    /// The row of the grid.
++    pub row: i32,
++}
++
++impl TileKey {
++    pub fn new(scroll_node: u64, scale: f32, column: i32, row: i32) -> Self {
++        Self {
++            scroll_node,
++            scale_bits: (scale.max(0.01) * 1024.0).round() as u32,
++            column,
++            row,
++        }
++    }
++
++    /// The tile's place in the page's device-pixel space, before scrolling.
++    pub fn grid_rect(&self) -> Rect {
++        Rect::new(self.column * TILE_SIDE, self.row * TILE_SIDE, TILE_SIDE, TILE_SIDE)
++    }
++}
++
++/// The tiles the view of one scrolling box shows: a rectangle of device pixels in the page, which the
++/// scroll offset moves over the grid.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct TileGrid {
++    pub scroll_node: u64,
++    pub scale_bits: u32,
++    /// The device-pixel rectangle of the page the view shows, scrolled.
++    pub visible_rect: Rect,
++}
++
++impl TileGrid {
++    pub fn new(scroll_node: u64, scale: f32, visible_rect: Rect) -> Self {
++        Self {
++            scroll_node,
++            scale_bits: (scale.max(0.01) * 1024.0).round() as u32,
++            visible_rect,
++        }
++    }
++
++    /// The keys of the tiles that the view shows, in row-major order.
++    pub fn visible_tiles(&self) -> Vec<TileKey> {
++        let mut tiles = Vec::new();
++        if self.visible_rect.is_empty() {
++            return tiles;
++        }
++        let first_column = self.visible_rect.x.div_euclid(TILE_SIDE);
++        let first_row = self.visible_rect.y.div_euclid(TILE_SIDE);
++        let last_column = (self.visible_rect.right() - 1).div_euclid(TILE_SIDE);
++        let last_row = (self.visible_rect.bottom() - 1).div_euclid(TILE_SIDE);
++        for row in first_row..=last_row {
++            for column in first_column..=last_column {
++                tiles.push(TileKey {
++                    scroll_node: self.scroll_node,
++                    scale_bits: self.scale_bits,
++                    column,
++                    row,
++                });
++            }
++        }
++        tiles
++    }
++
++    pub fn tile_count(&self) -> (i32, i32) {
++        if self.visible_rect.is_empty() {
++            return (0, 0);
++        }
++        let columns = (self.visible_rect.right() - 1).div_euclid(TILE_SIDE) - self.visible_rect.x.div_euclid(TILE_SIDE) + 1;
++        let rows = (self.visible_rect.bottom() - 1).div_euclid(TILE_SIDE) - self.visible_rect.y.div_euclid(TILE_SIDE) + 1;
++        (columns, rows)
++    }
++}
++
++/// What the cache answers for one frame.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub struct TileCacheFrame {
++    pub requested: usize,
++    pub hits: usize,
++    pub misses: usize,
++    pub invalidated: usize,
++    pub evicted: usize,
++    pub bytes: usize,
++}
++
++impl TileCacheFrame {
++    pub fn hit_rate(&self) -> f32 {
++        if self.requested == 0 {
++            return 0.0;
++        }
++        self.hits as f32 / self.requested as f32
++    }
++}
++
++/// The counters of every frame since the last report.
++#[derive(Clone, Copy, Debug, Default)]
++pub struct TileCacheTotals {
++    pub frames: u64,
++    pub requested: u64,
++    pub hits: u64,
++    pub misses: u64,
++    pub invalidated: u64,
++    pub evicted: u64,
++    pub peak_bytes: usize,
++    pub bytes: usize,
++}
++
++impl TileCacheTotals {
++    pub fn record(&mut self, frame: TileCacheFrame) {
++        self.frames += 1;
++        self.requested += frame.requested as u64;
++        self.hits += frame.hits as u64;
++        self.misses += frame.misses as u64;
++        self.invalidated += frame.invalidated as u64;
++        self.bytes = frame.bytes;
++        self.peak_bytes = self.peak_bytes.max(frame.bytes);
++    }
++
++    pub fn hit_rate(&self) -> f32 {
++        if self.requested == 0 {
++            return 0.0;
++        }
++        self.hits as f32 / self.requested as f32
++    }
++}
++
++/// One cached tile: its last use, and the display list epoch that painted it.
++struct Entry {
++    last_used: u64,
++    epoch: u64,
++}
++
++/// The tiles painted for one page, kept until the memory budget or a page change pushes them out.
++pub struct TileCache {
++    entries: HashMap<TileKey, Entry>,
++    bytes_per_tile: usize,
++    budget_bytes: usize,
++    clock: u64,
++    totals: TileCacheTotals,
++}
++
++impl TileCache {
++    /// A cache whose tiles hold RGBA pixels at `scale`, kept within `budget_bytes`.
++    pub fn new(scale: f32, budget_bytes: usize) -> Self {
++        let side = tile_side_at(scale) as usize;
++        Self {
++            entries: HashMap::new(),
++            bytes_per_tile: side * side * 4,
++            budget_bytes,
++            clock: 0,
++            totals: TileCacheTotals::default(),
++        }
++    }
++
++    pub fn bytes_per_tile(&self) -> usize {
++        self.bytes_per_tile
++    }
++
++    pub fn totals(&self) -> &TileCacheTotals {
++        &self.totals
++    }
++
++    pub fn len(&self) -> usize {
++        self.entries.len()
++    }
++
++    pub fn is_empty(&self) -> bool {
++        self.entries.is_empty()
++    }
++
++    /// Answers which of the tiles the view shows are ready, touching the ones that are. A tile painted
++    /// for another epoch of the display list counts as changed and leaves the cache.
++    pub fn frame(&mut self, grid: &TileGrid, epoch: u64) -> (TileCacheFrame, Vec<TileKey>) {
++        self.clock += 1;
++        let clock = self.clock;
++        let tiles = grid.visible_tiles();
++        let mut frame = TileCacheFrame {
++            requested: tiles.len(),
++            ..Default::default()
++        };
++        let mut ready = Vec::with_capacity(tiles.len());
++        let mut stale = Vec::new();
++
++        for key in &tiles {
++            match self.entries.get(key) {
++                Some(entry) if entry.epoch == epoch => frame.hits += 1,
++                Some(_) => {
++                    frame.invalidated += 1;
++                    stale.push(*key);
++                }
++                None => frame.misses += 1,
++            }
++        }
++
++        for key in stale {
++            self.entries.remove(&key);
++        }
++        for key in &tiles {
++            if let Some(entry) = self.entries.get_mut(key)
++                && entry.epoch == epoch
++            {
++                entry.last_used = clock;
++                ready.push(*key);
++            }
++        }
++
++        frame.evicted = self.enforce_budget();
++        frame.bytes = self.bytes();
++        self.totals.evicted += frame.evicted as u64;
++        self.totals.record(frame);
++        (frame, ready)
++    }
++
++    /// Keeps a tile that was painted for the given epoch, making room by dropping the least recently
++    /// used tiles.
++    pub fn insert(&mut self, key: TileKey, epoch: u64) {
++        self.clock += 1;
++        self.entries.insert(
++            key,
++            Entry {
++                last_used: self.clock,
++                epoch,
++            },
++        );
++        let evicted = self.enforce_budget();
++        self.totals.evicted += evicted as u64;
++        self.totals.bytes = self.bytes();
++        self.totals.peak_bytes = self.totals.peak_bytes.max(self.totals.bytes);
++    }
++
++    /// Forgets every tile that the given rectangle of the page touches, which changed.
++    pub fn invalidate(&mut self, rect: Rect) -> usize {
++        if rect.is_empty() {
++            return 0;
++        }
++        let first_column = rect.x.div_euclid(TILE_SIDE);
++        let first_row = rect.y.div_euclid(TILE_SIDE);
++        let last_column = (rect.right() - 1).div_euclid(TILE_SIDE);
++        let last_row = (rect.bottom() - 1).div_euclid(TILE_SIDE);
++        let mut dropped = 0;
++        self.entries.retain(|key, _| {
++            let touched =
++                key.column >= first_column && key.column <= last_column && key.row >= first_row && key.row <= last_row;
++            if touched {
++                dropped += 1;
++            }
++            !touched
++        });
++        let frame = TileCacheFrame {
++            invalidated: dropped,
++            bytes: self.bytes(),
++            ..Default::default()
++        };
++        self.totals.record(frame);
++        dropped
++    }
++
++    pub fn clear(&mut self) {
++        self.entries.clear();
++    }
++
++    fn bytes(&self) -> usize {
++        self.entries.len() * self.bytes_per_tile
++    }
++
++    fn enforce_budget(&mut self) -> usize {
++        if self.bytes() <= self.budget_bytes {
++            return 0;
++        }
++        let mut evicted = 0;
++        while self.bytes() > self.budget_bytes && !self.entries.is_empty() {
++            let Some(victim) = self.entries.iter().min_by_key(|(_, entry)| entry.last_used).map(|(key, _)| *key) else {
++                break;
++            };
++            self.entries.remove(&victim);
++            evicted += 1;
++        }
++        evicted
++    }
++}
++
++/// The side of a tile in device pixels at the given scale.
++pub fn tile_side_at(scale: f32) -> i32 {
++    ((TILE_SIDE as f32 * scale.max(0.01)).round() as i32).clamp(1, 8192)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn grid(scroll_node: u64, x: i32, y: i32, width: i32, height: i32) -> TileGrid {
++        TileGrid::new(scroll_node, 1.0, Rect::new(x, y, width, height))
++    }
++
++    #[test]
++    fn a_viewport_is_covered_by_the_tiles_that_hold_it() {
++        let grid = grid(1, 0, 0, 1080, 2285);
++        let tiles = grid.visible_tiles();
++        assert_eq!(grid.tile_count(), (3, 5));
++        assert_eq!(tiles.len(), 15);
++        assert_eq!((tiles[0].column, tiles[0].row), (0, 0));
++        assert_eq!(tiles[2].column, 2);
++        assert_eq!(tiles[12].row, 4);
++        assert!(tiles.iter().all(|tile| tile.scroll_node == 1));
++    }
++
++    #[test]
++    fn scrolling_turns_whole_rows_of_tiles_into_other_keys() {
++        let top = grid(1, 0, 0, 1080, 2285).visible_tiles();
++        let scrolled = grid(1, 0, TILE_SIDE, 1080, 2285).visible_tiles();
++        let shared = top.iter().filter(|tile| scrolled.contains(tile)).count();
++        assert_eq!(shared, 3 * 4);
++    }
++
++    #[test]
++    fn a_tile_is_a_hit_once_painted_and_a_miss_before() {
++        let mut cache = TileCache::new(1.0, 1024 * 1024 * 64);
++        let grid = grid(1, 0, 0, 1080, 2285);
++        let epoch = 7;
++
++        let (frame, ready) = cache.frame(&grid, epoch);
++        assert_eq!(frame.misses, 15);
++        assert!(ready.is_empty());
++
++        for tile in grid.visible_tiles() {
++            cache.insert(tile, epoch);
++        }
++
++        let (frame, ready) = cache.frame(&grid, epoch);
++        assert_eq!(frame.hits, 15);
++        assert_eq!(ready.len(), 15);
++        assert!(frame.hit_rate() > 0.99);
++    }
++
++    #[test]
++    fn a_new_epoch_of_the_display_list_invalidates_what_it_painted() {
++        let mut cache = TileCache::new(1.0, 1024 * 1024 * 64);
++        let grid = grid(1, 0, 0, 1080, 2285);
++        for tile in grid.visible_tiles() {
++            cache.insert(tile, 1);
++        }
++        let (frame, ready) = cache.frame(&grid, 2);
++        assert_eq!(frame.hits, 0);
++        assert_eq!(frame.invalidated, 15);
++        assert!(ready.is_empty());
++    }
++
++    #[test]
++    fn changing_part_of_the_page_forgets_only_the_tiles_it_touches() {
++        let mut cache = TileCache::new(1.0, 1024 * 1024 * 64);
++        let grid = grid(1, 0, 0, 1080, 2285);
++        for tile in grid.visible_tiles() {
++            cache.insert(tile, 1);
++        }
++        let before = cache.len();
++        let dropped = cache.invalidate(Rect::new(0, 0, TILE_SIDE, TILE_SIDE));
++        assert_eq!(dropped, 1);
++        assert_eq!(cache.len(), before - 1);
++        let (frame, _) = cache.frame(&grid, 1);
++        assert_eq!(frame.hits, 14);
++        assert_eq!(frame.misses, 1);
++    }
++
++    #[test]
++    fn the_budget_pushes_out_the_tiles_used_longest_ago() {
++        let mut cache = TileCache::new(1.0, 3 * 512 * 512 * 4);
++        for row in 0..5 {
++            for column in 0..3 {
++                cache.insert(TileKey::new(1, 1.0, column, row), 1);
++            }
++        }
++        assert!(cache.len() <= 3);
++        assert!(cache.totals().evicted >= 12);
++    }
++
++    #[test]
++    fn a_tile_carries_the_scale_of_the_frame_it_was_painted_at() {
++        let key = TileKey::new(1, 2.75, 3, 4);
++        assert_eq!(key.scale_bits, 2816);
++        assert_eq!(tile_side_at(2.75), 1408);
++    }
++}

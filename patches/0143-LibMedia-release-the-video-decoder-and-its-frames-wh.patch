@@ -1,0 +1,176 @@
+From 333595830433d7f42b2572ec4fdc068aefb984e7 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 18:50:46 +1000
+Subject: [PATCH 143/149] LibMedia: release the video decoder and its frames
+ when the pipeline halts with an error
+
+---
+ .../Producers/DecodedVideoProducer.cpp        | 11 +++++++++
+ .../MediaCodec/MediaCodecVideoDecoder.cpp     |  2 ++
+ Services/MediaServer/ConnectionFromClient.cpp | 10 ++++++++
+ Services/MediaServer/ConnectionFromClient.h   |  3 +++
+ Services/MediaServer/PlaybackSession.cpp      | 24 ++++++++++++++++++-
+ Services/MediaServer/PlaybackSession.h        |  3 +++
+ 6 files changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+index f8ee7d65d6..871bef7eaa 100644
+--- a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
++++ b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+@@ -32,9 +32,11 @@ DecoderErrorOr<NonnullRefPtr<DecodedVideoProducer>> DecodedVideoProducer::try_cr
+             thread_data->handle_seek();
+             thread_data->push_data_and_decode_some_frames();
+         }
++        warnln("MEDIA-LIFETIME: поток декодирования выходит (ранее был остановлен: {})", thread_data->should_thread_exit());
+         thread_data->release_decoder();
+         return 0;
+     }));
++    warnln("MEDIA-LIFETIME: поток декодирования запущен");
+     thread->start();
+     thread->detach();
+ 
+@@ -137,6 +139,15 @@ void DecodedVideoProducer::ThreadData::enter_halting_state(PipelineStatus status
+ 
+     VERIFY(status == PipelineStatus::EndOfStream || status == PipelineStatus::Error);
+     m_current_halting_status = status;
++    if (status == PipelineStatus::Error && m_decode_thread_id.is_current_thread()) {
++        // The pipeline cannot decode further before a seek resubmits a keyframe, which recreates the decoder. Keeping the
++        // decoder and the frames it queued holds the codec's buffers and the decoded frames for as long as the page keeps
++        // the element, which on a device with a hardware decoder is hundreds of megabytes for a video that already
++        // failed. Releasing them here costs a re-creation on the next seek and nothing before that.
++        m_queue.clear();
++        m_last_queued_frame.clear();
++        m_decoder.clear();
++    }
+     dispatch_wake_if_needed_while_locked();
+     if (error.has_value()) {
+         invoke_on_main_thread_while_locked([error = error.release_value()](auto const& self) mutable {
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+index 130eab039f..3275c3ee1c 100644
+--- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+@@ -239,10 +239,12 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(CodecID codec_id, ReadonlyBytes c
+     , m_frame_pool(move(frame_pool))
+     , m_high_dynamic_range_metadata_tracker(codec_id, codec_initialization_data)
+ {
++    warnln("MEDIA-LIFETIME: декодер MediaCodec {} создан", to_underlying(codec_id));
+ }
+ 
+ MediaCodecVideoDecoder::~MediaCodecVideoDecoder()
+ {
++    warnln("MEDIA-LIFETIME: декодер MediaCodec {} уничтожен", to_underlying(m_codec_id));
+     if (m_codec != nullptr) {
+         // The statuses only say that a codec that never started cannot be stopped, which is not a failure here.
+         AMediaCodec_stop(m_codec);
+diff --git a/Services/MediaServer/ConnectionFromClient.cpp b/Services/MediaServer/ConnectionFromClient.cpp
+index 66368d38c3..f56c1c124b 100644
+--- a/Services/MediaServer/ConnectionFromClient.cpp
++++ b/Services/MediaServer/ConnectionFromClient.cpp
+@@ -8,6 +8,7 @@
+ #include <AK/HashMap.h>
+ #include <AK/NeverDestroyed.h>
+ #include <AK/NumericLimits.h>
++#include <LibCore/File.h>
+ #include <LibCore/Process.h>
+ #include <LibMedia/DecodeAudioStream.h>
+ #include <LibMedia/IncrementallyPopulatedStream.h>
+@@ -39,6 +40,15 @@ ConnectionFromClient::ConnectionFromClient(NonnullOwnPtr<IPC::Transport> transpo
+     , m_role(role)
+ {
+     s_connections->set(client_id(), *this);
++
++    if (m_role == Role::Controller) {
++        m_memory_report_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(5), [this] {
++            warnln("MEDIA-MEM-RSS: сессий={}", m_playback_sessions.size());
++            for (auto const& entry : m_playback_sessions)
++                entry.value->report_memory();
++        });
++        m_memory_report_timer->start();
++    }
+ }
+ 
+ ConnectionFromClient::~ConnectionFromClient() = default;
+diff --git a/Services/MediaServer/ConnectionFromClient.h b/Services/MediaServer/ConnectionFromClient.h
+index f8778e6388..559b8c0c7a 100644
+--- a/Services/MediaServer/ConnectionFromClient.h
++++ b/Services/MediaServer/ConnectionFromClient.h
+@@ -9,6 +9,7 @@
+ #include <AK/HashMap.h>
+ #include <AK/NonnullOwnPtr.h>
+ #include <AK/NonnullRefPtr.h>
++#include <LibCore/Timer.h>
+ #include <AK/RefPtr.h>
+ #include <LibIPC/ConnectionFromClient.h>
+ #include <LibIPC/TransportHandle.h>
+@@ -110,6 +111,8 @@ private:
+     u64 m_next_video_decoder_server_transport_request_id { 1 };
+ 
+     HashMap<u64, NonnullOwnPtr<PlaybackSession>> m_playback_sessions;
++    // MEDIA-MEM: раз в 5 секунд пишет, сколько памяти держит процесс и его сессии.
++    RefPtr<Core::Timer> m_memory_report_timer;
+     HashMap<u64, NonnullRefPtr<Media::IncrementallyPopulatedStream>> m_media_streams;
+     RefPtr<Media::VideoPresentationServerConnection> m_video_presentation_connection;
+ };
+diff --git a/Services/MediaServer/PlaybackSession.cpp b/Services/MediaServer/PlaybackSession.cpp
+index 19fe38ec7e..1603ec22ee 100644
+--- a/Services/MediaServer/PlaybackSession.cpp
++++ b/Services/MediaServer/PlaybackSession.cpp
+@@ -23,6 +23,7 @@ PlaybackSession::PlaybackSession(ConnectionFromClient& connection, u64 id, Audio
+     , m_audio_output_session(Audio::OutputSession::create(audio_group))
+     , m_manager(Media::PlaybackManager::create(Media::AudioOutputFactory::create(m_audio_output_session)))
+ {
++    warnln("MEDIA-LIFETIME: сессия {} создана", id);
+     m_manager->on_playback_state_change = [this] {
+         report_playback_state();
+     };
+@@ -50,7 +51,10 @@ PlaybackSession::PlaybackSession(ConnectionFromClient& connection, u64 id, Audio
+     m_connection.async_playback_session_clock_changed(m_id, m_manager->time_reader());
+ }
+ 
+-PlaybackSession::~PlaybackSession() = default;
++PlaybackSession::~PlaybackSession()
++{
++    warnln("MEDIA-LIFETIME: сессия {} уничтожена", m_id);
++}
+ 
+ void PlaybackSession::report_playback_state()
+ {
+@@ -59,6 +63,24 @@ void PlaybackSession::report_playback_state()
+     m_connection.async_playback_session_state_changed(m_id, m_applied_seek_request_id, m_manager->state(), m_manager->is_playing(), m_manager->available_data(), m_reported_playback_state_is_settled, m_manager->current_time());
+ }
+ 
++// MEDIA-MEM: сколько памяти держит одна сессия. Без такого отчёта 300-450 МБ в MediaServer
++// невозможно разложить на «буферы аппендов», «потоки» и «очереди декодера».
++void PlaybackSession::report_memory() const
++{
++    size_t pending_append_bytes = 0;
++    size_t held_messages = 0;
++    for (auto const& entry : m_source_buffers) {
++        pending_append_bytes += entry.value.pending_append_data.size();
++        held_messages += entry.value.held_messages.size();
++    }
++    warnln("MEDIA-MEM: сессия={} аппенды={} КБ, потоков={}, source_buffer'ов={}, удерживаемых_сообщений={}",
++        m_id,
++        pending_append_bytes / 1024,
++        m_media_stream_sources.size(),
++        m_source_buffers.size(),
++        held_messages);
++}
++
+ void PlaybackSession::report_media_stream_scan_states()
+ {
+     for (auto& [stream_id, source] : m_media_stream_sources) {
+diff --git a/Services/MediaServer/PlaybackSession.h b/Services/MediaServer/PlaybackSession.h
+index 0d3b200661..7289077902 100644
+--- a/Services/MediaServer/PlaybackSession.h
++++ b/Services/MediaServer/PlaybackSession.h
+@@ -40,6 +40,9 @@ public:
+ 
+     void add_media_stream_source(u64 stream_id, NonnullRefPtr<Media::MediaStream> const&);
+ 
++    // MEDIA-MEM: сколько данных держит сессия (буферы аппендов, потоки, удерживаемые сообщения).
++    void report_memory() const;
++
+     void seek(u64 seek_request_id, AK::Duration timestamp, Media::SeekMode);
+     void set_audio_track_enabled(u64 seek_request_id, Media::Track const&, bool enabled, bool resume_ended_playback);
+     void reserve_video_sink(u64 seek_request_id, Media::Track const&, Media::VideoSinkHandle, bool resume_ended_playback);

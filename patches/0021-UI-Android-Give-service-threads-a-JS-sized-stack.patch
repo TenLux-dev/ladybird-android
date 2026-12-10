@@ -1,7 +1,7 @@
 From 10368492ba12e11ac142478f563efe298eae2803 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 19:22:35 +1000
-Subject: [PATCH 021/139] UI/Android: Give service threads a JS-sized stack
+Subject: [PATCH 021/149] UI/Android: Give service threads a JS-sized stack
 
 ---
  .../java/org/serenityos/ladybird/LadybirdServiceBase.kt  | 9 ++++++++-

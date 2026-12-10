@@ -1,7 +1,7 @@
 From 5aaeb5874bc561894b39d20946e8d9aed9ef9bac Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 19:43:56 +1000
-Subject: [PATCH 109/139] Compositor: make the AHB GPU path actually present
+Subject: [PATCH 109/149] Compositor: make the AHB GPU path actually present
  frames (strided NEON readback)
 
 ---

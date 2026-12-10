@@ -1,7 +1,7 @@
 From 4914d690c9d6a7fa5f6643835007518ed579e249 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 00:48:37 +1000
-Subject: [PATCH 125/139] Enable the GPU compositor and zero-copy presentation
+Subject: [PATCH 125/149] Enable the GPU compositor and zero-copy presentation
  by default with CPU off-switches
 
 ---

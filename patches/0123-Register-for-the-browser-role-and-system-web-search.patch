@@ -1,7 +1,7 @@
 From d8d8641cd9574e141f5aee1bb7e0bcb5d4b4217e Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 23:42:50 +1000
-Subject: [PATCH 123/139] Register for the browser role and system web search
+Subject: [PATCH 123/149] Register for the browser role and system web search
 
 ---
  UI/Android/src/main/AndroidManifest.xml | 9 +++++++++

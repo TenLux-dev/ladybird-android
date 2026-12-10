@@ -1,7 +1,7 @@
 From 0849dd8889bf2f75bef4d19dc91cdcd6cadbc4f1 Mon Sep 17 00:00:00 2001
 From: TenLux Agent <agent@tenlux.tech>
 Date: Mon, 7 Dec 2026 13:44:52 +1000
-Subject: [PATCH 003/139] UI/Android: loading indicator, visibility state, deep
+Subject: [PATCH 003/149] UI/Android: loading indicator, visibility state, deep
  links
 
 ---

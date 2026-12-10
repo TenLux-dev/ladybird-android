@@ -1,7 +1,7 @@
 From 2bf32b3deb2fd680c0185e8fc7db12079ae5b84f Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 20:52:31 +1000
-Subject: [PATCH 028/139] UI/Android: Apply the Lucent style to the browser
+Subject: [PATCH 028/149] UI/Android: Apply the Lucent style to the browser
  chrome
 
 ---

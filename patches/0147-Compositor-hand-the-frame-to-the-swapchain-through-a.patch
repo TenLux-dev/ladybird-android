@@ -1,0 +1,115 @@
+From 52b6b1c2b456493267caa7ad75a9496fe75eef96 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 20:15:37 +1000
+Subject: [PATCH 147/149] Compositor: hand the frame to the swapchain through a
+ semaphore, so present waits for the drawing queue
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 40 ++++++++++++++++++-
+ .../Compositor/AndroidHardwareBufferSurface.h |  7 ++++
+ 2 files changed, 45 insertions(+), 2 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 67ce43a85b..1095799304 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -29,6 +29,8 @@
+ #include <core/SkRect.h>
+ #include <gpu/ganesh/GrBackendSurface.h>
+ #include <gpu/ganesh/GrDirectContext.h>
++#include <gpu/ganesh/GrBackendSemaphore.h>
++#include <gpu/ganesh/vk/GrVkBackendSemaphore.h>
+ #include <gpu/ganesh/SkSurfaceGanesh.h>
+ #include <gpu/ganesh/vk/GrVkBackendSurface.h>
+ #include <gpu/ganesh/vk/GrVkTypes.h>
+@@ -573,6 +575,14 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+     swapchain->m_destroy_swapchain = load_device<PFN_vkDestroySwapchainKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkDestroySwapchainKHR");
+     swapchain->m_acquire_next_image = load_device<PFN_vkAcquireNextImageKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkAcquireNextImageKHR");
+     swapchain->m_queue_present = load_device<PFN_vkQueuePresentKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkQueuePresentKHR");
++    swapchain->m_create_semaphore = load_device<PFN_vkCreateSemaphore>(swapchain->m_device, swapchain->m_get_device_proc, "vkCreateSemaphore");
++    swapchain->m_destroy_semaphore = load_device<PFN_vkDestroySemaphore>(swapchain->m_device, swapchain->m_get_device_proc, "vkDestroySemaphore");
++    if (swapchain->m_create_semaphore && swapchain->m_destroy_semaphore) {
++        VkSemaphoreCreateInfo semaphore_info {};
++        semaphore_info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
++        if (swapchain->m_create_semaphore(swapchain->m_device, &semaphore_info, nullptr, &swapchain->m_render_semaphore) != VK_SUCCESS)
++            swapchain->m_render_semaphore = VK_NULL_HANDLE;
++    }
+     if (!create_android_surface || !get_surface_capabilities || !create_swapchain_fn || !get_swapchain_images)
+         return Error::from_string_literal("SWAPCHAIN: не хватает функций для swapchain");
+ 
+@@ -661,6 +671,10 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+ 
+ Swapchain::~Swapchain()
+ {
++    if (m_render_semaphore != VK_NULL_HANDLE && m_destroy_semaphore) {
++        m_destroy_semaphore(m_device, m_render_semaphore, nullptr);
++        m_render_semaphore = VK_NULL_HANDLE;
++    }
+     m_image_surfaces.clear();
+     if (m_destroy_swapchain && m_swapchain)
+         m_destroy_swapchain(m_device, m_swapchain, nullptr);
+@@ -695,6 +709,10 @@ ErrorOr<void> Swapchain::present()
+     present_info.swapchainCount = 1;
+     present_info.pSwapchains = &m_swapchain;
+     present_info.pImageIndices = &m_current_image_index;
++    if (m_render_semaphore != VK_NULL_HANDLE) {
++        present_info.waitSemaphoreCount = 1;
++        present_info.pWaitSemaphores = &m_render_semaphore;
++    }
+     auto result = m_queue_present(m_queue, &present_info);
+     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+         return Error::from_string_literal("SWAPCHAIN: present не удался");
+@@ -924,8 +942,26 @@ void SwapchainSurface::flush_and_present()
+         return;
+ 
+     auto started = MonotonicTime::now();
+-    // kNo: не блокируем CPU на завершении GPU; презентация синхронизируется очередью.
+-    m_backend->sk_context()->flushAndSubmit(m_current_surface, GrSyncCpu::kNo);
++    // Кадр должен быть дорисован до того, как его покажет swapchain: очередь презентации ждёт семафор, который очередь
++    // рисования поднимает по завершении кадра, а сам кадр уходит в layout презентации. Без этого swapchain мог показать
++    // недорисованное изображение — это видно на экране как мерцание и полосы, которых нет ни в одном скриншоте, потому
++    // что скриншот читает уже собранный кадр, а разрыв живёт только в момент показа.
++    auto* context = m_backend->sk_context();
++    GrFlushInfo flush_info;
++    GrBackendSemaphore signal_semaphore;
++    bool semaphore_will_be_signalled = false;
++    if (m_swapchain->render_semaphore() != VK_NULL_HANDLE) {
++        signal_semaphore = GrBackendSemaphores::MakeVk(m_swapchain->render_semaphore());
++        flush_info.fNumSemaphores = 1;
++        flush_info.fSignalSemaphores = &signal_semaphore;
++        semaphore_will_be_signalled = true;
++    }
++    auto submitted = context->flush(m_current_surface, SkSurfaces::BackendSurfaceAccess::kPresent, flush_info);
++    context->submit();
++    if (semaphore_will_be_signalled && submitted != GrSemaphoresSubmitted::kYes) {
++        // Семафор не поднят — очередь презентации ждала бы его вечно, поэтому этот кадр показываем без ожидания.
++        warnln("SWAPCHAIN-SURFACE: семафор кадра не отправлен, показываем без синхронизации");
++    }
+     auto flushed = MonotonicTime::now();
+     if (auto result = m_swapchain->present(); result.is_error()) {
+         warnln("SWAPCHAIN-SURFACE: present не удался");
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index a1338f5d5a..b9f2a65660 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -148,6 +148,10 @@ public:
+     ErrorOr<VkImage> acquire_next_image();
+     ErrorOr<void> present();
+ 
++    // Семафор, который очередь рисования поднимает, когда кадр дописан: очередь презентации ждёт его, поэтому
++    // swapchain не может показать недорисованное изображение.
++    VkSemaphore render_semaphore() const { return m_render_semaphore; }
++
+     // Skia-поверхность текущего изображения: создаётся один раз на изображение и живёт
+     // до уничтожения swapchain (иначе разрушение обёртки между кадрами роняет Skia).
+     SkSurface* surface_for_current_image(RefPtr<Gfx::SkiaBackendContext> const&);
+@@ -171,6 +175,9 @@ private:
+     PFN_vkQueuePresentKHR m_queue_present { nullptr };
+     VkQueue m_queue { VK_NULL_HANDLE };
+     PFN_vkGetDeviceProcAddr m_get_device_proc { nullptr };
++    PFN_vkCreateSemaphore m_create_semaphore { nullptr };
++    PFN_vkDestroySemaphore m_destroy_semaphore { nullptr };
++    VkSemaphore m_render_semaphore { VK_NULL_HANDLE };
+     VkInstance m_instance { VK_NULL_HANDLE };
+ };
+ 

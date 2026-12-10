@@ -1,7 +1,7 @@
 From 7357663599c4bb80f4001a50b94a76459e159d04 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 19:00:21 +1000
-Subject: [PATCH 018/139] UI/Android: Show site favicons on the start page
+Subject: [PATCH 018/149] UI/Android: Show site favicons on the start page
  tiles
 
 ---

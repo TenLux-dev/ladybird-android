@@ -1,7 +1,7 @@
 From e5f95761ae270ca96f9a21686a573045561dbff2 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 04:00:59 +1000
-Subject: [PATCH 131/139] UI/Android: deliver taps to pages as real touch
+Subject: [PATCH 131/149] UI/Android: deliver taps to pages as real touch
  events
 
 ---

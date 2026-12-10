@@ -1,7 +1,7 @@
 From 60a38c941ab135a4d1550f4736e54b9994e8b38c Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 16:02:04 +1000
-Subject: [PATCH 072/139] UI/Android: Report a service that never finished
+Subject: [PATCH 072/149] UI/Android: Report a service that never finished
  connecting
 
 ---

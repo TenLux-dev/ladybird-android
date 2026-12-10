@@ -1,0 +1,116 @@
+From cbb8e4dd912c8fdac9964fdcdb7296a4f89e8fb5 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 19:41:07 +1000
+Subject: [PATCH 145/149] WebContent: report what the GC and the process hold
+ when perf stats are asked for
+
+---
+ Services/WebContent/main.cpp                  | 35 +++++++++++++++++++
+ UI/Android/src/main/cpp/WebContentService.cpp | 34 ++++++++++++++++++
+ 2 files changed, 69 insertions(+)
+
+diff --git a/Services/WebContent/main.cpp b/Services/WebContent/main.cpp
+index e45c9ec4ba..5e1e4ad0c5 100644
+--- a/Services/WebContent/main.cpp
++++ b/Services/WebContent/main.cpp
+@@ -16,6 +16,9 @@
+ #include <LibCore/Process.h>
+ #include <LibCore/Resource.h>
+ #include <LibCore/StatsLog.h>
++#include <LibCore/Timer.h>
++#include <LibCore/File.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <LibCore/System.h>
+ #include <LibCore/TimeZone.h>
+ #include <LibCrypto/OpenSSL.h>
+@@ -346,6 +349,38 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+     install_crash_signal_handlers();
+ 
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
++
++#    if defined(AK_OS_ANDROID)
++    // WC-MEM-STATS: раз в 5 секунд пишет, из чего состоит память процесса. Числа берутся из GC (сколько держат
++    // JS-объекты и внешние буферы) и из /proc (сколько занято процессом), чтобы утечку можно было отнести к слою.
++    if (FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv)) {
++        Web::Bindings::main_thread_vm().heap().enable_stats();
++        static NeverDestroyed<RefPtr<Core::Timer>> stats_timer;
++        *stats_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(5), [] {
++            JsonObject values;
++            Web::Bindings::main_thread_vm().heap().add_stats(values);
++            size_t resident_kb = 0;
++            if (auto file = Core::File::open("/proc/self/statm"sv, Core::File::OpenMode::Read); !file.is_error()) {
++                if (auto contents = file.value()->read_until_eof(); !contents.is_error()) {
++                    auto parts = StringView { contents.value() }.split_view(' ');
++                    size_t index = 0;
++                    for (auto const& part : parts) {
++                        if (index++ == 1) {
++                            resident_kb = part.to_number<size_t>().value_or(0) * 4;
++                            break;
++                        }
++                    }
++                }
++            }
++            warnln("WC-MEM-STATS: процесс={} КБ, gc_блоки={} КБ, gc_ячейки={} КБ, gc_внешние={} КБ",
++                resident_kb,
++                values.get_integer<u64>("gc.heap_block_bytes"sv).value_or(0) / 1024,
++                values.get_integer<u64>("gc.live_cell_bytes"sv).value_or(0) / 1024,
++                values.get_integer<u64>("gc.live_external_bytes"sv).value_or(0) / 1024);
++        });
++        (*stats_timer)->start();
++    }
++#    endif
+     auto process_state = TRY(initialize_process(arguments));
+     return event_loop.exec();
+ }
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 3580b3b0d0..e083874f8e 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -6,6 +6,9 @@
+ 
+ #include "WebContentService.h"
+ #include "LadybirdServiceBase.h"
++#include <AK/JsonObject.h>
++#include <LibCore/File.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <AK/LexicalPath.h>
+ #include <LibCore/ArgsParser.h>
+ #include <LibCore/EventLoop.h>
+@@ -219,6 +222,37 @@ int run_web_content_process(int ipc_socket)
+     // Диагностический таймер (2 с) убран: он шумел в logcat и тратил батарею.
+     // Event loop сервиса по-прежнему прокачивается через ALooperEventLoopImplementation.
+ 
++    // WC-MEM-STATS: раз в 5 секунд пишет, из чего состоит память процесса WebContent. Числа берутся из GC
++    // (сколько держат JS-объекты и внешние буферы) и из /proc (сколько занято процессом), чтобы утечку можно было
++    // отнести к слою, а не гадать.
++    if (FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv)) {
++        Web::Bindings::main_thread_vm().heap().enable_stats();
++        static NeverDestroyed<RefPtr<Core::Timer>> s_memory_report_timer;
++        *s_memory_report_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(5), [] {
++            JsonObject values;
++            Web::Bindings::main_thread_vm().heap().add_stats(values);
++            size_t resident_kb = 0;
++            if (auto file = Core::File::open("/proc/self/statm"sv, Core::File::OpenMode::Read); !file.is_error()) {
++                if (auto contents = file.value()->read_until_eof(); !contents.is_error()) {
++                    size_t index = 0;
++                    for (auto const& part : StringView { contents.value() }.split_view(' ')) {
++                        if (index++ == 1) {
++                            resident_kb = part.to_number<size_t>().value_or(0) * 4;
++                            break;
++                        }
++                    }
++                }
++            }
++            warnln("WC-MEM-STATS: процесс={} КБ, gc_блоки={} КБ, gc_ячейки={} КБ, gc_внешние={} КБ, коллекций={}",
++                resident_kb,
++                values.get_integer<u64>("gc.heap_block_bytes"sv).value_or(0) / 1024,
++                values.get_integer<u64>("gc.live_cell_bytes"sv).value_or(0) / 1024,
++                values.get_integer<u64>("gc.live_external_bytes"sv).value_or(0) / 1024,
++                values.get_integer<u64>("gc.collections"sv).value_or(0));
++        });
++        (*s_memory_report_timer)->start();
++    }
++
+ *s_loop_weak = Core::EventLoop::current_weak();
+     setup_client_connection(ipc_socket);
+ 

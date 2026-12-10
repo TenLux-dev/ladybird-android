@@ -1,7 +1,7 @@
 From 37159d62d16d11bd1f7441567aa1c11aa1612fc9 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 00:37:43 +1000
-Subject: [PATCH 090/139] UI/Android: Show update download progress and retry
+Subject: [PATCH 090/149] UI/Android: Show update download progress and retry
  right after a failure
 
 ---

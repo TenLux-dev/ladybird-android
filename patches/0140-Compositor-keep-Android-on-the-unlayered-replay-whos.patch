@@ -1,0 +1,40 @@
+From 26ef206b0893e5c931d0195b896244c6a4a5bd7b Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 16:24:46 +1000
+Subject: [PATCH 140/149] Compositor: keep Android on the unlayered replay,
+ whose frames never go stale under the async scroll
+
+---
+ Services/Compositor/AndroidHardwareBufferSurface.cpp | 1 +
+ Services/Compositor/Rust/src/presenting/mod.rs       | 6 +++++-
+ 2 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index bfde6caea7..5369dfcd60 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -822,6 +822,7 @@ bool SwapchainSurface::begin_frame()
+         warnln("SWAPCHAIN-SURFACE: acquire не удался");
+         return false;
+     }
++
+     m_current_surface = m_swapchain->surface_for_current_image(m_backend);
+     if (!m_current_surface) {
+         warnln("SWAPCHAIN-SURFACE: нет поверхности для изображения");
+diff --git a/Services/Compositor/Rust/src/presenting/mod.rs b/Services/Compositor/Rust/src/presenting/mod.rs
+index e7e0fc822b..a80933611a 100644
+--- a/Services/Compositor/Rust/src/presenting/mod.rs
++++ b/Services/Compositor/Rust/src/presenting/mod.rs
+@@ -791,7 +791,11 @@ impl ContextPresenting {
+         mut damage_rect: IntRect,
+         layer_update: &mut layers::LayerUpdate,
+     ) {
+-        if layer_update.has_plan() {
++        // On Android the compositor presents by blitting a store into the swapchain every frame,
++        // and the cached layer surfaces of this path went stale under the async scroll: heavy pages
++        // showed white bands after a fling. Replaying the whole display list each frame is cheap here
++        // (paint p50 under a millisecond) and always complete, so Android keeps the unlayered path.
++        if layer_update.has_plan() && !cfg!(target_os = "android") {
+             if self.paint_layered_frame(env, surface, frame, damage_rect, layer_update) {
+                 return;
+             }

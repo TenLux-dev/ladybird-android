@@ -1,0 +1,316 @@
+From a90156f2f3306b90bc9b0584352ccd7341426143 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 18:58:09 +1000
+Subject: [PATCH 144/149] Compositor: harden the tile cache bookkeeping, and
+ quiet the media lifetime logs
+
+---
+ .../Producers/DecodedVideoProducer.cpp        | 14 ++-
+ .../MediaCodec/MediaCodecVideoDecoder.cpp     | 14 ++-
+ Services/Compositor/Rust/src/tile_cache.rs    | 91 +++++++++++++++++--
+ Services/MediaServer/PlaybackSession.cpp      | 14 ++-
+ 4 files changed, 117 insertions(+), 16 deletions(-)
+
+diff --git a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+index 871bef7eaa..7f2a69f025 100644
+--- a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
++++ b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <LibCore/EventLoop.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <LibMedia/Demuxer.h>
+ #include <LibMedia/PipelineStatus.h>
+ #include <LibMedia/Sinks/VideoSink.h>
+@@ -17,6 +18,13 @@
+ 
+ namespace Media {
+ 
++
++static bool media_perf_logging_enabled()
++{
++    static bool enabled = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
++    return enabled;
++}
++
+ DecoderErrorOr<NonnullRefPtr<DecodedVideoProducer>> DecodedVideoProducer::try_create(Core::EventLoop& main_thread_event_loop, NonnullRefPtr<Demuxer> const& demuxer, Track const& track, AK::Duration auto_suspend_idle_timeout)
+ {
+     TRY(demuxer->create_context_for_track(track));
+@@ -32,11 +40,13 @@ DecoderErrorOr<NonnullRefPtr<DecodedVideoProducer>> DecodedVideoProducer::try_cr
+             thread_data->handle_seek();
+             thread_data->push_data_and_decode_some_frames();
+         }
+-        warnln("MEDIA-LIFETIME: поток декодирования выходит (ранее был остановлен: {})", thread_data->should_thread_exit());
++        if (media_perf_logging_enabled())
++            warnln("MEDIA-LIFETIME: поток декодирования выходит");
+         thread_data->release_decoder();
+         return 0;
+     }));
+-    warnln("MEDIA-LIFETIME: поток декодирования запущен");
++    if (media_perf_logging_enabled())
++        warnln("MEDIA-LIFETIME: поток декодирования запущен");
+     thread->start();
+     thread->detach();
+ 
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+index 3275c3ee1c..5973171665 100644
+--- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+@@ -12,6 +12,7 @@
+ #include <AK/NeverDestroyed.h>
+ #include <AK/ScopeGuard.h>
+ #include <LibGfx/YUVData.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <LibMediaCodecs/Codecs/H264.h>
+ #include <LibMediaCodecs/Codecs/H265.h>
+ #include <LibMediaCodecs/Codecs/NALUnit.h>
+@@ -184,6 +185,13 @@ Optional<H264PictureGeometry> geometry_from_h264_sequence_parameter_set(Readonly
+ 
+ }
+ 
++
++static bool media_perf_logging_enabled()
++{
++    static bool enabled = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
++    return enabled;
++}
++
+ Optional<DecoderCapabilities> MediaCodecVideoDecoder::capabilities(ParsedCodec const& codec)
+ {
+     if (!mime_type_for_codec(codec.codec_id()))
+@@ -239,12 +247,14 @@ MediaCodecVideoDecoder::MediaCodecVideoDecoder(CodecID codec_id, ReadonlyBytes c
+     , m_frame_pool(move(frame_pool))
+     , m_high_dynamic_range_metadata_tracker(codec_id, codec_initialization_data)
+ {
+-    warnln("MEDIA-LIFETIME: декодер MediaCodec {} создан", to_underlying(codec_id));
++    if (media_perf_logging_enabled())
++        warnln("MEDIA-LIFETIME: декодер MediaCodec {} создан", to_underlying(codec_id));
+ }
+ 
+ MediaCodecVideoDecoder::~MediaCodecVideoDecoder()
+ {
+-    warnln("MEDIA-LIFETIME: декодер MediaCodec {} уничтожен", to_underlying(m_codec_id));
++    if (media_perf_logging_enabled())
++        warnln("MEDIA-LIFETIME: декодер MediaCodec {} уничтожен", to_underlying(m_codec_id));
+     if (m_codec != nullptr) {
+         // The statuses only say that a codec that never started cannot be stopped, which is not a failure here.
+         AMediaCodec_stop(m_codec);
+diff --git a/Services/Compositor/Rust/src/tile_cache.rs b/Services/Compositor/Rust/src/tile_cache.rs
+index a1d2aa39dc..65f32ef53c 100755
+--- a/Services/Compositor/Rust/src/tile_cache.rs
++++ b/Services/Compositor/Rust/src/tile_cache.rs
+@@ -35,12 +35,14 @@ impl Rect {
+         self.width <= 0 || self.height <= 0
+     }
+ 
++    /// The coordinate the rectangle ends at, saturated rather than wrapped: a rectangle that runs past the edge of
++    /// the coordinate space still has to name the tiles it touches, and wrapping would name the wrong ones.
+     pub const fn right(self) -> i32 {
+-        self.x + self.width
++        self.x.saturating_add(self.width)
+     }
+ 
+     pub const fn bottom(self) -> i32 {
+-        self.y + self.height
++        self.y.saturating_add(self.height)
+     }
+ }
+ 
+@@ -57,11 +59,18 @@ pub struct TileKey {
+     pub row: i32,
+ }
+ 
++/// The scale of a tile in 1/1024ths, which keeps the key an integer. A scale that is not a finite number cannot name
++/// any raster, so it falls back to the smallest one that is supported.
++fn scale_bits_of(scale: f32) -> u32 {
++    let scale = if scale.is_finite() { scale.max(0.01) } else { 0.01 };
++    (scale * 1024.0).round() as u32
++}
++
+ impl TileKey {
+     pub fn new(scroll_node: u64, scale: f32, column: i32, row: i32) -> Self {
+         Self {
+             scroll_node,
+-            scale_bits: (scale.max(0.01) * 1024.0).round() as u32,
++            scale_bits: scale_bits_of(scale),
+             column,
+             row,
+         }
+@@ -87,7 +96,7 @@ impl TileGrid {
+     pub fn new(scroll_node: u64, scale: f32, visible_rect: Rect) -> Self {
+         Self {
+             scroll_node,
+-            scale_bits: (scale.max(0.01) * 1024.0).round() as u32,
++            scale_bits: scale_bits_of(scale),
+             visible_rect,
+         }
+     }
+@@ -156,6 +165,8 @@ pub struct TileCacheTotals {
+     pub evicted: u64,
+     pub peak_bytes: usize,
+     pub bytes: usize,
++    /// What `clear` dropped, which no frame accounts for.
++    pub dropped_on_clear: u64,
+ }
+ 
+ impl TileCacheTotals {
+@@ -281,8 +292,9 @@ impl TileCache {
+         self.totals.peak_bytes = self.totals.peak_bytes.max(self.totals.bytes);
+     }
+ 
+-    /// Forgets every tile that the given rectangle of the page touches, which changed.
+-    pub fn invalidate(&mut self, rect: Rect) -> usize {
++    /// Forgets every tile of `scroll_node` that the given rectangle of the page touches, which changed. Tiles of
++    /// another scrolling box that happens to sit at the same columns and rows are kept.
++    pub fn invalidate(&mut self, scroll_node: u64, rect: Rect) -> usize {
+         if rect.is_empty() {
+             return 0;
+         }
+@@ -292,8 +304,11 @@ impl TileCache {
+         let last_row = (rect.bottom() - 1).div_euclid(TILE_SIDE);
+         let mut dropped = 0;
+         self.entries.retain(|key, _| {
+-            let touched =
+-                key.column >= first_column && key.column <= last_column && key.row >= first_row && key.row <= last_row;
++            let touched = key.scroll_node == scroll_node
++                && key.column >= first_column
++                && key.column <= last_column
++                && key.row >= first_row
++                && key.row <= last_row;
+             if touched {
+                 dropped += 1;
+             }
+@@ -309,7 +324,10 @@ impl TileCache {
+     }
+ 
+     pub fn clear(&mut self) {
++        let dropped = self.entries.len();
+         self.entries.clear();
++        self.totals.bytes = 0;
++        self.totals.dropped_on_clear += dropped as u64;
+     }
+ 
+     fn bytes(&self) -> usize {
+@@ -334,7 +352,8 @@ impl TileCache {
+ 
+ /// The side of a tile in device pixels at the given scale.
+ pub fn tile_side_at(scale: f32) -> i32 {
+-    ((TILE_SIDE as f32 * scale.max(0.01)).round() as i32).clamp(1, 8192)
++    let scale = if scale.is_finite() { scale.max(0.01) } else { 0.01 };
++    (TILE_SIDE as f32 * scale).round().clamp(1.0, 8192.0) as i32
+ }
+ 
+ #[cfg(test)]
+@@ -406,7 +425,7 @@ mod tests {
+             cache.insert(tile, 1);
+         }
+         let before = cache.len();
+-        let dropped = cache.invalidate(Rect::new(0, 0, TILE_SIDE, TILE_SIDE));
++        let dropped = cache.invalidate(1, Rect::new(0, 0, TILE_SIDE, TILE_SIDE));
+         assert_eq!(dropped, 1);
+         assert_eq!(cache.len(), before - 1);
+         let (frame, _) = cache.frame(&grid, 1);
+@@ -414,6 +433,58 @@ mod tests {
+         assert_eq!(frame.misses, 1);
+     }
+ 
++    #[test]
++    fn invalidation_keeps_tiles_of_another_scroll_box() {
++        let mut cache = TileCache::new(1.0, 1024 * 1024 * 64);
++        let page = grid(1, 0, 0, 1080, 2285);
++        let inner = grid(2, 0, 0, 1080, 2285);
++        for tile in page.visible_tiles() {
++            cache.insert(tile, 1);
++        }
++        for tile in inner.visible_tiles() {
++            cache.insert(tile, 1);
++        }
++        let dropped = cache.invalidate(1, Rect::new(0, 0, TILE_SIDE, TILE_SIDE));
++        assert_eq!(dropped, 1);
++        let (page_frame, _) = cache.frame(&page, 1);
++        let (inner_frame, _) = cache.frame(&inner, 1);
++        assert_eq!(page_frame.hits, 14);
++        assert_eq!(inner_frame.hits, 15);
++    }
++
++    #[test]
++    fn a_rectangle_that_runs_past_the_coordinate_space_does_not_wrap() {
++        let rect = Rect::new(i32::MAX - 100, i32::MAX - 100, 500, 500);
++        assert_eq!(rect.right(), i32::MAX);
++        assert_eq!(rect.bottom(), i32::MAX);
++        let grid = TileGrid::new(1, 1.0, rect);
++        let (columns, rows) = grid.tile_count();
++        assert!(columns >= 1 && rows >= 1);
++        assert!(!grid.visible_tiles().is_empty());
++    }
++
++    #[test]
++    fn a_scale_that_is_not_a_number_still_names_tiles() {
++        let key = TileKey::new(1, f32::INFINITY, 0, 0);
++        assert_eq!(key.scale_bits, scale_bits_of(0.01));
++        let grid = TileGrid::new(1, f32::NAN, Rect::new(0, 0, 100, 100));
++        assert_eq!(grid.scale_bits, scale_bits_of(0.01));
++        assert_eq!(tile_side_at(f32::INFINITY), tile_side_at(0.01));
++    }
++
++    #[test]
++    fn clear_drops_what_it_held_and_says_so() {
++        let mut cache = TileCache::new(1.0, 1024 * 1024 * 64);
++        for tile in grid(1, 0, 0, 1080, 2285).visible_tiles() {
++            cache.insert(tile, 1);
++        }
++        assert!(cache.len() > 0);
++        cache.clear();
++        assert!(cache.is_empty());
++        assert_eq!(cache.totals().bytes, 0);
++        assert_eq!(cache.totals().dropped_on_clear, 15);
++    }
++
+     #[test]
+     fn the_budget_pushes_out_the_tiles_used_longest_ago() {
+         let mut cache = TileCache::new(1.0, 3 * 512 * 512 * 4);
+diff --git a/Services/MediaServer/PlaybackSession.cpp b/Services/MediaServer/PlaybackSession.cpp
+index 1603ec22ee..6bea86fd68 100644
+--- a/Services/MediaServer/PlaybackSession.cpp
++++ b/Services/MediaServer/PlaybackSession.cpp
+@@ -11,19 +11,28 @@
+ #include <LibMedia/MediaSourceExtensions/WebMByteStreamParser.h>
+ #include <LibMedia/Sinks/AudioOutputFactory.h>
+ #include <MediaServer/ConnectionFromClient.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <MediaServer/PlaybackSession.h>
+ 
+ namespace MediaServer {
+ 
+ namespace Commands = Media::MediaSourceExtensions::Commands;
+ 
++
++static bool media_perf_logging_enabled()
++{
++    static bool enabled = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
++    return enabled;
++}
++
+ PlaybackSession::PlaybackSession(ConnectionFromClient& connection, u64 id, Audio::PlaybackGroupId audio_group)
+     : m_connection(connection)
+     , m_id(id)
+     , m_audio_output_session(Audio::OutputSession::create(audio_group))
+     , m_manager(Media::PlaybackManager::create(Media::AudioOutputFactory::create(m_audio_output_session)))
+ {
+-    warnln("MEDIA-LIFETIME: сессия {} создана", id);
++    if (media_perf_logging_enabled())
++        warnln("MEDIA-LIFETIME: сессия {} создана", id);
+     m_manager->on_playback_state_change = [this] {
+         report_playback_state();
+     };
+@@ -53,7 +62,8 @@ PlaybackSession::PlaybackSession(ConnectionFromClient& connection, u64 id, Audio
+ 
+ PlaybackSession::~PlaybackSession()
+ {
+-    warnln("MEDIA-LIFETIME: сессия {} уничтожена", m_id);
++    if (media_perf_logging_enabled())
++        warnln("MEDIA-LIFETIME: сессия {} уничтожена", m_id);
+ }
+ 
+ void PlaybackSession::report_playback_state()

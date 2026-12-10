@@ -1,7 +1,7 @@
 From ae122f3ffda56d2620906c712ae3588960050103 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 19:06:44 +1000
-Subject: [PATCH 019/139] UI/Android: Lay out start page tiles in weighted rows
+Subject: [PATCH 019/149] UI/Android: Lay out start page tiles in weighted rows
 
 ---
  .../org/serenityos/ladybird/StartPageView.kt  | 32 +++++++++++++------

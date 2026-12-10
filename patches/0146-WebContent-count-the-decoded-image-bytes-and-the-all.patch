@@ -1,0 +1,61 @@
+From 2bee9a5459c0c189c0cee430285d4afe75480f42 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 20:00:44 +1000
+Subject: [PATCH 146/149] WebContent: count the decoded image bytes and the
+ allocator memory in the perf report
+
+---
+ UI/Android/src/main/cpp/WebContentService.cpp | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index e083874f8e..1c8156a9e9 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -7,6 +7,7 @@
+ #include "WebContentService.h"
+ #include "LadybirdServiceBase.h"
+ #include <AK/JsonObject.h>
++#include <mimalloc.h>
+ #include <LibCore/File.h>
+ #include <LibFileSystem/FileSystem.h>
+ #include <AK/LexicalPath.h>
+@@ -41,6 +42,12 @@
+ 
+ namespace {
+ 
++// IMG-DECODED: сколько пикселей картинок этот процесс декодировал с момента старта. Растёт без вычетов, поэтому это
++// верхняя граница того, что могли занять картинки: если она близка к памяти процесса, значит дело в них.
++static Atomic<size_t> s_decoded_image_bytes { 0 };
++
++
++
+ // Подключает RequestServer-клиента, которого UI передаёт этому процессу по IPC.
+ ErrorOr<void> connect_to_resource_loader(GC::Heap& heap, IPC::TransportHandle const& handle, Optional<int> client_id, Optional<Utf16String> const& top_level_site)
+ {
+@@ -144,6 +151,7 @@ private:
+                 return decoded;
+             }
+             decoded_bytes += frame_bytes;
++            s_decoded_image_bytes.fetch_add(frame_bytes);
+             decoded.all_durations.append(static_cast<u32>(frame.duration));
+             decoded.frames.empend(move(frame.image), static_cast<size_t>(frame.duration));
+         }
+@@ -249,6 +257,17 @@ int run_web_content_process(int ipc_socket)
+                 values.get_integer<u64>("gc.live_cell_bytes"sv).value_or(0) / 1024,
+                 values.get_integer<u64>("gc.live_external_bytes"sv).value_or(0) / 1024,
+                 values.get_integer<u64>("gc.collections"sv).value_or(0));
++            warnln("WC-MEM-STATS-IMG: картинок_декодировано_всего={} МБ", s_decoded_image_bytes.load() / (1024 * 1024));
++            // MI-STATS: сколько памяти держит сам аллокатор mimalloc — то, что уже освобождено, но не отдано системе.
++            size_t mi_current = 0;
++            size_t mi_peak = 0;
++            size_t mi_current_rss = 0;
++            size_t mi_peak_rss = 0;
++            mi_process_info(nullptr, nullptr, nullptr, nullptr, &mi_current, &mi_peak, &mi_current_rss, &mi_peak_rss);
++            warnln("MI-STATS: mimalloc_сейчас={} МБ, mimalloc_пик={} МБ, rss_сейчас={} МБ, rss_пик={} МБ",
++                mi_current / (1024 * 1024), mi_peak / (1024 * 1024),
++                mi_current_rss / (1024 * 1024), mi_peak_rss / (1024 * 1024));
++
+         });
+         (*s_memory_report_timer)->start();
+     }

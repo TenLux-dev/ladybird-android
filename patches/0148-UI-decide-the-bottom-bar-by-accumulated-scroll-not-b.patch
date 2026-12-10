@@ -1,0 +1,140 @@
+From dd4c997e42fa7547f2436e8c452691ee21055603 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 20:28:16 +1000
+Subject: [PATCH 148/149] UI: decide the bottom bar by accumulated scroll, not
+ by the sign of one event
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 62 ++++++++++++++++---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 11 +++-
+ 2 files changed, 62 insertions(+), 11 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 28bd3abcef..2346d3965d 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -460,7 +460,13 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onScrollDirection = { direction ->
+             runOnUiThread {
+                 if (tab === tabs.getOrNull(activeIndex))
+-                    onPageScrolled(direction)
++                    onPageScrolledBy(direction.toFloat())
++            }
++        }
++        tab.webView.onScrollDelta = { dy ->
++            runOnUiThread {
++                if (tab === tabs.getOrNull(activeIndex))
++                    onPageScrolledBy(dy)
+             }
+         }
+ 
+@@ -870,6 +876,7 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     /** Прячет стартовую страницу и возвращает web-view вкладки. */
+     private fun hideStartPage(tab: TabState) {
++        revealBottomBar()
+         tab.atStartPage = false
+         startPage.visibility = View.GONE
+         startPage.hideKeyboard()
+@@ -885,20 +892,55 @@ class LadybirdActivity : AppCompatActivity() {
+     // Интерфейс
+     // ------------------------------------------------------------------
+ 
++    // Состояние панели навигации держим явно: раньше оно угадывалось по translationY, и во время анимации
++    // «спрятана/показана» читалось неверно — панель дёргалась и выезжала через раз.
++    private var bottomBarHidden = false
++    private var bottomBarScrollAccumulator = 0f
++    private val bottomBarToggleThreshold by lazy { resources.displayMetrics.density * 48f }
++
+     /**
+-     * Панель навигации сворачивается при прокрутке вниз и возвращается при прокрутке вверх,
+-     * как в современных мобильных браузерах.
++     * Панель навигации сворачивается при прокрутке вниз и возвращается при прокрутке вверх, как в современных
++     * мобильных браузерах. Решение принимается по накопленному смещению пальца: одиночное событие на границе
++     * порога больше не переключает панель туда-обратно.
+      */
+-    private fun onPageScrolled(direction: Int) {
+-        val bar = binding.bottomBar
+-        val hidden = bar.translationY > bar.height / 2f
+-        if (direction < 0 && !hidden) {
+-            bar.animate().translationY(bar.height.toFloat()).setDuration(180).start()
+-        } else if (direction > 0 && hidden) {
+-            bar.animate().translationY(0f).setDuration(180).start()
++    private fun onPageScrolledBy(dy: Float) {
++        if (dy == 0f)
++            return
++        if (bottomBarHidden && dy > 0)
++            bottomBarScrollAccumulator = 0f
++        if (!bottomBarHidden && dy < 0)
++            bottomBarScrollAccumulator = 0f
++        bottomBarScrollAccumulator += dy
++        if (!bottomBarHidden && bottomBarScrollAccumulator < -bottomBarToggleThreshold) {
++            bottomBarScrollAccumulator = 0f
++            setBottomBarHidden(true)
++        } else if (bottomBarHidden && bottomBarScrollAccumulator > bottomBarToggleThreshold) {
++            bottomBarScrollAccumulator = 0f
++            setBottomBarHidden(false)
+         }
+     }
+ 
++    private fun setBottomBarHidden(hidden: Boolean) {
++        val bar = binding.bottomBar
++        if (bar.height == 0)
++            return
++        bottomBarHidden = hidden
++        bar.animate().cancel()
++        bar.animate().translationY(if (hidden) bar.height.toFloat() else 0f).setDuration(180).start()
++    }
++
++    /** Показать панель без анимации спора: например, при загрузке новой страницы или смене вкладки. */
++    private fun revealBottomBar() {
++        if (!bottomBarHidden)
++            return
++        bottomBarScrollAccumulator = 0f
++        setBottomBarHidden(false)
++    }
++
++    /**
++     * Панель навигации сворачивается при прокрутке вниз и возвращается при прокрутке вверх,
++     * как в современных мобильных браузерах.
++     */
+     /**
+      * Индикатор соединения: движок не отдаёт содержимое сайта, пока RequestServer не проверит
+      * цепочку сертификатов, поэтому загруженный https — это проверенный https.
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index bad7ed0c0b..46de95a230 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -76,6 +76,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     var onFindInPage: (current: Int, total: Int) -> Unit = { _, _ -> }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
++    /**
++     * Насколько палец сдвинулся за событие, в пикселях экрана: отрицательное значение — палец идёт вверх,
++     * то есть содержимое прокручивается вниз. Панель навигации решает по накопленному смещению, а не по знаку
++     * одного события: иначе на границе порога она дёргается.
++     */
++    var onScrollDelta: (dy: Float) -> Unit = { }
+ 
+     fun initialize(resourceDir: String) {
+         viewImpl.initialize(resourceDir)
+@@ -370,6 +376,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 val dy = flingVelocityY * dtSeconds
+                 viewImpl.wheelEvent(centerX, centerY, -dx, -dy)
+                 onScrollDirection(if (flingVelocityY < 0f) -1 else 1)
++                onScrollDelta(-dy * cssPixelDensity)
+                 val decay = Math.pow(0.96, dtSeconds * 60.0).toFloat()
+                 flingVelocityX *= decay
+                 flingVelocityY *= decay
+@@ -520,8 +527,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                         viewImpl.touchEvent(1, event.x, event.y, event.rawX, event.rawY)
+                     }
+                 }
+-                if (dy != 0f)
++                if (dy != 0f) {
+                     onScrollDirection(if (dy < 0f) -1 else 1)
++                    onScrollDelta(dy)
++                }
+                 return true
+             }
+ 

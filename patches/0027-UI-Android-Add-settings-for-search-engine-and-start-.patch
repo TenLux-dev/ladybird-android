@@ -1,7 +1,7 @@
 From 451eace26b0d70065f418ebab81bb65131d4014d Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 20:37:33 +1000
-Subject: [PATCH 027/139] UI/Android: Add settings for search engine and start
+Subject: [PATCH 027/149] UI/Android: Add settings for search engine and start
  page style
 
 ---

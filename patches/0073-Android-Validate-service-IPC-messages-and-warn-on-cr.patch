@@ -1,7 +1,7 @@
 From 87e78a86ff42f5d0b59c030989ff702ac46ee5eb Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 16:15:44 +1000
-Subject: [PATCH 073/139] Android: Validate service IPC messages and warn on
+Subject: [PATCH 073/149] Android: Validate service IPC messages and warn on
  cross-thread event loop use
 
 ---

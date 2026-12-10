@@ -1,7 +1,7 @@
 From 0aab27f8aaa8c8a28b65b67ca12f9131b56f8fad Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 11:11:52 +1000
-Subject: [PATCH 062/139] UI/Android: Collect the exit history so past native
+Subject: [PATCH 062/149] UI/Android: Collect the exit history so past native
  crashes stay diagnosable
 
 ---

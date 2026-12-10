@@ -1,0 +1,218 @@
+From bae359eedcc111f084bcb8da7c29c31b13b3a263 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 18:16:15 +1000
+Subject: [PATCH 142/149] Compositor: keep the Skia resource cache small on
+ Android, and report memory when asked
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 39 ++++++++++++++++-
+ Services/Compositor/CompositorState.cpp       | 22 +++++++++-
+ .../Compositor/DisplayListRasterCache.cpp     | 42 +++++++++++++++++++
+ Services/Compositor/DisplayListRasterCache.h  |  2 +
+ Services/Compositor/SkiaBackendContext.cpp    |  7 ++++
+ 5 files changed, 110 insertions(+), 2 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 5369dfcd60..67ce43a85b 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -231,6 +231,40 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_with
+     return create_impl(device, move(backend_context), size, external_buffer);
+ }
+ 
++static bool perf_stats_flag_set();
++
++// Диагностика памяти включается тем же флагом, что и остальная статистика.
++static bool perf_stats_flag_set()
++{
++    static bool enabled = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
++    return enabled;
++}
++
++// AHB-LIVE: сколько буферов AHardwareBuffer живо и сколько байт они занимают. Диагностика памяти:
++// держим счётчики на весь процесс, потому что буферы живут в разных пулах и их суммарный размер нигде не виден.
++static AK::Atomic<u64> s_live_ahb_buffers { 0 };
++static AK::Atomic<u64> s_live_ahb_bytes { 0 };
++
++static void note_ahb_allocated(Gfx::IntSize size)
++{
++    if (!perf_stats_flag_set())
++        return;
++    auto bytes = static_cast<u64>(size.width()) * static_cast<u64>(size.height()) * 4;
++    auto count = s_live_ahb_buffers.fetch_add(1) + 1;
++    auto total = s_live_ahb_bytes.fetch_add(bytes) + bytes;
++    warnln("AHB-LIVE: +{}x{} ({} МБ), живых={}, всего={} МБ", size.width(), size.height(), bytes / (1024 * 1024), count, total / (1024 * 1024));
++}
++
++static void note_ahb_released(Gfx::IntSize size)
++{
++    if (!perf_stats_flag_set())
++        return;
++    auto bytes = static_cast<u64>(size.width()) * static_cast<u64>(size.height()) * 4;
++    auto count = s_live_ahb_buffers.fetch_sub(1) - 1;
++    auto total = s_live_ahb_bytes.fetch_sub(bytes) - bytes;
++    warnln("AHB-LIVE: -{}x{} ({} МБ), живых={}, всего={} МБ", size.width(), size.height(), bytes / (1024 * 1024), count, total / (1024 * 1024));
++}
++
+ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl(Device& device, RefPtr<Gfx::SkiaBackendContext> backend_context, Gfx::IntSize size, AHardwareBuffer* external_buffer)
+ {
+     if (!backend_context)
+@@ -255,6 +289,7 @@ ErrorOr<NonnullOwnPtr<HardwareBufferSurface>> HardwareBufferSurface::create_impl
+         description.usage = AHARDWAREBUFFER_USAGE_GPU_SAMPLED_IMAGE | AHARDWAREBUFFER_USAGE_GPU_COLOR_OUTPUT | AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN;
+         if (AHardwareBuffer_allocate(&description, &surface->m_buffer) != 0 || !surface->m_buffer)
+             { warnln("AHB-STEP: AHardwareBuffer_allocate не удался"); return Error::from_string_literal("AHB: AHardwareBuffer_allocate не удался"); }
++        note_ahb_allocated(size);
+     }
+ 
+     auto get_device_proc = device.get_device_proc();
+@@ -413,8 +448,10 @@ HardwareBufferSurface::~HardwareBufferSurface()
+         m_destroy_image(m_device, m_image, nullptr);
+     if (m_free_memory && m_memory)
+         m_free_memory(m_device, m_memory, nullptr);
+-    if (m_buffer && m_owns_buffer)
++    if (m_buffer && m_owns_buffer) {
++        note_ahb_released(m_size);
+         AHardwareBuffer_release(m_buffer);
++    }
+ }
+ 
+ SkCanvas& HardwareBufferSurface::canvas()
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index ddb89e4081..5b72552d19 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -8,6 +8,7 @@
+ #include <AK/Random.h>
+ #include <AK/StdLibExtras.h>
+ #include <AK/TemporaryChange.h>
++#include <gpu/ganesh/GrDirectContext.h>
+ #include <Compositor/CanvasHost.h>
+ #include <Compositor/CompositorState.h>
+ #include <Compositor/SkiaUtils.h>
+@@ -15,6 +16,7 @@
+ #include <LibCompositing/DisplayList/RegisteredImageFrames.h>
+ #include <LibCore/AnonymousBuffer.h>
+ #include <LibCore/EventLoop.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <LibCore/StatsLog.h>
+ #include <LibCore/Timer.h>
+ #include <LibGfx/Bitmap.h>
+@@ -1692,7 +1694,25 @@ RustFFI::FfiRasterHost CompositorState::raster_host(CompositorState& state)
+         .flush_surface = [](void*, void* surface) { DisplayListPlayerSkia::flush(painting_surface_of(surface)); },
+         .begin_painting = [](void* host, u64 context_id, void* surface, RustFFI::PaintingResources resources, bool allows_lcd_text, Compositing::RustFFI::FfiRasterPainter* painter) { *painter = state_of(host).begin_painting(Context { context_id }, painting_surface_of(surface), resources, allows_lcd_text); },
+         .end_painting = [](void* host) { state_of(host).end_painting(); },
+-        .start_raster_cache_frame = [](void* host, u64 context_id) { state_of(host).presented_context(Context { context_id }).raster_targets.raster_cache().drop_what_was_not_used_since_last_frame(); },
++        .start_raster_cache_frame = [](void* host, u64 context_id) {
++            auto& state = state_of(host);
++            state.presented_context(Context { context_id }).raster_targets.raster_cache().drop_what_was_not_used_since_last_frame();
++            // SKIA-MEM-STATS: сколько памяти держит Vulkan-бэкенд Skia (кэш ресурсов, MSAA-таргеты и т.п.).
++            static u64 frames = 0;
++            if (++frames % 120 == 0 && state.m_skia_backend_context
++                && FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv)) {
++                if (auto* context = state.m_skia_backend_context->sk_context()) {
++                    int resources = 0;
++                    size_t used_bytes = 0;
++                    context->getResourceCacheUsage(&resources, &used_bytes);
++                    warnln("SKIA-MEM-STATS: ресурсов={}, занято={} МБ, можно_освободить={} МБ, лимит={} МБ",
++                        resources,
++                        used_bytes / (1024 * 1024),
++                        context->getResourceCachePurgeableBytes() / (1024 * 1024),
++                        context->getResourceCacheLimit() / (1024 * 1024));
++                }
++            }
++        },
+         .store_state = [](void* host, u64 context_id) -> RustFFI::FfiStoreState {
+             auto const& backing_stores = state_of(host).presented_context(Context { context_id }).raster_targets.backing_stores();
+             return { .is_valid = backing_stores.is_valid(), .is_rendering = backing_stores.is_rendering(), .has_available_store = backing_stores.has_available_buffer() };
+diff --git a/Services/Compositor/DisplayListRasterCache.cpp b/Services/Compositor/DisplayListRasterCache.cpp
+index 14af8e2e9e..89c817ee4e 100644
+--- a/Services/Compositor/DisplayListRasterCache.cpp
++++ b/Services/Compositor/DisplayListRasterCache.cpp
+@@ -8,6 +8,7 @@
+ #include <AK/ByteBuffer.h>
+ #include <AK/HashTable.h>
+ #include <AK/ScopeGuard.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <Compositor/DisplayListRasterCache.h>
+ #include <Compositor/FontSkia.h>
+ #include <Compositor/SkiaBackendContext.h>
+@@ -557,6 +558,47 @@ void DisplayListRasterCache::drop_what_was_not_used_since_last_frame()
+         m_layer_image_filter_cache->entries.begin_frame();
+         m_layer_image_filter_cache->backdrop_entries.begin_frame();
+     }
++    report_memory_once_in_a_while();
++}
++
++// RASTER-CACHE-STATS: сколько памяти держит каждый кеш композитора. Считаем здесь, потому что счётчики
++// живут в этом классе, а видно их только снаружи: без такого отчёта утечка в кеше неотличима от утечки в
++// Skia или в буферах вывода.
++void DisplayListRasterCache::report_memory_once_in_a_while()
++{
++    static u64 frames = 0;
++    if (++frames % 120 != 0)
++        return;
++    if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv))
++        return;
++
++    auto image_frame_bytes = 0ull;
++    for (auto const& entry : m_image_frame_images) {
++        auto size = entry.value->frame.size();
++        image_frame_bytes += static_cast<u64>(size.width()) * static_cast<u64>(size.height()) * 4;
++    }
++    (void)image_frame_bytes;
++    auto video_sink_bytes = 0ull;
++    for (auto const& entry : m_video_sink_images)
++        (void)entry;
++    auto filters = 0;
++    if (m_layer_image_filter_cache) {
++        filters += m_layer_image_filter_cache->entries.this_frame.size() + m_layer_image_filter_cache->entries.last_frame.size();
++        filters += m_layer_image_filter_cache->backdrop_entries.this_frame.size()
++            + m_layer_image_filter_cache->backdrop_entries.last_frame.size();
++    }
++
++    warnln("RASTER-CACHE-STATS: кадров_изображений={} ({} МБ), вектор={} МБ ({} растров), повторяемые_плитки={} МБ, текст={} МБ ({} блобов), видео={} МБ ({} sink'ов), фильтры={}",
++        m_image_frame_images.size(),
++        image_frame_bytes / (1024 * 1024),
++        m_vector_image_raster_cache_reserved_bytes / (1024 * 1024),
++        m_vector_image_rasters.size(),
++        m_repeated_tile_raster_bytes / (1024 * 1024),
++        m_text_blob_cache_bytes / (1024 * 1024),
++        m_text_blobs.size(),
++        video_sink_bytes / (1024 * 1024),
++        m_video_sink_images.size(),
++        filters);
+ }
+ 
+ }
+diff --git a/Services/Compositor/DisplayListRasterCache.h b/Services/Compositor/DisplayListRasterCache.h
+index 4ee9b6413b..dc9dae3b73 100644
+--- a/Services/Compositor/DisplayListRasterCache.h
++++ b/Services/Compositor/DisplayListRasterCache.h
+@@ -108,6 +108,8 @@ public:
+     SkPath clip_path(u64 path_identity, Gfx::PathData const&);
+     // Drops the clip paths and layer filters that were not used since the last call.
+     void drop_what_was_not_used_since_last_frame();
++    // RASTER-CACHE-STATS: раз в 120 кадров пишет в лог, сколько памяти держит каждый кеш.
++    void report_memory_once_in_a_while();
+ 
+ private:
+     struct ImageFrameImage;
+diff --git a/Services/Compositor/SkiaBackendContext.cpp b/Services/Compositor/SkiaBackendContext.cpp
+index 118fa248fa..6a251b8eb2 100644
+--- a/Services/Compositor/SkiaBackendContext.cpp
++++ b/Services/Compositor/SkiaBackendContext.cpp
+@@ -49,7 +49,14 @@ constexpr bool AllocatedWithSystemAllocator<skgpu::VulkanExtensions> = true;
+ namespace Gfx {
+ 
+ #if defined(AK_OS_MACOS) || defined(USE_DIRECTX) || defined(USE_VULKAN)
++// On a phone the cache of this size is most of the memory a page can afford: Skia held 253 MiB of its
++// 256 MiB limit while loading github, and the system killed the process for it. A page reloads what it
++// drops from a smaller cache, which costs a few milliseconds, while a kill costs the whole session.
++#    if defined(AK_OS_ANDROID)
++static constexpr size_t skia_resource_cache_limit = 96 * MiB;
++#    else
+ static constexpr size_t skia_resource_cache_limit = 256 * MiB;
++#    endif
+ #endif
+ static constexpr auto skia_deferred_cleanup_interval = AK::Duration::from_seconds(1);
+ static constexpr auto skia_aggressive_cleanup_interval = AK::Duration::from_seconds(5);

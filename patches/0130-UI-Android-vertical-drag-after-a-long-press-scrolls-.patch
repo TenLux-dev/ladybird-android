@@ -1,7 +1,7 @@
 From 99c347a4d9a1f67e805685668e8f9f99e2a90657 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 03:40:46 +1000
-Subject: [PATCH 130/139] UI/Android: vertical drag after a long press scrolls
+Subject: [PATCH 130/149] UI/Android: vertical drag after a long press scrolls
  instead of extending the selection
 
 ---

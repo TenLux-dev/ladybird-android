@@ -1,7 +1,7 @@
 From 24d6b0f9832133cd62d8f1cd54872130b856fe45 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 01:51:37 +1000
-Subject: [PATCH 127/139] Keep the painting state cleanup even when perf
+Subject: [PATCH 127/149] Keep the painting state cleanup even when perf
  counters are disabled
 
 ---

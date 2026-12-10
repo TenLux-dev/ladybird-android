@@ -1,7 +1,7 @@
 From 4d1b5d42a05ad6c02559ac43b1cfe57a71144def Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 19:49:54 +1000
-Subject: [PATCH 110/139] UI/Android: prove Vulkan swapchain presentation into
+Subject: [PATCH 110/149] UI/Android: prove Vulkan swapchain presentation into
  a SurfaceView surface
 
 ---
