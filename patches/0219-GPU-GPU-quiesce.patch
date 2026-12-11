@@ -1,0 +1,154 @@
+From eeaacba8138cd806d9d2012b36b944b88974fb62 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 01:26:31 +1000
+Subject: [PATCH 219/222] =?UTF-8?q?GPU:=20=D0=B4=D0=BE=D0=B6=D0=B8=D0=BC?=
+ =?UTF-8?q?=D0=B0=D0=B5=D0=BC=20GPU=20=D0=BF=D0=B5=D1=80=D0=B5=D0=B4=20?=
+ =?UTF-8?q?=D1=80=D0=B0=D0=B7=D1=80=D1=83=D1=88=D0=B5=D0=BD=D0=B8=D0=B5?=
+ =?UTF-8?q?=D0=BC=20=D0=BF=D0=BE=D0=B2=D0=B5=D1=80=D1=85=D0=BD=D0=BE=D1=81?=
+ =?UTF-8?q?=D1=82=D0=B5=D0=B9=20(quiesce)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Владeлец заметил, что на GPU-пути нет фризов, но включать его нельзя из-за падений.
+Разобрал по трейсам:
+
+- ~SwapchainSurface и замена общей поверхности уничтожали Skia-поверхности, пока GPU
+  ещё держал их ресурсы. Добавил Swapchain::wait_idle (vkDeviceWaitIdle) и
+  SwapchainSurface::quiesce (wait_idle + flushAndSubmit(GrSyncCpu::kYes) +
+  performDeferredCleanup), вызываем перед заменой поверхности и в деструкторах.
+- ~PaintingSurface теперь тоже дожимает Skia синхронно и ждёт AHardwareBuffer:
+  при ресайзе (поворот экрана, fullscreen) старые backing store уничтожались при
+  живых GPU-ресурсах, Skia падала в GrResourceCache (SIGTRAP/TRAP_BRKPT).
+
+Проверено на Moto с GPU-флагом: простые повороты экрана больше не роняют композитор,
+swapchain пересоздаётся (ok=true, размеры 1080x2285/2345x960), прокрутка YouTube и
+открытие видео стабильны. Остаётся более редкий краш при поворотах во время активной
+прокрутки (SIGSEGV fault 0x248 в GPU-потоке) — нужна синхронизация кадра в полёте,
+следующий шаг. CPU-путь не затронут, GPU — за флагом. Смоук 5/5.
+---
+ .../AndroidHardwareBufferSurface.cpp          | 23 ++++++++++++++++++-
+ .../Compositor/AndroidHardwareBufferSurface.h |  9 ++++++++
+ Services/Compositor/PaintingSurface.cpp       | 12 ++++++++++
+ 3 files changed, 43 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 1095799304..7720d410db 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -575,6 +575,7 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+     swapchain->m_destroy_swapchain = load_device<PFN_vkDestroySwapchainKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkDestroySwapchainKHR");
+     swapchain->m_acquire_next_image = load_device<PFN_vkAcquireNextImageKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkAcquireNextImageKHR");
+     swapchain->m_queue_present = load_device<PFN_vkQueuePresentKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkQueuePresentKHR");
++    swapchain->m_device_wait_idle = load_device<PFN_vkDeviceWaitIdle>(swapchain->m_device, swapchain->m_get_device_proc, "vkDeviceWaitIdle");
+     swapchain->m_create_semaphore = load_device<PFN_vkCreateSemaphore>(swapchain->m_device, swapchain->m_get_device_proc, "vkCreateSemaphore");
+     swapchain->m_destroy_semaphore = load_device<PFN_vkDestroySemaphore>(swapchain->m_device, swapchain->m_get_device_proc, "vkDestroySemaphore");
+     if (swapchain->m_create_semaphore && swapchain->m_destroy_semaphore) {
+@@ -669,8 +670,17 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+     return swapchain;
+ }
+ 
++void Swapchain::wait_idle()
++{
++    if (m_device_wait_idle && m_device != VK_NULL_HANDLE)
++        m_device_wait_idle(m_device);
++}
++
+ Swapchain::~Swapchain()
+ {
++    // Прежде чем освобождать изображения и swapchain, убеждаемся, что GPU закончил кадр:
++    // без этого драйвер Mali падал, рисуя по уже освобождённым изображениям.
++    wait_idle();
+     if (m_render_semaphore != VK_NULL_HANDLE && m_destroy_semaphore) {
+         m_destroy_semaphore(m_device, m_render_semaphore, nullptr);
+         m_render_semaphore = VK_NULL_HANDLE;
+@@ -855,13 +865,20 @@ ErrorOr<NonnullOwnPtr<SwapchainSurface>> SwapchainSurface::create(Swapchain& swa
+     return surface;
+ }
+ 
+-SwapchainSurface::~SwapchainSurface()
++void SwapchainSurface::quiesce()
+ {
+     m_current_surface = nullptr;
++    if (m_swapchain)
++        m_swapchain->wait_idle();
+     if (m_backend) {
+         m_backend->sk_context()->flushAndSubmit(GrSyncCpu::kYes);
+         m_backend->sk_context()->performDeferredCleanup(std::chrono::milliseconds(0));
+     }
++}
++
++SwapchainSurface::~SwapchainSurface()
++{
++    quiesce();
+     m_backend = nullptr;
+ }
+ 
+@@ -998,6 +1015,10 @@ OwnPtr<SwapchainSurface> s_shared_swapchain_surface;
+ 
+ void set_shared_swapchain_surface(OwnPtr<SwapchainSurface> surface)
+ {
++    // Старую поверхность не разрушаем сразу: сначала останавливаем GPU и дожимаем Skia,
++    // иначе её деструктор трогает изображения, которые драйвер ещё рисует (падение Mali).
++    if (s_shared_swapchain_surface)
++        s_shared_swapchain_surface->quiesce();
+     s_shared_swapchain_surface = move(surface);
+ }
+ 
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index b9f2a65660..f9498003d1 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -152,6 +152,10 @@ public:
+     // swapchain не может показать недорисованное изображение.
+     VkSemaphore render_semaphore() const { return m_render_semaphore; }
+ 
++    // Ждёт, пока GPU закончит все команды: нужно перед разрушением изображений, иначе
++    // Mali ещё рисует по ним, а мы уже освобождаем (SIGSEGV в драйвере).
++    void wait_idle();
++
+     // Skia-поверхность текущего изображения: создаётся один раз на изображение и живёт
+     // до уничтожения swapchain (иначе разрушение обёртки между кадрами роняет Skia).
+     SkSurface* surface_for_current_image(RefPtr<Gfx::SkiaBackendContext> const&);
+@@ -175,6 +179,7 @@ private:
+     PFN_vkQueuePresentKHR m_queue_present { nullptr };
+     VkQueue m_queue { VK_NULL_HANDLE };
+     PFN_vkGetDeviceProcAddr m_get_device_proc { nullptr };
++    PFN_vkDeviceWaitIdle m_device_wait_idle { nullptr };
+     PFN_vkCreateSemaphore m_create_semaphore { nullptr };
+     PFN_vkDestroySemaphore m_destroy_semaphore { nullptr };
+     VkSemaphore m_render_semaphore { VK_NULL_HANDLE };
+@@ -197,6 +202,10 @@ public:
+     static ErrorOr<NonnullOwnPtr<SwapchainSurface>> create(Swapchain&, RefPtr<Gfx::SkiaBackendContext>);
+     ~SwapchainSurface();
+ 
++    // Останавливает GPU и дожимает Skia, пока контекст и swapchain живы. Зовётся перед
++    // уничтожением поверхности и перед заменой общей поверхности.
++    void quiesce();
++
+     Gfx::IntSize size();
+     // Забирает следующее изображение swapchain; вызывать перед canvas().
+     bool begin_frame();
+diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
+index b95e39ad26..e1ea0b2c9b 100644
+--- a/Services/Compositor/PaintingSurface.cpp
++++ b/Services/Compositor/PaintingSurface.cpp
+@@ -261,6 +261,18 @@ PaintingSurface::PaintingSurface(NonnullOwnPtr<Impl>&& impl)
+ 
+ PaintingSurface::~PaintingSurface()
+ {
++#ifdef AK_OS_ANDROID
++    // Ждём, пока GPU дорисует в этот буфер: его освобождение при живых командах ломало драйвер.
++    if (m_impl->android_hardware_buffer_surface)
++        m_impl->android_hardware_buffer_surface->flush_and_wait();
++#endif
++    if (m_impl->context && m_impl->surface) {
++        // Синхронно дожимаем Skia до разрушения поверхности. При ресайзе (поворот экрана,
++        // fullscreen) старые backing store уничтожались, пока GPU ещё держал их ресурсы, и
++        // Skia падала внутри GrResourceCache (SIGTRAP / TRAP_BRKPT).
++        m_impl->context->sk_context()->flushAndSubmit(GrSyncCpu::kYes);
++        m_impl->context->sk_context()->performDeferredCleanup(std::chrono::milliseconds(0));
++    }
+     m_impl->surface = nullptr;
+ }
+ 

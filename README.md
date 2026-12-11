@@ -33,8 +33,10 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 ## Known limitations
 
 * **No DRM.** Widevine needs a licensed CDM, so Netflix and subscription Kinopoisk do not play.
-* **No GPU acceleration yet.** Rendering is done on the CPU; heavy animations are less smooth than
-  in Chromium. An ANGLE-based GPU path is future work.
+* **GPU acceleration is on, with a CPU fallback.** Skia rasterizes on the GPU (Vulkan) and frames
+  are presented zero-copy through a swapchain; if Vulkan is unavailable the browser falls back to
+  the CPU path. A `gpu-compositor-off.flag` file in the app's files directory forces the CPU path
+  if a device misbehaves.
 * **Large APK (~189 MB).** Every Android service statically links the engine. Shared libraries
   would shrink it a lot; that work is pending.
 * No Play Store listing — the app updates itself from the project site.
@@ -48,7 +50,9 @@ process binds a service and hands it a socket pair through a `Messenger`; the en
 
 The event loop is an `ALooper`-based implementation of LibCore's event loop; timers use a Java
 `ScheduledExecutorService` and core timer events carry the receiver's generation number. Frames are
-painted on the CPU by the engine, copied to the UI process, and drawn with `Canvas.drawBitmap`.
+rasterized by Skia on the GPU and presented zero-copy through a Vulkan swapchain (the CPU path,
+which copies the frame to the UI process and draws it with `Canvas.drawBitmap`, remains as a
+fallback).
 Media decoding uses MediaCodec wrappers (H.264/H.265/AAC) with FFmpeg kept as a fallback for the
 codecs MediaCodec may not provide; audio output is an AAudio `PlaybackStream` backend.
 

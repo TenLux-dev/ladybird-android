@@ -1,0 +1,253 @@
+From 9be6330e8cc3a34db6a067f555da70aa31b8400d Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Fri, 11 Dec 2026 02:56:43 +1000
+Subject: [PATCH 167/222] MediaServer: return freed pages to the system right
+ away
+
+---
+ AK/kmalloc.cpp                                | 97 +++++++++++++++++++
+ AK/kmalloc.h                                  | 10 ++
+ .../Producers/DecodedVideoProducer.cpp        |  4 +
+ Services/MediaServer/main.cpp                 | 14 +++
+ .../src/main/cpp/MediaServerService.cpp       | 17 ++++
+ 5 files changed, 142 insertions(+)
+
+diff --git a/AK/kmalloc.cpp b/AK/kmalloc.cpp
+index 7e8ec472ff..b20ff146ef 100644
+--- a/AK/kmalloc.cpp
++++ b/AK/kmalloc.cpp
+@@ -5,6 +5,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/Format.h>
+ #include <AK/Assertions.h>
+ #include <AK/Atomic.h>
+ #include <AK/FFIHelpers.h>
+@@ -85,6 +86,27 @@ void ak_kfree(void* ptr)
+     free(ptr);
+ }
+ 
++
++
++// Живые блоки крупнее порога: в сборке с инструментированным аллокатором недоступно.
++
++// Статистика mimalloc: в сборке с инструментированным аллокатором недоступна.
++
++void ak_kmalloc_enable_eager_purge()
++{
++    warnln("MI-PURGE: нет mimalloc в этой сборке");
++}
++
++void ak_kmalloc_log_process_info()
++{
++    warnln("MI-INFO: статистика недоступна в этой сборке");
++}
++
++void ak_kmalloc_log_large_blocks(size_t min_size)
++{
++    warnln("MI-LARGE: статистика недоступна в этой сборке (порог {} КБ)", min_size / 1024);
++}
++
+ void ak_kmalloc_collect()
+ {
+ }
+@@ -184,6 +206,81 @@ void ak_kmalloc_collect()
+ 
+     mi_collect(true);
+ }
++namespace {
++
++struct LargeBlockStats {
++    size_t min_size { 0 };
++    size_t total_bytes { 0 };
++    size_t total_blocks { 0 };
++    size_t blocks_in_bucket[5] {};
++    size_t bytes_in_bucket[5] {};
++};
++
++bool visit_large_block(const mi_heap_t*, const mi_heap_area_t*, void*, size_t block_size, void* arg)
++{
++    auto& stats = *static_cast<LargeBlockStats*>(arg);
++    if (block_size < stats.min_size)
++        return true;
++    size_t bucket = 0;
++    if (block_size >= 16 * 1024 * 1024)
++        bucket = 4;
++    else if (block_size >= 8 * 1024 * 1024)
++        bucket = 3;
++    else if (block_size >= 4 * 1024 * 1024)
++        bucket = 2;
++    else if (block_size >= 2 * 1024 * 1024)
++        bucket = 1;
++    stats.blocks_in_bucket[bucket]++;
++    stats.bytes_in_bucket[bucket] += block_size;
++    stats.total_bytes += block_size;
++    stats.total_blocks++;
++    return true;
++}
++
++}
++
++
++// Живые блоки крупнее порога: показывает, что именно занимает память процесса.
++void ak_kmalloc_log_large_blocks(size_t min_size)
++{
++    LargeBlockStats stats { min_size };
++    mi_heap_visit_blocks(mi_heap_get_default(), false, visit_large_block, &stats);
++    for (auto* heap : s_partition_heaps) {
++        if (heap)
++            mi_heap_visit_blocks(heap, false, visit_large_block, &stats);
++    }
++
++    warnln("MI-LARGE: живых блоков крупнее {} КБ: {}, суммарно {} МБ", min_size / 1024, stats.total_blocks, stats.total_bytes / (1024 * 1024));
++    static char const* bucket_names[5] = { "<2 МБ", "2-4 МБ", "4-8 МБ", "8-16 МБ", ">16 МБ" };
++    for (size_t bucket = 0; bucket < 5; ++bucket) {
++        if (stats.blocks_in_bucket[bucket] == 0)
++            continue;
++        warnln("MI-LARGE:   {} — {} блоков, {} МБ", bucket_names[bucket], stats.blocks_in_bucket[bucket], stats.bytes_in_bucket[bucket] / (1024 * 1024));
++    }
++}
++
++void ak_kmalloc_log_process_info()
++{
++    size_t mi_current = 0;
++    size_t mi_peak = 0;
++    size_t mi_current_rss = 0;
++    size_t mi_peak_rss = 0;
++    mi_process_info(nullptr, nullptr, nullptr, nullptr, &mi_current, &mi_peak, &mi_current_rss, &mi_peak_rss);
++    warnln("MI-INFO: mimalloc_сейчас={} МБ, пик={} МБ, rss_сейчас={} МБ, rss_пик={} МБ",
++        mi_current / (1024 * 1024), mi_peak / (1024 * 1024), mi_current_rss / (1024 * 1024), mi_peak_rss / (1024 * 1024));
++}
++
++void ak_kmalloc_enable_eager_purge()
++{
++    // Обнуляем задержку очистки: mimalloc отдаёт освобождённые страницы системе на следующем шаге,
++    // а не держит их в аренах до сотен мегабайт.
++    mi_option_set(mi_option_purge_delay, 0);
++    mi_option_set(mi_option_purge_decommits, 1);
++    warnln("MI-PURGE: включена немедленная очистка");
++}
++
++
++
+ 
+ // MADV_FREE leaves the pages in this process until the system runs short of memory. That pays off when they get reused
+ // soon, which is not what happens to the memory of a thread that ended. mimalloc reads this option each time it purges.
+diff --git a/AK/kmalloc.h b/AK/kmalloc.h
+index 9517b892c2..36efd0e45b 100644
+--- a/AK/kmalloc.h
++++ b/AK/kmalloc.h
+@@ -32,6 +32,16 @@ void ak_kfree(void* ptr);
+ [[nodiscard]] size_t ak_kmalloc_usable_size(void const* ptr);
+ void ak_kmalloc_collect();
+ 
++// Диагностика: пишет в журнал, сколько живых блоков крупнее порога держит аллокатор.
++// Нужна, чтобы находить, что именно занимает память в процессе.
++void ak_kmalloc_log_large_blocks(size_t min_size);
++
++// Диагностика: размеры памяти, которую видит mimalloc (живая, пиковая, RSS).
++void ak_kmalloc_log_process_info();
++
++// Возвращать освобождённые страницы системе сразу, а не держать их в аренах аллокатора.
++void ak_kmalloc_enable_eager_purge();
++
+ [[nodiscard]] inline void* kcalloc(size_t count, size_t size)
+ {
+     return ak_kcalloc(count, size);
+diff --git a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+index 7f2a69f025..17861412ce 100644
+--- a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
++++ b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+@@ -16,6 +16,8 @@
+ 
+ #include "DecodedVideoProducer.h"
+ 
++#include <AK/kmalloc.h>
++
+ namespace Media {
+ 
+ 
+@@ -495,6 +497,8 @@ bool DecodedVideoProducer::ThreadData::handle_auto_suspension()
+     m_queue.clear();
+     m_last_queued_frame = nullptr;
+     m_decoder.clear();
++    // Кадры и декодер освобождены — возвращаем их память системе, иначе она остаётся в аренах
++    // аллокатора до конца жизни процесса.
+     m_auto_suspend_requested = false;
+     m_current_halting_status = PipelineStatus::Suspended;
+     // The consumer's last peek predates the suspension, so wake it regardless of what it saw.
+diff --git a/Services/MediaServer/main.cpp b/Services/MediaServer/main.cpp
+index d835c04a9e..5f9e028c15 100644
+--- a/Services/MediaServer/main.cpp
++++ b/Services/MediaServer/main.cpp
+@@ -8,6 +8,9 @@
+ #include <LibCore/ArgsParser.h>
+ #include <LibCore/CrashHandler.h>
+ #include <LibCore/EventLoop.h>
++#include <AK/kmalloc.h>
++#include <LibFileSystem/FileSystem.h>
++#include <LibCore/Timer.h>
+ #include <LibCore/Platform/TaskRole.h>
+ #include <LibCore/Platform/ThreadQoS.h>
+ #include <LibCore/Process.h>
+@@ -58,6 +61,17 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+ 
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
++    // MEM-DIAG-PERIODIC: под тем же флагом, что и остальная диагностика, раз в 10 секунд показываем,
++    // сколько памяти держит процесс и что из этого — крупные живые блоки нашего аллокатора.
++    static Optional<NonnullRefPtr<Core::Timer>> s_memory_diag_timer;
++    if (!s_memory_diag_timer.has_value() && FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv)) {
++        s_memory_diag_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(10), [] {
++            ak_kmalloc_log_process_info();
++            ak_kmalloc_log_large_blocks(1024 * 1024);
++        });
++        (*s_memory_diag_timer)->start();
++    }
++
+ #if defined(AK_OS_LINUX)
+     // The system library's dependencies make syscalls the sandbox will not allow, so it loads first.
+     Media::FFmpeg::SystemFFmpeg::load();
+diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
+index 54672472e5..3176efcab6 100644
+--- a/UI/Android/src/main/cpp/MediaServerService.cpp
++++ b/UI/Android/src/main/cpp/MediaServerService.cpp
+@@ -4,6 +4,9 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <AK/kmalloc.h>
++#include <LibCore/Timer.h>
++#include <LibFileSystem/FileSystem.h>
+ #include "LadybirdServiceBase.h"
+ #include <LibAudio/ClientConnection.h>
+ #include <LibCore/EventLoop.h>
+@@ -20,6 +23,9 @@
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+ {
++    // Медиасервер держит крупные временные буферы: возвращаем их системе сразу.
++    ak_kmalloc_enable_eager_purge();
++
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+     // Сначала аппаратные MediaCodec: они экономят батарею и тянут 4K. FFmpeg остаётся запасным
+@@ -27,6 +33,17 @@ ErrorOr<int> service_main(int ipc_socket)
+     Media::install_video_decoders({ Media::MediaCodec::video_decoders(), Media::ffmpeg_video_decoders() });
+     Media::install_audio_decoders({ Media::MediaCodec::audio_decoders(), Media::audio_decoders() });
+ 
++    // MEM-DIAG-PERIODIC: под флагом диагностики раз в 10 секунд показываем, сколько памяти держит
++    // процесс медиасервера и что из этого — крупные живые блоки нашего аллокатора.
++    static Optional<NonnullRefPtr<Core::Timer>> s_memory_diag_timer;
++    if (!s_memory_diag_timer.has_value() && FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv)) {
++        s_memory_diag_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(10), [] {
++            ak_kmalloc_log_process_info();
++            ak_kmalloc_log_large_blocks(1024 * 1024);
++        });
++        (*s_memory_diag_timer)->start();
++    }
++
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto client = IPC::new_client_connection<MediaServer::ConnectionFromClient>(make<IPC::Transport>(move(socket)), MediaServer::ConnectionFromClient::Role::Controller);
+ 

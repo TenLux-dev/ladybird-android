@@ -1,7 +1,7 @@
 From c44aad6a8580796278d25280237254da1fed2cff Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 16:55:36 +1000
-Subject: [PATCH 141/149] Compositor: the tile grid and cache bookkeeping for
+Subject: [PATCH 141/222] Compositor: the tile grid and cache bookkeeping for
  scroll raster tiles (stage one)
 
 ---

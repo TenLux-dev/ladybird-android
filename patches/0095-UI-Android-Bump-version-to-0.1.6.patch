@@ -1,7 +1,7 @@
 From ab353a40d66bea67813b1ab5f82198a1ac7796bb Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 06:18:46 +1000
-Subject: [PATCH 095/149] UI/Android: Bump version to 0.1.6
+Subject: [PATCH 095/222] UI/Android: Bump version to 0.1.6
 
 ---
  UI/Android/build.gradle.kts | 4 ++--

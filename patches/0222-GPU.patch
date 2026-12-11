@@ -1,0 +1,53 @@
+From 96ffce91003ff7bdbced6ca54f3fc2f66f285a73 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 02:02:08 +1000
+Subject: [PATCH 222/222] =?UTF-8?q?GPU-=D0=BA=D0=BE=D0=BC=D0=BF=D0=BE?=
+ =?UTF-8?q?=D0=B7=D0=B8=D1=82=D0=BE=D1=80=20=D0=B2=D0=BA=D0=BB=D1=8E=D1=87?=
+ =?UTF-8?q?=D1=91=D0=BD=20=D0=BF=D0=BE=20=D1=83=D0=BC=D0=BE=D0=BB=D1=87?=
+ =?UTF-8?q?=D0=B0=D0=BD=D0=B8=D1=8E?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Растеризация Skia на GPU и zero-copy презентация теперь работают без флага:
+падения на ресайзе вылечены (отложенное разрушение backing store + quiesce).
+
+Аварийные пути остались: gpu-compositor-off.flag — принудительный CPU; нет
+Vulkan-устройства или Skia-контекста — автоматически CPU.
+
+Замер на Moto (YouTube, прокрутка): композитор кадр p50 3.1 мс, p95 3.8 мс
+(на CPU было SLOW-PAINT 105–155 мс и фризы); UI-отрисовка p50 14 мкс (zero-copy);
+интервал кадров p50 26 мс, p95 42 мс; строк SLOW-PAINT — ноль. Видео и повороты
+экрана во время прокрутки проверены: падений нет. Смоук 5/5.
+---
+ Services/Compositor/SkiaVulkanTest.cpp | 14 ++++++--------
+ 1 file changed, 6 insertions(+), 8 deletions(-)
+
+diff --git a/Services/Compositor/SkiaVulkanTest.cpp b/Services/Compositor/SkiaVulkanTest.cpp
+index 3149f5148d..9249b7b3ff 100644
+--- a/Services/Compositor/SkiaVulkanTest.cpp
++++ b/Services/Compositor/SkiaVulkanTest.cpp
+@@ -204,17 +204,15 @@ bool create_vulkan_state(VulkanState& state, void* library)
+ 
+ RefPtr<Gfx::SkiaBackendContext> create_backend_context()
+ {
+-    // GPU-композитор теперь ЗА ФЛАГОМ: на видео и полноэкранных страницах он падает
+-    // (SIGSEGV в Mali GLES / Skia), поэтому по умолчанию работаем на CPU-пути.
+-    // Включить: создать gpu-compositor-on.flag. Аварийный выключатель остаётся:
+-    // gpu-compositor-off.flag — принудительный CPU. Без Vulkan тоже CPU.
++    // GPU-композитор включён по умолчанию: растеризация Skia на GPU и zero-copy презентация
++    // (раньше падало на ресайзе — вылечено отложенным разрушением backing store).
++    // Аварийные выключатели: gpu-compositor-off.flag (принудительный CPU) и отсутствие
++    // Vulkan-устройства — тогда автоматически CPU.
+     auto const files_dir = "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files"sv;
+-    if (!FileSystem::exists(ByteString::formatted("{}/gpu-compositor-on.flag", files_dir))) {
+-        warnln("GPU-COMPOSITOR: флага нет, работаем на CPU");
++    if (FileSystem::exists(ByteString::formatted("{}/gpu-compositor-off.flag", files_dir))) {
++        warnln("GPU-COMPOSITOR: стоит аварийный флаг, работаем на CPU");
+         return nullptr;
+     }
+-    if (FileSystem::exists(ByteString::formatted("{}/gpu-compositor-off.flag", files_dir)))
+-        return nullptr;
+ 
+     // Одно общее Vulkan-устройство на весь процесс: на нём же живут AHB-поверхности
+     // (Skia не может обернуть изображение, импортированное на другом VkDevice).

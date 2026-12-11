@@ -1,0 +1,411 @@
+From 306d53f61827d25a37d8e3dcb51a93d310100c1e Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 11:53:47 +1000
+Subject: [PATCH 181/222] =?UTF-8?q?UI:=20=D0=B7=D0=B0=D0=BF=D1=80=D0=BE?=
+ =?UTF-8?q?=D1=81=D1=8B=20=D1=80=D0=B0=D0=B7=D1=80=D0=B5=D1=88=D0=B5=D0=BD?=
+ =?UTF-8?q?=D0=B8=D0=B9=20=D1=81=D0=B0=D0=B9=D1=82=D0=B0=20=D0=BF=D0=BE?=
+ =?UTF-8?q?=D0=BA=D0=B0=D0=B7=D1=8B=D0=B2=D0=B0=D1=8E=D1=82=D1=81=D1=8F=20?=
+ =?UTF-8?q?=D0=BF=D0=BE=D0=BB=D1=8C=D0=B7=D0=BE=D0=B2=D0=B0=D1=82=D0=B5?=
+ =?UTF-8?q?=D0=BB=D1=8E?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Сайт просил геолокацию, микрофон или уведомления — движок отдавал запрос в UI,
+но обработчика не было, и всё молча заканчивалось отказом.
+
+Теперь:
+- on_request_permission → шторка «origin просит ...» с «Разрешить/Запретить»,
+  ответ уходит через nativePermissionPromptOutcome (AllowAlways/Block/Dismissed);
+- для геолокации и микрофона дополнительно спрашивается системное разрешение
+  Android (ACCESS_FINE_LOCATION / RECORD_AUDIO), на 33+ — POST_NOTIFICATIONS;
+- on_cancel_permission_prompt закрывает шторку, если запрос отменён;
+- в манифест добавлены ACCESS_FINE_LOCATION, RECORD_AUDIO, POST_NOTIFICATIONS.
+
+Проверено на устройстве (локальная страница через adb reverse): запрос
+уведомлений показывает шторку, «Разрешить» → страница получает granted.
+Геолокация пока заканчивается отказом без шторки: движок считает разрешение
+запрещённым, пока в UI-процессе нет провайдера геолокации (Android-провайдер —
+следующая задача). Смоук 5/5.
+---
+ UI/Android/src/main/AndroidManifest.xml       |  4 +
+ .../main/cpp/WebViewImplementationNative.cpp  | 28 +++++++
+ .../main/cpp/WebViewImplementationNative.h    | 13 ++++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 36 +++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 78 +++++++++++++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt |  9 +++
+ .../tenlux/ladybird/WebViewImplementation.kt  | 15 ++++
+ UI/Android/src/main/res/values-ru/strings.xml |  5 ++
+ UI/Android/src/main/res/values/strings.xml    |  5 ++
+ 9 files changed, 193 insertions(+)
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index e33b3b0ccf..1d440639f0 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -13,6 +13,10 @@
+ 
+     <uses-permission android:name="com.android.browser.permission.READ_HISTORY_BOOKMARKS" />
+     <uses-permission android:name="android.permission.INTERNET"/>
++    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
++    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
++    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
++
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 4a0613de88..5ca0b11201 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -238,6 +238,28 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->CallVoidMethod(m_java_instance, on_request_color_picker_method, static_cast<jint>(current_color.value()));
+     };
+ 
++    // Разрешения сайта: движок спрашивает, можно ли геолокацию/микрофон/уведомления.
++    // Каждому запросу даём id, чтобы ответ из Kotlin нашёл свой колбэк.
++    on_request_permission = [this](WebView::PermissionPromptRequest const& request, WebView::PermissionPromptCallback callback) {
++        auto id = m_next_permission_prompt_id++;
++        m_permission_prompt_callbacks.set(id, move(callback));
++
++        auto name = MUST(String::from_utf8(Web::Permissions::to_string(request.name)));
++        auto origin = request.top_level_origin.serialize();
++        JavaEnvironment env(global_vm);
++        auto name_string = env.jstring_from_ak_string(name);
++        auto origin_string = env.jstring_from_ak_string(origin);
++        env.get()->CallVoidMethod(m_java_instance, on_permission_prompt_method, id, name_string, origin_string);
++        env.get()->DeleteLocalRef(name_string);
++        env.get()->DeleteLocalRef(origin_string);
++    };
++
++    // Страница ушла или запрос отменён: закрываем шторку.
++    on_cancel_permission_prompt = [this](WebView::PermissionPromptRequest const&) {
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_cancel_permission_prompt_method);
++    };
++
+     // Выпадающий список <select>: JSON-массив элементов, группы раскрыты в плоский список.
+     on_request_select_dropdown = [this](Gfx::IntPoint, i32, Vector<Web::HTML::SelectItem> items) {
+         JsonArray values;
+@@ -1005,3 +1027,9 @@ void Ladybird::WebViewImplementationNative::insert_clipboard_item(Web::Clipboard
+         }
+     }
+ }
++
++Optional<Function<void(Web::Permissions::PromptOutcome)>> Ladybird::WebViewImplementationNative::take_permission_prompt_callback(i32 prompt_id)
++{
++    auto callback = m_permission_prompt_callbacks.take(prompt_id);
++    return callback;
++}
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 3988008602..39c1a27459 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -66,6 +66,11 @@ public:
+     virtual void read_clipboard_item(Function<void(Web::Clipboard::SystemClipboardItem)>) const override;
+     virtual void insert_clipboard_item(Web::Clipboard::SystemClipboardItem) override;
+ 
++    // Забрать колбэк ожидающего запроса разрешения (вызывает JNI после ответа пользователя).
++    Optional<Function<void(Web::Permissions::PromptOutcome)>> take_permission_prompt_callback(i32 prompt_id);
++
++    // Забрать колбэк ожидающего запроса разрешения (вызывает JNI после ответа пользователя).
++
+     static jclass global_class_reference;
+     static jmethodID invalidate_layout_method;
+     static jmethodID on_load_start_method;
+@@ -100,6 +105,10 @@ public:
+     static jmethodID on_request_color_picker_method;
+     // Screen Wake Lock: страница просит не гасить экран (видео, презентации).
+     static jmethodID on_screen_wake_lock_changed_method;
++    // Запрос разрешения сайта: id в Kotlin, имя разрешения и origin.
++    static jmethodID on_permission_prompt_method;
++    static jmethodID on_cancel_permission_prompt_method;
++    // Запрос разрешения сайта: id в Kotlin, имя разрешения и origin.
+     // Буфер обмена: чтение и запись системного текста.
+     static jmethodID get_clipboard_text_method;
+     static jmethodID set_clipboard_text_method;
+@@ -126,6 +135,10 @@ private:
+     virtual void did_request_context_menu(WebView::ContextMenuRequest) override;
+ 
+     jobject m_java_instance;
++
++    // Ожидающие ответа запросы разрешений от сайтов: id → колбэк движка.
++    HashMap<i32, Function<void(Web::Permissions::PromptOutcome)>> m_permission_prompt_callbacks;
++    i32 m_next_permission_prompt_id { 1 };
+     // Счётчики сетевых запросов текущей загрузки для полосы прогресса.
+     int m_active_requests { 0 };
+     int m_finished_requests { 0 };
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index a52cfdbe03..f84398a76b 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -35,6 +35,8 @@ jmethodID WebViewImplementationNative::on_title_change_method;
+ jmethodID WebViewImplementationNative::on_request_date_picker_method;
+ jmethodID WebViewImplementationNative::on_request_color_picker_method;
+ jmethodID WebViewImplementationNative::on_screen_wake_lock_changed_method;
++jmethodID WebViewImplementationNative::on_permission_prompt_method;
++jmethodID WebViewImplementationNative::on_cancel_permission_prompt_method;
+ jmethodID WebViewImplementationNative::get_clipboard_text_method;
+ jmethodID WebViewImplementationNative::set_clipboard_text_method;
+ jmethodID WebViewImplementationNative::on_touch_move_handled_method;
+@@ -181,6 +183,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+         TODO();
+     WebViewImplementationNative::on_screen_wake_lock_changed_method = method;
+ 
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onPermissionPrompt", "(ILjava/lang/String;Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_permission_prompt_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onCancelPermissionPrompt", "()V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_cancel_permission_prompt_method = method;
++
+     method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "getClipboardText", "()Ljava/lang/String;");
+     if (!method)
+         TODO();
+@@ -210,6 +222,9 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectDropdownClosed(JNIEn
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativePasteFromClipboard(JNIEnv*, jobject, jlong);
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativePermissionPromptOutcome(JNIEnv*, jobject, jlong, jint, jint);
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeDatePickerClosed(JNIEnv*, jobject, jlong, jstring);
+ 
+@@ -760,3 +775,24 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativePasteFromClipboard(JNIEnv*
+ {
+     reinterpret_cast<WebViewImplementationNative*>(instance)->paste_from_clipboard(Web::Clipboard::PasteMode::PlainTextOnly);
+ }
++
++// Ответ пользователя на запрос разрешения: 0 AllowAlways, 1 AllowOnce, 2 Block, 3 Dismissed, 4 Ignored, 5 Cancelled.
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativePermissionPromptOutcome(JNIEnv*, jobject, jlong instance, jint prompt_id, jint outcome)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    auto callback = impl->take_permission_prompt_callback(prompt_id);
++    if (!callback.has_value())
++        return;
++    auto value = Web::Permissions::PromptOutcome::Dismissed;
++    switch (outcome) {
++    case 0: value = Web::Permissions::PromptOutcome::AllowAlways; break;
++    case 1: value = Web::Permissions::PromptOutcome::AllowOnce; break;
++    case 2: value = Web::Permissions::PromptOutcome::Block; break;
++    case 3: value = Web::Permissions::PromptOutcome::Dismissed; break;
++    case 4: value = Web::Permissions::PromptOutcome::Ignored; break;
++    case 5: value = Web::Permissions::PromptOutcome::Cancelled; break;
++    default: break;
++    }
++    callback.value()(value);
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 8e35823348..ba7f369a22 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -179,6 +179,11 @@ class LadybirdActivity : AppCompatActivity() {
+             finishFilePicker(uris)
+         }
+ 
++        // Системное разрешение под запрос сайта: получили — разрешаем сайту, отказали — блокируем.
++        runtimePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
++            answerPermission(if (granted) OUTCOME_ALLOW else OUTCOME_BLOCK)
++        }
++
+ 
+         resourceDir = TransferAssets.transferAssets(this)
+         val testFile = File("$resourceDir/res/icons/48x48/app-browser.png")
+@@ -549,6 +554,10 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onRequestColorPicker = { currentColor ->
+             showColorPicker(tab.webView, currentColor)
+         }
++        tab.webView.onPermissionPrompt = { promptId, name, origin ->
++            showPermissionPrompt(tab.webView, promptId, name, origin)
++        }
++        tab.webView.onCancelPermissionPrompt = { LucentDialogs.dismissCurrent() }
+     }
+ 
+     // Выбор файлов для <input type=file>: запомнили вкладку, которую просил движок.
+@@ -556,6 +565,12 @@ class LadybirdActivity : AppCompatActivity() {
+     private lateinit var filePickerSingle: ActivityResultLauncher<Array<String>>
+     private lateinit var filePickerMultiple: ActivityResultLauncher<Array<String>>
+ 
++    // Запрос разрешения от сайта, ожидающий ответа пользователя.
++    private var pendingPromptWebView: WebView? = null
++    private var pendingPromptId: Int = -1
++    private var pendingPromptName: String = ""
++    private lateinit var runtimePermissionLauncher: ActivityResultLauncher<String>
++
+     private fun bindTab(tab: TabState, url: String, isFirst: Boolean = false) {
+         tabs.add(tab)
+         activeIndex = tabs.size - 1
+@@ -586,6 +601,64 @@ class LadybirdActivity : AppCompatActivity() {
+         }, if (isFirst) 1500 else 600)
+     }
+ 
++    // Запрос разрешения сайта: показываем шторку с объяснением, затем при необходимости
++    // спрашиваем системное разрешение Android и отвечаем движку.
++    private fun showPermissionPrompt(webView: WebView, promptId: Int, name: String, origin: String) {
++        pendingPromptWebView = webView
++        pendingPromptId = promptId
++        pendingPromptName = name
++
++        val what = when (name) {
++            "geolocation" -> getString(R.string.perm_geolocation)
++            "microphone" -> getString(R.string.perm_microphone)
++            "notifications" -> getString(R.string.perm_notifications)
++            else -> name
++        }
++        val site = origin.ifEmpty { getString(R.string.app_name) }
++        LucentDialogs.sheet(
++            this,
++            site,
++            listOf(
++                LucentDialogs.Item(title = site, subtitle = what, enabled = false),
++                LucentDialogs.Item(title = getString(R.string.perm_allow), accent = true),
++                LucentDialogs.Item(title = getString(R.string.perm_block)),
++            ),
++            onDismiss = { answerPermission(OUTCOME_DISMISSED) },
++        ) { index ->
++            when (index) {
++                1 -> allowPermissionFlow()
++                2 -> answerPermission(OUTCOME_BLOCK)
++            }
++        }
++    }
++
++    private fun allowPermissionFlow() {
++        val androidPermission = when (pendingPromptName) {
++            "geolocation" -> android.Manifest.permission.ACCESS_FINE_LOCATION
++            "microphone" -> android.Manifest.permission.RECORD_AUDIO
++            "notifications" ->
++                if (android.os.Build.VERSION.SDK_INT >= 33) android.Manifest.permission.POST_NOTIFICATIONS else null
++            else -> null
++        }
++        if (androidPermission == null ||
++            checkSelfPermission(androidPermission) == android.content.pm.PackageManager.PERMISSION_GRANTED
++        ) {
++            answerPermission(OUTCOME_ALLOW)
++            return
++        }
++        runtimePermissionLauncher.launch(androidPermission)
++    }
++
++    private fun answerPermission(outcome: Int) {
++        val webView = pendingPromptWebView
++        val promptId = pendingPromptId
++        pendingPromptWebView = null
++        pendingPromptId = -1
++        pendingPromptName = ""
++        if (webView != null && promptId >= 0)
++            webView.permissionPromptOutcome(promptId, outcome)
++    }
++
+     private fun showAlertDialog(webView: WebView, message: String) {
+         LucentDialogs.sheet(
+             this,
+@@ -2200,6 +2273,11 @@ class LadybirdActivity : AppCompatActivity() {
+     private external fun execMainEventLoop()
+ 
+     companion object {
++        // PromptOutcome движка: 0 AllowAlways, 2 Block, 3 Dismissed.
++        const val OUTCOME_ALLOW = 0
++        const val OUTCOME_BLOCK = 2
++        const val OUTCOME_DISMISSED = 3
++
+         // Сколько вкладок максимум поднимать после перезапуска.
+         private const val MAX_RESTORED_TABS = 8
+         /** Сколько ждём второе нажатие «назад» на стартовой странице, мс. */
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index f14b7b0197..d7f8ed1bb2 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -113,6 +113,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.dispose()
+     }
+ 
++    /** Сайт просит разрешение: (id запроса, имя разрешения, origin). */
++    var onPermissionPrompt: (promptId: Int, name: String, origin: String) -> Unit = { _, _, _ -> }
++
++    /** Запрос разрешения больше не нужен: закрыть шторку. */
++    var onCancelPermissionPrompt: () -> Unit = { }
++
+     /** Системный буфер обмена: читаем текст для вставки и пишем скопированное движком. */
+     fun readClipboardText(): String? {
+         val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+@@ -132,6 +138,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     /** Команда «Вставить» из контекстного меню. */
+     fun pasteFromClipboard() = viewImpl.pasteFromClipboard()
+ 
++    /** Ответ на запрос разрешения: 0 — разрешить и запомнить, 2 — запретить, 3 — отменили. */
++    fun permissionPromptOutcome(promptId: Int, outcome: Int) = viewImpl.permissionPromptOutcome(promptId, outcome)
++
+     /** Ответы на JS-диалоги. */
+     fun alertClosed() = viewImpl.alertClosed()
+     fun confirmClosed(accepted: Boolean) = viewImpl.confirmClosed(accepted)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 972ea8e7d6..1094457e6c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -398,6 +398,20 @@ class WebViewImplementation(private val view: WebView) {
+             nativeColorPickerUpdate(nativeInstance, argb ?: 0, argb != null, closed)
+     }
+ 
++    // Разрешения сайта: движок спрашивает, UI показывает шторку и отвечает.
++    fun onPermissionPrompt(promptId: Int, name: String, origin: String) {
++        view.onPermissionPrompt(promptId, name, origin)
++    }
++
++    fun onCancelPermissionPrompt() {
++        view.onCancelPermissionPrompt()
++    }
++
++    fun permissionPromptOutcome(promptId: Int, outcome: Int) {
++        if (nativeInstance != 0L)
++            nativePermissionPromptOutcome(nativeInstance, promptId, outcome)
++    }
++
+     // Буфер обмена: движок читает системный текст и пишет в него скопированное.
+     fun getClipboardText(): String? = view.readClipboardText()
+ 
+@@ -481,6 +495,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeSelectDropdownClosed(instance: Long, itemId: Int)
+     private external fun nativeDatePickerClosed(instance: Long, value: String?)
+     private external fun nativePasteFromClipboard(instance: Long)
++    private external fun nativePermissionPromptOutcome(instance: Long, promptId: Int, outcome: Int)
+     private external fun nativeColorPickerUpdate(instance: Long, argb: Int, hasColor: Boolean, closed: Boolean)
+ 
+     companion object {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 1976cd4657..299b503f06 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -48,6 +48,11 @@
+     <string name="ctx_copy_link">Копировать адрес ссылки</string>
+     <string name="ctx_copy_selection">Копировать выделенное</string>
+     <string name="ctx_select_all">Выделить всё</string>
++    <string name="perm_geolocation">определять ваше местоположение</string>
++    <string name="perm_microphone">использовать микрофон</string>
++    <string name="perm_notifications">присылать уведомления</string>
++    <string name="perm_allow">Разрешить</string>
++    <string name="perm_block">Запретить</string>
+     <string name="ctx_paste">Вставить</string>
+     <string name="ctx_copy_page_url">Копировать адрес страницы</string>
+     <string name="ctx_share_link">Поделиться ссылкой</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 0a5892fe37..651559a8ab 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -54,6 +54,11 @@
+     <string name="ctx_copy_link">Copy link address</string>
+     <string name="ctx_copy_selection">Copy selection</string>
+     <string name="ctx_select_all">Select all</string>
++    <string name="perm_geolocation">know your location</string>
++    <string name="perm_microphone">use the microphone</string>
++    <string name="perm_notifications">send you notifications</string>
++    <string name="perm_allow">Allow</string>
++    <string name="perm_block">Block</string>
+     <string name="ctx_paste">Paste</string>
+     <string name="ctx_copy_page_url">Copy page address</string>
+     <string name="ctx_share_link">Share link</string>

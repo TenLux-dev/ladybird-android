@@ -1,7 +1,7 @@
 From a90156f2f3306b90bc9b0584352ccd7341426143 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 18:58:09 +1000
-Subject: [PATCH 144/149] Compositor: harden the tile cache bookkeeping, and
+Subject: [PATCH 144/222] Compositor: harden the tile cache bookkeeping, and
  quiet the media lifetime logs
 
 ---

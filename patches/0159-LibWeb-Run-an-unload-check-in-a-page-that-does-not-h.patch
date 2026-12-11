@@ -1,0 +1,41 @@
+From b2b27138097bb33e4a607d02027d94fee85d9593 Mon Sep 17 00:00:00 2001
+From: Andreas Kling <andreas@ladybird.org>
+Date: Mon, 7 Dec 2026 13:07:15 +0100
+Subject: [PATCH 159/222] LibWeb: Run an unload check in a page that does not
+ host the traversable
+
+The UI process asks for the traverse navigate event from the page it
+records as hosting the traversable. When that page's root is no longer
+the traversable, as when it is a remote navigable another process
+hosts, the casts of the root to a local traversable crashed the page.
+
+Run the check for the page's own documents in that case, without the
+traverse navigate event, which only the traversable's host can fire.
+
+(cherry picked from commit 294359498f5e35a9eae9fbbe43cf3e69a5abd9f5)
+---
+ Libraries/LibWeb/HTML/HistoryExecutor.cpp | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/Libraries/LibWeb/HTML/HistoryExecutor.cpp b/Libraries/LibWeb/HTML/HistoryExecutor.cpp
+index c462fe3caf..aaa70a05fd 100644
+--- a/Libraries/LibWeb/HTML/HistoryExecutor.cpp
++++ b/Libraries/LibWeb/HTML/HistoryExecutor.cpp
+@@ -248,9 +248,14 @@ void HistoryExecutor::run_ui_beforeunload_check(Vector<CrossProcessId> navigable
+ {
+     GC::Ptr<LocalTraversableNavigable> traversable;
+     RefPtr<SessionHistoryEntry> target_entry;
+-    if (target_entry_descriptor.has_value()) {
+-        traversable = as<LocalTraversableNavigable>(*m_page->local_traversable());
+-        target_entry = traversable->resolve_local_session_history_entry(target_entry_descriptor.release_value());
++    // NB: The UI process asks for the traverse navigate event of the page it records as hosting the traversable. The
++    //     traversable can already be another process's here, a remote navigable, and then this page runs the check for
++    //     its own documents only.
++    if (target_entry_descriptor.has_value() && m_page->has_top_level_traversable()) {
++        if (auto* local_traversable = as_if<LocalTraversableNavigable>(*m_page->top_level_traversable())) {
++            traversable = local_traversable;
++            target_entry = traversable->resolve_local_session_history_entry(target_entry_descriptor.release_value());
++        }
+     }
+ 
+     Vector<GC::Root<LocalNavigable>> navigables;

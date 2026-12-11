@@ -1,0 +1,40 @@
+From 63cfa5b863c6b392c03b08b880475b1e2e61b6b7 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 22:43:38 +1000
+Subject: [PATCH 151/222] RequestServer: keep an HTTP disk cache on Android
+
+---
+ UI/Android/src/main/cpp/RequestServerService.cpp | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
+index 27c6bf79c7..454912c378 100644
+--- a/UI/Android/src/main/cpp/RequestServerService.cpp
++++ b/UI/Android/src/main/cpp/RequestServerService.cpp
+@@ -50,12 +50,25 @@ ErrorOr<int> service_main(int ipc_socket)
+         return event_loop.exec();
+     }
+ 
++    // HTTP-дисковый кеш: на телефоне повторные загрузки страниц не должны снова тянуть десятки мегабайт.
++    // Кеш уважает Cache-Control ответа, поэтому приватные и no-store ответы не кешируются.
++    static Optional<HTTP::DiskCache> s_disk_cache;
++    if (!s_disk_cache.has_value()) {
++        auto cache_root = LexicalPath::join(WebView::s_ladybird_resource_root, "http-cache"sv);
++        if (auto created = HTTP::DiskCache::create(HTTP::DiskCache::Mode::Normal, cache_root); created.is_error())
++            warnln("Не удалось создать дисковый кеш: {}", created.error());
++        else
++            s_disk_cache = created.release_value();
++        if (s_disk_cache.has_value())
++            warnln("HTTP-кеш включён: {}", cache_root.string());
++    }
++
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto client = IPC::new_client_connection<RequestServer::ControlConnectionFromClient>(
+         make<IPC::Transport>(move(socket)),
+         connections,
+         request_transfer_leases,
+-        Optional<HTTP::DiskCache&> {});
++        s_disk_cache.has_value() ? Optional<HTTP::DiskCache&> { *s_disk_cache } : Optional<HTTP::DiskCache&> {});
+ 
+     return event_loop.exec();
+ }

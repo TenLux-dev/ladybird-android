@@ -1,0 +1,49 @@
+From 7f3fd53948c9b5288d17447dcf2c29cf39406b20 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 13:37:28 +1000
+Subject: [PATCH 186/222] =?UTF-8?q?UI:=20=D1=82=D1=91=D0=BC=D0=BD=D0=B0?=
+ =?UTF-8?q?=D1=8F=20=D1=82=D0=B5=D0=BC=D0=B0=20=D0=B1=D0=BE=D0=BB=D1=8C?=
+ =?UTF-8?q?=D1=88=D0=B5=20=D0=BD=D0=B5=20=D0=B1=D0=B5=D1=80=D1=91=D1=82=20?=
+ =?UTF-8?q?=D1=81=D0=B2=D0=B5=D1=82=D0=BB=D1=8B=D0=B5=20=D1=86=D0=B2=D0=B5?=
+ =?UTF-8?q?=D1=82=D0=B0=20=D0=B8=D0=B7=20values?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+При переходе на ThemeHelper мы убрали values-night/colors.xml, а разметка и
+drawable по-прежнему ссылаются на @color/lucent_field, lucent_sheet, lucent_text
+и другие токены. Без ночного файла они всегда разрешались в светлую палитру:
+в тёмной теме белыми были адресная строка, шторки-меню и часть значков.
+
+Добавил values-night/colors.xml с тёмными значениями тех же токенов. Теперь при
+ночной конфигурации (системная тёмная тема или «Всегда тёмная» в настройках)
+разметка получает тёмные цвета, а светлая тема не меняется.
+
+Проверено на Moto: в тёмной теме адресная строка и меню тёмные, в светлой всё
+как раньше. Смоук 5/5.
+---
+ UI/Android/src/main/res/values-night/colors.xml | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+ create mode 100644 UI/Android/src/main/res/values-night/colors.xml
+
+diff --git a/UI/Android/src/main/res/values-night/colors.xml b/UI/Android/src/main/res/values-night/colors.xml
+new file mode 100644
+index 0000000000..b131a8202b
+--- /dev/null
++++ b/UI/Android/src/main/res/values-night/colors.xml
+@@ -0,0 +1,15 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Ночные значения палитры Lucent: тёмная тема не должна брать светлые
++     цвета из values (из-за этого адресная строка и значки были белыми). -->
++<resources>
++    <color name="lucent_bg">@color/lucent_dark_bg</color>
++    <color name="lucent_surface">@color/lucent_dark_surface</color>
++    <color name="lucent_sheet">@color/lucent_dark_sheet</color>
++    <color name="lucent_field">@color/lucent_dark_field</color>
++    <color name="lucent_line">@color/lucent_dark_line</color>
++    <color name="lucent_text">@color/lucent_dark_text</color>
++    <color name="lucent_dim">@color/lucent_dark_dim</color>
++    <color name="lucent_accent">@color/lucent_dark_accent</color>
++    <color name="lucent_accent_dim">@color/lucent_dark_accent_dim</color>
++    <color name="lucent_ripple">#33FFFFFF</color>
++</resources>

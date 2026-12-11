@@ -1,0 +1,51 @@
+From 84c29e871e56fd72287ebe11969879d4c2647509 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 19:42:01 +1000
+Subject: [PATCH 210/222] =?UTF-8?q?UI:=20=D0=BA=D0=B0=D0=B4=D1=80=20=D0=BF?=
+ =?UTF-8?q?=D0=BE=D1=81=D0=BB=D0=B5=20=D0=B8=D0=BD=D0=B5=D1=80=D1=86=D0=B8?=
+ =?UTF-8?q?=D0=B8=20=D0=BF=D1=80=D0=BE=D1=81=D0=B8=D0=BC=20=D1=81=D1=80?=
+ =?UTF-8?q?=D0=B0=D0=B7=D1=83,=20=D0=B0=20=D0=BD=D0=B5=20=D1=87=D0=B5?=
+ =?UTF-8?q?=D1=80=D0=B5=D0=B7=20900=20=D0=BC=D1=81?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+После инерции композитор прокрутил, а движок применяет смещение прокрутки к кадру:
+перерисовка через 900 мс опаздывала к моменту тапа. Теперь кадр просим сразу при
+окончании инерции (и при её отмене), плюс контрольный через 120 мс.
+
+Промахи нажатий это не вылечило (проверено на стенде hit-test.html: тап в строку 11 всё
+ещё регистрируется как «строка 8»), но лишний кадр после инерции полезен и для картинки.
+Диагностика и следующий шаг — в _memory/tasks/youtube-input-sync-fix.md. Смоук 5/5.
+---
+ .../src/main/java/tech/tenlux/ladybird/WebView.kt      | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index a5e414e930..513b879b0f 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -419,7 +419,13 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     // Форсирует перерисовку видимой области: меняем высоту вьюпорта на 1px и обратно.
+     private fun forceRepaintAfterFling() {
+         flingRepaintHandler.removeCallbacks(flingRepaintRunnable)
+-        flingRepaintHandler.postDelayed(flingRepaintRunnable, 900L)
++        // Движок применяет смещение прокрутки к кадру, поэтому просим кадр сразу и ещё раз чуть позже:
++        // иначе тап в первые сотни миллисекунд после инерции считается по старому смещению.
++        if (width > 0 && height > 0) {
++            viewImpl.setViewportGeometry(width, height + 1)
++            viewImpl.setViewportGeometry(width, height)
++        }
++        flingRepaintHandler.postDelayed(flingRepaintRunnable, 120L)
+     }
+ 
+     private val flingRepaintHandler = android.os.Handler(android.os.Looper.getMainLooper())
+@@ -437,6 +443,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         flingVelocityX = 0f
+         flingVelocityY = 0f
+         if (wasFlinging && width > 0 && height > 0) {
++            viewImpl.setViewportGeometry(width, height + 1)
++            viewImpl.setViewportGeometry(width, height)
+             // Композитор уже прокрутил, а главный поток мог не успеть подхватить смещение.
+             // Завершающее колесо с нулевой дельтой заставляет движок синхронизировать
+             // смещения прокрутки — иначе тап сразу после инерции попадает в соседний элемент.

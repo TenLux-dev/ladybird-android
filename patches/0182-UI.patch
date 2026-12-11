@@ -1,0 +1,380 @@
+From 943a15e9657df23f290299dd5e52705d16677c89 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 12:10:01 +1000
+Subject: [PATCH 182/222] =?UTF-8?q?UI:=20=D1=8D=D0=BA=D1=80=D0=B0=D0=BD=20?=
+ =?UTF-8?q?=D1=80=D0=B0=D0=B7=D1=80=D0=B5=D1=88=D0=B5=D0=BD=D0=B8=D0=B9=20?=
+ =?UTF-8?q?=D1=81=D0=B0=D0=B9=D1=82=D0=BE=D0=B2=20=D1=81=20=D0=BE=D1=82?=
+ =?UTF-8?q?=D0=B7=D1=8B=D0=B2=D0=BE=D0=BC=20=D0=B4=D0=BE=D1=81=D1=82=D1=83?=
+ =?UTF-8?q?=D0=BF=D0=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Разрешения выдавались, но посмотреть и отозвать их было негде — то есть решение
+сайта оставалось навсегда.
+
+Что добавлено:
+- PermissionManager отдаёт сохранённые решения (site_decisions + serialize),
+  в native появились site_permissions_json / revoke_site_permission /
+  reset_site_permissions — отзыв идёт по индексам, чтобы не парсить origin
+  на нативной стороне;
+- в главное меню добавлен пункт «Разрешения сайтов»: список «origin —
+  разрешение: разрешено/один раз/запрещено», тап по строке отзывает доступ
+  (с подтверждением), внизу «Отозвать все».
+
+Проверено на Moto: выданное разрешение на уведомления для 127.0.0.1:8200
+видно в списке, после «Отозвать» запись исчезает и сайт спросит заново.
+Смоук 5/5.
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 59 +++++++++++
+ .../main/cpp/WebViewImplementationNative.h    |  6 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 30 ++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 99 ++++++++++++++++++-
+ .../main/java/tech/tenlux/ladybird/WebView.kt |  5 +
+ .../tenlux/ladybird/WebViewImplementation.kt  | 17 ++++
+ UI/Android/src/main/res/values-ru/strings.xml |  8 ++
+ UI/Android/src/main/res/values/strings.xml    |  8 ++
+ 8 files changed, 231 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 5ca0b11201..98ebd1ffb7 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -1033,3 +1033,62 @@ Optional<Function<void(Web::Permissions::PromptOutcome)>> Ladybird::WebViewImple
+     auto callback = m_permission_prompt_callbacks.take(prompt_id);
+     return callback;
+ }
++
++// Сохранённые решения сайтов: JSON-массив {origin, name, decision}.
++// Decision: "allow" (разрешено), "once" (один раз), "block" (запрещено).
++String Ladybird::WebViewImplementationNative::site_permissions_json() const
++{
++    JsonArray entries;
++    auto& manager = *session().permission_manager;
++    i32 permission_index = 0;
++    for (auto name : Web::Permissions::PERMISSION_NAMES) {
++        i32 site_index = 0;
++        for (auto const& site : manager.site_decisions(name)) {
++            JsonObject entry;
++            entry.set("origin"sv, site.origin.serialize());
++            entry.set("name"sv, MUST(String::from_utf8(Web::Permissions::to_string(name))));
++            entry.set("n"sv, permission_index);
++            entry.set("i"sv, site_index++);
++            auto decision = "allow"sv;
++            if (site.decision == WebView::PermissionDecision::AllowOnce)
++                decision = "once"sv;
++            else if (site.decision == WebView::PermissionDecision::Block)
++                decision = "block"sv;
++            entry.set("decision"sv, decision);
++            entries.must_append(move(entry));
++        }
++        ++permission_index;
++    }
++    return entries.serialized();
++}
++
++void Ladybird::WebViewImplementationNative::revoke_site_permission(i32 permission_index, i32 site_index)
++{
++    auto& manager = *session().permission_manager;
++    i32 index = 0;
++    for (auto name : Web::Permissions::PERMISSION_NAMES) {
++        if (index == permission_index) {
++            auto sites = manager.site_decisions(name);
++            if (site_index < 0 || static_cast<size_t>(site_index) >= sites.size())
++                return;
++            // Пустое решение возвращает сайт к состоянию «спрашивать заново».
++            manager.set_decision(name, sites[site_index].origin, {});
++            return;
++        }
++        ++index;
++    }
++}
++
++void Ladybird::WebViewImplementationNative::reset_site_permissions()
++{
++    auto& manager = *session().permission_manager;
++    Vector<URL::Origin> origins;
++    for (auto name : Web::Permissions::PERMISSION_NAMES) {
++        for (auto const& site : manager.site_decisions(name)) {
++            if (!origins.contains_slow(site.origin))
++                origins.append(site.origin);
++        }
++    }
++    for (auto const& origin : origins)
++        manager.reset_origin(origin);
++}
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 39c1a27459..c77fb03b9a 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -69,6 +69,12 @@ public:
+     // Забрать колбэк ожидающего запроса разрешения (вызывает JNI после ответа пользователя).
+     Optional<Function<void(Web::Permissions::PromptOutcome)>> take_permission_prompt_callback(i32 prompt_id);
+ 
++    // Сохранённые решения по разрешениям сайтов: список и отзыв.
++    String site_permissions_json() const;
++    // Отзыв по индексам: n — номер разрешения в PERMISSION_NAMES, i — номер сайта в его списке.
++    void revoke_site_permission(i32 permission_index, i32 site_index);
++    void reset_site_permissions();
++
+     // Забрать колбэк ожидающего запроса разрешения (вызывает JNI после ответа пользователя).
+ 
+     static jclass global_class_reference;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index f84398a76b..725685ef47 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -225,6 +225,15 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativePasteFromClipboard(JNIEnv*
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativePermissionPromptOutcome(JNIEnv*, jobject, jlong, jint, jint);
+ 
++extern "C" JNIEXPORT jstring JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSitePermissionsJson(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeRevokeSitePermission(JNIEnv*, jobject, jlong, jint, jint);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeResetSitePermissions(JNIEnv*, jobject, jlong);
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeDatePickerClosed(JNIEnv*, jobject, jlong, jstring);
+ 
+@@ -796,3 +805,24 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativePermissionPromptOutcome(JN
+     }
+     callback.value()(value);
+ }
++
++// Список сохранённых разрешений сайтов (JSON) для экрана управления.
++extern "C" JNIEXPORT jstring JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSitePermissionsJson(JNIEnv* env, jobject, jlong instance)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    auto json = impl->site_permissions_json();
++    return env->NewStringUTF(json.bytes_as_string_view().characters_without_null_termination());
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeRevokeSitePermission(JNIEnv*, jobject, jlong instance, jint permission_index, jint site_index)
++{
++    reinterpret_cast<WebViewImplementationNative*>(instance)->revoke_site_permission(permission_index, site_index);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeResetSitePermissions(JNIEnv*, jobject, jlong instance)
++{
++    reinterpret_cast<WebViewImplementationNative*>(instance)->reset_site_permissions();
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index ba7f369a22..42f55c9c67 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -601,6 +601,101 @@ class LadybirdActivity : AppCompatActivity() {
+         }, if (isFirst) 1500 else 600)
+     }
+ 
++    // Экран сохранённых разрешений: список сайтов с возможностью отозвать доступ.
++    private fun showSitePermissions() {
++        val webView = tabs.getOrNull(activeIndex)?.webView
++        if (webView == null) {
++            Toast.makeText(this, getString(R.string.site_permissions_empty), Toast.LENGTH_SHORT).show()
++            return
++        }
++
++        // origin, имя разрешения, решение, индексы для отзыва.
++        val entries = ArrayList<Array<Any>>()
++        try {
++            val array = JSONArray(webView.sitePermissionsJson())
++            for (index in 0 until array.length()) {
++                val item = array.optJSONObject(index) ?: continue
++                entries.add(
++                    arrayOf(
++                        item.optString("origin"),
++                        item.optString("name"),
++                        item.optString("decision"),
++                        item.optInt("n", -1),
++                        item.optInt("i", -1),
++                    )
++                )
++            }
++        } catch (_: Exception) {
++        }
++
++        if (entries.isEmpty()) {
++            Toast.makeText(this, getString(R.string.site_permissions_empty), Toast.LENGTH_SHORT).show()
++            return
++        }
++
++        val items = entries.map { entry ->
++            LucentDialogs.Item(
++                title = entry[0] as String,
++                subtitle = sitePermissionLabel(entry[1] as String) + ": " + sitePermissionDecisionLabel(entry[2] as String),
++            )
++        } + LucentDialogs.Item(getString(R.string.site_permissions_revoke_all), accent = true)
++
++        LucentDialogs.sheet(this, getString(R.string.menu_site_permissions), items) { index ->
++            if (index < entries.size) {
++                val entry = entries[index]
++                confirmRevoke(webView, entry[0] as String, entry[1] as String, entry[3] as Int, entry[4] as Int)
++            } else {
++                confirmRevokeAll(webView)
++            }
++        }
++    }
++
++    private fun confirmRevoke(webView: WebView, origin: String, name: String, permissionIndex: Int, siteIndex: Int) {
++        LucentDialogs.sheet(
++            this,
++            origin,
++            listOf(
++                LucentDialogs.Item(sitePermissionLabel(name), enabled = false),
++                LucentDialogs.Item(getString(R.string.site_permissions_revoke), accent = true),
++                LucentDialogs.Item(getString(R.string.action_cancel)),
++            ),
++        ) { index ->
++            if (index == 1) {
++                webView.revokeSitePermission(permissionIndex, siteIndex)
++                Toast.makeText(this, getString(R.string.site_permissions_revoked), Toast.LENGTH_SHORT).show()
++            }
++        }
++    }
++
++    private fun confirmRevokeAll(webView: WebView) {
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.menu_site_permissions),
++            listOf(
++                LucentDialogs.Item(getString(R.string.site_permissions_revoke_all), accent = true),
++                LucentDialogs.Item(getString(R.string.action_cancel)),
++            ),
++        ) { index ->
++            if (index == 0) {
++                webView.resetSitePermissions()
++                Toast.makeText(this, getString(R.string.site_permissions_revoked), Toast.LENGTH_SHORT).show()
++            }
++        }
++    }
++
++    private fun sitePermissionLabel(name: String): String = when (name) {
++        "geolocation" -> getString(R.string.perm_geolocation)
++        "microphone" -> getString(R.string.perm_microphone)
++        "notifications" -> getString(R.string.perm_notifications)
++        else -> name
++    }
++
++    private fun sitePermissionDecisionLabel(decision: String): String = when (decision) {
++        "once" -> getString(R.string.perm_decision_once)
++        "block" -> getString(R.string.perm_decision_block)
++        else -> getString(R.string.perm_decision_allow)
++    }
++
+     // Запрос разрешения сайта: показываем шторку с объяснением, затем при необходимости
+     // спрашиваем системное разрешение Android и отвечаем движку.
+     private fun showPermissionPrompt(webView: WebView, promptId: Int, name: String, origin: String) {
+@@ -1712,6 +1807,7 @@ class LadybirdActivity : AppCompatActivity() {
+                     iconRes = R.drawable.ic_close,
+                     enabled = tabs.size > 1,
+                 ),
++                LucentDialogs.Item(getString(R.string.menu_site_permissions), iconRes = R.drawable.ic_lock),
+                 LucentDialogs.Item(getString(R.string.menu_settings), iconRes = R.drawable.ic_settings),
+             )
+         ) { index ->
+@@ -1730,7 +1826,8 @@ class LadybirdActivity : AppCompatActivity() {
+                 11 -> toggleDesktopMode()
+                 12 -> openNewTab()
+                 13 -> closeTab(activeIndex)
+-                14 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
++                14 -> showSitePermissions()
++                15 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
+             }
+         }
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index d7f8ed1bb2..651d5dd1c3 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -141,6 +141,11 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     /** Ответ на запрос разрешения: 0 — разрешить и запомнить, 2 — запретить, 3 — отменили. */
+     fun permissionPromptOutcome(promptId: Int, outcome: Int) = viewImpl.permissionPromptOutcome(promptId, outcome)
+ 
++    /** Сохранённые разрешения сайтов: JSON-список и управление ими. */
++    fun sitePermissionsJson(): String = viewImpl.sitePermissionsJson()
++    fun revokeSitePermission(permissionIndex: Int, siteIndex: Int) = viewImpl.revokeSitePermission(permissionIndex, siteIndex)
++    fun resetSitePermissions() = viewImpl.resetSitePermissions()
++
+     /** Ответы на JS-диалоги. */
+     fun alertClosed() = viewImpl.alertClosed()
+     fun confirmClosed(accepted: Boolean) = viewImpl.confirmClosed(accepted)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 1094457e6c..ee4b09116a 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -412,6 +412,20 @@ class WebViewImplementation(private val view: WebView) {
+             nativePermissionPromptOutcome(nativeInstance, promptId, outcome)
+     }
+ 
++    // Сохранённые разрешения сайтов: список для экрана управления и отзыв.
++    fun sitePermissionsJson(): String =
++        if (nativeInstance == 0L) "[]" else nativeSitePermissionsJson(nativeInstance)
++
++    fun revokeSitePermission(permissionIndex: Int, siteIndex: Int) {
++        if (nativeInstance != 0L)
++            nativeRevokeSitePermission(nativeInstance, permissionIndex, siteIndex)
++    }
++
++    fun resetSitePermissions() {
++        if (nativeInstance != 0L)
++            nativeResetSitePermissions(nativeInstance)
++    }
++
+     // Буфер обмена: движок читает системный текст и пишет в него скопированное.
+     fun getClipboardText(): String? = view.readClipboardText()
+ 
+@@ -496,6 +510,9 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeDatePickerClosed(instance: Long, value: String?)
+     private external fun nativePasteFromClipboard(instance: Long)
+     private external fun nativePermissionPromptOutcome(instance: Long, promptId: Int, outcome: Int)
++    private external fun nativeSitePermissionsJson(instance: Long): String
++    private external fun nativeRevokeSitePermission(instance: Long, permissionIndex: Int, siteIndex: Int)
++    private external fun nativeResetSitePermissions(instance: Long)
+     private external fun nativeColorPickerUpdate(instance: Long, argb: Int, hasColor: Boolean, closed: Boolean)
+ 
+     companion object {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 299b503f06..f7f18926ca 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -53,6 +53,14 @@
+     <string name="perm_notifications">присылать уведомления</string>
+     <string name="perm_allow">Разрешить</string>
+     <string name="perm_block">Запретить</string>
++    <string name="menu_site_permissions">Разрешения сайтов</string>
++    <string name="site_permissions_empty">Пока ни один сайт не получал разрешений</string>
++    <string name="site_permissions_revoke">Отозвать</string>
++    <string name="site_permissions_revoke_all">Отозвать все</string>
++    <string name="site_permissions_revoked">Разрешение отозвано</string>
++    <string name="perm_decision_allow">разрешено</string>
++    <string name="perm_decision_once">разрешено один раз</string>
++    <string name="perm_decision_block">запрещено</string>
+     <string name="ctx_paste">Вставить</string>
+     <string name="ctx_copy_page_url">Копировать адрес страницы</string>
+     <string name="ctx_share_link">Поделиться ссылкой</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 651559a8ab..77240dcc2c 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -59,6 +59,14 @@
+     <string name="perm_notifications">send you notifications</string>
+     <string name="perm_allow">Allow</string>
+     <string name="perm_block">Block</string>
++    <string name="menu_site_permissions">Site permissions</string>
++    <string name="site_permissions_empty">No site has a saved permission yet</string>
++    <string name="site_permissions_revoke">Revoke</string>
++    <string name="site_permissions_revoke_all">Revoke all</string>
++    <string name="site_permissions_revoked">Permission revoked</string>
++    <string name="perm_decision_allow">allowed</string>
++    <string name="perm_decision_once">allowed once</string>
++    <string name="perm_decision_block">blocked</string>
+     <string name="ctx_paste">Paste</string>
+     <string name="ctx_copy_page_url">Copy page address</string>
+     <string name="ctx_share_link">Share link</string>

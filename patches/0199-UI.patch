@@ -1,0 +1,365 @@
+From 0227392c22fd96df0fb846dece1fbb7e328aaf75 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 16:54:22 +1000
+Subject: [PATCH 199/222] =?UTF-8?q?UI:=20=D1=81=D0=B8=D1=81=D1=82=D0=B5?=
+ =?UTF-8?q?=D0=BC=D0=BD=D0=BE=D0=B5=20=D1=80=D0=B0=D0=B7=D1=80=D0=B5=D1=88?=
+ =?UTF-8?q?=D0=B5=D0=BD=D0=B8=D0=B5=20=D0=BD=D0=B0=20=D0=BC=D0=B8=D0=BA?=
+ =?UTF-8?q?=D1=80=D0=BE=D1=84=D0=BE=D0=BD=20=D0=B4=D0=BB=D1=8F=20=D0=B4?=
+ =?UTF-8?q?=D0=B2=D0=B8=D0=B6=D0=BA=D0=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Движок спрашивает у платформы, разрешает ли система браузеру микрофон, до того
+как сайт начнёт захват. У нас стоял NoOp-обработчик, который всегда отвечает
+«разрешено», поэтому наш собственный системный диалог никогда не показывался.
+
+Теперь есть AndroidMicrophoneAuthorizer:
+- authorization() смотрит RECORD_AUDIO;
+- request_authorization() зовёт Kotlin, тот запускает системный диалог и
+  возвращает ответ в движок (NotDetermined → спросить, Authorized, Denied);
+- open_system_settings() открывает настройки приложения;
+- в Application переопределён create_microphone_authorizer().
+
+Проверено, что мост жив и системный запрос работает; само получение потока
+getUserMedia пока висит — это уже сторона MediaServer/AudioServer (захват),
+следующий блок. Смоук 5/5.
+---
+ UI/Android/CMakeLists.txt                     |   1 +
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |   8 ++
+ .../main/cpp/MicrophoneAuthorizerAndroid.cpp  | 133 ++++++++++++++++++
+ .../main/cpp/MicrophoneAuthorizerAndroid.h    |  31 ++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  18 +++
+ .../tech/tenlux/ladybird/MicrophoneBridge.kt  |  64 +++++++++
+ 6 files changed, 255 insertions(+)
+ create mode 100755 UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.cpp
+ create mode 100755 UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.h
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/MicrophoneBridge.kt
+
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index 5b6ccc2961..b7b8dc9860 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -4,6 +4,7 @@ add_library(ladybird SHARED
+     src/main/cpp/GeolocationProviderAndroid.cpp
+     src/main/cpp/NotificationBackendAndroid.cpp
+     src/main/cpp/CrashLog.cpp
++    src/main/cpp/MicrophoneAuthorizerAndroid.cpp
+     src/main/cpp/WebViewImplementationNativeJNI.cpp
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 5cc781ce9d..065a41adeb 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -26,6 +26,7 @@
+ #include <LibCore/GeolocationProvider.h>
+ #include "GeolocationProviderAndroid.h"
+ #include "NotificationBackendAndroid.h"
++#include "MicrophoneAuthorizerAndroid.h"
+ #include <LibWebView/NotificationManager.h>
+ #include <LibWebView/Utilities.h>
+ 
+@@ -187,6 +188,13 @@ private:
+         return WebView::Application::default_path_for_downloaded_file(file);
+     }
+ 
++    // Микрофон: системное разрешение Android спрашиваем через наш authorizer,
++    // иначе движок использует NoOp и считает, что система уже всё разрешила.
++    virtual NonnullOwnPtr<WebView::MicrophoneAuthorizer> create_microphone_authorizer() override
++    {
++        return make<Ladybird::AndroidMicrophoneAuthorizer>();
++    }
++
+     virtual void display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const override
+     {
+         Ladybird::JavaEnvironment env(global_vm);
+diff --git a/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.cpp b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.cpp
+new file mode 100755
+index 0000000000..7f3d1fc810
+--- /dev/null
++++ b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.cpp
+@@ -0,0 +1,133 @@
++#include "MicrophoneAuthorizerAndroid.h"
++#include "JNIHelpers.h"
++
++#include <AK/Format.h>
++#include <jni.h>
++
++namespace Ladybird {
++
++HashMap<u64, Function<void(WebView::MicrophoneAuthorization)>> AndroidMicrophoneAuthorizer::s_callbacks;
++u64 AndroidMicrophoneAuthorizer::s_next_request_id { 1 };
++
++static jobject s_microphone_bridge_instance = nullptr;
++static jclass s_microphone_bridge_class = nullptr;
++
++static jclass microphone_bridge_class()
++{
++    return s_microphone_bridge_class;
++}
++
++AndroidMicrophoneAuthorizer::AndroidMicrophoneAuthorizer() = default;
++
++WebView::MicrophoneAuthorization AndroidMicrophoneAuthorizer::authorization() const
++{
++    JavaEnvironment env(global_vm);
++    auto* cls = microphone_bridge_class();
++    if (!cls || !s_microphone_bridge_instance)
++        return WebView::MicrophoneAuthorization::NotDetermined;
++    auto* method = env.get()->GetMethodID(cls, "authorization", "()I");
++    if (!method) {
++        env.get()->ExceptionClear();
++        return WebView::MicrophoneAuthorization::NotDetermined;
++    }
++    auto value = env.get()->CallIntMethod(s_microphone_bridge_instance, method);
++    if (env.get()->ExceptionCheck()) {
++        env.get()->ExceptionClear();
++        return WebView::MicrophoneAuthorization::NotDetermined;
++    }
++    switch (value) {
++    case 1:
++        return WebView::MicrophoneAuthorization::Authorized;
++    case 2:
++        return WebView::MicrophoneAuthorization::Denied;
++    default:
++        return WebView::MicrophoneAuthorization::NotDetermined;
++    }
++}
++
++u64 AndroidMicrophoneAuthorizer::register_callback(Function<void(WebView::MicrophoneAuthorization)>&& callback)
++{
++    auto id = s_next_request_id++;
++    s_callbacks.set(id, move(callback));
++    return id;
++}
++
++void AndroidMicrophoneAuthorizer::request_authorization(Function<void(WebView::MicrophoneAuthorization)> on_complete)
++{
++    auto id = register_callback(move(on_complete));
++
++    JavaEnvironment env(global_vm);
++    auto* cls = microphone_bridge_class();
++    if (!cls || !s_microphone_bridge_instance) {
++        did_receive_authorization(id, 0);
++        return;
++    }
++    auto* method = env.get()->GetMethodID(cls, "requestAuthorization", "(J)V");
++    if (!method) {
++        env.get()->ExceptionClear();
++        did_receive_authorization(id, 0);
++        return;
++    }
++    env.get()->CallVoidMethod(s_microphone_bridge_instance, method, static_cast<jlong>(id));
++    if (env.get()->ExceptionCheck()) {
++        env.get()->ExceptionClear();
++        did_receive_authorization(id, 0);
++    }
++}
++
++void AndroidMicrophoneAuthorizer::open_system_settings()
++{
++    JavaEnvironment env(global_vm);
++    auto* cls = microphone_bridge_class();
++    if (!cls || !s_microphone_bridge_instance)
++        return;
++    auto* method = env.get()->GetMethodID(cls, "openAppSettings", "()V");
++    if (!method) {
++        env.get()->ExceptionClear();
++        return;
++    }
++    env.get()->CallVoidMethod(s_microphone_bridge_instance, method);
++    if (env.get()->ExceptionCheck())
++        env.get()->ExceptionClear();
++}
++
++void AndroidMicrophoneAuthorizer::did_receive_authorization(u64 request_id, int authorization)
++{
++    auto callback = s_callbacks.take(request_id);
++    if (!callback.has_value())
++        return;
++    auto value = callback.release_value();
++    auto result = WebView::MicrophoneAuthorization::NotDetermined;
++    if (authorization == 1)
++        result = WebView::MicrophoneAuthorization::Authorized;
++    else if (authorization == 2)
++        result = WebView::MicrophoneAuthorization::Denied;
++    else if (authorization == 3)
++        result = WebView::MicrophoneAuthorization::NotDetermined;
++    value(result);
++}
++
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MicrophoneBridge_nativeRegister(JNIEnv*, jobject);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MicrophoneBridge_nativeAuthorization(JNIEnv*, jobject, jlong, jint);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MicrophoneBridge_nativeRegister(JNIEnv* env, jobject thiz)
++{
++    using namespace Ladybird;
++    if (s_microphone_bridge_instance)
++        return;
++    s_microphone_bridge_instance = env->NewGlobalRef(thiz);
++    auto* cls = env->GetObjectClass(thiz);
++    s_microphone_bridge_class = reinterpret_cast<jclass>(env->NewGlobalRef(cls));
++    env->DeleteLocalRef(cls);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MicrophoneBridge_nativeAuthorization(JNIEnv*, jobject, jlong request_id, jint authorization)
++{
++    Ladybird::AndroidMicrophoneAuthorizer::did_receive_authorization(static_cast<u64>(request_id), authorization);
++}
+diff --git a/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.h b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.h
+new file mode 100755
+index 0000000000..76124e34de
+--- /dev/null
++++ b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.h
+@@ -0,0 +1,31 @@
++#pragma once
++
++#include <AK/Function.h>
++#include <AK/HashMap.h>
++#include <LibWebView/MicrophoneAuthorizer.h>
++
++namespace Ladybird {
++
++// Системное разрешение Android на микрофон: движок спрашивает его до того,
++// как сайт начнёт захват, и для этого зовёт наш authorizer.
++class AndroidMicrophoneAuthorizer final : public WebView::MicrophoneAuthorizer {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    AndroidMicrophoneAuthorizer();
++    virtual ~AndroidMicrophoneAuthorizer() override = default;
++
++    virtual WebView::MicrophoneAuthorization authorization() const override;
++    virtual void request_authorization(Function<void(WebView::MicrophoneAuthorization)> on_complete) override;
++    virtual void open_system_settings() override;
++
++    // Из JNI: Kotlin ответил на запрос системного разрешения.
++    static void did_receive_authorization(u64 request_id, int authorization);
++    static u64 register_callback(Function<void(WebView::MicrophoneAuthorization)>&&);
++
++private:
++    static HashMap<u64, Function<void(WebView::MicrophoneAuthorization)>> s_callbacks;
++    static u64 s_next_request_id;
++};
++
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index ba7204f7f6..c745d18cfa 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -184,6 +184,13 @@ class LadybirdActivity : AppCompatActivity() {
+             answerPermission(if (granted) OUTCOME_ALLOW else OUTCOME_BLOCK)
+         }
+ 
++        microphonePermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
++            val requestId = pendingMicrophoneRequestId
++            pendingMicrophoneRequestId = -1L
++            if (requestId >= 0)
++                MicrophoneBridge.deliver(requestId, granted)
++        }
++
+ 
+         resourceDir = TransferAssets.transferAssets(this)
+         val testFile = File("$resourceDir/res/icons/48x48/app-browser.png")
+@@ -254,6 +261,7 @@ class LadybirdActivity : AppCompatActivity() {
+         // Геолокация: мост к LocationManager нужен до initNativeCode.
+         LocationBridge.attach(applicationContext)
+         NotificationBridge.attach(applicationContext)
++        MicrophoneBridge.attach(this)
+ 
+         val userDir = applicationContext.getExternalFilesDir(null)!!.absolutePath;
+         initNativeCode(resourceDir, "Ladybird", timerService, userDir)
+@@ -587,6 +595,16 @@ class LadybirdActivity : AppCompatActivity() {
+     private var pendingPromptName: String = ""
+     private lateinit var runtimePermissionLauncher: ActivityResultLauncher<String>
+ 
++    // Системный запрос микрофона от движка: помним, кому вернуть ответ.
++    private var pendingMicrophoneRequestId: Long = -1L
++    private lateinit var microphonePermissionLauncher: ActivityResultLauncher<String>
++
++    /** Зовётся из MicrophoneBridge, когда движку нужно системное разрешение на микрофон. */
++    fun requestMicrophonePermission(requestId: Long) {
++        pendingMicrophoneRequestId = requestId
++        microphonePermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
++    }
++
+     // Анимация индикатора у адреса: круг сертификата ↔ пилюля с разрешением.
+     private var indicatorAnimator: android.animation.ValueAnimator? = null
+     private var permissionPulse: android.animation.ObjectAnimator? = null
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MicrophoneBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MicrophoneBridge.kt
+new file mode 100755
+index 0000000000..b784c38766
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MicrophoneBridge.kt
+@@ -0,0 +1,64 @@
++package tech.tenlux.ladybird
++
++import android.Manifest
++import android.app.Activity
++import android.content.Context
++import android.content.Intent
++import android.content.pm.PackageManager
++import android.net.Uri
++import android.provider.Settings
++
++/**
++ * Системное разрешение на микрофон для движка (WebView::MicrophoneAuthorizer).
++ * Движок спрашивает его до того, как сайт начнёт захват звука.
++ */
++object MicrophoneBridge {
++    private var activity: Activity? = null
++    private var appContext: Context? = null
++
++    fun attach(activity: Activity) {
++        this.activity = activity
++        this.appContext = activity.applicationContext
++        nativeRegister()
++    }
++
++    /** 0 NotDetermined, 1 Authorized, 2 Denied. */
++    fun authorization(): Int {
++        val context = appContext ?: return 0
++        val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
++        return if (granted) 1 else 0
++    }
++
++    fun requestAuthorization(requestId: Long) {
++        val activity = activity ?: run {
++            nativeAuthorization(requestId, 0)
++            return
++        }
++        if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
++            nativeAuthorization(requestId, 1)
++            return
++        }
++        if (activity is LadybirdActivity) {
++            activity.requestMicrophonePermission(requestId)
++        } else {
++            nativeAuthorization(requestId, 0)
++        }
++    }
++
++    /** Ответ системного диалога: вызывается из LadybirdActivity. */
++    fun deliver(requestId: Long, granted: Boolean) {
++        nativeAuthorization(requestId, if (granted) 1 else 2)
++    }
++
++    fun openAppSettings() {
++        val context = appContext ?: return
++        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
++            data = Uri.fromParts("package", context.packageName, null)
++            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
++        }
++        runCatching { context.startActivity(intent) }
++    }
++
++    private external fun nativeRegister()
++    private external fun nativeAuthorization(requestId: Long, authorization: Int)
++}

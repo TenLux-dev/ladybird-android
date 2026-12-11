@@ -1,0 +1,84 @@
+From 3a3c948efac0c77d08ff3cedb83f2a97476986ba Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 16:07:06 +1000
+Subject: [PATCH 196/222] =?UTF-8?q?UI:=20=D0=BF=D0=BB=D0=B0=D1=88=D0=BA?=
+ =?UTF-8?q?=D0=B0=20=C2=AB=D0=A1=D0=BA=D0=B0=D1=87=D0=B8=D0=B2=D0=B0=D0=BD?=
+ =?UTF-8?q?=D0=B8=D0=B5=C2=BB=20=D0=B2=D0=B8=D0=B4=D0=BD=D0=B0=20=D0=BD?=
+ =?UTF-8?q?=D0=B0=D0=B4=20=D0=B0=D0=B4=D1=80=D0=B5=D1=81=D0=BD=D0=BE=D0=B9?=
+ =?UTF-8?q?=20=D1=81=D1=82=D1=80=D0=BE=D0=BA=D0=BE=D0=B9?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+PopupWindow поверх содержимого страницы на Moto не рисовался вовсе: карточка
+создавалась, но в окне не появлялась. Переделал на обычную вьюху внутри
+web_view_container с отступом на высоту нижней панели — теперь плашка видна:
+иконка загрузки, «DOWNLOADING» капсом, имя файла и тонкая полоска прогресса.
+Тап по плашке открывает список загрузок, по завершении плашка убирается и
+появляется шторка «Скачано».
+
+Проверено на Moto с медленной отдачей (24 МБ, ~75 с): плашка висит всё время
+загрузки, после завершения пропадает. Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 37 +++++++++----------
+ 1 file changed, 18 insertions(+), 19 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 871b3fcb60..96258a653b 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -2322,7 +2322,7 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     // Плашка «Скачивание» над адресной строкой: движок не присылает прогресс в процентах,
+     // поэтому индикатор неопределённый. Плашка не блокирует страницу и исчезает по готовности.
+-    private var downloadNotice: android.widget.PopupWindow? = null
++    private var downloadNotice: android.view.View? = null
+ 
+     /**
+      * Куда сохранить скачиваемый файл. Пишем в каталог приложения для загрузок:
+@@ -2430,28 +2430,27 @@ class LadybirdActivity : AppCompatActivity() {
+             startActivity(android.content.Intent(this, DownloadsActivity::class.java))
+         }
+ 
+-        val popup = android.widget.PopupWindow(
+-            card,
+-            dp(260),
+-            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+-        ).apply {
+-            isOutsideTouchable = true
+-            isFocusable = false
+-            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+-            setOnDismissListener { if (downloadNotice === this) downloadNotice = null }
+-        }
+-        downloadNotice = popup
+-        val anchor = binding.urlPill
+-        card.measure(
+-            android.view.View.MeasureSpec.makeMeasureSpec(dp(260), android.view.View.MeasureSpec.EXACTLY),
+-            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+-        )
+-        popup.showAsDropDown(anchor, 0, -(anchor.height + card.measuredHeight + dp(10)))
++        // Кладём плашку в контейнер страницы (над нижней панелью): PopupWindow поверх
++        // SurfaceView с содержимым страницы на части устройств не рисуется.
++        val container = findViewById<android.view.ViewGroup>(R.id.web_view_container)
++        // Нижняя панель лежит поверх содержимого страницы, поэтому поднимаем плашку
++        // на её высоту, иначе она прячется за адресной строкой.
++        val barHeight = if (binding.bottomBar.height > 0) binding.bottomBar.height else dp(64)
++        val params = android.widget.FrameLayout.LayoutParams(dp(260), android.widget.FrameLayout.LayoutParams.WRAP_CONTENT).apply {
++            gravity = android.view.Gravity.BOTTOM or android.view.Gravity.START
++            leftMargin = dp(12)
++            bottomMargin = barHeight + dp(10)
++        }
++        card.alpha = 1f
++        container.addView(card, params)
++        downloadNotice = card
++        android.util.Log.i("LadybirdDownload", "DL-NOTICE плашка добавлена")
+     }
+ 
+     private fun dismissDownloadNotice() {
+-        downloadNotice?.dismiss()
++        val notice = downloadNotice ?: return
+         downloadNotice = null
++        (notice.parent as? android.view.ViewGroup)?.removeView(notice)
+     }
+ 
+     /** Неопределённый индикатор на время скачивания; страховка — 10 минут. */

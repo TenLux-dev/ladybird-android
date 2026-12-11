@@ -1,7 +1,7 @@
 From 2c5ee998c8ee006fa9d9823cf465785c04734f89 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 06:06:08 +1000
-Subject: [PATCH 047/149] UI/Android: Select the whole address when the URL bar
+Subject: [PATCH 047/222] UI/Android: Select the whole address when the URL bar
  gains focus
 
 ---

@@ -1,0 +1,161 @@
+From 5d4723d9e415aeb551b49ad0f5a9a0e9ea971304 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 17:57:24 +1000
+Subject: [PATCH 205/222] =?UTF-8?q?UI:=20=D1=81=D0=BA=D0=B0=D1=87=D0=B0?=
+ =?UTF-8?q?=D0=BD=D0=BD=D1=8B=D0=B5=20=D1=84=D0=B0=D0=B9=D0=BB=D1=8B=20?=
+ =?UTF-8?q?=D0=BF=D0=BE=D0=BF=D0=B0=D0=B4=D0=B0=D1=8E=D1=82=20=D0=B2=20?=
+ =?UTF-8?q?=D0=BE=D0=B1=D1=89=D1=83=D1=8E=20=D0=BF=D0=B0=D0=BF=D0=BA=D1=83?=
+ =?UTF-8?q?=20=C2=AB=D0=97=D0=B0=D0=B3=D1=80=D1=83=D0=B7=D0=BA=D0=B8=C2=BB?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Раньше файлы лежали только в каталоге приложения — их не было видно в системном
+файловом менеджере и в приложении «Загрузки».
+
+Теперь после завершения загрузки файл копируется в общую папку через MediaStore
+(Download/Ladybird) — без разрешений на Android 10+, с MIME по расширению.
+Локальная копия остаётся, потому что по ней работает экран «Загрузки» в браузере.
+
+Проверено на Moto: после скачивания в логе «опубликован в MediaStore:
+content://media/external_primary/downloads/...», файл виден в /sdcard/Download/Ladybird.
+Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/DownloadsRepo.kt     | 112 ++++++++++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |   4 +
+ 2 files changed, 116 insertions(+)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
+new file mode 100755
+index 0000000000..b6ab9f9da2
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
+@@ -0,0 +1,112 @@
++package tech.tenlux.ladybird
++
++import android.content.ContentValues
++import android.content.Context
++import android.net.Uri
++import android.os.Build
++import android.os.Environment
++import android.provider.MediaStore
++import java.io.File
++
++/**
++ * Скачанные файлы в общей папке «Загрузки» через MediaStore: так их видно в системном
++ * файловом менеджере, а не только внутри приложения.
++ *
++ * На Android 10+ (API 29) запись в MediaStore.Downloads не требует разрешений.
++ * На более старых системах остаёмся на каталоге приложения — как было.
++ */
++object DownloadsRepo {
++    data class Entry(
++        val name: String,
++        val uri: Uri,
++        val sizeBytes: Long,
++        val modifiedMillis: Long,
++    )
++
++    private const val RELATIVE_PATH = "Download/Ladybird"
++    private const val MIME = "application/octet-stream"
++
++    /** Копирует файл из каталога приложения в общую «Загрузки» и удаляет локальную копию. */
++    fun publish(context: Context, name: String, localPath: String): Uri? {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
++            return null
++        val resolver = context.contentResolver
++        val values = ContentValues().apply {
++            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
++            put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeFor(name))
++            put(MediaStore.MediaColumns.RELATIVE_PATH, RELATIVE_PATH)
++            put(MediaStore.MediaColumns.IS_PENDING, 1)
++        }
++        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
++        val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
++        return try {
++            val source = File(localPath)
++            resolver.openOutputStream(uri)?.use { output ->
++                source.inputStream().use { input -> input.copyTo(output) }
++            } ?: return null
++            values.clear()
++            values.put(MediaStore.MediaColumns.IS_PENDING, 0)
++            resolver.update(uri, values, null, null)
++            // Локальную копию оставляем: по ней работает экран «Загрузки»; в систему
++            // попадает копия, чтобы файл был виден в «Загрузках» и файловом менеджере.
++            uri
++        } catch (_: Exception) {
++            runCatching { resolver.delete(uri, null, null) }
++            null
++        }
++    }
++
++    /** Список наших файлов в общей «Загрузках», свежие сверху. */
++    fun list(context: Context): List<Entry> {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
++            return emptyList()
++        val resolver = context.contentResolver
++        val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
++        val projection = arrayOf(
++            MediaStore.MediaColumns._ID,
++            MediaStore.MediaColumns.DISPLAY_NAME,
++            MediaStore.MediaColumns.SIZE,
++            MediaStore.MediaColumns.DATE_MODIFIED,
++        )
++        val selection = "${MediaStore.MediaColumns.OWNER_PACKAGE_NAME} = ?"
++        val args = arrayOf(context.packageName)
++        val entries = mutableListOf<Entry>()
++        runCatching {
++            resolver.query(collection, projection, selection, args, "${MediaStore.MediaColumns.DATE_MODIFIED} DESC")?.use { cursor ->
++                while (cursor.moveToNext()) {
++                    val id = cursor.getLong(0)
++                    val name = cursor.getString(1) ?: continue
++                    val size = cursor.getLong(2)
++                    val modified = cursor.getLong(3) * 1000
++                    val uri = android.content.ContentUris.withAppendedId(collection, id)
++                    entries += Entry(name, uri, size, modified)
++                }
++            }
++        }
++        return entries
++    }
++
++    fun delete(context: Context, uri: Uri): Boolean {
++        return runCatching { context.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
++    }
++
++    fun mimeTypeFor(name: String): String {
++        return when (name.substringAfterLast('.', "").lowercase()) {
++            "apk" -> "application/vnd.android.package-archive"
++            "pdf" -> "application/pdf"
++            "jpg", "jpeg" -> "image/jpeg"
++            "png" -> "image/png"
++            "webp" -> "image/webp"
++            "gif" -> "image/gif"
++            "mp4" -> "video/mp4"
++            "mp3" -> "audio/mpeg"
++            "zip" -> "application/zip"
++            "txt" -> "text/plain"
++            else -> MIME
++        }
++    }
++
++    /** Запасной путь для Android 9 и ниже: каталог приложения. */
++    fun legacyDirectory(context: Context): File? =
++        context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index bba35081d7..0eb742cf5c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -2396,6 +2396,10 @@ class LadybirdActivity : AppCompatActivity() {
+     fun onDownloadFinished(name: String, path: String) {
+         android.util.Log.i("LadybirdDownload", "скачан $name -> $path")
+         dismissDownloadNotice()
++        // Копия в общую папку «Загрузки», чтобы файл был виден в системе.
++        DownloadsRepo.publish(this, name, path)?.let { uri ->
++            android.util.Log.i("LadybirdDownload", "опубликован в MediaStore: $uri")
++        }
+         val items = listOf(
+             LucentDialogs.Item(getString(R.string.download_open), subtitle = name, iconRes = R.drawable.ic_download),
+             LucentDialogs.Item(getString(R.string.download_share), iconRes = R.drawable.ic_share),

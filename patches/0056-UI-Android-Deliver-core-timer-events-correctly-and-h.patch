@@ -1,7 +1,7 @@
 From 8be633b93edb396529b0c954249c3ed6f7a34996 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Tue, 8 Dec 2026 10:00:01 +1000
-Subject: [PATCH 056/149] UI/Android: Deliver core timer events correctly and
+Subject: [PATCH 056/222] UI/Android: Deliver core timer events correctly and
  harden the JNI boundary
 
 ---

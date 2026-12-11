@@ -1,0 +1,29 @@
+From 5e90538128e850ff48e50b589cdc6ca210e407a9 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 23:00:54 +1000
+Subject: [PATCH 154/222] UI: read download colors after the activity has its
+ context
+
+---
+ .../main/java/tech/tenlux/ladybird/DownloadsActivity.kt   | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+index 19233b9d06..dc19c68905 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+@@ -36,10 +36,10 @@ class DownloadsActivity : Activity() {
+     private val density by lazy { resources.displayMetrics.density }
+     private fun dp(value: Int) = (value * density).toInt()
+ 
+-    private val colorBg = themeColor(R.color.lucent_light_bg, R.color.lucent_dark_bg)
+-    private val colorText = themeColor(R.color.lucent_light_text, R.color.lucent_dark_text)
+-    private val colorDim = themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim)
+-    private val colorCard = themeColor(R.color.lucent_light_sheet, R.color.lucent_dark_sheet)
++    private val colorBg by lazy { themeColor(R.color.lucent_light_bg, R.color.lucent_dark_bg) }
++    private val colorText by lazy { themeColor(R.color.lucent_light_text, R.color.lucent_dark_text) }
++    private val colorDim by lazy { themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim) }
++    private val colorCard by lazy { themeColor(R.color.lucent_light_sheet, R.color.lucent_dark_sheet) }
+ 
+     override fun attachBaseContext(newBase: Context) {
+         super.attachBaseContext(LocaleHelper.wrap(newBase))

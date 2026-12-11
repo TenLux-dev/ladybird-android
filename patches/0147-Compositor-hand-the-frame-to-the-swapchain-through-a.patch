@@ -1,7 +1,7 @@
 From 52b6b1c2b456493267caa7ad75a9496fe75eef96 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 20:15:37 +1000
-Subject: [PATCH 147/149] Compositor: hand the frame to the swapchain through a
+Subject: [PATCH 147/222] Compositor: hand the frame to the swapchain through a
  semaphore, so present waits for the drawing queue
 
 ---

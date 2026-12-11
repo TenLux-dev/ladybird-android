@@ -1,7 +1,7 @@
 From f0260ed8e0102df8ac533ec68e31047355bff485 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 13:53:08 +1000
-Subject: [PATCH 135/149] UI/Android: pan maps with a gesture the page claims,
+Subject: [PATCH 135/222] UI/Android: pan maps with a gesture the page claims,
  keep page scrolling for the rest
 
 ---

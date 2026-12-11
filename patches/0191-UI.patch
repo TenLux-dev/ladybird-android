@@ -1,0 +1,127 @@
+From 9b783d0feb7f276aeb39c086df4af9d6567d61d4 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 15:10:18 +1000
+Subject: [PATCH 191/222] =?UTF-8?q?UI:=20=D0=B2=D0=B8=D0=B4=D0=BD=D0=BE,?=
+ =?UTF-8?q?=20=D1=87=D1=82=D0=BE=20=D1=84=D0=B0=D0=B9=D0=BB=20=D1=81=D0=BA?=
+ =?UTF-8?q?=D0=B0=D1=87=D0=B8=D0=B2=D0=B0=D0=B5=D1=82=D1=81=D1=8F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Раньше при скачивании не было никакого индикатора: шторка «Скачано» появлялась
+только в конце, а на большом файле казалось, что ничего не происходит.
+
+Теперь при старте загрузки показываем окно в стиле Lucent «Скачивание» с
+неопределённым индикатором и именем файла. Движок не присылает прогресс в
+процентах, поэтому индикатор неопределённый. Окно можно закрыть тапом мимо —
+загрузка продолжается, а по готовности всё равно появится шторка «Скачано».
+Страховка — таймаут 10 минут.
+
+Проверено на Moto: файл 120 МБ скачался, шторка «Открыть файл / Поделиться»
+появилась, экран «Загрузки» показывает файл с размером и датой. Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 23 +++++++++++++++++++
+ .../tech/tenlux/ladybird/LucentDialogs.kt     |  4 ++--
+ UI/Android/src/main/res/values-ru/strings.xml |  1 +
+ UI/Android/src/main/res/values/strings.xml    |  1 +
+ 4 files changed, 27 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index a65842217d..fb85ffce9c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -2294,11 +2294,16 @@ class LadybirdActivity : AppCompatActivity() {
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+     }
+ 
++    // Окно «Скачивание…» на время загрузки: движок не присылает прогресс,
++    // поэтому показываем неопределённый индикатор и закрываем его по факту готовности.
++    private var downloadProgress: LucentDialogs.ProgressHandle? = null
++
+     /**
+      * Куда сохранить скачиваемый файл. Пишем в каталог приложения для загрузок:
+      * в общий Downloads на Android 10+ без MediaStore не записать.
+      */
+     fun downloadPathFor(suggestedName: String): String {
++        showDownloadProgress(suggestedName)
+         val dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+         if (!dir.exists())
+             dir.mkdirs()
+@@ -2318,6 +2323,8 @@ class LadybirdActivity : AppCompatActivity() {
+     /** Файл скачался: предлагаем сразу открыть его. */
+     fun onDownloadFinished(name: String, path: String) {
+         android.util.Log.i("LadybirdDownload", "скачан $name -> $path")
++        downloadProgress?.dismiss()
++        downloadProgress = null
+         val items = listOf(
+             LucentDialogs.Item(getString(R.string.download_open), subtitle = name, iconRes = R.drawable.ic_download),
+             LucentDialogs.Item(getString(R.string.download_share), iconRes = R.drawable.ic_share),
+@@ -2330,6 +2337,22 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /** Неопределённый индикатор на время скачивания; страховка — 10 минут. */
++    private fun showDownloadProgress(name: String) {
++        downloadProgress?.dismiss()
++        downloadProgress = LucentDialogs.progress(
++            this,
++            getString(R.string.download_in_progress),
++            name,
++            cancelable = true,
++        )
++        downloadProgress?.update(-1, name)
++        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
++            downloadProgress?.dismiss()
++            downloadProgress = null
++        }, 10 * 60 * 1000L)
++    }
++
+     /** MIME по расширению — чтобы система открыла файл нужным приложением. */
+     private fun mimeTypeFor(name: String): String {
+         return when (name.substringAfterLast('.', "").lowercase()) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index 9440b35e65..200e8673d0 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -83,7 +83,7 @@ object LucentDialogs {
+      * Окно с индикатором: используется при скачивании обновления, когда приложение несколько
+      * секунд не может реагировать на нажатия, а пользователь должен видеть, что идёт работа.
+      */
+-    fun progress(activity: Activity, title: String, messageText: String): ProgressHandle? {
++    fun progress(activity: Activity, title: String, messageText: String, cancelable: Boolean = false): ProgressHandle? {
+         if (activity.isFinishing || activity.isDestroyed)
+             return null
+         dismissCurrent()
+@@ -125,7 +125,7 @@ object LucentDialogs {
+         ).apply { topMargin = dp(activity, 10) })
+ 
+         dialog.setContentView(root)
+-        dialog.setCancelable(false)
++        dialog.setCancelable(cancelable)
+         dialog.window?.let { window ->
+             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 353f6e180e..8c20566df3 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -206,6 +206,7 @@
+     <string name="hang_reload">Перезагрузить вкладку</string>
+     <string name="hang_wait">Подождать</string>
+     <string name="menu_downloads">Загрузки</string>
++    <string name="download_in_progress">Скачивание</string>
+     <string name="downloads_title">Загрузки</string>
+     <string name="downloads_hint">Файлы, сохранённые браузером на этом устройстве.</string>
+     <string name="downloads_empty">Пока ничего не скачано.</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index ba4bd4ffa5..f204bbf20d 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -218,6 +218,7 @@
+     <string name="hang_reload">Reload this tab</string>
+     <string name="hang_wait">Keep waiting</string>
+     <string name="menu_downloads">Downloads</string>
++    <string name="download_in_progress">Downloading</string>
+     <string name="downloads_title">Downloads</string>
+     <string name="downloads_hint">Files the browser saved on this device.</string>
+     <string name="downloads_empty">Nothing downloaded yet.</string>

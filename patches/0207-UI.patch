@@ -1,0 +1,129 @@
+From ab96d9df2f0b7d55f2a7367bd64627b8ac07a2b1 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 18:22:03 +1000
+Subject: [PATCH 207/222] =?UTF-8?q?UI:=20=C2=AB=D0=97=D0=B0=D0=BA=D1=80?=
+ =?UTF-8?q?=D1=8B=D1=82=D1=8C=20=D0=B2=D1=81=D0=B5=20=D0=B2=D0=BA=D0=BB?=
+ =?UTF-8?q?=D0=B0=D0=B4=D0=BA=D0=B8=C2=BB=20=D0=B2=20=D1=81=D0=BF=D0=B8?=
+ =?UTF-8?q?=D1=81=D0=BA=D0=B5=20=D0=B2=D0=BA=D0=BB=D0=B0=D0=B4=D0=BE=D0=BA?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+В шторке вкладок появился пункт «Закрыть все вкладки»: закрывает все, кроме
+активной, и уводит её на стартовую страницу. На время закрытия подавляем шторку
+«сервис неожиданно остановился»: WebContent завершается ожидаемо, пугать
+пользователя не нужно.
+
+Проверено на Moto: две вкладки → «Закрыть все вкладки» → осталась одна стартовая,
+ложной шторки о падении нет. Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 45 ++++++++++++++++---
+ UI/Android/src/main/res/values-ru/strings.xml |  1 +
+ UI/Android/src/main/res/values/strings.xml    |  1 +
+ 3 files changed, 42 insertions(+), 5 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 0eb742cf5c..72c4acd120 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1217,6 +1217,33 @@ class LadybirdActivity : AppCompatActivity() {
+         scheduleTabRefresh(tab.webView)
+     }
+ 
++    /** Закрывает все вкладки и оставляет одну стартовую. */
++    private fun closeAllTabs() {
++        suppressServiceDeathUntil = System.currentTimeMillis() + 5000
++        if (tabs.size <= 1) {
++            Toast.makeText(this, getString(R.string.tabs_cannot_close_last), Toast.LENGTH_SHORT).show()
++            return
++        }
++        val active = tabs.getOrNull(activeIndex)
++        for (tab in tabs.toList()) {
++            if (tab === active)
++                continue
++            tab.webView.visibility = View.GONE
++            binding.webViewContainer.removeView(tab.webView)
++            tab.webView.dispose()
++        }
++        tabs.clear()
++        if (active != null)
++            tabs.add(active)
++        activeIndex = 0
++        if (active != null) {
++            active.atStartPage = true
++            active.lastCommittedUrl = ""
++            goToStartPageInCurrentTab()
++        }
++        updateTabsButton()
++    }
++
+     private fun closeTab(index: Int) {
+         if (index !in tabs.indices)
+             return
+@@ -1284,16 +1311,18 @@ class LadybirdActivity : AppCompatActivity() {
+                 bitmap = faviconFor(url),
+                 checked = index == activeIndex,
+             )
+-        } + LucentDialogs.Item(getString(R.string.menu_new_tab), iconRes = R.drawable.ic_plus, accent = true)
++        } + LucentDialogs.Item(getString(R.string.menu_new_tab), iconRes = R.drawable.ic_plus, accent = true) +
++            LucentDialogs.Item(getString(R.string.tabs_close_all), iconRes = R.drawable.ic_close)
+         LucentDialogs.sheet(
+             this,
+             getString(R.string.tabs_title),
+             dialogItems,
+             onPick = { index ->
+-                if (index == tabs.size)
+-                    openNewTab()
+-                else
+-                    switchToTab(index)
++                when (index) {
++                    tabs.size -> openNewTab()
++                    tabs.size + 1 -> closeAllTabs()
++                    else -> switchToTab(index)
++                }
+             },
+             onLongPick = { index ->
+                 // Долгое нажатие на вкладке закрывает её (одна вкладка остаётся всегда).
+@@ -2152,12 +2181,18 @@ class LadybirdActivity : AppCompatActivity() {
+         )
+     }
+ 
++    // Пока закрываем вкладки сами, шторку «сервис упал» не показываем.
++    private var suppressServiceDeathUntil = 0L
++
+     /** Один сбой сервиса — одна шторка (WebContent может сообщить о смерти дважды). */
+     private var serviceDeathSheetShown = false
+ 
+     private fun handleServiceDied(name: String) {
+         if (isFinishing || isDestroyed || serviceDeathSheetShown)
+             return
++        // Мы сами закрыли вкладки: завершение процесса WebContent — ожидаемое, не пугаем шторкой.
++        if (System.currentTimeMillis() < suppressServiceDeathUntil)
++            return
+         serviceDeathSheetShown = true
+         LucentDialogs.sheet(
+             this,
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 6072165ac4..9a90562a14 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -31,6 +31,7 @@
+     <string name="desktop_enabled">Версия для ПК включена</string>
+     <string name="mobile_enabled">Мобильная версия включена</string>
+ 
++    <string name="tabs_close_all">Закрыть все вкладки</string>
+     <string name="tabs_title">ВКЛАДКИ</string>
+     <string name="tabs_cannot_close_last">Последнюю вкладку закрыть нельзя</string>
+ 
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 1089c9bfd1..69c765cb7a 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -34,6 +34,7 @@
+     <string name="mobile_enabled">Mobile site enabled</string>
+ 
+     <!-- Tabs -->
++    <string name="tabs_close_all">Close all tabs</string>
+     <string name="tabs_title">TABS</string>
+     <string name="tabs_cannot_close_last">The last tab cannot be closed</string>
+ 

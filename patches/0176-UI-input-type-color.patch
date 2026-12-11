@@ -1,0 +1,107 @@
+From d9f8366ed3f0d5bbfba29d89b6a7b08469769129 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 07:35:17 +1000
+Subject: [PATCH 176/222] =?UTF-8?q?UI:=20=D1=86=D0=B2=D0=B5=D1=82=20=D0=B8?=
+ =?UTF-8?q?=D0=B7=20<input=20type=3Dcolor>=20=D1=82=D0=B5=D0=BF=D0=B5?=
+ =?UTF-8?q?=D1=80=D1=8C=20=D0=BF=D1=80=D0=B8=D0=BC=D0=B5=D0=BD=D1=8F=D0=B5?=
+ =?UTF-8?q?=D1=82=D1=81=D1=8F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Палитра открывалась, выбор уходил в JNI, но на страницу не попадал: цвет
+передавался одним jint, а признаком отмены служил его знак. ARGB с альфой 0xFF
+как знаковый int всегда отрицателен, поэтому любой выбранный цвет считался
+отменой и движок получал пустой Optional<Color>.
+
+Теперь наличие цвета — отдельный флаг hasColor: 0xFF43A047 доходит до движка
+(picked=true) и поле меняет цвет.
+
+Проверено на Moto: swatch меняется на выбранный цвет; смоук 5/5.
+---
+ .../src/main/cpp/WebViewImplementationNativeJNI.cpp       | 8 ++++----
+ .../main/java/tech/tenlux/ladybird/LadybirdActivity.kt    | 2 +-
+ UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt  | 2 +-
+ .../java/tech/tenlux/ladybird/WebViewImplementation.kt    | 6 +++---
+ 4 files changed, 9 insertions(+), 9 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 4f75556779..1a159b0d51 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -193,7 +193,7 @@ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeDatePickerClosed(JNIEnv*, jobject, jlong, jstring);
+ 
+ extern "C" JNIEXPORT void JNICALL
+-Java_tech_tenlux_ladybird_WebViewImplementation_nativeColorPickerUpdate(JNIEnv*, jobject, jlong, jint, jboolean);
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeColorPickerUpdate(JNIEnv*, jobject, jlong, jint, jboolean, jboolean);
+ 
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, jobject);
+@@ -720,12 +720,12 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeDatePickerClosed(JNIEnv* e
+ 
+ // Выбор цвета: closed=true — пользователь завершил выбор, иначе это предпросмотр.
+ extern "C" JNIEXPORT void JNICALL
+-Java_tech_tenlux_ladybird_WebViewImplementation_nativeColorPickerUpdate(JNIEnv*, jobject, jlong instance, jint argb, jboolean closed)
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeColorPickerUpdate(JNIEnv*, jobject, jlong instance, jint argb, jboolean has_color, jboolean closed)
+ {
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     auto state = closed == JNI_TRUE ? Web::HTML::ColorPickerUpdateState::Closed : Web::HTML::ColorPickerUpdateState::Update;
+-    // Отрицательное значение — пользователь закрыл выбор без цвета.
+-    if (argb < 0) {
++    // Цвет приходит как ARGB int: старший бит занят альфой, поэтому «нет цвета» — отдельный флаг.
++    if (has_color != JNI_TRUE) {
+         impl->color_picker_update({}, state);
+         return;
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index fd625cf1da..c3b2e6b283 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -703,7 +703,7 @@ class LadybirdActivity : AppCompatActivity() {
+             this,
+             getString(R.string.app_name),
+             items,
+-            onDismiss = { webView.colorPickerUpdate(-1, true) },
++            onDismiss = { webView.colorPickerUpdate(null, true) },
+         ) { index ->
+             webView.colorPickerUpdate(palette[index], true)
+         }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index ae2f5c89b6..b15800ec97 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -119,7 +119,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     fun promptClosed(text: String?) = viewImpl.promptClosed(text)
+     fun selectDropdownClosed(itemId: Int) = viewImpl.selectDropdownClosed(itemId)
+     fun datePickerClosed(value: String?) = viewImpl.datePickerClosed(value)
+-    fun colorPickerUpdate(argb: Int, closed: Boolean) = viewImpl.colorPickerUpdate(argb, closed)
++    fun colorPickerUpdate(argb: Int?, closed: Boolean) = viewImpl.colorPickerUpdate(argb, closed)
+ 
+     /** Передать движку выбранные файлы (или пустые массивы, если выбор отменён). */
+     fun filePickerClosed(names: Array<String>, fds: IntArray) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 22be932ce2..fe0311ca5f 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -393,9 +393,9 @@ class WebViewImplementation(private val view: WebView) {
+             nativeDatePickerClosed(nativeInstance, value)
+     }
+ 
+-    fun colorPickerUpdate(argb: Int, closed: Boolean) {
++    fun colorPickerUpdate(argb: Int?, closed: Boolean) {
+         if (nativeInstance != 0L)
+-            nativeColorPickerUpdate(nativeInstance, argb, closed)
++            nativeColorPickerUpdate(nativeInstance, argb ?: 0, argb != null, closed)
+     }
+ 
+     // --- выпадающий список <select> ---
+@@ -463,7 +463,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativePromptClosed(instance: Long, text: String?)
+     private external fun nativeSelectDropdownClosed(instance: Long, itemId: Int)
+     private external fun nativeDatePickerClosed(instance: Long, value: String?)
+-    private external fun nativeColorPickerUpdate(instance: Long, argb: Int, closed: Boolean)
++    private external fun nativeColorPickerUpdate(instance: Long, argb: Int, hasColor: Boolean, closed: Boolean)
+ 
+     companion object {
+         /*

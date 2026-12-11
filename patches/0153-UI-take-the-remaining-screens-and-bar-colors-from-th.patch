@@ -1,0 +1,170 @@
+From 35947f1f2eda606b90f07af9cf0d3f81f21a7d35 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 22:55:16 +1000
+Subject: [PATCH 153/222] UI: take the remaining screens and bar colors from
+ the theme
+
+---
+ .../tenlux/ladybird/DiagnosticsActivity.kt    | 11 +++++--
+ .../tech/tenlux/ladybird/DownloadsActivity.kt | 15 ++++++---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 31 +++++++++++--------
+ 3 files changed, 36 insertions(+), 21 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+index 354a9615a7..0ad5b6ab6f 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+@@ -21,6 +21,11 @@ import android.widget.TextView
+ import android.widget.Toast
+ 
+ class DiagnosticsActivity : Activity() {
++
++    /** Цвет текущей темы: работает и внутри лямбд-билдеров, где this — уже не активность. */
++    private fun themeColor(lightResource: Int, darkResource: Int): Int =
++        ThemeHelper.color(this, lightResource, darkResource)
++
+     private lateinit var reportText: TextView
+     private var reportBody: String = ""
+ 
+@@ -33,9 +38,9 @@ class DiagnosticsActivity : Activity() {
+ 
+         val density = resources.displayMetrics.density
+         fun dp(value: Int) = (value * density).toInt()
+-        val colorBg = 0xFF0B0D10.toInt()
+-        val colorText = 0xFFE6EDF3.toInt()
+-        val colorDim = 0xFF8B98A5.toInt()
++        val colorBg = themeColor(R.color.lucent_light_bg, R.color.lucent_dark_bg)
++        val colorText = themeColor(R.color.lucent_light_text, R.color.lucent_dark_text)
++        val colorDim = themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim)
+ 
+         val root = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+index d92c8a4afe..19233b9d06 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+@@ -25,16 +25,21 @@ import java.util.Date
+ import java.util.Locale
+ 
+ class DownloadsActivity : Activity() {
++
++    /** Цвет текущей темы: работает и внутри лямбд-билдеров, где this — уже не активность. */
++    private fun themeColor(lightResource: Int, darkResource: Int): Int =
++        ThemeHelper.color(this, lightResource, darkResource)
++
+     private lateinit var listContainer: LinearLayout
+     private lateinit var emptyText: TextView
+ 
+     private val density by lazy { resources.displayMetrics.density }
+     private fun dp(value: Int) = (value * density).toInt()
+ 
+-    private val colorBg = 0xFF0B0D10.toInt()
+-    private val colorText = 0xFFE6EDF3.toInt()
+-    private val colorDim = 0xFF8B98A5.toInt()
+-    private val colorCard = 0xFF14181D.toInt()
++    private val colorBg = themeColor(R.color.lucent_light_bg, R.color.lucent_dark_bg)
++    private val colorText = themeColor(R.color.lucent_light_text, R.color.lucent_dark_text)
++    private val colorDim = themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim)
++    private val colorCard = themeColor(R.color.lucent_light_sheet, R.color.lucent_dark_sheet)
+ 
+     override fun attachBaseContext(newBase: Context) {
+         super.attachBaseContext(LocaleHelper.wrap(newBase))
+@@ -63,7 +68,7 @@ class DownloadsActivity : Activity() {
+         titleRow.addView(title)
+         val close = TextView(this).apply {
+             text = getString(R.string.downloads_close)
+-            setTextColor(0xFF3F88E4.toInt())
++            setTextColor(themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent))
+             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
+             setPadding(dp(8), dp(6), dp(4), dp(6))
+             setOnClickListener { finish() }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 7e045c4655..f4c8d4835b 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -35,6 +35,11 @@ import kotlin.io.path.outputStream
+ import tech.tenlux.ladybird.databinding.ActivityMainBinding
+ 
+ class LadybirdActivity : AppCompatActivity() {
++
++    /** Цвет текущей темы: работает и внутри лямбд-билдеров, где this — уже не активность. */
++    private fun themeColor(lightResource: Int, darkResource: Int): Int =
++        ThemeHelper.color(this, lightResource, darkResource)
++
+     /** Состояние одной вкладки: своя web-view, своя история и свой движок. */
+     private inner class TabState(val webView: WebView) {
+         var lastCommittedUrl: String = ""
+@@ -250,8 +255,8 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+ 
+         // Тёмные системные панели со светлыми иконками: окно уже создано, контроллер доступен.
+-        window.statusBarColor = 0xFF0B0B0B.toInt()
+-        window.navigationBarColor = 0xFF0B0B0B.toInt()
++        window.statusBarColor = themeColor(R.color.lucent_light_bg, R.color.lucent_dark_bg)
++        window.navigationBarColor = themeColor(R.color.lucent_light_bg, R.color.lucent_dark_bg)
+         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+             window.insetsController?.setSystemBarsAppearance(
+                 0,
+@@ -951,9 +956,9 @@ class LadybirdActivity : AppCompatActivity() {
+         val icon = binding.securityIcon
+         val url = tabs.getOrNull(activeIndex)?.lastCommittedUrl.orEmpty()
+         val (image, tint, description) = when {
+-            url.startsWith("https://") -> Triple(R.drawable.ic_lock, 0xFF3F88E4.toInt(), getString(R.string.security_secure))
++            url.startsWith("https://") -> Triple(R.drawable.ic_lock, themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent), getString(R.string.security_secure))
+             url.startsWith("http://") -> Triple(R.drawable.ic_warning, 0xFFFFA94D.toInt(), getString(R.string.security_insecure))
+-            else -> Triple(R.drawable.ic_globe, 0xFF8A8A8A.toInt(), getString(R.string.security_local))
++            else -> Triple(R.drawable.ic_globe, themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim), getString(R.string.security_local))
+         }
+         icon.setImageResource(image)
+         icon.imageTintList = android.content.res.ColorStateList.valueOf(tint)
+@@ -1070,25 +1075,25 @@ class LadybirdActivity : AppCompatActivity() {
+             orientation = LinearLayout.VERTICAL
+             setPadding(56, 48, 56, 40)
+             background = android.graphics.drawable.GradientDrawable().apply {
+-                setColor(0xFF161616.toInt())
++                setColor(themeColor(R.color.lucent_light_sheet, R.color.lucent_dark_sheet))
+                 cornerRadius = 56f
+-                setStroke(2, 0xFF262626.toInt())
++                setStroke(2, themeColor(R.color.lucent_light_line, R.color.lucent_dark_line))
+             }
+         }
+         val title = TextView(this).apply {
+             text = getString(R.string.find_title)
+-            setTextColor(0xFF8A8A8A.toInt())
++            setTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
+             textSize = 13f
+             letterSpacing = 0.08f
+         }
+         val field = EditText(this).apply {
+             hint = getString(R.string.find_hint)
+-            setTextColor(0xFFE8E8E8.toInt())
+-            setHintTextColor(0xFF8A8A8A.toInt())
+-            setBackgroundColor(0xFF1B1B1B.toInt())
++            setTextColor(themeColor(R.color.lucent_light_text, R.color.lucent_dark_text))
++            setHintTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
++            setBackgroundColor(themeColor(R.color.lucent_light_field, R.color.lucent_dark_field))
+             setPadding(28, 20, 28, 20)
+             background = android.graphics.drawable.GradientDrawable().apply {
+-                setColor(0xFF1B1B1B.toInt())
++                setColor(themeColor(R.color.lucent_light_field, R.color.lucent_dark_field))
+                 cornerRadius = 28f
+             }
+             textSize = 16f
+@@ -1108,7 +1113,7 @@ class LadybirdActivity : AppCompatActivity() {
+         fun actionButton(label: String, onClick: () -> Unit): TextView {
+             return TextView(this).apply {
+                 text = label
+-                setTextColor(0xFF3F88E4.toInt())
++                setTextColor(themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent))
+                 textSize = 16f
+                 setPadding(24, 16, 24, 16)
+                 setOnClickListener { onClick() }
+@@ -1119,7 +1124,7 @@ class LadybirdActivity : AppCompatActivity() {
+         buttons.addView(actionButton(getString(R.string.action_close)) { dialog.dismiss() }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+ 
+         val status = TextView(this).apply {
+-            setTextColor(0xFF8A8A8A.toInt())
++            setTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
+             textSize = 13f
+             setPadding(0, 8, 0, 0)
+         }

@@ -1,0 +1,338 @@
+From 12eb3c55035ccfa8ae83aabf5b022026c737f0d5 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 00:57:25 +1000
+Subject: [PATCH 218/222] =?UTF-8?q?=D0=A3=D0=B1=D1=80=D0=B0=D0=BD=D1=8B=20?=
+ =?UTF-8?q?=D0=B2=D1=80=D0=B5=D0=BC=D0=B5=D0=BD=D0=BD=D1=8B=D0=B5=20=D0=B4?=
+ =?UTF-8?q?=D0=B8=D0=B0=D0=B3=D0=BD=D0=BE=D1=81=D1=82=D0=B8=D1=87=D0=B5?=
+ =?UTF-8?q?=D1=81=D0=BA=D0=B8=D0=B5=20=D0=BB=D0=BE=D0=B3=D0=B8=20=D0=B2?=
+ =?UTF-8?q?=D0=B2=D0=BE=D0=B4=D0=B0=20=D0=B8=20=D1=85=D0=B8=D1=82-=D1=82?=
+ =?UTF-8?q?=D0=B5=D1=81=D1=82=D0=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Убираем то, что добавляли при разборе промахов нажатий: TAPDIAG/TAPDIAG-UI,
+WHEELDIAG, HITDIAG, SCROLLDIAG, POINTERDIAG, PTRDIAG, CLICKDIAG, TAPDIAG-PAGE,
+WALKDIAG, ITEMHIT, канал логов Rust в файл (LADYBIRD_RUST_DIAG_LOG, diag_log) и
+печать точек в Page::handle_mousedown/up.
+
+Причина промахов уже найдена и исправлена отдельно (34dbc333ac): сброс
+touchContactCanceled на ACTION_DOWN. Логи были нужны только для разбора и заметно
+тормозили тяжёлые страницы (на YouTube страница уходила в «not responding»).
+Смоук 5/5.
+---
+ .../Compositor/CompositorConnection.cpp       |  2 -
+ Libraries/LibWeb/Page/EventHandler.cpp        | 83 -------------------
+ Libraries/LibWeb/Page/Page.cpp                |  4 -
+ Libraries/LibWeb/Rust/src/painting/ffi.rs     |  2 +-
+ .../src/painting/ffi/main_thread_entries.rs   | 19 -----
+ .../LibWeb/Rust/src/painting/hit_test/walk.rs | 26 +-----
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  1 -
+ UI/Android/src/main/cpp/WebContentService.cpp |  2 -
+ .../main/cpp/WebViewImplementationNative.cpp  |  2 -
+ 9 files changed, 3 insertions(+), 138 deletions(-)
+
+diff --git a/Libraries/LibWeb/Compositor/CompositorConnection.cpp b/Libraries/LibWeb/Compositor/CompositorConnection.cpp
+index 4ea79ab62f..f8b310acbd 100644
+--- a/Libraries/LibWeb/Compositor/CompositorConnection.cpp
++++ b/Libraries/LibWeb/Compositor/CompositorConnection.cpp
+@@ -712,8 +712,6 @@ Compositing::PendingAsyncScrollUpdates CompositorConnection::take_pending_async_
+ 
+ void CompositorConnection::async_scroll_updates(Web::CompositorContextId context_id, Compositing::PendingAsyncScrollUpdates updates)
+ {
+-    // SCROLLDIAG: временная диагностика обмена смещениями прокрутки.
+-    warnln("SCROLLDIAG: push context={} offsets={}", context_id.value(), updates.scroll_offsets.size());
+     merge_async_scroll_updates(context_id, move(updates));
+ }
+ 
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index 2c5dad30c8..52fc3cdda1 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -415,12 +415,6 @@ EventResult EventHandler::handle_mousedown(CSSPixelPoint visual_viewport_positio
+ 
+     auto viewport_position = document->visual_viewport()->map_to_layout_viewport(visual_viewport_position);
+ 
+-    // TAPDIAG: временная диагностика промахов нажатий после прокрутки.
+-    {
+-        auto offset = m_navigable->viewport_scroll_offset();
+-        warnln("TAPDIAG: tap=({} {}) scroll=({} {})", visual_viewport_position.x().to_double(), visual_viewport_position.y().to_double(), offset.x().to_double(), offset.y().to_double());
+-    }
+-
+     Layout::ForcedReadScope read { *document };
+     document->update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseDown);
+ 
+@@ -1053,12 +1047,6 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
+     if (!document->is_fully_active())
+         return EventResult::Dropped;
+ 
+-    // WHEELDIAG: временная диагностика — что приходит от UI и какое смещение видит главный поток.
+-    {
+-        auto offset = m_navigable->viewport_scroll_offset();
+-        warnln("WHEELDIAG: dy={} phase={} scroll_before=({} {})", wheel_delta_y, static_cast<int>(scroll_gesture_phase), offset.x().to_double(), offset.y().to_double());
+-    }
+-
+     bool wheel_event_has_delta = wheel_delta_x != 0 || wheel_delta_y != 0;
+     auto has_compositor = m_navigable->has_compositor_context();
+     auto operation_tracking = async_scroll_operation
+@@ -1136,10 +1124,6 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
+     // A wheel step is routed against the offsets the compositor holds now, which a step it just took may
+     // have moved ahead of any rendering update.
+     m_navigable->adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness::FromCompositor);
+-    {
+-        auto offset = m_navigable->viewport_scroll_offset();
+-        warnln("WHEELDIAG: adopt -> scroll_after=({} {})", offset.x().to_double(), offset.y().to_double());
+-    }
+ 
+     // The end of a gesture settles here once the compositor has had it, so that a snap scroll the compositor starts for
+     // it is the scroll the settlement finds in flight rather than one of its own.
+@@ -3549,11 +3533,6 @@ Optional<EventHandler::Target> EventHandler::target_for_mouse_position(CSSPixelP
+     auto document = m_navigable->active_document();
+     if (!document)
+         return {};
+-    // HITDIAG: временная диагностика — какой хит-тест, в какой точке и с каким смещением прокрутки.
+-    {
+-        auto offset = m_navigable->viewport_scroll_offset();
+-        warnln("HITDIAG: pos=({} {}) scroll=({} {})", position.x().to_double(), position.y().to_double(), offset.x().to_double(), offset.y().to_double());
+-    }
+     Layout::ForcedReadScope read { *document };
+ 
+     if (auto result = document->hit_test(read, position, visual_animation_sample_time_nanoseconds); result.has_value()) {
+@@ -5106,17 +5085,6 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+     if (!document || !document->is_fully_active())
+         return EventResult::Dropped;
+ 
+-    // POINTERDIAG: временная диагностика — что видит обработчик pointer/touch-событий.
+-    {
+-        auto offset = m_navigable->viewport_scroll_offset();
+-        auto visual_offset = document->visual_viewport()->offset();
+-        warnln("POINTERDIAG: type={} pos=({} {}) scroll=({} {}) visual_off=({} {}) scale={} pid={}",
+-            static_cast<int>(input.type), visual_viewport_position.x().to_double(), visual_viewport_position.y().to_double(),
+-            offset.x().to_double(), offset.y().to_double(),
+-            visual_offset.x().to_double(), visual_offset.y().to_double(),
+-            document->visual_viewport()->scale(), properties->pointer_id);
+-    }
+-
+     auto it = m_additional_pointers.find(properties->pointer_id);
+     if (it == m_additional_pointers.end()) {
+         if (input.type != Web::MouseEvent::Type::MouseDown && (properties->pointer_type != PointerType::Pen || input.type != Web::MouseEvent::Type::MouseMove))
+@@ -5126,23 +5094,6 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+         m_additional_pointers.set(properties->pointer_id, move(pointer));
+         it = m_additional_pointers.find(properties->pointer_id);
+     }
+-    // PTRDIAG: временная диагностика — состояние touch-указателя и старая цель down.
+-    {
+-        auto describe = [](GC::Ptr<DOM::Node> node) -> ByteString {
+-            if (!node)
+-                return "null";
+-            auto text = node->text_content();
+-            if (text.has_value()) {
+-                auto value = text->to_utf8();
+-                auto view = value.bytes_as_string_view();
+-                return view.length() > 20 ? ByteString { view.substring_view(0, 20) } : ByteString { view };
+-            }
+-            return ByteString::formatted("<{}>", node->node_name());
+-        };
+-        warnln("PTRDIAG: type={} active={} down_before=[{}]",
+-            static_cast<int>(input.type), it->value->state.active, describe(it->value->state.down_target.ptr().ptr()));
+-    }
+-
+     // NB: Event listeners can replace the document and clear the pointer map while this input is being dispatched.
+     auto pointer_ref = it->value;
+     auto& pointer = pointer_ref->state;
+@@ -5542,40 +5493,6 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+             return EventResult::Handled;
+         if (name == UIEvents::EventNames::pointerup && input.button == UIEvents::MouseButton::Primary && !pointer.suppress_click) {
+             auto click_target = target_for_click_event(pointer.down_target.ptr().ptr(), *target, capture_target);
+-            // CLICKDIAG: временная диагностика — на какой узел уходит клик и что было в down/up.
+-            {
+-                auto describe = [](GC::Ptr<DOM::Node> node) -> ByteString {
+-                    if (!node)
+-                        return "null";
+-                    auto text = node->text_content();
+-                    if (text.has_value()) {
+-                        auto value = text->to_utf8();
+-                        auto view = value.bytes_as_string_view();
+-                        return view.length() > 24 ? ByteString { view.substring_view(0, 24) } : ByteString { view };
+-                    }
+-                    return ByteString::formatted("<{}>", node->node_name());
+-                };
+-                auto rect_of = [&](GC::Ptr<DOM::Node> node) -> ByteString {
+-                    if (!node)
+-                        return "null";
+-                    auto* element = as_if<DOM::Element>(node.ptr());
+-                    if (!element)
+-                        return "not-element";
+-                    auto rect = element->get_bounding_client_rect();
+-                    return ByteString::formatted("top={} h={}", rect.top(), rect.height());
+-                };
+-                auto viewport = m_navigable->viewport_rect();
+-                warnln("CLICKDIAG: dpr={} viewport_css=({}x{}) down=[{}] up=[{}] click=[{}] scroll_y={} pos_y={} down_rect={} click_rect={}",
+-                    m_navigable->page().client().device_pixels_per_css_pixel(),
+-                    viewport.width().to_double(), viewport.height().to_double(),
+-                    describe(pointer.down_target.ptr().ptr()),
+-                    describe(*target),
+-                    describe(click_target),
+-                    m_navigable->viewport_scroll_offset().y().to_double(),
+-                    visual_viewport_position.y().to_double(),
+-                    rect_of(pointer.down_target.ptr().ptr()),
+-                    rect_of(click_target));
+-            }
+             if (click_target) {
+                 document->update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseUp);
+                 auto click_coordinates = coordinates;
+diff --git a/Libraries/LibWeb/Page/Page.cpp b/Libraries/LibWeb/Page/Page.cpp
+index 7561afe5e4..643d1f466a 100644
+--- a/Libraries/LibWeb/Page/Page.cpp
++++ b/Libraries/LibWeb/Page/Page.cpp
+@@ -506,8 +506,6 @@ ChromeMetrics Page::chrome_metrics() const
+ 
+ EventResult Page::handle_mouseup(HTML::LocalNavigable& root, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, Optional<RemoteInputEventTarget>* remote_target)
+ {
+-    // TAPDIAG-PAGE: временная диагностика — что приходит в движок (device-пиксели).
+-    warnln("TAPDIAG-PAGE-up: pos=({} {})", position.x().value(), position.y().value());
+     // INTEROP: Releasing outside an iframe still ends selection and drag tracking in the child document where the
+     //          interaction began, while the mouseup event itself remains targeted at the document under the pointer.
+     ScopeGuard reset_mouse_input_tracking = [&] {
+@@ -526,8 +524,6 @@ EventResult Page::handle_mouseup(DevicePixelPoint position, DevicePixelPoint scr
+ 
+ EventResult Page::handle_mousedown(HTML::LocalNavigable& root, DevicePixelPoint position, DevicePixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, int click_count, Optional<Web::ScrollbarDraggedByCompositor> const& scrollbar_dragged_by_compositor, Optional<RemoteInputEventTarget>* remote_target)
+ {
+-    // TAPDIAG-PAGE: временная диагностика — что приходит в движок (device-пиксели).
+-    warnln("TAPDIAG-PAGE-down: pos=({} {})", position.x().value(), position.y().value());
+     if (button == UIEvents::MouseButton::Primary) {
+         if (auto navigable = m_mouse_event_tracking_navigable)
+             navigable->event_handler().reset_mouse_input_tracking({});
+diff --git a/Libraries/LibWeb/Rust/src/painting/ffi.rs b/Libraries/LibWeb/Rust/src/painting/ffi.rs
+index f562584a13..18cb841dad 100644
+--- a/Libraries/LibWeb/Rust/src/painting/ffi.rs
++++ b/Libraries/LibWeb/Rust/src/painting/ffi.rs
+@@ -23,7 +23,7 @@ use crate::painting::visual_animation_builder::CompositorAnimationEffectState;
+ use crate::render_state::{DocumentHost, RenderWait};
+ use std::ffi::c_void;
+ 
+-pub(crate) mod main_thread_entries;
++mod main_thread_entries;
+ 
+ pub(crate) use main_thread_entries::{MainThreadFfiEntry, main_visual_context_tree};
+ 
+diff --git a/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs b/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
+index 65468e06a6..581641a1a5 100644
+--- a/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
++++ b/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
+@@ -1013,13 +1013,6 @@ fn with_point_query<R>(
+     answer: impl FnOnce(&crate::painting::paint_read::PaintSource<'_>, crate::painting::hit_test::walk::PointQuery<'_>) -> R,
+ ) -> R {
+     let scroll_state = host.scroll_state();
+-    // ANDROID-DIAG: что видит хит-тест — точка в CSS-пикселях и смещения прокрутки, которые он применяет.
+-    diag_log(&format!(
+-        "HIT point=({}, {}) offsets={:?}",
+-        f64::from(point.x.raw_value()),
+-        f64::from(point.y.raw_value()),
+-        scroll_state.device_offsets()
+-    ));
+     let callbacks =
+         crate::painting::host::FfiHitTestQueryCallbacks::for_host_query(query, scroll_state.device_offsets());
+     host.read_rows_measured_for_hit_testing(read, |rows, source| {
+@@ -1061,18 +1054,6 @@ fn ffi_point_hit(
+     }
+ }
+ 
+-/// ANDROID: пишет строку в файл, путь к которому задал хост в `LADYBIRD_RUST_DIAG_LOG`
+-/// (`eprintln!` из Rust не попадает в logcat на Android).
+-pub(crate) fn diag_log(message: &str) {
+-    use std::io::Write;
+-    if let Ok(path) = std::env::var("LADYBIRD_RUST_DIAG_LOG") {
+-        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+-            let _ = writeln!(file, "{message}");
+-            return;
+-        }
+-    }
+-    eprintln!("{message}");
+-}
+ 
+ /// Writes the topmost thing under `point` to `out` and answers whether there is one.
+ ///
+diff --git a/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs b/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs
+index 9c9c3808a3..c834b06125 100644
+--- a/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs
++++ b/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs
+@@ -229,18 +229,6 @@ impl<R: PaintRead> HitTestItemSink for PointWalk<'_, R> {
+             return;
+         };
+         if item_contains_point(self.rows, self.callbacks, &item, local) {
+-            // WALKDIAG: временная диагностика — какой элемент и в какой системе координат совпал.
+-            crate::painting::ffi::main_thread_entries::diag_log(&format!(
+-                "ITEMHIT paintable={:?} kind={:?} rect=({}, {})..({}, {}) local=({}, {})",
+-                item.paintable,
+-                item.kind,
+-                f64::from(item.rect.left().raw_value()) / 64.0,
+-                f64::from(item.rect.top().raw_value()) / 64.0,
+-                f64::from(item.rect.right().raw_value()) / 64.0,
+-                f64::from(item.rect.bottom().raw_value()) / 64.0,
+-                local.x,
+-                local.y,
+-            ));
+             self.hits_of_producer_in_paint_order.push(PointHit {
+                 item,
+                 local_point: to_css_point(local),
+@@ -251,18 +239,8 @@ impl<R: PaintRead> HitTestItemSink for PointWalk<'_, R> {
+ 
+ impl<R: PaintRead> PointWalk<'_, R> {
+     fn local_point(&self, context: ContextRef, clip_behavior: ClipBehavior) -> Option<FloatPoint> {
+-        let mapped = self.viewport_mapping
+-            .point_to_local(context, self.point, ViewportSpace::VisualViewport, clip_behavior);
+-        // WALKDIAG: временная диагностика — какое смещение применяется к точке хит-теста.
+-        crate::painting::ffi::main_thread_entries::diag_log(&format!(
+-            "WALK point=({}, {}) context={:?} local={:?} clip={:?}",
+-            f64::from(self.point.x.raw_value()) / 64.0,
+-            f64::from(self.point.y.raw_value()) / 64.0,
+-            context,
+-            mapped.map(|p| (p.x, p.y)),
+-            clip_behavior,
+-        ));
+-        mapped
++        self.viewport_mapping
++            .point_to_local(context, self.point, ViewportSpace::VisualViewport, clip_behavior)
+     }
+ 
+     fn local_point_inside_clips(&mut self, context: ContextRef) -> Option<FloatPoint> {
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 0d7e821688..33a09f8990 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -272,7 +272,6 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     (void)mkdir(cache_dir.characters(), 0700);
+     setenv("XDG_CACHE_HOME", cache_dir.characters(), 1);
+     // Временный канал диагностики для Rust-части: eprintln из Rust не попадает в logcat.
+-    setenv("LADYBIRD_RUST_DIAG_LOG", ByteString::formatted("{}/rust-diag.log", raw_user_dir).characters(), 1);
+     env->ReleaseStringUTFChars(user_dir, raw_user_dir);
+ 
+     char const* raw_tag_name = env->GetStringUTFChars(tag_name, nullptr);
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 11c92c4d66..1fdd9395d3 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -216,9 +216,7 @@ int run_web_content_process(int ipc_socket)
+         return 0;
+     }
+ 
+-    // Временный канал диагностики Rust-части: eprintln из Rust не попадает в logcat, поэтому
+     // Rust пишет в файл, путь к которому задаём здесь (путь приложения на этом устройстве стабилен).
+-    setenv("LADYBIRD_RUST_DIAG_LOG", "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/rust-diag.log", 1);
+ 
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 89a69a8547..419e4e7576 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -918,8 +918,6 @@ void WebViewImplementationNative::find_in_page_end()
+ 
+ void WebViewImplementationNative::touch_event(int type, float x, float y, float raw_x, float raw_y)
+ {
+-    // TAPDIAG: временная диагностика — что UI присылает в движок (device-пиксели View).
+-    warnln("TAPDIAG-UI: type={} x={} y={} raw=({} {})", type, x, y, raw_x, raw_y);
+     Web::MouseEvent event {};
+     event.type = type == 2 ? Web::MouseEvent::Type::MouseUp : Web::MouseEvent::Type::MouseDown;
+     if (type == 1)

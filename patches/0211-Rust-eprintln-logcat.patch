@@ -1,0 +1,94 @@
+From d7f93611237f22d7c630e370a1f7b8946f675c7a Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 21:10:09 +1000
+Subject: [PATCH 211/222] =?UTF-8?q?=D0=94=D0=B8=D0=B0=D0=B3=D0=BD=D0=BE?=
+ =?UTF-8?q?=D1=81=D1=82=D0=B8=D0=BA=D0=B0:=20=D0=BA=D0=B0=D0=BD=D0=B0?=
+ =?UTF-8?q?=D0=BB=20=D0=BB=D0=BE=D0=B3=D0=BE=D0=B2=20=D0=B8=D0=B7=20Rust?=
+ =?UTF-8?q?=20=D0=B2=20=D1=84=D0=B0=D0=B9=D0=BB=20(eprintln=20=D0=BD=D0=B5?=
+ =?UTF-8?q?=20=D0=B2=D0=B8=D0=B4=D0=B5=D0=BD=20=D0=B2=20logcat)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ВРЕМЕННО, убрать после разбора промахов нажатий:
+- WebContent-процесс выставляет LADYBIRD_RUST_DIAG_LOG на
+  <external files>/rust-diag.log;
+- Rust-часть (хит-тест) пишет туда строки через diag_log(): точка в CSS-пикселях и
+  device-смещения прокрутки, которые видит хит-тест.
+
+Первые данные: device-смещения прокрутки в Rust-состоянии правильные (совпадают с
+прокруткой страницы), то есть рассинхрон смещений — не причина. Хит-тесты, которые
+логируются, приходят с точкой (216, 194) CSS — похоже, тап идёт другим путём.
+Смоук 5/5.
+---
+ .../src/painting/ffi/main_thread_entries.rs   | 20 +++++++++++++++++++
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  2 ++
+ UI/Android/src/main/cpp/WebContentService.cpp |  4 ++++
+ 3 files changed, 26 insertions(+)
+
+diff --git a/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs b/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
+index e799433141..d909c19a0a 100644
+--- a/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
++++ b/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
+@@ -1013,6 +1013,13 @@ fn with_point_query<R>(
+     answer: impl FnOnce(&crate::painting::paint_read::PaintSource<'_>, crate::painting::hit_test::walk::PointQuery<'_>) -> R,
+ ) -> R {
+     let scroll_state = host.scroll_state();
++    // ANDROID-DIAG: что видит хит-тест — точка в CSS-пикселях и смещения прокрутки, которые он применяет.
++    diag_log(&format!(
++        "HIT point=({}, {}) offsets={:?}",
++        f64::from(point.x.raw_value()),
++        f64::from(point.y.raw_value()),
++        scroll_state.device_offsets()
++    ));
+     let callbacks =
+         crate::painting::host::FfiHitTestQueryCallbacks::for_host_query(query, scroll_state.device_offsets());
+     host.read_rows_measured_for_hit_testing(read, |rows, source| {
+@@ -1054,6 +1061,19 @@ fn ffi_point_hit(
+     }
+ }
+ 
++/// ANDROID: пишет строку в файл, путь к которому задал хост в `LADYBIRD_RUST_DIAG_LOG`
++/// (`eprintln!` из Rust не попадает в logcat на Android).
++fn diag_log(message: &str) {
++    use std::io::Write;
++    if let Ok(path) = std::env::var("LADYBIRD_RUST_DIAG_LOG") {
++        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++            let _ = writeln!(file, "{message}");
++            return;
++        }
++    }
++    eprintln!("{message}");
++}
++
+ /// Writes the topmost thing under `point` to `out` and answers whether there is one.
+ ///
+ /// # Safety
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 4f67b8b70d..0d7e821688 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -271,6 +271,8 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     auto cache_dir = ByteString::formatted("{}/cache", raw_user_dir);
+     (void)mkdir(cache_dir.characters(), 0700);
+     setenv("XDG_CACHE_HOME", cache_dir.characters(), 1);
++    // Временный канал диагностики для Rust-части: eprintln из Rust не попадает в logcat.
++    setenv("LADYBIRD_RUST_DIAG_LOG", ByteString::formatted("{}/rust-diag.log", raw_user_dir).characters(), 1);
+     env->ReleaseStringUTFChars(user_dir, raw_user_dir);
+ 
+     char const* raw_tag_name = env->GetStringUTFChars(tag_name, nullptr);
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 1c8156a9e9..11c92c4d66 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -216,6 +216,10 @@ int run_web_content_process(int ipc_socket)
+         return 0;
+     }
+ 
++    // Временный канал диагностики Rust-части: eprintln из Rust не попадает в logcat, поэтому
++    // Rust пишет в файл, путь к которому задаём здесь (путь приложения на этом устройстве стабилен).
++    setenv("LADYBIRD_RUST_DIAG_LOG", "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/rust-diag.log", 1);
++
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+     // Идемпотентно: при повторном bindService/повторном вызове service_main в том же процессе

@@ -1,0 +1,96 @@
+From ec393ab30bc37a63c758682d13b4d8d5ceef1cbf Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 16:27:59 +1000
+Subject: [PATCH 197/222] =?UTF-8?q?UI:=20=D0=BF=D0=BE=D0=BB=D0=BD=D1=8B?=
+ =?UTF-8?q?=D0=B9=20=D1=8D=D0=BA=D1=80=D0=B0=D0=BD=20=D0=B4=D0=BB=D1=8F=20?=
+ =?UTF-8?q?=D0=B2=D0=B8=D0=B4=D0=B5=D0=BE,=20=D0=B3=D1=80=D0=BE=D0=BC?=
+ =?UTF-8?q?=D0=BA=D0=BE=D1=81=D1=82=D1=8C=20=D0=BD=D0=B0=20=D0=BC=D0=B5?=
+ =?UTF-8?q?=D0=B4=D0=B8=D0=B0,=20GPU-=D0=BA=D0=BE=D0=BC=D0=BF=D0=BE=D0=B7?=
+ =?UTF-8?q?=D0=B8=D1=82=D0=BE=D1=80=20=D0=B7=D0=B0=20=D1=84=D0=BB=D0=B0?=
+ =?UTF-8?q?=D0=B3=D0=BE=D0=BC?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Три вещи по следам теста владельца на YouTube:
+
+1. Кнопка «во весь экран» не работала: движок просил полный экран, но мы не
+   сообщали ему set_is_fullscreen(Yes/No) (так делает Qt), поэтому страница
+   считала запрос невыполненным. Теперь сообщаем: кнопка срабатывает, панель
+   браузера и системные бары прячутся, выход — повторным тапом/свайпом.
+
+2. Аппаратные кнопки громкости управляли звонком, а не звуком страниц:
+   выставили volumeControlStream = STREAM_MUSIC.
+
+3. Приложение падало на видео в полноэкранном режиме: SIGSEGV в Mali GLES
+   внутри GPU-композитора (Skia/Ganesh). GPU-путь снова за флагом
+   gpu-compositor-on.flag (по умолчанию CPU), аварийный gpu-compositor-off.flag
+   остаётся.
+
+Проверено на Moto: полноэкранный запрос со страницы включает полный экран,
+панель скрывается, выход возвращает интерфейс; композитор на CPU не падает.
+Смоук 5/5.
+---
+ Services/Compositor/SkiaVulkanTest.cpp                | 11 ++++++++---
+ .../src/main/cpp/WebViewImplementationNative.cpp      |  6 +++++-
+ .../java/tech/tenlux/ladybird/LadybirdActivity.kt     |  2 ++
+ 3 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/Services/Compositor/SkiaVulkanTest.cpp b/Services/Compositor/SkiaVulkanTest.cpp
+index ab3a2d9a82..3149f5148d 100644
+--- a/Services/Compositor/SkiaVulkanTest.cpp
++++ b/Services/Compositor/SkiaVulkanTest.cpp
+@@ -204,10 +204,15 @@ bool create_vulkan_state(VulkanState& state, void* library)
+ 
+ RefPtr<Gfx::SkiaBackendContext> create_backend_context()
+ {
+-    // GPU-композитор включён по умолчанию (разгружает CPU и держит стабильные ~33 fps).
+-    // Аварийный выключатель: создать файл gpu-compositor-off.flag — приложение вернётся
+-    // на CPU-путь без переустановки. На устройствах без Vulkan остаёмся на CPU автоматически.
++    // GPU-композитор теперь ЗА ФЛАГОМ: на видео и полноэкранных страницах он падает
++    // (SIGSEGV в Mali GLES / Skia), поэтому по умолчанию работаем на CPU-пути.
++    // Включить: создать gpu-compositor-on.flag. Аварийный выключатель остаётся:
++    // gpu-compositor-off.flag — принудительный CPU. Без Vulkan тоже CPU.
+     auto const files_dir = "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files"sv;
++    if (!FileSystem::exists(ByteString::formatted("{}/gpu-compositor-on.flag", files_dir))) {
++        warnln("GPU-COMPOSITOR: флага нет, работаем на CPU");
++        return nullptr;
++    }
+     if (FileSystem::exists(ByteString::formatted("{}/gpu-compositor-off.flag", files_dir)))
+         return nullptr;
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 681e1ba9d4..419e4e7576 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -84,12 +84,16 @@ void WebViewImplementationNative::finish_setup()
+             result == Web::EventResult::Cancelled ? JNI_TRUE : JNI_FALSE);
+     };
+ 
+-    // Видео просит полный экран: прячем панель браузера и системные бары (решает Kotlin-сторона).
++    // Видео просит полный экран: прячем панель браузера и системные бары (решает Kotlin-сторона),
++    // а движку сообщаем, что вьюпорт действительно стал полноэкранным — без этого страница
++    // считает запрос невыполненным и кнопка «во весь экран» (например, на YouTube) не срабатывает.
+     on_fullscreen_window = [this] {
++        set_is_fullscreen(Web::ViewportIsFullscreen::Yes);
+         Ladybird::JavaEnvironment env(global_vm);
+         env.get()->CallVoidMethod(m_java_instance, on_fullscreen_changed_method, JNI_TRUE);
+     };
+     on_exit_fullscreen_window = [this] {
++        set_is_fullscreen(Web::ViewportIsFullscreen::No);
+         Ladybird::JavaEnvironment env(global_vm);
+         env.get()->CallVoidMethod(m_java_instance, on_fullscreen_changed_method, JNI_FALSE);
+     };
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 96258a653b..110a182fb6 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -266,6 +266,8 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+ 
++        // Аппаратные кнопки громкости управляют звуком страниц (медиа), а не звонком.
++        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
+         CrashLog.install(this)
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)

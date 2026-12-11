@@ -1,0 +1,147 @@
+From 1f061bcf2fca230982d3adcc7048a7f1fd0c5819 Mon Sep 17 00:00:00 2001
+From: Jelle Raaijmakers <jelle@ladybird.org>
+Date: Mon, 7 Dec 2026 14:40:45 +0100
+Subject: [PATCH 155/222] LibWeb: Skip `click` if the pressed element is
+ removed during capture
+
+When a page captured the pointer on an element and removed that element
+from the document while handling `pointerup`, we still fired `click` at
+the detached element. Its own listeners ran, but listeners on its former
+ancestors and on `window` never saw the event. The pointer capture
+target was used as the `click` target without the check that the
+`mousedown` target is still connected, which only applied when the
+pointer was not captured. Blink and Gecko fire no `click` once the
+`mousedown` target has been removed, so `target_for_click_event()` now
+makes that check before it returns the capture target, for mouse, pen
+and touch input alike.
+
+(cherry picked from commit 721230af242b32a17542d5ec132878c601d5cdc6)
+---
+ Libraries/LibWeb/Page/EventHandler.cpp        | 22 +++++---
+ ...target-after-capturing-element-removal.txt |  9 ++++
+ ...arget-after-capturing-element-removal.html | 51 +++++++++++++++++++
+ 3 files changed, 75 insertions(+), 7 deletions(-)
+ create mode 100644 Tests/LibWeb/Text/expected/UIEvents/click-target-after-capturing-element-removal.txt
+ create mode 100644 Tests/LibWeb/Text/input/UIEvents/click-target-after-capturing-element-removal.html
+
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index a95376b0a1..dac4e771db 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -783,9 +783,20 @@ EventResult EventHandler::handle_mousemove(CSSPixelPoint visual_viewport_positio
+     return result_of_move(EventResult::Handled);
+ }
+ 
+-static GC::Ptr<DOM::Node> target_for_click_event(DOM::Node* mouse_down_target, DOM::Node& mouse_up_target)
++static GC::Ptr<DOM::Node> target_for_click_event(DOM::Node* mouse_down_target, DOM::Node& mouse_up_target, GC::Ptr<DOM::Node> pointer_capture_target)
+ {
+-    if (!mouse_down_target || !mouse_down_target->is_connected() || &mouse_down_target->document() != &mouse_up_target.document())
++    // INTEROP: Blink and Gecko fire no click once the mousedown target has been removed, not even at the pointer
++    //          capture target.
++    if (!mouse_down_target || !mouse_down_target->is_connected())
++        return nullptr;
++
++    // https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events
++    // The target of click and auxclick events is the pointer capture target override of the pointerup event, if the
++    // pointer was captured as it fired, even though lostpointercapture has fired by now.
++    if (pointer_capture_target)
++        return pointer_capture_target;
++
++    if (&mouse_down_target->document() != &mouse_up_target.document())
+         return nullptr;
+ 
+     if (mouse_down_target == &mouse_up_target)
+@@ -906,11 +917,8 @@ EventResult EventHandler::handle_mouseup(CSSPixelPoint visual_viewport_position,
+         finish_selection_from_preserved_mousedown(*document, visual_viewport_position);
+ #endif
+ 
+-    // https://w3c.github.io/pointerevents/#the-click-auxclick-and-contextmenu-events
+-    // The target of click and auxclick events is the pointer capture target override of the pointerup event, if the
+-    // pointer was captured as it fired, even though lostpointercapture has fired by now.
+     // NB: If the middle button was used to scroll, suppress click and activation behavior.
+-    auto click_target = dispatched_pointer_up.pointer_capture_target ? dispatched_pointer_up.pointer_capture_target : target_for_click_event(m_mousedown_target, *node);
++    auto click_target = target_for_click_event(m_mousedown_target, *node, dispatched_pointer_up.pointer_capture_target);
+     if (click_target && !middle_button_autoscrolled) {
+         // NB: Mouseup listeners may have invalidated layout. Click offsets are relative to the click target,
+         //     which may differ from the mouseup target.
+@@ -5480,7 +5488,7 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+         if (m_navigable->active_document() != document)
+             return EventResult::Handled;
+         if (name == UIEvents::EventNames::pointerup && input.button == UIEvents::MouseButton::Primary && !pointer.suppress_click) {
+-            auto click_target = capture_target ? target : target_for_click_event(pointer.down_target.ptr().ptr(), *target);
++            auto click_target = target_for_click_event(pointer.down_target.ptr().ptr(), *target, capture_target);
+             if (click_target) {
+                 document->update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseUp);
+                 auto click_coordinates = coordinates;
+diff --git a/Tests/LibWeb/Text/expected/UIEvents/click-target-after-capturing-element-removal.txt b/Tests/LibWeb/Text/expected/UIEvents/click-target-after-capturing-element-removal.txt
+new file mode 100644
+index 0000000000..399b886d51
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/UIEvents/click-target-after-capturing-element-removal.txt
+@@ -0,0 +1,9 @@
++Captured drag:
++window: click@handle connected=true
++handle: click@handle connected=true
++Captured drag that moves the element under the pointer to another document on pointerup:
++window: click@handle connected=true
++handle: click@handle connected=true
++Other element in this document: false
++Captured drag that removes the handle on pointerup:
++Handle connected: false
+diff --git a/Tests/LibWeb/Text/input/UIEvents/click-target-after-capturing-element-removal.html b/Tests/LibWeb/Text/input/UIEvents/click-target-after-capturing-element-removal.html
+new file mode 100644
+index 0000000000..e881950dfc
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/UIEvents/click-target-after-capturing-element-removal.html
+@@ -0,0 +1,51 @@
++<!DOCTYPE html>
++<script src="../include.js"></script>
++<style>
++    body {
++        margin: 0;
++    }
++    #handle {
++        width: 40px;
++        height: 40px;
++        background: gray;
++    }
++    #other {
++        height: 100px;
++        background: lightblue;
++    }
++</style>
++<div id="list"><div id="handle"></div></div>
++<div id="other"></div>
++<script>
++    test(() => {
++        const list = document.getElementById("list");
++        const handle = document.getElementById("handle");
++        const describe = e => `${e.type}@${e.target.id || e.target.nodeName} connected=${e.target.isConnected}`;
++        window.addEventListener("click", e => println(`window: ${describe(e)}`), { capture: true });
++        handle.addEventListener("click", e => println(`handle: ${describe(e)}`));
++        handle.addEventListener("pointerdown", e => handle.setPointerCapture(e.pointerId));
++
++        const drag = label => {
++            println(`${label}:`);
++            internals.mouseDown(20, 20);
++            internals.mouseMove(20, 80, 0, 1);
++            internals.mouseUp(20, 80);
++        };
++
++        drag("Captured drag");
++
++        const other = document.getElementById("other");
++        document.addEventListener("pointerup", () => {
++            document.implementation.createHTMLDocument().body.appendChild(other);
++        }, { capture: true, once: true });
++        drag("Captured drag that moves the element under the pointer to another document on pointerup");
++        println(`Other element in this document: ${other.ownerDocument === document}`);
++
++        document.addEventListener("pointerup", e => {
++            handle.releasePointerCapture(e.pointerId);
++            list.replaceChildren(document.createElement("div"));
++        }, { capture: true, once: true });
++        drag("Captured drag that removes the handle on pointerup");
++        println(`Handle connected: ${handle.isConnected}`);
++    });
++</script>

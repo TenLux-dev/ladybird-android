@@ -1,7 +1,7 @@
 From 800f975dbee0ceb4b64e70882fdf7523cec0cd48 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 14:12:44 +1000
-Subject: [PATCH 136/149] UI/Android: cancel the touch contact once a gesture
+Subject: [PATCH 136/222] UI/Android: cancel the touch contact once a gesture
  becomes a scroll, so a link under the finger does not open
 
 ---

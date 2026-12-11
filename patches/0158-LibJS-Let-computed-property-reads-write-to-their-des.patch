@@ -1,0 +1,331 @@
+From 0212d154e28eb88909a458b0cad916acfb9d1ba7 Mon Sep 17 00:00:00 2001
+From: Shannon Booth <shannon.ml.booth@gmail.com>
+Date: Sun, 6 Dec 2026 22:38:20 +0100
+Subject: [PATCH 158/222] LibJS: Let computed property reads write to their
+ destination
+
+`let a = o[k]` and `let a = o["x"]` read the property into a temporary
+and then moved it into `a`, while `let a = o.x` read it into `a`
+directly. Emit all three through one emitter that lets the next move
+forward its destination.
+
+(cherry picked from commit 63fea86b463d41a53bf28d2ba0226ddf94655c8d)
+---
+ .../Rust/src/bytecode/codegen/constructs.rs   |  6 +--
+ .../Rust/src/bytecode/codegen/members.rs      | 40 ------------------
+ .../LibJS/Rust/src/bytecode/codegen/stream.rs | 21 +++++++++-
+ .../computed-destructuring-key-registers.txt  | 42 ++++++++-----------
+ .../Bytecode/expected/for-loop-scoping.txt    | 17 ++++----
+ .../expected/loop-source-registers.txt        | 29 +++++++------
+ .../expected/numeric-getter-no-lhs-name.txt   |  7 ++--
+ 7 files changed, 66 insertions(+), 96 deletions(-)
+
+diff --git a/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs b/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs
+index 21098aada8..b769a1eee4 100644
+--- a/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs
++++ b/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs
+@@ -1332,10 +1332,10 @@ impl Generator<'_> {
+             let awaited = generate_await_of_value(self, result);
+             self.put(op::ThrowIfNotObject { src: awaited });
+             let done_key = self.intern_property_key_text(crate::utf16::Utf16View::Ascii(b"done"));
+-            emit_get_by_key(self, done, awaited, done_key);
++            self.put_get_by_key(done, awaited, done_key);
+             self.jump_if(done, end_label);
+             let value_key = self.intern_property_key_text(crate::utf16::Utf16View::Ascii(b"value"));
+-            emit_get_by_key(self, value, awaited, value_key);
++            self.put_get_by_key(value, awaited, value_key);
+             self.release_held_registers(held);
+         } else {
+             self.put(op::IteratorNextUnpack {
+@@ -1852,7 +1852,7 @@ impl Generator<'_> {
+                         self.put_get_by_id(property_value, object, Name(tree.node_a(key)));
+                     } else {
+                         let property_key = self.intern_property_key_text(text.view());
+-                        emit_get_by_key(self, property_value, object, property_key);
++                        self.put_get_by_key(property_value, object, property_key);
+                     }
+                     if has_rest {
+                         let name = match &text {
+diff --git a/Libraries/LibJS/Rust/src/bytecode/codegen/members.rs b/Libraries/LibJS/Rust/src/bytecode/codegen/members.rs
+index 9c0ee9e317..b6ee061eb3 100644
+--- a/Libraries/LibJS/Rust/src/bytecode/codegen/members.rs
++++ b/Libraries/LibJS/Rust/src/bytecode/codegen/members.rs
+@@ -17,29 +17,6 @@ use crate::bytecode::operand::*;
+ 
+ use super::context::Generator;
+ 
+-/// Emit a property access by key, using GetLength for the "length" property.
+-pub(super) fn emit_get_by_key(generator: &mut Generator<'_>, dst: Operand, base: Operand, key: PropertyKeyTableIndex) {
+-    if generator.context.names.is_length_property_key(key) {
+-        generator.length_identifier = Some(key);
+-        let cache = generator.next_property_lookup_cache();
+-        let keyed_feedback = generator.next_keyed_feedback();
+-        generator.put(op::GetLength {
+-            keyed_feedback,
+-            dst,
+-            base,
+-            cache,
+-        });
+-    } else {
+-        let cache = generator.next_property_lookup_cache();
+-        generator.put(op::GetById {
+-            dst,
+-            base,
+-            property: key,
+-            cache,
+-        });
+-    }
+-}
+-
+ /// Emit a property access by name with a this value.
+ pub(super) fn emit_get_by_id_with_this(
+     generator: &mut Generator<'_>,
+@@ -81,23 +58,6 @@ fn emit_get_by_key_with_this(
+     }
+ }
+ 
+-/// Emit a property read by value, optimizing constant string properties to GetById.
+-pub(super) fn emit_get_by_value(generator: &mut Generator<'_>, dst: Operand, base: Operand, property: Operand) {
+-    if let Some(key) = generator.try_constant_string_to_property_key(property) {
+-        emit_get_by_key(generator, dst, base, key);
+-        return;
+-    }
+-    let keyed_feedback = generator.next_keyed_feedback();
+-    let cache = generator.next_property_lookup_cache();
+-    generator.put(op::GetByValue {
+-        keyed_feedback,
+-        dst,
+-        base,
+-        property,
+-        cache,
+-    });
+-}
+-
+ /// Emit a property read by value with explicit this, optimizing constant string properties.
+ pub(super) fn emit_get_by_value_with_this(
+     generator: &mut Generator<'_>,
+diff --git a/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs b/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs
+index 9f0c39fceb..aed4bf783e 100644
+--- a/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs
++++ b/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs
+@@ -2015,6 +2015,10 @@ impl Generator<'_> {
+     #[inline(always)]
+     pub(super) fn put_get_by_id(&mut self, dst: Operand, base: Operand, name: Name) {
+         let key = self.intern_property_key(name);
++        self.put_get_by_key(dst, base, key);
++    }
++
++    pub(super) fn put_get_by_key(&mut self, dst: Operand, base: Operand, key: PropertyKeyTableIndex) {
+         if self.context.names.is_length_property_key(key) {
+             self.length_identifier = Some(key);
+             let cache = self.next_property_lookup_cache();
+@@ -2070,7 +2074,22 @@ impl Generator<'_> {
+     }
+ 
+     pub(super) fn put_get_by_value(&mut self, dst: Operand, base: Operand, key: Operand) {
+-        emit_get_by_value(self, dst, base, key);
++        if let Some(key) = self.try_constant_string_to_property_key(key) {
++            self.put_get_by_key(dst, base, key);
++            return;
++        }
++        let keyed_feedback = self.next_keyed_feedback();
++        let cache = self.next_property_lookup_cache();
++        self.put_with_destination(
++            op::GetByValue {
++                keyed_feedback,
++                dst,
++                base,
++                property: key,
++                cache,
++            },
++            dst,
++        );
+     }
+ 
+     // --- Properties of `super` and private names ---
+diff --git a/Tests/LibJS/Bytecode/expected/computed-destructuring-key-registers.txt b/Tests/LibJS/Bytecode/expected/computed-destructuring-key-registers.txt
+index 4d03ebb048..f305776b9c 100644
+--- a/Tests/LibJS/Bytecode/expected/computed-destructuring-key-registers.txt
++++ b/Tests/LibJS/Bytecode/expected/computed-destructuring-key-registers.txt
+@@ -24,7 +24,7 @@ block0:
+   [  51] End value:reg5
+ 
+ 
+-without_rest$56398602 computed-destructuring-key-registers.js:2:5
++without_rest$99ae7356 computed-destructuring-key-registers.js:2:5
+   Registers: 8
+   Blocks:    1
+   Locals:    first~0, second~1, third~2, fourth~3
+@@ -40,22 +40,18 @@ block0:
+   [   d] ThrowIfNullish src:arg0
+   [   f] Mov dst:reg5, src:arg0
+   [  12] ToPrimitiveWithStringHint dst:reg6, value:arg1
+-  [  15] GetByValue keyed_feedback:0, dst:reg7, base:reg5, property:reg6
+-  [  1d] Mov dst:first~0, src:reg7
+-  [  20] ToPrimitiveWithStringHint dst:reg6, value:arg1
+-  [  23] GetByValue keyed_feedback:1, dst:reg7, base:reg5, property:reg6
+-  [  2b] Mov dst:second~1, src:reg7
+-  [  2e] ToPrimitiveWithStringHint dst:reg6, value:arg1
+-  [  31] GetByValue keyed_feedback:2, dst:reg7, base:reg5, property:reg6
+-  [  39] Mov dst:third~2, src:reg7
+-  [  3c] ToPrimitiveWithStringHint dst:reg6, value:arg1
+-  [  3f] GetByValue keyed_feedback:3, dst:reg7, base:reg5, property:reg6
+-  [  47] Mov dst:fourth~3, src:reg7
+-  [  4a] NewArray dst:reg5, elements:[first~0, second~1, third~2, fourth~3]
+-  [  51] Return value:reg5
++  [  15] GetByValue keyed_feedback:0, dst:first~0, base:reg5, property:reg6
++  [  1d] ToPrimitiveWithStringHint dst:reg6, value:arg1
++  [  20] GetByValue keyed_feedback:1, dst:second~1, base:reg5, property:reg6
++  [  28] ToPrimitiveWithStringHint dst:reg6, value:arg1
++  [  2b] GetByValue keyed_feedback:2, dst:third~2, base:reg5, property:reg6
++  [  33] ToPrimitiveWithStringHint dst:reg6, value:arg1
++  [  36] GetByValue keyed_feedback:3, dst:fourth~3, base:reg5, property:reg6
++  [  3e] NewArray dst:reg5, elements:[first~0, second~1, third~2, fourth~3]
++  [  45] Return value:reg5
+ 
+ 
+-with_rest$b8643947 computed-destructuring-key-registers.js:7:5
++with_rest$996db3ad computed-destructuring-key-registers.js:7:5
+   Registers: 9
+   Blocks:    1
+   Locals:    first~0, second~1, rest~2
+@@ -70,12 +66,10 @@ block0:
+   [   a] ThrowIfNullish src:arg0
+   [   c] Mov dst:reg5, src:arg0
+   [   f] ToPrimitiveWithStringHint dst:reg6, value:arg1
+-  [  12] GetByValue keyed_feedback:0, dst:reg7, base:reg5, property:reg6
+-  [  1a] Mov dst:first~0, src:reg7
+-  [  1d] ToPrimitiveWithStringHint dst:reg7, value:arg1
+-  [  20] GetByValue keyed_feedback:1, dst:reg8, base:reg5, property:reg7
+-  [  28] Mov dst:second~1, src:reg8
+-  [  2b] CopyObjectExcludingProperties dst:reg8, from_object:reg5, excluded_names_are_in_array:false, excluded_names:[reg6, reg7]
+-  [  32] Mov dst:rest~2, src:reg8
+-  [  35] NewArray dst:reg5, elements:[first~0, second~1, rest~2]
+-  [  3b] Return value:reg5
++  [  12] GetByValue keyed_feedback:0, dst:first~0, base:reg5, property:reg6
++  [  1a] ToPrimitiveWithStringHint dst:reg7, value:arg1
++  [  1d] GetByValue keyed_feedback:1, dst:second~1, base:reg5, property:reg7
++  [  25] CopyObjectExcludingProperties dst:reg8, from_object:reg5, excluded_names_are_in_array:false, excluded_names:[reg6, reg7]
++  [  2c] Mov dst:rest~2, src:reg8
++  [  2f] NewArray dst:reg5, elements:[first~0, second~1, rest~2]
++  [  35] Return value:reg5
+diff --git a/Tests/LibJS/Bytecode/expected/for-loop-scoping.txt b/Tests/LibJS/Bytecode/expected/for-loop-scoping.txt
+index 3f6ad75000..ac136b7d27 100644
+--- a/Tests/LibJS/Bytecode/expected/for-loop-scoping.txt
++++ b/Tests/LibJS/Bytecode/expected/for-loop-scoping.txt
+@@ -61,7 +61,7 @@ block3:
+   [  ca] Return value:reg5
+ 
+ 
+-map$d1c6bef1 BuiltinFile:275:11
++map$21f2fe02 BuiltinFile:275:11
+   Registers: 6
+   Blocks:    8
+   Locals:    object~0, length~1, array~2, k~3, kValue~4, mappedValue~5
+@@ -95,20 +95,19 @@ block3:
+   [  3a] JumpFalse condition:reg5, target:block5
+ 
+ block4:
+-  [  40] GetByValue keyed_feedback:1, dst:reg5, base:object~0, property:k~3
+-  [  48] Mov dst:kValue~4, src:reg5
+-  [  4b] Call call_feedback:1, dst:reg5, callee:arg0, this_value:arg1, arguments:[kValue~4, k~3, object~0]
+-  [  55] Mov dst:mappedValue~5, src:reg5
+-  [  58] CreateDataPropertyOrThrow object:array~2, property:k~3, value:mappedValue~5
++  [  40] GetByValue keyed_feedback:1, dst:kValue~4, base:object~0, property:k~3
++  [  48] Call call_feedback:1, dst:reg5, callee:arg0, this_value:arg1, arguments:[kValue~4, k~3, object~0]
++  [  52] Mov dst:mappedValue~5, src:reg5
++  [  55] CreateDataPropertyOrThrow object:array~2, property:k~3, value:mappedValue~5
+ 
+ block5:
+-  [  5c] Increment arith_feedback:0, dst:k~3
++  [  59] Increment arith_feedback:0, dst:k~3
+ 
+ block6:
+-  [  60] JumpLessThanLoop arith_feedback:1, lhs:k~3, rhs:length~1, true_target:block3, false_target:block7
++  [  5d] JumpLessThanLoop arith_feedback:1, lhs:k~3, rhs:length~1, true_target:block3, false_target:block7
+ 
+ block7:
+-  [  6d] Return value:array~2
++  [  6a] Return value:array~2
+ 
+ 
+ $bb9c872d for-loop-scoping.js:6:20
+diff --git a/Tests/LibJS/Bytecode/expected/loop-source-registers.txt b/Tests/LibJS/Bytecode/expected/loop-source-registers.txt
+index a1a50b3477..5a337e5b3e 100644
+--- a/Tests/LibJS/Bytecode/expected/loop-source-registers.txt
++++ b/Tests/LibJS/Bytecode/expected/loop-source-registers.txt
+@@ -76,7 +76,7 @@ Exception handlers:
+   [  59 ..   6c] => handler block7
+ 
+ 
+-forIn$d20b003a loop-source-registers.js:10:16
++forIn$38e1f1b5 loop-source-registers.js:10:16
+   Registers: 17
+   Blocks:    9
+   Locals:    key~0, inner~1
+@@ -102,30 +102,29 @@ block2:
+ block3:
+   [  28] Mov dst:key~0, src:reg5
+   [  2b] Mov dst:inner~1, src:<Empty>
+-  [  2e] GetByValue keyed_feedback:0, dst:reg11, base:arg0, property:key~0
+-  [  36] Mov dst:reg10, src:reg11
+-  [  39] JumpNullish condition:reg10, true_target:block7, false_target:block4
++  [  2e] GetByValue keyed_feedback:0, dst:reg10, base:arg0, property:key~0
++  [  36] JumpNullish condition:reg10, true_target:block7, false_target:block4
+ 
+ block4:
+-  [  43] GetObjectPropertyIterator dst_keys:reg12, dst_receiver:reg11, object:reg10
+-  [  4b] Mov dst:reg13, src:Int32(0)
++  [  40] GetObjectPropertyIterator dst_keys:reg12, dst_receiver:reg11, object:reg10
++  [  48] Mov dst:reg13, src:Int32(0)
+ 
+ block5:
+-  [  4e] ObjectPropertyIteratorNext dst_value:reg10, dst_done:reg14, receiver:reg11, keys:reg12, cursor:reg13
+-  [  54] JumpTrue condition:reg14, target:block7
++  [  4b] ObjectPropertyIteratorNext dst_value:reg10, dst_done:reg14, receiver:reg11, keys:reg12, cursor:reg13
++  [  51] JumpTrue condition:reg14, target:block7
+ 
+ block6:
+-  [  5a] Mov dst:inner~1, src:reg10
+-  [  5d] GetGlobal value_feedback:0, dst:reg15, `console`
+-  [  65] GetById dst:reg16, base:reg15, `log`
+-  [  6c] Call call_feedback:0, dst:reg15, callee:reg16, this_value:reg15, arguments:[key~0, inner~1]
+-  [  75] JumpLoop target:block5
++  [  57] Mov dst:inner~1, src:reg10
++  [  5a] GetGlobal value_feedback:0, dst:reg15, `console`
++  [  62] GetById dst:reg16, base:reg15, `log`
++  [  69] Call call_feedback:0, dst:reg15, callee:reg16, this_value:reg15, arguments:[key~0, inner~1]
++  [  72] JumpLoop target:block5
+ 
+ block7:
+-  [  7a] JumpLoop target:block2
++  [  77] JumpLoop target:block2
+ 
+ block8:
+-  [  7f] End value:Undefined
++  [  7c] End value:Undefined
+ 
+ 
+ forAwait$a3c8c82e loop-source-registers.js:18:22
+diff --git a/Tests/LibJS/Bytecode/expected/numeric-getter-no-lhs-name.txt b/Tests/LibJS/Bytecode/expected/numeric-getter-no-lhs-name.txt
+index 3196202140..06ad9c0063 100644
+--- a/Tests/LibJS/Bytecode/expected/numeric-getter-no-lhs-name.txt
++++ b/Tests/LibJS/Bytecode/expected/numeric-getter-no-lhs-name.txt
+@@ -1,4 +1,4 @@
+-$497c0542 numeric-getter-no-lhs-name.js:1:5
++$f94fc631 numeric-getter-no-lhs-name.js:1:5
+   Registers: 8
+   Blocks:    1
+   Constants:
+@@ -13,9 +13,8 @@ block0:
+   [   f] PutByValue keyed_feedback:0, base:reg6, property:Int32(0), src:reg7, kind:Getter
+   [  18] SetGlobal `obj`, src:reg6
+   [  1e] GetGlobal value_feedback:0, dst:reg6, `obj`
+-  [  26] GetByValue keyed_feedback:1, dst:reg6, base:reg6, property:Int32(0)
+-  [  2e] Mov dst:reg5, src:reg6
+-  [  31] End value:reg5
++  [  26] GetByValue keyed_feedback:1, dst:reg5, base:reg6, property:Int32(0)
++  [  2e] End value:reg5
+ 
+ 
+ get 0$1dbd230a numeric-getter-no-lhs-name.js:3:9

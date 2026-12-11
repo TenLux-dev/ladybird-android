@@ -1,0 +1,23 @@
+From da07103b881230cc607a30826efe920daf4fbfac Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Fri, 11 Dec 2026 00:41:00 +1000
+Subject: [PATCH 166/222] LibWeb: make the containment helper visible to the
+ layout code
+
+---
+ Libraries/LibWeb/Rust/src/css/computed_value_views.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Libraries/LibWeb/Rust/src/css/computed_value_views.rs b/Libraries/LibWeb/Rust/src/css/computed_value_views.rs
+index 1b2bc14fd2..09818d2fd4 100644
+--- a/Libraries/LibWeb/Rust/src/css/computed_value_views.rs
++++ b/Libraries/LibWeb/Rust/src/css/computed_value_views.rs
+@@ -486,7 +486,7 @@ fn counter_definitions(handle: &ComputedStyleValueHandle) -> &[crate::css::style
+ }
+ 
+ // https://drafts.csswg.org/css-contain-2/#containment-types
+-fn containment_applies_to_principal_box(display: FfiDisplay) -> bool {
++pub fn containment_applies_to_principal_box(display: FfiDisplay) -> bool {
+     if display.is_internal_table() && !display.is_table_cell() {
+         return false;
+     }

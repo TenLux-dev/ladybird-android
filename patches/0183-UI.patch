@@ -1,0 +1,479 @@
+From dc2736ea69f08190e55c14a01c47123893c3517e Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 12:30:14 +1000
+Subject: [PATCH 183/222] =?UTF-8?q?UI:=20=D0=BF=D0=B8=D0=BB=D1=8E=D0=BB?=
+ =?UTF-8?q?=D1=8F=20=D1=80=D0=B0=D0=B7=D1=80=D0=B5=D1=88=D0=B5=D0=BD=D0=B8?=
+ =?UTF-8?q?=D0=B9=20=D1=83=20=D0=B0=D0=B4=D1=80=D0=B5=D1=81=D0=BD=D0=BE?=
+ =?UTF-8?q?=D0=B9=20=D1=81=D1=82=D1=80=D0=BE=D0=BA=D0=B8=20=D0=B8=20=D0=B2?=
+ =?UTF-8?q?=D1=81=D0=BF=D0=BB=D1=8B=D0=B2=D0=B0=D1=8E=D1=89=D0=B0=D1=8F=20?=
+ =?UTF-8?q?=D0=BA=D0=B0=D1=80=D1=82=D0=BE=D1=87=D0=BA=D0=B0=20=D0=B7=D0=B0?=
+ =?UTF-8?q?=D0=BF=D1=80=D0=BE=D1=81=D0=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Индикатор у адреса был одиночным значком сертификата, а запрос разрешения
+показывался нижней шторкой — далеко от того места, где пользователь смотрит.
+
+Теперь:
+- индикатор это капсула из двух частей: слева сертификат, справа разрешения
+  текущего сайта; в обычном состоянии она свёрнута в круг;
+- сайт просит разрешение — круг плавно вытягивается в пилюлю (ValueAnimator по
+  ширине 24→44dp), вторая иконка появляется с alpha/scale и пульсирует, пока
+  ответа нет;
+- из пилюли над панелью выезжает компактная карточка «origin — что просит» с
+  кнопками «Разрешить/Запретить» (PopupWindow с якорем, показывается выше
+  панели, чтобы не уходить под навигацию);
+- разрешил — пилюля остаётся с иконкой разрешения, тап по ней открывает список
+  разрешений только этого сайта; запретил/закрыл или отозвал — пилюля
+  сжимается обратно в круг.
+
+Проверено на Moto: уведомления — кружок вытянулся, карточка выехала из пилюли,
+«Разрешить» → пилюля с колоколом и страница получила granted; отзыв через
+список → пилюля свернулась. Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 250 ++++++++++++++++--
+ .../src/main/res/drawable/ic_perm_bell.xml    |  11 +
+ .../main/res/drawable/ic_perm_location.xml    |  11 +
+ .../src/main/res/drawable/ic_perm_mic.xml     |  11 +
+ .../res/drawable/indicator_capsule_bg.xml     |   7 +
+ .../src/main/res/layout/activity_main.xml     |  37 ++-
+ 6 files changed, 304 insertions(+), 23 deletions(-)
+ create mode 100644 UI/Android/src/main/res/drawable/ic_perm_bell.xml
+ create mode 100644 UI/Android/src/main/res/drawable/ic_perm_location.xml
+ create mode 100644 UI/Android/src/main/res/drawable/ic_perm_mic.xml
+ create mode 100644 UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 42f55c9c67..28c6458fc8 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -571,6 +571,12 @@ class LadybirdActivity : AppCompatActivity() {
+     private var pendingPromptName: String = ""
+     private lateinit var runtimePermissionLauncher: ActivityResultLauncher<String>
+ 
++    // Анимация индикатора у адреса: круг сертификата ↔ пилюля с разрешением.
++    private var indicatorAnimator: android.animation.ValueAnimator? = null
++    private var permissionPulse: android.animation.ObjectAnimator? = null
++    private var permissionPopup: android.widget.PopupWindow? = null
++    private var indicatorExpanded = false
++
+     private fun bindTab(tab: TabState, url: String, isFirst: Boolean = false) {
+         tabs.add(tab)
+         activeIndex = tabs.size - 1
+@@ -602,7 +608,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     // Экран сохранённых разрешений: список сайтов с возможностью отозвать доступ.
+-    private fun showSitePermissions() {
++    private fun showSitePermissions(originFilter: String? = null) {
+         val webView = tabs.getOrNull(activeIndex)?.webView
+         if (webView == null) {
+             Toast.makeText(this, getString(R.string.site_permissions_empty), Toast.LENGTH_SHORT).show()
+@@ -615,6 +621,8 @@ class LadybirdActivity : AppCompatActivity() {
+             val array = JSONArray(webView.sitePermissionsJson())
+             for (index in 0 until array.length()) {
+                 val item = array.optJSONObject(index) ?: continue
++                if (originFilter != null && item.optString("origin") != originFilter)
++                    continue
+                 entries.add(
+                     arrayOf(
+                         item.optString("origin"),
+@@ -663,6 +671,7 @@ class LadybirdActivity : AppCompatActivity() {
+             if (index == 1) {
+                 webView.revokeSitePermission(permissionIndex, siteIndex)
+                 Toast.makeText(this, getString(R.string.site_permissions_revoked), Toast.LENGTH_SHORT).show()
++                refreshPermissionIndicator()
+             }
+         }
+     }
+@@ -679,6 +688,7 @@ class LadybirdActivity : AppCompatActivity() {
+             if (index == 0) {
+                 webView.resetSitePermissions()
+                 Toast.makeText(this, getString(R.string.site_permissions_revoked), Toast.LENGTH_SHORT).show()
++                refreshPermissionIndicator()
+             }
+         }
+     }
+@@ -696,8 +706,8 @@ class LadybirdActivity : AppCompatActivity() {
+         else -> getString(R.string.perm_decision_allow)
+     }
+ 
+-    // Запрос разрешения сайта: показываем шторку с объяснением, затем при необходимости
+-    // спрашиваем системное разрешение Android и отвечаем движку.
++    // Запрос разрешения сайта: пилюля вытягивается, из неё снизу-вверх выезжает
++    // компактная карточка с вопросом. Ответ уходит в движок, карточка закрывается.
+     private fun showPermissionPrompt(webView: WebView, promptId: Int, name: String, origin: String) {
+         pendingPromptWebView = webView
+         pendingPromptId = promptId
+@@ -710,21 +720,103 @@ class LadybirdActivity : AppCompatActivity() {
+             else -> name
+         }
+         val site = origin.ifEmpty { getString(R.string.app_name) }
+-        LucentDialogs.sheet(
+-            this,
+-            site,
+-            listOf(
+-                LucentDialogs.Item(title = site, subtitle = what, enabled = false),
+-                LucentDialogs.Item(title = getString(R.string.perm_allow), accent = true),
+-                LucentDialogs.Item(title = getString(R.string.perm_block)),
+-            ),
+-            onDismiss = { answerPermission(OUTCOME_DISMISSED) },
+-        ) { index ->
+-            when (index) {
+-                1 -> allowPermissionFlow()
+-                2 -> answerPermission(OUTCOME_BLOCK)
++
++        // Пилюля показывает, что именно просят, и пульсирует, пока ответа нет.
++        expandIndicator(permissionIconFor(name))
++        startPermissionPulse()
++
++        val card = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            background = android.graphics.drawable.GradientDrawable().apply {
++                cornerRadius = dp(18).toFloat()
++                setColor(themeColor(R.color.lucent_light_sheet, R.color.lucent_dark_sheet))
++                setStroke(dp(1), themeColor(R.color.lucent_light_line, R.color.lucent_dark_line))
+             }
++            setPadding(dp(16), dp(14), dp(16), dp(12))
++            elevation = dp(8).toFloat()
+         }
++
++        card.addView(TextView(this).apply {
++            text = site
++            setTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
++            textSize = 12f
++            letterSpacing = 0.06f
++            isAllCaps = true
++            setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
++        })
++        card.addView(TextView(this).apply {
++            text = what
++            setTextColor(themeColor(R.color.lucent_light_text, R.color.lucent_dark_text))
++            textSize = 15f
++            setPadding(0, dp(4), 0, dp(10))
++        })
++
++        val buttons = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = android.view.Gravity.END
++        }
++        buttons.addView(TextView(this).apply {
++            text = getString(R.string.perm_block)
++            setTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
++            textSize = 14f
++            setPadding(dp(12), dp(8), dp(12), dp(8))
++            setOnClickListener {
++                answerPermission(OUTCOME_BLOCK)
++            }
++        })
++        buttons.addView(TextView(this).apply {
++            text = getString(R.string.perm_allow)
++            setTextColor(themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent))
++            textSize = 14f
++            setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
++            setPadding(dp(12), dp(8), dp(4), dp(8))
++            setOnClickListener {
++                dismissPermissionPopup()
++                allowPermissionFlow()
++            }
++        })
++        card.addView(buttons)
++
++        permissionPopup?.dismiss()
++        val popup = android.widget.PopupWindow(
++            card,
++            dp(260),
++            android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
++            true,
++        )
++        popup.isOutsideTouchable = true
++        popup.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
++        popup.setOnDismissListener {
++            permissionPopup = null
++            permissionPulse?.cancel()
++            permissionPulse = null
++            // Если ответ ещё не дан — считаем запрос закрытым.
++            answerPermission(OUTCOME_DISMISSED)
++        }
++        permissionPopup = popup
++        // Карточка живёт над панелью: измеряем её и показываем выше пилюли,
++        // иначе у нижней панели она уходит под системную навигацию.
++        card.measure(
++            android.view.View.MeasureSpec.makeMeasureSpec(dp(260), android.view.View.MeasureSpec.EXACTLY),
++            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
++        )
++        val offsetY = -(binding.indicatorCapsule.height + card.measuredHeight + dp(10))
++        popup.showAsDropDown(binding.indicatorCapsule, 0, offsetY)
++
++        // Появление: карточка «выезжает» из пилюли.
++        card.translationY = dp(10).toFloat()
++        card.alpha = 0f
++        card.animate().translationY(0f).alpha(1f).setDuration(180L)
++            .setInterpolator(android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)).start()
++    }
++
++    private fun dismissPermissionPopup() {
++        val popup = permissionPopup
++        permissionPopup = null
++        popup?.setOnDismissListener(null)
++        popup?.dismiss()
++        permissionPulse?.cancel()
++        permissionPulse = null
+     }
+ 
+     private fun allowPermissionFlow() {
+@@ -750,8 +842,11 @@ class LadybirdActivity : AppCompatActivity() {
+         pendingPromptWebView = null
+         pendingPromptId = -1
+         pendingPromptName = ""
++        dismissPermissionPopup()
+         if (webView != null && promptId >= 0)
+             webView.permissionPromptOutcome(promptId, outcome)
++        // Решение могло измениться: пилюля либо покажет разрешение, либо свернётся.
++        binding.indicatorCapsule.post { refreshPermissionIndicator() }
+     }
+ 
+     private fun showAlertDialog(webView: WebView, message: String) {
+@@ -1420,6 +1515,129 @@ class LadybirdActivity : AppCompatActivity() {
+         icon.imageTintList = android.content.res.ColorStateList.valueOf(tint)
+         icon.contentDescription = description
+         icon.setOnClickListener { showSecuritySheet(url, description) }
++        refreshPermissionIndicator()
++    }
++
++    // Правая часть индикатора: разрешения текущего сайта. Есть активные — пилюля
++    // разворачивается и показывает иконку разрешения; нет — сворачивается в круг.
++    private fun refreshPermissionIndicator() {
++        val webView = tabs.getOrNull(activeIndex)?.webView
++        val origin = currentOrigin()
++        val granted = if (webView == null || origin == null) emptyList() else sitePermissionsForOrigin(webView, origin)
++        val iconRes = permissionIconFor(granted.firstOrNull() ?: "")
++        if (granted.isEmpty()) {
++            collapseIndicator()
++            return
++        }
++        expandIndicator(iconRes)
++    }
++
++    private fun currentOrigin(): String? {
++        val url = tabs.getOrNull(activeIndex)?.lastCommittedUrl.orEmpty()
++        if (url.isEmpty())
++            return null
++        return try {
++            val uri = java.net.URI(url)
++            val scheme = uri.scheme ?: return null
++            val host = uri.host ?: return null
++            val port = uri.port
++            val defaultPort = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
++            when {
++                port < 0 || defaultPort -> "$scheme://$host"
++                else -> "$scheme://$host:$port"
++            }
++        } catch (_: Exception) {
++            null
++        }
++    }
++
++    // Разрешения сайта из native-списка: имя разрешения, если доступ выдан.
++    private fun sitePermissionsForOrigin(webView: WebView, origin: String): List<String> {
++        val names = ArrayList<String>()
++        try {
++            val array = JSONArray(webView.sitePermissionsJson())
++            for (index in 0 until array.length()) {
++                val item = array.optJSONObject(index) ?: continue
++                if (item.optString("origin") != origin)
++                    continue
++                if (item.optString("decision") == "block")
++                    continue
++                names.add(item.optString("name"))
++            }
++        } catch (_: Exception) {
++        }
++        return names
++    }
++
++    private fun permissionIconFor(name: String): Int = when (name) {
++        "geolocation" -> R.drawable.ic_perm_location
++        "microphone" -> R.drawable.ic_perm_mic
++        "notifications" -> R.drawable.ic_perm_bell
++        else -> R.drawable.ic_perm_location
++    }
++
++    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
++
++    private fun expandIndicator(iconRes: Int) {
++        val capsule = binding.indicatorCapsule
++        val icon = binding.permissionIcon
++        icon.setImageResource(iconRes)
++        if (indicatorExpanded)
++            return
++        indicatorExpanded = true
++        icon.visibility = android.view.View.VISIBLE
++        animateCapsuleWidth(dp(24), dp(44))
++        icon.alpha = 0f
++        icon.scaleX = 0.5f
++        icon.scaleY = 0.5f
++        icon.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160L).start()
++        capsule.setOnClickListener { showSitePermissionsForCurrentSite() }
++        icon.setOnClickListener { showSitePermissionsForCurrentSite() }
++    }
++
++    private fun collapseIndicator() {
++        if (!indicatorExpanded)
++            return
++        indicatorExpanded = false
++        permissionPulse?.cancel()
++        permissionPulse = null
++        val icon = binding.permissionIcon
++        icon.animate().alpha(0f).scaleX(0.5f).scaleY(0.5f).setDuration(120L).withEndAction {
++            if (!indicatorExpanded)
++                icon.visibility = android.view.View.GONE
++        }.start()
++        animateCapsuleWidth(dp(44), dp(24))
++    }
++
++    private fun animateCapsuleWidth(from: Int, to: Int) {
++        indicatorAnimator?.cancel()
++        val capsule = binding.indicatorCapsule
++        indicatorAnimator = android.animation.ValueAnimator.ofInt(from, to).apply {
++            duration = 180L
++            interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
++            addUpdateListener { animator ->
++                val width = animator.animatedValue as Int
++                capsule.layoutParams = capsule.layoutParams.also { it.width = width }
++            }
++            start()
++        }
++    }
++
++    // Пульсация правой иконки, пока пользователь не ответил на запрос.
++    private fun startPermissionPulse() {
++        permissionPulse?.cancel()
++        permissionPulse = android.animation.ObjectAnimator.ofFloat(binding.permissionIcon, "alpha", 1f, 0.35f).apply {
++            duration = 520L
++            repeatMode = android.animation.ValueAnimator.REVERSE
++            repeatCount = android.animation.ValueAnimator.INFINITE
++            start()
++        }
++    }
++
++    // Разрешения только для текущего сайта: тот же список, но отфильтрованный.
++    private fun showSitePermissionsForCurrentSite() {
++        val origin = currentOrigin() ?: return
++        showSitePermissions(origin)
+     }
+ 
+     private fun showSecuritySheet(url: String, description: String) {
+diff --git a/UI/Android/src/main/res/drawable/ic_perm_bell.xml b/UI/Android/src/main/res/drawable/ic_perm_bell.xml
+new file mode 100644
+index 0000000000..f636fe42cc
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_perm_bell.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Колокол: сайт присылает уведомления. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M128,16a24,24,0,0,1,24,24v4.5a80,80,0,0,1,56,75.5v48l24,24V208H24v-16l24,-24V120a80,80,0,0,1,56,-75.5V40A24,24,0,0,1,128,16ZM104,224h48a24,24,0,0,1,-48,0Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_perm_location.xml b/UI/Android/src/main/res/drawable/ic_perm_location.xml
+new file mode 100644
+index 0000000000..3e4d59581b
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_perm_location.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Метка: сайт использует геолокацию. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M128,24a80,80,0,0,0,-80,80c0,56,80,128,80,128s80,-72,80,-128A80,80,0,0,0,128,24ZM128,88a24,24,0,1,1,-24,24A24,24,0,0,1,128,88Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_perm_mic.xml b/UI/Android/src/main/res/drawable/ic_perm_mic.xml
+new file mode 100644
+index 0000000000..7a7089c356
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_perm_mic.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Микрофон: сайт использует микрофон. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="256"
++    android:viewportHeight="256">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M160,48V128a32,32,0,0,1,-64,0V48a32,32,0,0,1,64,0ZM192,128a64,64,0,0,1,-128,0H48a80,80,0,0,0,72,79.6V232H96v16h64V232H136V207.6A80,80,0,0,0,208,128Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml b/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
+new file mode 100644
+index 0000000000..aed18cf6a4
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
+@@ -0,0 +1,7 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Капсула индикатора адресной строки: в свёрнутом виде круглая, в развёрнутом — пилюля. -->
++<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
++    <corners android:radius="11dp" />
++    <solid android:color="@color/lucent_field" />
++    <stroke android:width="1dp" android:color="@color/lucent_line" />
++</shape>
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index 1cf658e301..071e42f702 100755
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -73,13 +73,36 @@
+                 android:paddingStart="11dp"
+                 android:paddingEnd="8dp">
+ 
+-                <ImageView
+-                    android:id="@+id/security_icon"
+-                    android:layout_width="16dp"
+-                    android:layout_height="16dp"
+-                    android:contentDescription="@string/security_title"
+-                    android:src="@drawable/ic_globe"
+-                    android:tint="@color/lucent_dim" />
++                <!-- Индикатор: слева сертификат, справа разрешения сайта.
++                     Свёрнут в круг, на запрос разрешения вытягивается в пилюлю. -->
++                <LinearLayout
++                    android:id="@+id/indicator_capsule"
++                    android:layout_width="24dp"
++                    android:layout_height="24dp"
++                    android:background="@drawable/indicator_capsule_bg"
++                    android:gravity="center_vertical"
++                    android:orientation="horizontal"
++                    android:paddingStart="4dp"
++                    android:paddingEnd="4dp">
++
++                    <ImageView
++                        android:id="@+id/security_icon"
++                        android:layout_width="16dp"
++                        android:layout_height="16dp"
++                        android:contentDescription="@string/security_title"
++                        android:src="@drawable/ic_globe"
++                        android:tint="@color/lucent_dim" />
++
++                    <ImageView
++                        android:id="@+id/permission_icon"
++                        android:layout_width="16dp"
++                        android:layout_height="16dp"
++                        android:layout_marginStart="4dp"
++                        android:contentDescription="@string/menu_site_permissions"
++                        android:src="@drawable/ic_perm_location"
++                        android:tint="@color/lucent_accent"
++                        android:visibility="gone" />
++                </LinearLayout>
+ 
+                 <EditText
+                     android:id="@+id/urlEditText"

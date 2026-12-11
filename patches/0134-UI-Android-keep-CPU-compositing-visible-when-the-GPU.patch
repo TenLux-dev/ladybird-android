@@ -1,7 +1,7 @@
 From 42448c77fb57ccfec366d784fdf0616e9c67f3c8 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 06:40:52 +1000
-Subject: [PATCH 134/149] UI/Android: keep CPU compositing visible when the GPU
+Subject: [PATCH 134/222] UI/Android: keep CPU compositing visible when the GPU
  compositor is off
 
 ---

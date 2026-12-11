@@ -1,0 +1,427 @@
+From 561a7712bd861a825f0f248561035606f605ce1d Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 17:49:36 +1000
+Subject: [PATCH 204/222] =?UTF-8?q?UI:=20=D0=BC=D0=B5=D0=B4=D0=B8=D0=B0-?=
+ =?UTF-8?q?=D1=81=D0=B5=D1=81=D1=81=D0=B8=D1=8F=20Android=20=E2=80=94=20?=
+ =?UTF-8?q?=D1=83=D0=B2=D0=B5=D0=B4=D0=BE=D0=BC=D0=BB=D0=B5=D0=BD=D0=B8?=
+ =?UTF-8?q?=D0=B5=20=D1=81=20=D1=83=D0=BF=D1=80=D0=B0=D0=B2=D0=BB=D0=B5?=
+ =?UTF-8?q?=D0=BD=D0=B8=D0=B5=D0=BC=20=D0=B2=D0=BE=D1=81=D0=BF=D1=80=D0=BE?=
+ =?UTF-8?q?=D0=B8=D0=B7=D0=B2=D0=B5=D0=B4=D0=B5=D0=BD=D0=B8=D0=B5=D0=BC?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Движок умеет отдавать состояние «сейчас играет» (MediaSessionCoordinator +
+MediaSessionPlatformBackend), но в порте бэкенда не было, поэтому в шторке
+ничего не появлялось.
+
+- MediaSessionBackendAndroid: update() отдаёт в Kotlin название/исполнителя/альбом
+  и факт воспроизведения, а нажатия кнопок возвращает в движок
+  (Web::Bindings::MediaSessionAction: play/pause/next/prev/stop);
+- MediaSessionBridge.kt: MediaSession + MediaStyle-уведомление с кнопками,
+  канал media-playback, тап открывает браузер;
+- MediaActionReceiver.kt: кнопки уведомления → движок;
+- в Application переопределён create_media_session_platform_backend().
+
+Собрано и установлено, смоук 5/5. Проверка на странице с воспроизведением —
+следующим шагом: на тестовой странице не удалось добиться звука (чёрный кадр
+после установки), поэтому поведение уведомления ещё не подтверждено.
+---
+ UI/Android/CMakeLists.txt                     |   1 +
+ UI/Android/src/main/AndroidManifest.xml       |   4 +
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |   7 +
+ .../main/cpp/MediaSessionBackendAndroid.cpp   |  90 ++++++++++
+ .../src/main/cpp/MediaSessionBackendAndroid.h |  23 +++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |   1 +
+ .../tenlux/ladybird/MediaActionReceiver.kt    |  18 ++
+ .../tenlux/ladybird/MediaSessionBridge.kt     | 165 ++++++++++++++++++
+ 8 files changed, 309 insertions(+)
+ create mode 100755 UI/Android/src/main/cpp/MediaSessionBackendAndroid.cpp
+ create mode 100755 UI/Android/src/main/cpp/MediaSessionBackendAndroid.h
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/MediaActionReceiver.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
+
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index b7b8dc9860..b5328a3d17 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -5,6 +5,7 @@ add_library(ladybird SHARED
+     src/main/cpp/NotificationBackendAndroid.cpp
+     src/main/cpp/CrashLog.cpp
+     src/main/cpp/MicrophoneAuthorizerAndroid.cpp
++    src/main/cpp/MediaSessionBackendAndroid.cpp
+     src/main/cpp/WebViewImplementationNativeJNI.cpp
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 79dcdbacdc..efa37f4c60 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -129,6 +129,10 @@
+             android:name=".NotificationDismissReceiver"
+             android:exported="false" />
+ 
++        <receiver
++            android:name=".MediaActionReceiver"
++            android:exported="false" />
++
+     </application>
+ 
+ </manifest>
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 065a41adeb..dee5a4e9b7 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -27,6 +27,7 @@
+ #include "GeolocationProviderAndroid.h"
+ #include "NotificationBackendAndroid.h"
+ #include "MicrophoneAuthorizerAndroid.h"
++#include "MediaSessionBackendAndroid.h"
+ #include <LibWebView/NotificationManager.h>
+ #include <LibWebView/Utilities.h>
+ 
+@@ -195,6 +196,12 @@ private:
+         return make<Ladybird::AndroidMicrophoneAuthorizer>();
+     }
+ 
++    // Медиа-сессия: показываем уведомление с управлением воспроизведением.
++    virtual OwnPtr<WebView::MediaSessionPlatformBackend> create_media_session_platform_backend() override
++    {
++        return make<Ladybird::AndroidMediaSessionBackend>();
++    }
++
+     virtual void display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const override
+     {
+         Ladybird::JavaEnvironment env(global_vm);
+diff --git a/UI/Android/src/main/cpp/MediaSessionBackendAndroid.cpp b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.cpp
+new file mode 100755
+index 0000000000..74fc35a017
+--- /dev/null
++++ b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.cpp
+@@ -0,0 +1,90 @@
++#include "MediaSessionBackendAndroid.h"
++#include "JNIHelpers.h"
++
++#include <AK/Format.h>
++#include <AK/StringView.h>
++#include <LibWebCommon/Bindings/MediaSession.h>
++#include <jni.h>
++
++namespace Ladybird {
++
++static jobject s_media_session_bridge = nullptr;
++static jclass s_media_session_bridge_class = nullptr;
++static AndroidMediaSessionBackend* s_backend = nullptr;
++
++static jclass media_session_class()
++{
++    return s_media_session_bridge_class;
++}
++
++AndroidMediaSessionBackend::AndroidMediaSessionBackend()
++{
++    s_backend = this;
++}
++
++void AndroidMediaSessionBackend::update(Optional<WebView::NowPlayingState> const& state)
++{
++    auto* cls = media_session_class();
++    if (!cls || !s_media_session_bridge)
++        return;
++
++    JavaEnvironment env(global_vm);
++    auto* method = env.get()->GetMethodID(cls, "update", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ)V");
++    if (!method) {
++        env.get()->ExceptionClear();
++        return;
++    }
++
++    if (!state.has_value()) {
++        auto* empty = env.jstring_from_ak_string(MUST(String::from_utf8(""sv)));
++        env.get()->CallVoidMethod(s_media_session_bridge, method, empty, empty, empty, JNI_FALSE, JNI_FALSE);
++        env.get()->DeleteLocalRef(empty);
++        return;
++    }
++
++    auto playing = state->playback_state == Web::Bindings::MediaSessionPlaybackState::Playing;
++    auto title = env.jstring_from_ak_string(state->title);
++    auto artist = env.jstring_from_ak_string(state->artist);
++    auto album = env.jstring_from_ak_string(state->album);
++    env.get()->CallVoidMethod(s_media_session_bridge, method, title, artist, album,
++        playing ? JNI_TRUE : JNI_FALSE, JNI_TRUE);
++    env.get()->DeleteLocalRef(title);
++    env.get()->DeleteLocalRef(artist);
++    env.get()->DeleteLocalRef(album);
++    if (env.get()->ExceptionCheck())
++        env.get()->ExceptionClear();
++}
++
++void AndroidMediaSessionBackend::dispatch_action(int action)
++{
++    if (!s_backend || !s_backend->on_action)
++        return;
++    // Порядок значений MediaSessionAction совпадает с порядком в IDL:
++    // play, pause, seekbackward, seekforward, previoustrack, nexttrack, skipad, stop, seekto, ...
++    auto session_action = static_cast<Web::Bindings::MediaSessionAction>(action);
++    s_backend->on_action(session_action, {}, {}, {});
++}
++
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MediaSessionBridge_nativeRegister(JNIEnv*, jobject);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MediaSessionBridge_nativeMediaAction(JNIEnv*, jobject, jint);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MediaSessionBridge_nativeRegister(JNIEnv* env, jobject thiz)
++{
++    if (Ladybird::s_media_session_bridge)
++        return;
++    Ladybird::s_media_session_bridge = env->NewGlobalRef(thiz);
++    auto* cls = env->GetObjectClass(thiz);
++    Ladybird::s_media_session_bridge_class = reinterpret_cast<jclass>(env->NewGlobalRef(cls));
++    env->DeleteLocalRef(cls);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_MediaSessionBridge_nativeMediaAction(JNIEnv*, jobject, jint action)
++{
++    Ladybird::AndroidMediaSessionBackend::dispatch_action(static_cast<int>(action));
++}
+diff --git a/UI/Android/src/main/cpp/MediaSessionBackendAndroid.h b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.h
+new file mode 100755
+index 0000000000..eb9cf31847
+--- /dev/null
++++ b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.h
+@@ -0,0 +1,23 @@
++#pragma once
++
++#include <AK/Function.h>
++#include <LibWebView/MediaSessionCoordinator.h>
++
++namespace Ladybird {
++
++// Медиа-сессия Android: сейчас играет страница — показываем уведомление в шторке
++// с обложкой/названием и кнопками play/pause/next/prev, а нажатия возвращаем в движок.
++class AndroidMediaSessionBackend final : public WebView::MediaSessionPlatformBackend {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    AndroidMediaSessionBackend();
++    virtual ~AndroidMediaSessionBackend() override = default;
++
++    virtual void update(Optional<WebView::NowPlayingState> const&) override;
++
++    // Из JNI: пользователь нажал кнопку в уведомлении/на наушниках.
++    static void dispatch_action(int action);
++};
++
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index adf27299cd..bba35081d7 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -262,6 +262,7 @@ class LadybirdActivity : AppCompatActivity() {
+         LocationBridge.attach(applicationContext)
+         NotificationBridge.attach(applicationContext)
+         MicrophoneBridge.attach(this)
++        MediaSessionBridge.attach(applicationContext)
+ 
+         val userDir = applicationContext.getExternalFilesDir(null)!!.absolutePath;
+         initNativeCode(resourceDir, "Ladybird", timerService, userDir)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MediaActionReceiver.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaActionReceiver.kt
+new file mode 100755
+index 0000000000..8058484672
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaActionReceiver.kt
+@@ -0,0 +1,18 @@
++package tech.tenlux.ladybird
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++
++/** Кнопки медиа-уведомления: play/pause/next/prev приходят сюда и уходят в движок. */
++class MediaActionReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent) {
++        val action = intent.getIntExtra(EXTRA_ACTION, -1)
++        if (action >= 0)
++            MediaSessionBridge.dispatchAction(action)
++    }
++
++    companion object {
++        const val EXTRA_ACTION = "media_action"
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
+new file mode 100755
+index 0000000000..6331732b5d
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
+@@ -0,0 +1,165 @@
++package tech.tenlux.ladybird
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import android.graphics.Bitmap
++import android.media.MediaMetadata
++import android.media.session.MediaSession
++import android.media.session.PlaybackState
++import android.os.Build
++
++/**
++ * Медиа-сессия Android: пока на странице играет видео/аудио, в шторке и на локскрине
++ * показываем уведомление с названием и кнопками, а нажатия возвращаем в движок.
++ *
++ * Значения action совпадают с порядком MediaSessionAction в движке:
++ * 0 play, 1 pause, 2 seekbackward, 3 seekforward, 4 previoustrack, 5 nexttrack, 7 stop.
++ */
++object MediaSessionBridge {
++    private const val CHANNEL_ID = "media-playback"
++    private const val NOTIFICATION_ID = 4101
++
++    private var appContext: Context? = null
++    private var session: MediaSession? = null
++    private var manager: NotificationManager? = null
++
++    fun attach(context: Context) {
++        appContext = context.applicationContext
++        manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
++        createChannel()
++        nativeRegister()
++    }
++
++    private fun createChannel() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
++            return
++        val channel = NotificationChannel(
++            CHANNEL_ID,
++            "Media playback",
++            NotificationManager.IMPORTANCE_LOW,
++        ).apply {
++            description = "Playback controls for the page"
++            setShowBadge(false)
++        }
++        manager?.createNotificationChannel(channel)
++    }
++
++    private fun ensureSession(context: Context): MediaSession {
++        session?.let { return it }
++        val created = MediaSession(context, "LadybirdPage")
++        created.setCallback(object : MediaSession.Callback() {
++            override fun onPlay() = nativeMediaAction(0)
++            override fun onPause() = nativeMediaAction(1)
++            override fun onStop() = nativeMediaAction(7)
++            override fun onSkipToNext() = nativeMediaAction(5)
++            override fun onSkipToPrevious() = nativeMediaAction(4)
++        })
++        session = created
++        created.isActive = true
++        return created
++    }
++
++    /**
++     * Обновляет уведомление. hasState=false — воспроизведение закончилось, уведомление убираем.
++     */
++    fun update(title: String, artist: String, album: String, playing: Boolean, hasState: Boolean) {
++        val context = appContext ?: return
++        val systemManager = manager ?: return
++
++        if (!hasState) {
++            session?.isActive = false
++            systemManager.cancel(NOTIFICATION_ID)
++            return
++        }
++
++        val mediaSession = ensureSession(context)
++        val metadata = MediaMetadata.Builder()
++            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
++            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
++            .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
++            .build()
++        mediaSession.setMetadata(metadata)
++
++        val stateBuilder = PlaybackState.Builder()
++            .setActions(
++                PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
++                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
++                    PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
++            )
++            .setState(
++                if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
++                PlaybackState.PLAYBACK_POSITION_UNKNOWN,
++                if (playing) 1f else 0f,
++            )
++        mediaSession.setPlaybackState(stateBuilder.build())
++
++        val builder = Notification.Builder(context, CHANNEL_ID)
++            .setSmallIcon(R.drawable.ic_lock)
++            .setContentTitle(title.ifEmpty { context.getString(R.string.app_name) })
++            .setContentText(artist)
++            .setContentIntent(contentIntent(context))
++            .setOngoing(playing)
++            .setVisibility(Notification.VISIBILITY_PUBLIC)
++            .setStyle(
++                Notification.MediaStyle()
++                    .setMediaSession(mediaSession.sessionToken)
++                    .setShowActionsInCompactView(0, 1, 2),
++            )
++
++        builder.addAction(Notification.Action.Builder(null, "prev", pendingFor(context, 4, 11)).build())
++        builder.addAction(
++            Notification.Action.Builder(
++                null,
++                if (playing) "pause" else "play",
++                pendingFor(context, if (playing) 1 else 0, 12),
++            ).build(),
++        )
++        builder.addAction(Notification.Action.Builder(null, "next", pendingFor(context, 5, 13)).build())
++
++        systemManager.notify(NOTIFICATION_ID, builder.build())
++    }
++
++    private fun contentIntent(context: Context): PendingIntent {
++        val intent = Intent(context, LadybirdActivity::class.java).apply {
++            action = Intent.ACTION_MAIN
++            addCategory(Intent.CATEGORY_LAUNCHER)
++            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
++        }
++        return PendingIntent.getActivity(
++            context,
++            0,
++            intent,
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
++        )
++    }
++
++    private fun pendingFor(context: Context, action: Int, requestCode: Int): PendingIntent {
++        val intent = Intent(context, MediaActionReceiver::class.java).apply {
++            putExtra(MediaActionReceiver.EXTRA_ACTION, action)
++        }
++        return PendingIntent.getBroadcast(
++            context,
++            requestCode,
++            intent,
++            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
++        )
++    }
++
++    /** Обложку пока не передаём: движок отдаёт её отдельно, добавим позже. */
++    fun updateArtwork(bitmap: Bitmap?) {
++        // Заглушка на будущее, чтобы не менять JNI-контракт.
++    }
++
++
++    /** Кнопки из уведомления (через MediaActionReceiver). */
++    fun dispatchAction(action: Int) {
++        nativeMediaAction(action)
++    }
++
++    private external fun nativeRegister()
++    private external fun nativeMediaAction(action: Int)
++}

@@ -1,7 +1,7 @@
 From b92d3b925742342f427edfebd71614fd51cb2982 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 14:29:09 +1000
-Subject: [PATCH 137/149] UI/Android: handle Back through OnBackInvokedCallback
+Subject: [PATCH 137/222] UI/Android: handle Back through OnBackInvokedCallback
  so Android 13+ does not close the browser
 
 ---

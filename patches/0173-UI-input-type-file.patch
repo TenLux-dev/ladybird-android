@@ -1,0 +1,399 @@
+From 40fa2688371b0c7f21ff6ecd02f17b2738a59767 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 06:45:28 +1000
+Subject: [PATCH 173/222] =?UTF-8?q?UI:=20=D0=BF=D0=BE=D0=B4=D0=BA=D0=BB?=
+ =?UTF-8?q?=D1=8E=D1=87=D0=B8=D1=82=D1=8C=20=D1=81=D0=B8=D1=81=D1=82=D0=B5?=
+ =?UTF-8?q?=D0=BC=D0=BD=D1=8B=D0=B9=20=D0=B2=D1=8B=D0=B1=D0=BE=D1=80=20?=
+ =?UTF-8?q?=D1=84=D0=B0=D0=B9=D0=BB=D0=BE=D0=B2=20=D0=B4=D0=BB=D1=8F=20inp?=
+ =?UTF-8?q?ut=20type=3Dfile?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Страница просила файл, но Android UI не был подписан на on_request_file_picker:
+кнопка «Select file…» ничего не делала, хотя движок умеет отдавать запрос.
+
+Цепочка:
+- движок: on_request_file_picker в WebViewImplementationNative отдаёт в Kotlin
+  JSON-массив accept-токенов (image/*, audio/*, .pdf, mime) и флаг multiple;
+- Kotlin: LadybirdActivity регистрирует OpenDocument/OpenMultipleDocuments,
+  маппит токены в MIME (расширения через MimeTypeMap, пусто → */*);
+- результат: display name из OpenableColumns + contentResolver.openFileDescriptor
+  и detachFd() — дескриптор уходит в native;
+- native: JNI nativeFilePickerClosed собирает SelectedFile(name, IPC::File) и
+  отдаёт file_picker_closed() — файл читается в WebContent через IPC, без
+  копирования содержимого через UI-процесс.
+
+Попутно: после возврата из фона (и из пикера) композитор не присылал кадров и
+страница оставалась чёрной до первого касания. onResume теперь просит полный
+кадр (WebView.forceRepaint через сдвиг вьюпорта на пиксель).
+
+Проверено на Moto: пикер открывается, выбранный файл появляется в поле и в
+событии change (имя и размер совпадают), возврат из пикера и из HOME сразу
+рисует страницу. Смоук 5/5, метрики в базе.
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 52 ++++++++++
+ .../main/cpp/WebViewImplementationNative.h    |  2 +
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 36 +++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 95 +++++++++++++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 20 ++++
+ .../tenlux/ladybird/WebViewImplementation.kt  | 12 +++
+ 6 files changed, 217 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 08a4ed32d2..2c33aa3784 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -10,6 +10,7 @@
+ #include "WebViewImplementationNative.h"
+ #include "JNIHelpers.h"
+ #include <AK/Format.h>
++#include <AK/StringBuilder.h>
+ #include <AK/Time.h>
+ #if defined(__aarch64__)
+ #    include <arm_neon.h>
+@@ -89,6 +90,57 @@ void WebViewImplementationNative::finish_setup()
+         Ladybird::JavaEnvironment env(global_vm);
+         env.get()->CallVoidMethod(m_java_instance, on_fullscreen_changed_method, JNI_FALSE);
+     };
++
++    // Страница просит выбрать файлы (input type=file): отдаём Kotlin accept-токены
++    // (image/*, audio/*, .pdf, application/pdf) и флаг «можно несколько».
++    on_request_file_picker = [this](Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) {
++        auto append_token = [](StringBuilder& builder, StringView token, bool& first) {
++            if (!first)
++                builder.append(',');
++            first = false;
++            builder.append('"');
++            builder.append(token);
++            builder.append('"');
++        };
++
++        StringBuilder json;
++        json.append('[');
++        auto first = true;
++        for (auto const& filter : accepted_file_types.filters) {
++            filter.visit(
++                [&](Web::HTML::FileFilter::FileType type) {
++                    switch (type) {
++                    case Web::HTML::FileFilter::FileType::Audio:
++                        append_token(json, "audio/*"sv, first);
++                        break;
++                    case Web::HTML::FileFilter::FileType::Image:
++                        append_token(json, "image/*"sv, first);
++                        break;
++                    case Web::HTML::FileFilter::FileType::Video:
++                        append_token(json, "video/*"sv, first);
++                        break;
++                    }
++                },
++                [&](Web::HTML::FileFilter::MimeType const& mime) {
++                    auto mime_string = mime.value.to_utf8();
++                    append_token(json, mime_string.bytes_as_string_view(), first);
++                },
++                [&](Web::HTML::FileFilter::Extension const& extension) {
++                    auto extension_string = extension.value.to_utf8();
++                    StringBuilder token;
++                    token.append('.');
++                    token.append(extension_string.bytes_as_string_view());
++                    append_token(json, token.string_view(), first);
++                });
++        }
++        json.append(']');
++
++        Ladybird::JavaEnvironment env(global_vm);
++        auto json_string = env.jstring_from_ak_string(json.to_string_without_validation());
++        env.get()->CallVoidMethod(m_java_instance, on_file_picker_requested_method, json_string,
++            allow_multiple_files == Web::HTML::AllowMultipleFiles::Yes ? JNI_TRUE : JNI_FALSE);
++        env.get()->DeleteLocalRef(json_string);
++    };
+ }
+ 
+ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 3834ba8eb6..d22f50cfdd 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -78,6 +78,8 @@ public:
+     // Поиск по странице: текущее совпадение и всего (всего = -1, если неизвестно).
+     static jmethodID on_find_in_page_method;
+     static jmethodID on_fullscreen_changed_method;
++    // Страница просит выбрать файлы: JSON-массив accept-токенов и флаг «несколько».
++    static jmethodID on_file_picker_requested_method;
+     // Результат пробного touchmove: true — страница отменила touch и владеет жестом.
+     static jmethodID on_touch_move_handled_method;
+     // Контекстное меню (долгое нажатие): вид, ссылка, адрес страницы, выделенный текст.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index cfff4342e4..dad352f9da 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -23,6 +23,7 @@ jmethodID WebViewImplementationNative::on_selected_text_method;
+ jmethodID WebViewImplementationNative::on_find_in_page_method;
+ jmethodID WebViewImplementationNative::on_context_menu_method;
+ jmethodID WebViewImplementationNative::on_fullscreen_changed_method;
++jmethodID WebViewImplementationNative::on_file_picker_requested_method;
+ jmethodID WebViewImplementationNative::on_touch_move_handled_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -106,8 +107,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_context_menu_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onFilePickerRequested", "(Ljava/lang/String;Z)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_file_picker_requested_method = method;
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFilePickerClosed(JNIEnv*, jobject, jlong, jobjectArray, jintArray);
++
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, jobject);
+ 
+@@ -550,3 +559,30 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetZoomLevel(JNIEnv*, jobj
+     auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
+     impl->set_zoom_level(static_cast<double>(level));
+ }
++
++// Kotlin вернул выбранные файлы: имена и готовые файловые дескрипторы.
++// Дескриптор едет в WebContent через IPC как IPC::File — страница читает файл сама,
++// без копирования содержимого через UI-процесс.
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeFilePickerClosed(JNIEnv* env, jobject, jlong instance, jobjectArray names, jintArray fds)
++{
++    auto& web_view = *reinterpret_cast<WebViewImplementationNative*>(instance);
++
++    Vector<Web::HTML::SelectedFile> selected_files;
++    auto count = env->GetArrayLength(fds);
++    auto fd_values = env->GetIntArrayElements(fds, nullptr);
++    for (jsize index = 0; index < count; ++index) {
++        auto name_string = static_cast<jstring>(env->GetObjectArrayElement(names, index));
++        if (!name_string)
++            continue;
++        auto name_chars = env->GetStringUTFChars(name_string, nullptr);
++        auto name = Utf16String::from_utf8(StringView { name_chars, strlen(name_chars) });
++        env->ReleaseStringUTFChars(name_string, name_chars);
++        env->DeleteLocalRef(name_string);
++
++        selected_files.append(Web::HTML::SelectedFile(move(name), IPC::File::adopt_fd(fd_values[index])));
++    }
++    env->ReleaseIntArrayElements(fds, fd_values, JNI_ABORT);
++
++    web_view.file_picker_closed(move(selected_files));
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index f4c8d4835b..a735a0a1f7 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -21,6 +21,12 @@ import android.widget.EditText
+ import android.widget.LinearLayout
+ import android.widget.TextView
+ import android.widget.Toast
++import android.net.Uri
++import android.provider.OpenableColumns
++import android.webkit.MimeTypeMap
++import androidx.activity.result.ActivityResultLauncher
++import androidx.activity.result.contract.ActivityResultContracts
++import org.json.JSONArray
+ import androidx.appcompat.app.AppCompatActivity
+ import java.io.BufferedInputStream
+ import java.io.BufferedOutputStream
+@@ -161,6 +167,14 @@ class LadybirdActivity : AppCompatActivity() {
+         super.onCreate(savedInstanceState)
+         ThemeHelper.applySystemBars(this)
+ 
++        // Пикер файлов: одиночный и множественный выбор. Регистрировать нужно до STARTED.
++        filePickerSingle = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
++            finishFilePicker(if (uri != null) listOf(uri) else emptyList())
++        }
++        filePickerMultiple = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
++            finishFilePicker(uris)
++        }
++
+ 
+         resourceDir = TransferAssets.transferAssets(this)
+         val testFile = File("$resourceDir/res/icons/48x48/app-browser.png")
+@@ -511,11 +525,19 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    // Выбор файлов для <input type=file>: запомнили вкладку, которую просил движок.
++    private var pendingFilePickerTab: WebView? = null
++    private lateinit var filePickerSingle: ActivityResultLauncher<Array<String>>
++    private lateinit var filePickerMultiple: ActivityResultLauncher<Array<String>>
++
+     private fun bindTab(tab: TabState, url: String, isFirst: Boolean = false) {
+         tabs.add(tab)
+         activeIndex = tabs.size - 1
+ 
+         attachTabListeners(tab)
++        tab.webView.onFilePickerRequested = { acceptJson, allowMultiple ->
++            openFilePicker(tab.webView, acceptJson, allowMultiple)
++        }
+ 
+         tab.webView.initialize(resourceDir)
+         tab.webView.applyDesktopMode()
+@@ -541,6 +563,75 @@ class LadybirdActivity : AppCompatActivity() {
+         }, if (isFirst) 1500 else 600)
+     }
+ 
++    private fun openFilePicker(webView: WebView, acceptJson: String, allowMultiple: Boolean) {
++        pendingFilePickerTab = webView
++        val mimeTypes = mimeTypesFromAccept(acceptJson)
++        if (allowMultiple)
++            filePickerMultiple.launch(mimeTypes)
++        else
++            filePickerSingle.launch(mimeTypes)
++    }
++
++    // Движок присылает accept-токены как есть: "image/*", "application/pdf", ".pdf".
++    private fun mimeTypesFromAccept(acceptJson: String): Array<String> {
++        val result = LinkedHashSet<String>()
++        try {
++            val array = JSONArray(acceptJson)
++            for (index in 0 until array.length()) {
++                val token = array.optString(index, "").trim()
++                if (token.isEmpty())
++                    continue
++                when {
++                    token.startsWith(".") -> {
++                        val mime = MimeTypeMap.getSingleton()
++                            .getMimeTypeFromExtension(token.drop(1).lowercase())
++                        if (mime != null)
++                            result.add(mime)
++                    }
++                    token.contains("/") -> result.add(token)
++                    else -> result.add("$token/*")
++                }
++            }
++        } catch (_: Exception) {
++        }
++        if (result.isEmpty())
++            result.add("*/*")
++        return result.toTypedArray()
++    }
++
++    private fun finishFilePicker(uris: List<Uri>) {
++        val webView = pendingFilePickerTab
++        pendingFilePickerTab = null
++        if (webView == null)
++            return
++
++        val names = ArrayList<String>()
++        val fds = ArrayList<Int>()
++        for (uri in uris) {
++            val name = displayName(uri) ?: uri.lastPathSegment ?: "file"
++            val descriptor = try {
++                contentResolver.openFileDescriptor(uri, "r")
++            } catch (error: Exception) {
++                android.util.Log.w("LadybirdFilePicker", "не открыть файл $uri: $error")
++                null
++            } ?: continue
++            names.add(name)
++            fds.add(descriptor.detachFd())
++        }
++        webView.filePickerClosed(names.toTypedArray(), fds.toIntArray())
++        // Кадр после возврата из пикера просит onResume (forceRepaint), отдельный костыль не нужен.
++    }
++
++    private fun displayName(uri: Uri): String? {
++        return try {
++            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
++                if (cursor.moveToFirst()) cursor.getString(0) else null
++            }
++        } catch (_: Exception) {
++            null
++        }
++    }
++
+     private fun inflateTabView(): WebView {
+         val inflater = LayoutInflater.from(this)
+         val inflated = inflater.inflate(R.layout.tab_webview, binding.webViewContainer, false)
+@@ -743,6 +834,10 @@ class LadybirdActivity : AppCompatActivity() {
+             return
+         }
+         view.setSystemVisibility(true)
++        // Композитор после фона не присылает кадров сам: без перерисовки страница остаётся
++        // чёрной до первого касания. Просим полный кадр, когда активити снова видима.
++        val resumedView = tabs.getOrNull(activeIndex)?.webView ?: view
++        resumedView.postDelayed({ resumedView.forceRepaint() }, 150)
+         // Если обновление ждало разрешения «установка из этого приложения» — продолжаем установку.
+         UpdateInstaller.retryIfReady(this)
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 46de95a230..dc5e4813d9 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -74,6 +74,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     /** Поиск по странице: (текущее совпадение, всего; -1 если неизвестно). */
+     var onFindInPage: (current: Int, total: Int) -> Unit = { _, _ -> }
++
++    /** Страница просит выбрать файлы: (accept-токены JSON, можно несколько). */
++    var onFilePickerRequested: (acceptJson: String, allowMultiple: Boolean) -> Unit = { _, _ -> }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
+     /**
+@@ -91,6 +94,11 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.dispose()
+     }
+ 
++    /** Передать движку выбранные файлы (или пустые массивы, если выбор отменён). */
++    fun filePickerClosed(names: Array<String>, fds: IntArray) {
++        viewImpl.filePickerClosed(names, fds)
++    }
++
+     /** Инициализация вкладки под всплывающее окно: страница уже есть в движке. */
+     fun initializeForPopup(resourceDir: String, traversable: Long) {
+         viewImpl.initializeForPopup(traversable)
+@@ -164,6 +172,18 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.setSystemVisibility(visible)
+     }
+ 
++    // Просим движок полный кадр: после возврата из фона композитор перестаёт присылать
++    // кадры, и страница висит чёрной, пока пользователь не тронет экран.
++    fun forceRepaint() {
++        val currentWidth = width
++        val currentHeight = height
++        if (currentWidth <= 0 || currentHeight <= 0)
++            return
++        viewImpl.setViewportGeometry(currentWidth, currentHeight + 1)
++        viewImpl.setViewportGeometry(currentWidth, currentHeight)
++        invalidate()
++    }
++
+     // --- IME ---
+ 
+     override fun onCheckIsTextEditor(): Boolean = true
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 98a64f94c8..f02ddd2615 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -330,6 +330,17 @@ class WebViewImplementation(private val view: WebView) {
+         view.onNetworkProgress(active, finished)
+     }
+ 
++    // Движок просит выбрать файлы: accept-токены JSON-массивом и флаг «можно несколько».
++    fun onFilePickerRequested(acceptJson: String, allowMultiple: Boolean) {
++        view.onFilePickerRequested(acceptJson, allowMultiple)
++    }
++
++    // Kotlin выбрал файлы (или отменил выбор): отдаём имена и открытые дескрипторы движку.
++    fun filePickerClosed(names: Array<String>, fds: IntArray) {
++        if (nativeInstance != 0L)
++            nativeFilePickerClosed(nativeInstance, names, fds)
++    }
++
+     // Functions implemented in native code
+     private external fun nativeSelectAll(instance: Long)
+     private external fun nativeCopySelectedText(instance: Long)
+@@ -373,6 +384,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeDeleteBackward(instance: Long)
+     private external fun nativeKeyEvent(instance: Long, keyCode: Int, codePoint: Int, modifierState: Int, pressed: Boolean)
+     private external fun nativeGoBack(instance: Long)
++    private external fun nativeFilePickerClosed(instance: Long, names: Array<String>, fds: IntArray)
+ 
+     companion object {
+         /*

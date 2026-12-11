@@ -1,7 +1,7 @@
 From 333595830433d7f42b2572ec4fdc068aefb984e7 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 18:50:46 +1000
-Subject: [PATCH 143/149] LibMedia: release the video decoder and its frames
+Subject: [PATCH 143/222] LibMedia: release the video decoder and its frames
  when the pipeline halts with an error
 
 ---

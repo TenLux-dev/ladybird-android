@@ -1,0 +1,109 @@
+From 04e24adb5019db43b1345c0b2ac84894648acf06 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 18:45:11 +1000
+Subject: [PATCH 208/222] =?UTF-8?q?UI:=20=D0=B2=D0=B2=D0=BE=D0=B4=20?=
+ =?UTF-8?q?=E2=80=94=20=D0=B5=D0=B4=D0=B8=D0=BD=D0=B8=D1=86=D1=8B=20=D0=B8?=
+ =?UTF-8?q?=D0=BD=D0=B5=D1=80=D1=86=D0=B8=D0=B8,=20=D0=BE=D0=B4=D0=B8?=
+ =?UTF-8?q?=D0=BD=20=D0=BF=D1=80=D0=BE=D0=B1=D0=BD=D1=8B=D0=B9=20touchmove?=
+ =?UTF-8?q?,=20=D1=81=D0=B8=D0=BD=D1=85=D1=80=D0=BE=D0=BD=D0=B8=D0=B7?=
+ =?UTF-8?q?=D0=B0=D1=86=D0=B8=D1=8F=20=D0=BF=D1=80=D0=B8=20=D1=82=D0=B0?=
+ =?UTF-8?q?=D0=BF=D0=B5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Три связанные правки в обработке жестов (по мотивам жалобы на YouTube, где тапы
+попадают в соседний элемент):
+
+- инерция теперь отдаёт колёсные дельты в CSS-пикселях (как прокрутка пальцем) и
+  помечается как momentum (phase=2), а не как отдельные колеса;
+- при отмене инерции отправляем завершающее колесо с нулевой дельтой, чтобы движок
+  подхватил актуальное смещение прокрутки от композитора до хит-теста тапа;
+- пробный touchmove отправляется один раз: пока движок не ответил, кому принадлежит
+  жест, дальше движения не шлём (иначе страница успевает прокрутиться, а затем мы
+  начинаем колёсный скролл — двойная прокрутка).
+
+Симптом воспроизводится и после этих правок: после прокрутки свайпами тап всё ещё
+может попасть в элемент выше на несколько строк. Измерено: главный поток считает
+прокрутку ~2000 device px, композитор показывает ~3250 — расхождение примерно на
+объём инерции. Дальше нужен разбор со стороны движка (как композитор сообщает
+смещение после колёсного скролла, инициированного главным потоком). Смоук 5/5.
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 25 ++++++++++++++++---
+ 1 file changed, 21 insertions(+), 4 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index cbc15ed07c..a5e414e930 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -431,10 +431,17 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     }
+ 
+     private fun cancelFling() {
++        val wasFlinging = flingCallback != null
+         flingCallback?.let { flingChoreographer.removeFrameCallback(it) }
+         flingCallback = null
+         flingVelocityX = 0f
+         flingVelocityY = 0f
++        if (wasFlinging && width > 0 && height > 0) {
++            // Композитор уже прокрутил, а главный поток мог не успеть подхватить смещение.
++            // Завершающее колесо с нулевой дельтой заставляет движок синхронизировать
++            // смещения прокрутки — иначе тап сразу после инерции попадает в соседний элемент.
++            viewImpl.wheelEvent(width / 2f, height / 2f, 0.0f, 0.0f, 3)
++        }
+     }
+ 
+     /** Скорость в пикселях в секунду; знак — как у колеса (вниз положительно). */
+@@ -455,7 +462,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 val dtSeconds = if (last == 0L) 0.016f else ((now - last).coerceAtMost(50L)) / 1000f
+                 val dx = flingVelocityX * dtSeconds
+                 val dy = flingVelocityY * dtSeconds
+-                viewImpl.wheelEvent(centerX, centerY, -dx, -dy)
++                // Дельты колеса движок ждёт в CSS-пикселях, а жест — как momentum (phase=2).
++                viewImpl.wheelEvent(centerX, centerY, -dx / cssPixelDensity, -dy / cssPixelDensity, 2)
+                 onScrollDirection(if (flingVelocityY < 0f) -1 else 1)
+                 onScrollDelta(-dy * cssPixelDensity)
+                 val decay = Math.pow(0.96, dtSeconds * 60.0).toFloat()
+@@ -472,6 +480,11 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         flingChoreographer.postFrameCallback(callback)
+     }
+ 
++    // Пробный touchmove отправляем один раз: пока движок не ответил, кому принадлежит жест,
++    // дальше не шлём движения, иначе страница успевает прокрутиться несколько шагов, а потом
++    // мы начинаем колёсный скролл — получается двойная прокрутка и промахи нажатий.
++    private var probeMoveSent = false
++
+     private var lastTouchY: Float = 0f
+     private var lastTouchX: Float = 0f
+     private var touchSlopReached: Boolean = false
+@@ -532,6 +545,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     requestFocus()
+                 cancelFling()
+                 gestureOwner = GestureOwner.Undecided
++                probeMoveSent = false
+                 // touchstart на ACTION_DOWN: без него страница не получит полноценный жест,
+                 // а движок выбрасывает touchmove без начатого контакта.
+                 viewImpl.touchEvent(0, event.x, event.y, event.rawX, event.rawY)
+@@ -620,8 +634,6 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                         viewImpl.touchEvent(1, event.x, event.y, event.rawX, event.rawY)
+                     }
+                     GestureOwner.Scroll -> {
+-                        // Жест наш: отменяем touch-контакт, иначе движок синтезирует клик по ссылке,
+-                        // на которую случайно попал палец в начале свайпа.
+                         if (!touchContactCanceled) {
+                             viewImpl.touchEvent(3, event.x, event.y, event.rawX, event.rawY)
+                             touchContactCanceled = true
+@@ -631,7 +643,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                     }
+                     GestureOwner.Undecided -> {
+                         // Первый шаг — проба: страница увидит touchmove и ответит, забирает ли жест.
+-                        viewImpl.touchEvent(1, event.x, event.y, event.rawX, event.rawY)
++                        // Дальше ждём ответ, движения не шлём (иначе страница прокрутится, а потом
++                        // мы начнём колёсный скролл — двойная прокрутка и промахи).
++                        if (!probeMoveSent) {
++                            probeMoveSent = true
++                            viewImpl.touchEvent(1, event.x, event.y, event.rawX, event.rawY)
++                        }
+                     }
+                 }
+                 if (dy != 0f) {

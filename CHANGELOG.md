@@ -4,6 +4,45 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.1.10 — 2026-12-12
+
+- **GPU acceleration is on by default.** Skia now rasterizes on the GPU (Vulkan) and the frame is
+  presented zero-copy through a swapchain, instead of drawing on the CPU, copying the frame to the
+  UI process and blitting it. On a YouTube feed the compositor's frame went from 105-155 ms per
+  frame to 3.1 ms (p95 3.8 ms), and the frame interval from p50 50 ms / p95 554 ms to p50 26 ms /
+  p95 42 ms — the stutter the owner described as "ten frames per second" is gone. The CPU path
+  remains as a fallback, and `gpu-compositor-off.flag` forces it.
+- **The GPU path no longer crashes on resize.** Rotating the screen (or entering fullscreen) while
+  the compositor was drawing destroyed Skia surfaces that the GPU still read: the compositor fell
+  in `libGLES_mali` or inside Skia's resource cache. Backing stores are now retired and destroyed
+  only when no GPU work is in flight, and the shared presentation surface is replaced under a
+  mutex. 9 cycles of rotating during an active YouTube scroll, plus video and fullscreen, ran
+  without a crash.
+- **A tap after scrolling opens what you touched.** The UI kept a "contact was cancelled" flag
+  that was never reset on the next touch down, so after the first scroll gesture later gestures
+  stopped telling the engine that the touch had ended. The engine kept the touch pointer from the
+  scroll's start, and the next tap was judged against the element that had been under the finger
+  then: on the test page a tap on row 11 opened row 8, and on YouTube a tap on one video opened a
+  neighbouring one.
+- **Media session notification.** Pages that play audio get a MediaStyle notification with the
+  page's title and play/pause/seek actions; the engine only installs its media backend from
+  `Application::execute()`, which the Android port does not call, so it is installed after
+  `Application::create`.
+- **Microphone capture works.** `getUserMedia({audio:true})` enumerates the platform audio devices
+  and opens an AAudio input stream; before this the request hung and then failed with
+  `NotReadableError`.
+- **Downloads land in the shared folder.** Finished downloads are published to
+  `Download/Ladybird` through MediaStore, so other apps and file managers see them.
+- **Close all tabs** in the tab list, with the active tab kept and a start page shown.
+- **Site notifications**, geolocation and microphone requests reuse one permission flow with the
+  permission pill at the address bar and a per-site permissions screen; swiping from the screen
+  edge goes back in history.
+- **Fullscreen video and media keys.** The fullscreen button works, the viewport is recomputed
+  after the browser bar hides, and the volume keys control media rather than the ringtone.
+- **Crash reports.** An uncaught exception or fatal signal writes `crashlog.txt` and the next start
+  offers to send it.
+- **No more ANR on heavy pages.** The UI waited up to 30 s for the web content helper on the main
+  thread; on Android it now waits 3 s.
 - **File uploads work.** A page's `<input type=file>` now opens the system picker; the chosen file reaches the
   engine as a file descriptor, so it is never copied through the UI process. Returning from the picker, or from
   any other app, no longer leaves the page black until the first touch.

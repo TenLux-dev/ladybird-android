@@ -1,0 +1,40 @@
+From a4acdaf2e0ed11f6de8783909303a267ae119373 Mon Sep 17 00:00:00 2001
+From: Shannon Booth <shannon.ml.booth@gmail.com>
+Date: Sun, 6 Dec 2026 22:39:39 +0100
+Subject: [PATCH 162/222] LibJS: Discard the value of a for loop initializer
+ expression
+
+`for (x++; ...)` kept the old value of `x` in a register that nothing
+read, while the same update in the loop's update clause increments in
+place.
+
+(cherry picked from commit 392460c6eb3fd3c273511f90e1bb2bcff80f8b09)
+---
+ .../LibJS/Rust/src/bytecode/codegen/constructs.rs    | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
+diff --git a/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs b/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs
+index 006fe33fc3..a488c75f93 100644
+--- a/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs
++++ b/Libraries/LibJS/Rust/src/bytecode/codegen/constructs.rs
+@@ -753,12 +753,16 @@ impl Generator<'_> {
+ 
+         let mut row = first_row;
+         if init != 0 {
+-            self.sweep_rows(row, init as usize + 1)?;
+-            row = init as usize + 1;
+-            if !matches!(
++            let is_expression = !matches!(
+                 tree.node_tag(NodeId(init)),
+                 tag::VAR | tag::LET | tag::CONST | tag::USING | tag::AWAIT_USING
+-            ) {
++            );
++            if is_expression {
++                self.set_unused_value_row(init);
++            }
++            self.sweep_rows(row, init as usize + 1)?;
++            row = init as usize + 1;
++            if is_expression {
+                 self.drop_value();
+             }
+             self.end_of_statement();

@@ -1,7 +1,7 @@
 From dd4c997e42fa7547f2436e8c452691ee21055603 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 20:28:16 +1000
-Subject: [PATCH 148/149] UI: decide the bottom bar by accumulated scroll, not
+Subject: [PATCH 148/222] UI: decide the bottom bar by accumulated scroll, not
  by the sign of one event
 
 ---

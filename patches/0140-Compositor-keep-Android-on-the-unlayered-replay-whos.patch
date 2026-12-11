@@ -1,7 +1,7 @@
 From 26ef206b0893e5c931d0195b896244c6a4a5bd7b Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 16:24:46 +1000
-Subject: [PATCH 140/149] Compositor: keep Android on the unlayered replay,
+Subject: [PATCH 140/222] Compositor: keep Android on the unlayered replay,
  whose frames never go stale under the async scroll
 
 ---

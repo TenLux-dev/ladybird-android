@@ -1,0 +1,43 @@
+From b22e7983f68771ec8d2e70c0bfc26dc3db5dafcc Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 15:55:50 +1000
+Subject: [PATCH 195/222] =?UTF-8?q?WebView:=20=D0=BD=D0=B0=20Android=20?=
+ =?UTF-8?q?=D0=BD=D0=B5=20=D0=B6=D0=B4=D1=91=D0=BC=20=D1=85=D0=B5=D0=BB?=
+ =?UTF-8?q?=D0=BF=D0=B5=D1=80=2030=20=D1=81=D0=B5=D0=BA=D1=83=D0=BD=D0=B4?=
+ =?UTF-8?q?=20=D0=BD=D0=B0=20=D0=B3=D0=BB=D0=B0=D0=B2=D0=BD=D0=BE=D0=BC=20?=
+ =?UTF-8?q?=D0=BF=D0=BE=D1=82=D0=BE=D0=BA=D0=B5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ANR на Tecno: система убила приложение, потому что главный поток стоял в
+send_sync_to_helper (AudioServer/MediaServer) и ждал ответа до 30 секунд, а
+Android объявляет ANR уже через 5.
+
+Теперь на Android таймаут ответа хелпера 3 секунды: если хелпер не ответил,
+запрос считается провалившимся (движок обрабатывает это как падение хелпера) и
+пользователь не получает ANR. На других платформах поведение прежнее.
+
+Смоук 5/5.
+---
+ Libraries/LibWebView/HelperProcess.h | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/Libraries/LibWebView/HelperProcess.h b/Libraries/LibWebView/HelperProcess.h
+index cfdd82744e..9b185b98e1 100644
+--- a/Libraries/LibWebView/HelperProcess.h
++++ b/Libraries/LibWebView/HelperProcess.h
+@@ -25,7 +25,13 @@
+ namespace WebView {
+ 
+ // How long a helper gets to answer a request that the browser waits for.
++// NB: браузер ждёт ответа на главном потоке, а Android убивает приложение по ANR
++//     уже через 5 секунд молчания. Поэтому на Android ждём меньше.
++#if defined(AK_OS_ANDROID)
++constexpr inline auto helper_response_timeout = AK::Duration::from_seconds(3);
++#else
+ constexpr inline auto helper_response_timeout = AK::Duration::from_seconds(30);
++#endif
+ 
+ // When a helper that is asked now has to have answered. A helper that the user debugs gets as long as it takes.
+ WEBVIEW_API MonotonicTime deadline_for_helper_response();

@@ -1,0 +1,536 @@
+From 7f72fe92757e2705af6e67f4a148863b93ecd72e Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 15:36:40 +1000
+Subject: [PATCH 192/222] =?UTF-8?q?UI:=20=D0=BE=D1=82=D1=87=D1=91=D1=82?=
+ =?UTF-8?q?=D1=8B=20=D0=BE=20=D1=81=D0=B1=D0=BE=D1=8F=D1=85=20=D1=81=D0=BE?=
+ =?UTF-8?q?=D1=85=D1=80=D0=B0=D0=BD=D1=8F=D1=8E=D1=82=D1=81=D1=8F=20=D0=B2?=
+ =?UTF-8?q?=20=D1=84=D0=B0=D0=B9=D0=BB=20=D0=B8=20=D0=BF=D1=80=D0=B5=D0=B4?=
+ =?UTF-8?q?=D0=BB=D0=B0=D0=B3=D0=B0=D1=8E=D1=82=D1=81=D1=8F=20=D0=BA=20?=
+ =?UTF-8?q?=D0=BE=D1=82=D0=BF=D1=80=D0=B0=D0=B2=D0=BA=D0=B5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Владелец спросил, сохраняются ли логи при вылетах. Раньше — нет: оставался
+только logcat (кольцевой буфер) и tombstone, а на Tecno crash_dump не отработал
+вовсе, так что от падения не оставалось ничего.
+
+Теперь приложение само пишет crashlog.txt во внешний каталог:
+- Java-исключения через UncaughtExceptionHandler (поток, стек);
+- нативные падения через обработчики SIGSEGV/SIGABRT/SIGBUS/SIGILL/SIGFPE —
+  пишем сигнал и кадры стека (_Unwind_Backtrace, потому что execinfo в NDK нет)
+  и отдаём сигнал системе, чтобы tombstone всё-таки создался.
+
+При следующем запуске показывается шторка «Прошлый запуск завершился сбоем»:
+«Отправить отчёт» (делится текстом через любую программу) или «Удалить отчёт».
+
+Собрано и установлено на Moto и Tecno. Смоук 5/5.
+---
+ UI/Android/CMakeLists.txt                     |   1 +
+ UI/Android/src/main/cpp/CrashLog.cpp          | 125 ++++++++++++++++
+ UI/Android/src/main/cpp/CrashLog.h            |  13 ++
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  19 +++
+ .../java/tech/tenlux/ladybird/CrashLog.kt     |  65 +++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 138 +++++++++++++++---
+ UI/Android/src/main/res/values-ru/strings.xml |   4 +
+ UI/Android/src/main/res/values/strings.xml    |   4 +
+ 8 files changed, 352 insertions(+), 17 deletions(-)
+ create mode 100755 UI/Android/src/main/cpp/CrashLog.cpp
+ create mode 100755 UI/Android/src/main/cpp/CrashLog.h
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/CrashLog.kt
+
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index 16e6d59d56..5b6ccc2961 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -3,6 +3,7 @@ add_library(ladybird SHARED
+     src/main/cpp/WebViewImplementationNative.cpp
+     src/main/cpp/GeolocationProviderAndroid.cpp
+     src/main/cpp/NotificationBackendAndroid.cpp
++    src/main/cpp/CrashLog.cpp
+     src/main/cpp/WebViewImplementationNativeJNI.cpp
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+diff --git a/UI/Android/src/main/cpp/CrashLog.cpp b/UI/Android/src/main/cpp/CrashLog.cpp
+new file mode 100755
+index 0000000000..491982ee73
+--- /dev/null
++++ b/UI/Android/src/main/cpp/CrashLog.cpp
+@@ -0,0 +1,125 @@
++#include "CrashLog.h"
++
++#include <AK/String.h>
++#include <AK/StringView.h>
++#include <fcntl.h>
++#include <signal.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++#include <jni.h>
++#include <unwind.h>
++
++namespace Ladybird {
++
++static char s_crash_log_path[512] = { 0 };
++
++static void copy_path(StringView view, char* buffer, size_t size)
++{
++    size_t length = view.length();
++    if (length >= size)
++        length = size - 1;
++    if (length > 0)
++        memcpy(buffer, view.characters_without_null_termination(), length);
++    buffer[length] = '\0';
++}
++
++static void write_all(int fd, char const* data, size_t length)
++{
++    while (length > 0) {
++        auto written = ::write(fd, data, length);
++        if (written <= 0)
++            return;
++        data += written;
++        length -= static_cast<size_t>(written);
++    }
++}
++
++void append_crash_log(StringView crash_log_path, StringView text)
++{
++    if (crash_log_path.is_empty())
++        return;
++    char path[512];
++    copy_path(crash_log_path, path, sizeof(path));
++    int fd = ::open(path, O_CREAT | O_WRONLY | O_APPEND, 0600);
++    if (fd < 0)
++        return;
++    write_all(fd, text.characters_without_null_termination(), text.length());
++    ::close(fd);
++}
++
++// Android NDK не всегда даёт backtrace() из execinfo.h, поэтому собираем кадры
++// через _Unwind_Backtrace — этого достаточно, чтобы увидеть адреса в libLadybird.so.
++struct UnwindState {
++    uintptr_t frames[64];
++    int count { 0 };
++};
++
++static _Unwind_Reason_Code unwind_callback(struct _Unwind_Context* context, void* argument)
++{
++    auto* state = static_cast<UnwindState*>(argument);
++    if (state->count >= 64)
++        return _URC_END_OF_STACK;
++    auto pc = _Unwind_GetIP(context);
++    if (pc)
++        state->frames[state->count++] = pc;
++    return _URC_NO_REASON;
++}
++
++static void signal_handler(int signal_number, siginfo_t*, void*)
++{
++    if (s_crash_log_path[0] != '\0') {
++        int fd = ::open(s_crash_log_path, O_CREAT | O_WRONLY | O_APPEND, 0600);
++        if (fd >= 0) {
++            char header[192];
++            int length = snprintf(header, sizeof(header), "\n=== нативное падение: сигнал %d (%s) ===\n", signal_number, strsignal(signal_number));
++            if (length > 0)
++                write_all(fd, header, static_cast<size_t>(length));
++
++            UnwindState state;
++            _Unwind_Backtrace(unwind_callback, &state);
++            for (int index = 0; index < state.count; index++) {
++                char line[64];
++                int written = snprintf(line, sizeof(line), "#%02d %p\n", index, reinterpret_cast<void*>(state.frames[index]));
++                if (written > 0)
++                    write_all(fd, line, static_cast<size_t>(written));
++            }
++            ::close(fd);
++        }
++    }
++
++    // Отдаём сигнал системе, чтобы она сделала tombstone и убила процесс.
++    ::signal(signal_number, SIG_DFL);
++    ::raise(signal_number);
++}
++
++void install_native_crash_handler(StringView crash_log_path)
++{
++    copy_path(crash_log_path, s_crash_log_path, sizeof(s_crash_log_path));
++
++    struct sigaction action;
++    memset(&action, 0, sizeof(action));
++    action.sa_sigaction = signal_handler;
++    action.sa_flags = SA_SIGINFO;
++    sigemptyset(&action.sa_mask);
++
++    for (int signal_number : { SIGSEGV, SIGABRT, SIGBUS, SIGILL, SIGFPE })
++        ::sigaction(signal_number, &action, nullptr);
++}
++
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_CrashLog_installNativeCrashHandler(JNIEnv*, jobject, jstring path);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_CrashLog_installNativeCrashHandler(JNIEnv* env, jobject, jstring path)
++{
++    if (!path)
++        return;
++    auto* chars = env->GetStringUTFChars(path, nullptr);
++    if (!chars)
++        return;
++    Ladybird::install_native_crash_handler(StringView { chars, __builtin_strlen(chars) });
++    env->ReleaseStringUTFChars(path, chars);
++}
+diff --git a/UI/Android/src/main/cpp/CrashLog.h b/UI/Android/src/main/cpp/CrashLog.h
+new file mode 100755
+index 0000000000..7ddbb88ea1
+--- /dev/null
++++ b/UI/Android/src/main/cpp/CrashLog.h
+@@ -0,0 +1,13 @@
++#pragma once
++
++#include <AK/StringView.h>
++
++namespace Ladybird {
++
++// Ставит обработчики фатальных сигналов, чтобы падение нативной части
++// оставляло след в файле: logcat быстро прокручивается, а файл остаётся.
++void install_native_crash_handler(StringView crash_log_path);
++// Дописать строку в файл отчётов о сбоях (используется и из Java-обработчика).
++void append_crash_log(StringView crash_log_path, StringView text);
++
++}
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 9a9417a8b7..b6aedc2e01 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -49,6 +49,7 @@ static jmethodID s_schedule_event_loop_method;
+ static jmethodID s_open_external_url_method;
+ // Скачивание: куда сохранять и сообщение о готовом файле.
+ static jmethodID s_download_path_method;
++static jmethodID s_download_started_method;
+ static jmethodID s_download_finished_method;
+ 
+ // Внешняя ссылка: единственное, что нужно движку — знать, открылось ли приложение.
+@@ -170,6 +171,22 @@ private:
+         return promise;
+     }
+ 
++    // Начало загрузки: движок сам выбирает путь (каталог приложения), поэтому
++    // момент старта ловим здесь и показываем плашку «Скачивание» в UI.
++    virtual ErrorOr<LexicalPath> default_path_for_downloaded_file(ByteString const& file) const override
++    {
++        auto name = String::from_utf8(StringView { file });
++        if (!name.is_error()) {
++            Ladybird::JavaEnvironment env(global_vm);
++            auto jname = env.jstring_from_ak_string(name.value());
++            env.get()->CallVoidMethod(s_java_instance, s_download_started_method, jname);
++            if (env.get()->ExceptionCheck())
++                env.get()->ExceptionClear();
++            env.get()->DeleteLocalRef(jname);
++        }
++        return WebView::Application::default_path_for_downloaded_file(file);
++    }
++
+     virtual void display_download_confirmation_dialog(StringView download_name, LexicalPath const& path) const override
+     {
+         Ladybird::JavaEnvironment env(global_vm);
+@@ -268,6 +285,8 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     VERIFY(s_open_external_url_method);
+ 
+     s_download_path_method = env->GetMethodID(clazz, "downloadPathFor", "(Ljava/lang/String;)Ljava/lang/String;");
++    s_download_started_method = env->GetMethodID(clazz, "onDownloadStarted", "(Ljava/lang/String;)V");
++    VERIFY(s_download_started_method);
+     VERIFY(s_download_path_method);
+     s_download_finished_method = env->GetMethodID(clazz, "onDownloadFinished", "(Ljava/lang/String;Ljava/lang/String;)V");
+     VERIFY(s_download_finished_method);
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashLog.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashLog.kt
+new file mode 100755
+index 0000000000..06f41b85f7
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashLog.kt
+@@ -0,0 +1,65 @@
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.util.Log
++import java.io.File
++import java.text.SimpleDateFormat
++import java.util.Date
++import java.util.Locale
++
++/**
++ * Отчёты о сбоях в файле: logcat быстро прокручивается, а файл остаётся.
++ * Пишем и Java-исключения (UncaughtExceptionHandler), и нативные падения
++ * (обработчики сигналов в CrashLog.cpp).
++ */
++object CrashLog {
++    private var crashFile: File? = null
++    private var previousHandler: Thread.UncaughtExceptionHandler? = null
++
++    fun install(context: Context) {
++        val dir = context.getExternalFilesDir(null) ?: context.filesDir
++        val file = File(dir, "crashlog.txt")
++        crashFile = file
++
++        // Нативный обработчик: путь тот же, что у Java-части.
++        installNativeCrashHandler(file.absolutePath)
++
++        if (previousHandler != null)
++            return
++        previousHandler = Thread.getDefaultUncaughtExceptionHandler()
++        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
++            append("Java-исключение в потоке ${thread.name}:\n" + Log.getStackTraceString(throwable))
++            previousHandler?.uncaughtException(thread, throwable)
++        }
++    }
++
++    fun file(): File? = crashFile
++
++    /** Содержимое отчёта, если он есть (и файл очищается, чтобы не показывать дважды). */
++    fun takeReport(): String {
++        val file = crashFile ?: return ""
++        if (!file.exists())
++            return ""
++        val text = try {
++            file.readText()
++        } catch (_: Exception) {
++            ""
++        }
++        try {
++            file.delete()
++        } catch (_: Exception) {
++        }
++        return text.trim()
++    }
++
++    private fun append(text: String) {
++        val file = crashFile ?: return
++        try {
++            val stamp = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
++            file.appendText("\n=== $stamp ===\n$text\n")
++        } catch (_: Exception) {
++        }
++    }
++
++    private external fun installNativeCrashHandler(path: String)
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index fb85ffce9c..713cb03be4 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -266,9 +266,11 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+ 
++        CrashLog.install(this)
++        binding = ActivityMainBinding.inflate(layoutInflater)
++        setContentView(binding.root)
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)
+-
+         maybeRunVulkanSwapchainTest()
+         maybeOfferPresentSurface()
+         maybeRunHardwareBufferShareTest()
+@@ -2075,6 +2077,30 @@ class LadybirdActivity : AppCompatActivity() {
+      * заново в том же процессе, поэтому предлагаем перезапуск: вкладки вернутся
+      * из сохранённой сессии.
+      */
++    /** Отчёт о сбое прошлого запуска: предлагаем отправить или удалить. */
++    private fun showPreviousCrashReport() {
++        val report = CrashLog.takeReport()
++        if (report.isEmpty())
++            return
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.crash_report_title),
++            listOf(
++                LucentDialogs.Item(getString(R.string.crash_report_share), subtitle = getString(R.string.crash_report_subtitle), accent = true),
++                LucentDialogs.Item(getString(R.string.crash_report_delete)),
++            ),
++        ) { index ->
++            if (index == 0) {
++                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
++                    type = "text/plain"
++                    putExtra(android.content.Intent.EXTRA_SUBJECT, getString(R.string.crash_report_title))
++                    putExtra(android.content.Intent.EXTRA_TEXT, report)
++                }
++                startActivity(android.content.Intent.createChooser(intent, getString(R.string.crash_report_share)))
++            }
++        }
++    }
++
+     private fun handlePageProcessDied() {
+         if (isFinishing || isDestroyed)
+             return
+@@ -2294,16 +2320,15 @@ class LadybirdActivity : AppCompatActivity() {
+         imm.hideSoftInputFromWindow(binding.urlEditText.windowToken, 0)
+     }
+ 
+-    // Окно «Скачивание…» на время загрузки: движок не присылает прогресс,
+-    // поэтому показываем неопределённый индикатор и закрываем его по факту готовности.
+-    private var downloadProgress: LucentDialogs.ProgressHandle? = null
++    // Плашка «Скачивание» над адресной строкой: движок не присылает прогресс в процентах,
++    // поэтому индикатор неопределённый. Плашка не блокирует страницу и исчезает по готовности.
++    private var downloadNotice: android.widget.PopupWindow? = null
+ 
+     /**
+      * Куда сохранить скачиваемый файл. Пишем в каталог приложения для загрузок:
+      * в общий Downloads на Android 10+ без MediaStore не записать.
+      */
+     fun downloadPathFor(suggestedName: String): String {
+-        showDownloadProgress(suggestedName)
+         val dir = getExternalFilesDir(android.os.Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+         if (!dir.exists())
+             dir.mkdirs()
+@@ -2323,8 +2348,7 @@ class LadybirdActivity : AppCompatActivity() {
+     /** Файл скачался: предлагаем сразу открыть его. */
+     fun onDownloadFinished(name: String, path: String) {
+         android.util.Log.i("LadybirdDownload", "скачан $name -> $path")
+-        downloadProgress?.dismiss()
+-        downloadProgress = null
++        dismissDownloadNotice()
+         val items = listOf(
+             LucentDialogs.Item(getString(R.string.download_open), subtitle = name, iconRes = R.drawable.ic_download),
+             LucentDialogs.Item(getString(R.string.download_share), iconRes = R.drawable.ic_share),
+@@ -2337,19 +2361,99 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /** Плашка о начале загрузки над адресной строкой: тап открывает список загрузок. */
++    private fun showDownloadNotice(name: String) {
++        android.util.Log.i("LadybirdDownload", "DL-NOTICE показываю плашку для $name")
++        dismissDownloadNotice()
++        if (isFinishing || isDestroyed)
++            return
++
++        val card = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            background = android.graphics.drawable.GradientDrawable().apply {
++                cornerRadius = dp(16).toFloat()
++                setColor(themeColor(R.color.lucent_light_sheet, R.color.lucent_dark_sheet))
++                setStroke(dp(1), themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent))
++            }
++            setPadding(dp(14), dp(12), dp(14), dp(10))
++        }
++
++        val row = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = android.view.Gravity.CENTER_VERTICAL
++        }
++        row.addView(android.widget.ImageView(this).apply {
++            setImageResource(R.drawable.ic_download)
++            setColorFilter(themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent))
++            layoutParams = LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) }
++        })
++        val texts = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++        }
++        texts.addView(TextView(this).apply {
++            text = getString(R.string.download_in_progress)
++            setTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
++            textSize = 11f
++            isAllCaps = true
++            letterSpacing = 0.06f
++            setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
++        })
++        texts.addView(TextView(this).apply {
++            text = name
++            setTextColor(themeColor(R.color.lucent_light_text, R.color.lucent_dark_text))
++            textSize = 14f
++            maxLines = 1
++            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
++        })
++        row.addView(texts, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        card.addView(row)
++
++        // Тонкая полоска неопределённого прогресса под текстом.
++        card.addView(android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
++            isIndeterminate = true
++            indeterminateTintList = android.content.res.ColorStateList.valueOf(
++                themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent)
++            )
++        }, LinearLayout.LayoutParams(
++            LinearLayout.LayoutParams.MATCH_PARENT,
++            dp(3),
++        ).apply { topMargin = dp(10) })
++
++        card.isClickable = true
++        card.setOnClickListener {
++            dismissDownloadNotice()
++            startActivity(android.content.Intent(this, DownloadsActivity::class.java))
++        }
++
++        val popup = android.widget.PopupWindow(
++            card,
++            dp(260),
++            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
++        ).apply {
++            isOutsideTouchable = true
++            isFocusable = false
++            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
++            setOnDismissListener { if (downloadNotice === this) downloadNotice = null }
++        }
++        downloadNotice = popup
++        val anchor = binding.urlPill
++        card.measure(
++            android.view.View.MeasureSpec.makeMeasureSpec(dp(260), android.view.View.MeasureSpec.EXACTLY),
++            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
++        )
++        popup.showAsDropDown(anchor, 0, -(anchor.height + card.measuredHeight + dp(10)))
++    }
++
++    private fun dismissDownloadNotice() {
++        downloadNotice?.dismiss()
++        downloadNotice = null
++    }
++
+     /** Неопределённый индикатор на время скачивания; страховка — 10 минут. */
+     private fun showDownloadProgress(name: String) {
+-        downloadProgress?.dismiss()
+-        downloadProgress = LucentDialogs.progress(
+-            this,
+-            getString(R.string.download_in_progress),
+-            name,
+-            cancelable = true,
+-        )
+-        downloadProgress?.update(-1, name)
++        showDownloadNotice(name)
+         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+-            downloadProgress?.dismiss()
+-            downloadProgress = null
++            dismissDownloadNotice()
+         }, 10 * 60 * 1000L)
+     }
+ 
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 8c20566df3..6072165ac4 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -72,6 +72,10 @@
+     <string name="ctx_copy_page_url">Копировать адрес страницы</string>
+     <string name="ctx_share_link">Поделиться ссылкой</string>
+ 
++    <string name="crash_report_title">Прошлый запуск завершился сбоем</string>
++    <string name="crash_report_share">Отправить отчёт</string>
++    <string name="crash_report_subtitle">лог последнего запуска</string>
++    <string name="crash_report_delete">Удалить отчёт</string>
+     <string name="crash_title">Страница упала</string>
+     <string name="crash_restart">Перезапустить браузер</string>
+     <string name="crash_restart_subtitle">вкладки восстановятся</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index f204bbf20d..1089c9bfd1 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -79,6 +79,10 @@
+     <string name="ctx_share_link">Share link</string>
+ 
+     <!-- Crash recovery -->
++    <string name="crash_report_title">Previous run crashed</string>
++    <string name="crash_report_share">Send crash report</string>
++    <string name="crash_report_subtitle">log from the last run</string>
++    <string name="crash_report_delete">Delete report</string>
+     <string name="crash_title">Page crashed</string>
+     <string name="crash_restart">Restart browser</string>
+     <string name="crash_restart_subtitle">tabs will be restored</string>

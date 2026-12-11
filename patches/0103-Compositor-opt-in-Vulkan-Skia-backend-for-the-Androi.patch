@@ -1,7 +1,7 @@
 From 18645c7d4271c2972f2320d5465315abebcaec33 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 18:30:47 +1000
-Subject: [PATCH 103/149] Compositor: opt-in Vulkan Skia backend for the
+Subject: [PATCH 103/222] Compositor: opt-in Vulkan Skia backend for the
  Android compositor (prototype)
 
 ---

@@ -1,0 +1,97 @@
+From c725df105219820502ed3bb41b4fc222f88b5fed Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 19:10:20 +1000
+Subject: [PATCH 209/222] =?UTF-8?q?=D0=94=D0=B8=D0=B0=D0=B3=D0=BD=D0=BE?=
+ =?UTF-8?q?=D1=81=D1=82=D0=B8=D0=BA=D0=B0=20=D0=B2=D0=B2=D0=BE=D0=B4=D0=B0?=
+ =?UTF-8?q?:=20=D0=B2=D1=80=D0=B5=D0=BC=D0=B5=D0=BD=D0=BD=D1=8B=D0=B5=20?=
+ =?UTF-8?q?=D0=BB=D0=BE=D0=B3=D0=B8=20=D1=85=D0=B8=D1=82-=D1=82=D0=B5?=
+ =?UTF-8?q?=D1=81=D1=82=D0=B0=20=D0=B8=20=D1=81=D0=BC=D0=B5=D1=89=D0=B5?=
+ =?UTF-8?q?=D0=BD=D0=B8=D0=B9=20=D0=BF=D1=80=D0=BE=D0=BA=D1=80=D1=83=D1=82?=
+ =?UTF-8?q?=D0=BA=D0=B8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ВРЕМЕННО, убрать после фикса промахов нажатий (план: _memory/tasks/youtube-input-sync-fix.md):
+
+- HITDIAG в EventHandler::target_for_mouse_position — позиция хит-теста и
+  navigable->viewport_scroll_offset();
+- WHEELDIAG в handle_mousewheel — дельта, фаза жеста, смещение до и после адопции;
+- SCROLLDIAG в CompositorConnection::async_scroll_updates — сколько смещений пришло
+  push-сообщением.
+
+Результат на устройстве: адопция работает (навигабель видит 1309 CSS px), но хит-тест
+нажатия срабатывает так, будто смещение ≈760 — то есть рассинхрон между свежим
+смещением навигабеля и тем, что использует layout/hit-test. Дальше искать, где
+layout-состояние отстаёт. Смоук 5/5.
+---
+ .../Compositor/CompositorConnection.cpp       |  2 ++
+ Libraries/LibWeb/Page/EventHandler.cpp        | 21 +++++++++++++++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/Libraries/LibWeb/Compositor/CompositorConnection.cpp b/Libraries/LibWeb/Compositor/CompositorConnection.cpp
+index f8b310acbd..4ea79ab62f 100644
+--- a/Libraries/LibWeb/Compositor/CompositorConnection.cpp
++++ b/Libraries/LibWeb/Compositor/CompositorConnection.cpp
+@@ -712,6 +712,8 @@ Compositing::PendingAsyncScrollUpdates CompositorConnection::take_pending_async_
+ 
+ void CompositorConnection::async_scroll_updates(Web::CompositorContextId context_id, Compositing::PendingAsyncScrollUpdates updates)
+ {
++    // SCROLLDIAG: временная диагностика обмена смещениями прокрутки.
++    warnln("SCROLLDIAG: push context={} offsets={}", context_id.value(), updates.scroll_offsets.size());
+     merge_async_scroll_updates(context_id, move(updates));
+ }
+ 
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index 52fc3cdda1..0375013cc8 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -415,6 +415,12 @@ EventResult EventHandler::handle_mousedown(CSSPixelPoint visual_viewport_positio
+ 
+     auto viewport_position = document->visual_viewport()->map_to_layout_viewport(visual_viewport_position);
+ 
++    // TAPDIAG: временная диагностика промахов нажатий после прокрутки.
++    {
++        auto offset = m_navigable->viewport_scroll_offset();
++        warnln("TAPDIAG: tap=({} {}) scroll=({} {})", visual_viewport_position.x().to_double(), visual_viewport_position.y().to_double(), offset.x().to_double(), offset.y().to_double());
++    }
++
+     Layout::ForcedReadScope read { *document };
+     document->update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseDown);
+ 
+@@ -1047,6 +1053,12 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
+     if (!document->is_fully_active())
+         return EventResult::Dropped;
+ 
++    // WHEELDIAG: временная диагностика — что приходит от UI и какое смещение видит главный поток.
++    {
++        auto offset = m_navigable->viewport_scroll_offset();
++        warnln("WHEELDIAG: dy={} phase={} scroll_before=({} {})", wheel_delta_y, static_cast<int>(scroll_gesture_phase), offset.x().to_double(), offset.y().to_double());
++    }
++
+     bool wheel_event_has_delta = wheel_delta_x != 0 || wheel_delta_y != 0;
+     auto has_compositor = m_navigable->has_compositor_context();
+     auto operation_tracking = async_scroll_operation
+@@ -1124,6 +1136,10 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
+     // A wheel step is routed against the offsets the compositor holds now, which a step it just took may
+     // have moved ahead of any rendering update.
+     m_navigable->adopt_pending_async_scroll_offsets(Compositing::AsyncScrollUpdateFreshness::FromCompositor);
++    {
++        auto offset = m_navigable->viewport_scroll_offset();
++        warnln("WHEELDIAG: adopt -> scroll_after=({} {})", offset.x().to_double(), offset.y().to_double());
++    }
+ 
+     // The end of a gesture settles here once the compositor has had it, so that a snap scroll the compositor starts for
+     // it is the scroll the settlement finds in flight rather than one of its own.
+@@ -3533,6 +3549,11 @@ Optional<EventHandler::Target> EventHandler::target_for_mouse_position(CSSPixelP
+     auto document = m_navigable->active_document();
+     if (!document)
+         return {};
++    // HITDIAG: временная диагностика — какой хит-тест, в какой точке и с каким смещением прокрутки.
++    {
++        auto offset = m_navigable->viewport_scroll_offset();
++        warnln("HITDIAG: pos=({} {}) scroll=({} {})", position.x().to_double(), position.y().to_double(), offset.x().to_double(), offset.y().to_double());
++    }
+     Layout::ForcedReadScope read { *document };
+ 
+     if (auto result = document->hit_test(read, position, visual_animation_sample_time_nanoseconds); result.has_value()) {

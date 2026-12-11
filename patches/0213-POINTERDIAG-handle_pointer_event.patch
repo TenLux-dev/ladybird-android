@@ -1,0 +1,42 @@
+From 992fd2be38419e195c0adb65e160fa590784da7e Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 21:31:05 +1000
+Subject: [PATCH 213/222] =?UTF-8?q?=D0=94=D0=B8=D0=B0=D0=B3=D0=BD=D0=BE?=
+ =?UTF-8?q?=D1=81=D1=82=D0=B8=D0=BA=D0=B0=20=D0=B2=D0=B2=D0=BE=D0=B4=D0=B0?=
+ =?UTF-8?q?:=20POINTERDIAG=20=D0=B2=20handle=5Fpointer=5Fevent?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ВРЕМЕННО, убрать после разбора (план _memory/tasks/youtube-input-sync-fix.md).
+Показывает, что тап приходит в обработчик pointer/touch-событий с точкой (120, 362)
+CSS и смещением прокрутки 1265.9 — то есть нажатие обрабатывает
+EventHandler::handle_pointer_event, а не мышиные пути.
+
+Побочная находка: шаг строк на экране 392 device px при 140 CSS — фактический
+масштаб рендера ~2.8, а движок конвертирует device→CSS по 2.5 (плотность из
+resources). Расхождение ~12%, само по себе не объясняет промах на 4 строки, но
+проверить стоит. Смоук 5/5.
+---
+ Libraries/LibWeb/Page/EventHandler.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index 0375013cc8..8bbad0dc6e 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -5106,6 +5106,14 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+     if (!document || !document->is_fully_active())
+         return EventResult::Dropped;
+ 
++    // POINTERDIAG: временная диагностика — что видит обработчик pointer/touch-событий.
++    {
++        auto offset = m_navigable->viewport_scroll_offset();
++        warnln("POINTERDIAG: type={} pos=({} {}) scroll=({} {}) pid={}",
++            static_cast<int>(input.type), visual_viewport_position.x().to_double(), visual_viewport_position.y().to_double(),
++            offset.x().to_double(), offset.y().to_double(), properties->pointer_id);
++    }
++
+     auto it = m_additional_pointers.find(properties->pointer_id);
+     if (it == m_additional_pointers.end()) {
+         if (input.type != Web::MouseEvent::Type::MouseDown && (properties->pointer_type != PointerType::Pen || input.type != Web::MouseEvent::Type::MouseMove))

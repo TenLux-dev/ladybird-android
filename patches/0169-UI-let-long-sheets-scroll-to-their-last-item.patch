@@ -1,0 +1,51 @@
+From 7b0c9dbcd31464b6cd1b13ea3ed97da1141f5274 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Fri, 11 Dec 2026 03:33:51 +1000
+Subject: [PATCH 169/222] UI: let long sheets scroll to their last item
+
+---
+ .../tech/tenlux/ladybird/LucentDialogs.kt     | 22 +++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index e1eab8a582..cf991b485e 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -19,6 +19,7 @@ import android.view.View
+ import android.view.ViewGroup
+ import android.widget.ImageView
+ import android.widget.LinearLayout
++import android.widget.ScrollView
+ import android.widget.TextView
+ 
+ /**
+@@ -264,10 +265,27 @@ object LucentDialogs {
+             ))
+         }
+ 
+-        dialog.setContentView(root)
++        // Длинные списки (история, закладки) и крупный системный шрифт легко делают шторку выше
++        // экрана — тогда последние пункты недостижимы. Кладём содержимое в прокрутку и ограничиваем
++        // высоту окна: короткие шторки остаются по содержимому, длинные прокручиваются.
++        val scroll = ScrollView(activity).apply {
++            isFillViewport = true
++            addView(root)
++        }
++        dialog.setContentView(scroll)
+         dialog.window?.let { window ->
+             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+-            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
++            val metrics = activity.resources.displayMetrics
++            val widthLimit = metrics.widthPixels - dp(activity, 20)
++            val heightLimit = (metrics.heightPixels * 0.85f).toInt()
++            root.measure(
++                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
++                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST)
++            )
++            val desiredHeight = root.measuredHeight + dp(activity, 16)
++            // Если по каким-то причинам измерить не удалось, отдаём высоту окну как есть.
++            val layoutHeight = if (desiredHeight <= dp(activity, 32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit)
++            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, layoutHeight)
+             window.setGravity(Gravity.BOTTOM)
+             window.setDimAmount(0.6f)
+             window.decorView.setPadding(dp(activity, 10), 0, dp(activity, 10), dp(activity, 10))

@@ -1,0 +1,610 @@
+From 2eb2803ba9da1000e20b8044cc754c7405f55fbf Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 14:13:01 +1000
+Subject: [PATCH 187/222] =?UTF-8?q?UI:=20Android-=D0=BF=D1=80=D0=BE=D0=B2?=
+ =?UTF-8?q?=D0=B0=D0=B9=D0=B4=D0=B5=D1=80=20=D0=B3=D0=B5=D0=BE=D0=BB=D0=BE?=
+ =?UTF-8?q?=D0=BA=D0=B0=D1=86=D0=B8=D0=B8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+До этого движок считал, что в порте нет провайдера геолокации: в сборке стояла
+заглушка, поэтому разрешению геолокации выставлялся глобальный «запрещено» и
+navigator.geolocation получал отказ ещё до шторки.
+
+Что сделано:
+- Core::GeolocationProvider::set_provider_functions регистрируется в
+  LadybirdActivity до создания Application, поэтому движок видит источник
+  координат и спрашивает разрешение обычным путём;
+- GeolocationProviderAndroid — провайдер с one-shot и watch-запросами, ошибками
+  (PermissionDenied/PositionUnavailable/Timeout) и состоянием авторизации;
+- LocationBridge.kt — мост к LocationManager: сетевой провайдер в приоритете
+  (даёт быстрый ответ), GPS вторым; таймаут 20 секунд, чтобы страница не висела;
+- класс LocationBridge регистрируется в JNI из Kotlin (FindClass с нативного
+  потока не находит класс приложения).
+
+Проверено на Moto: сайт просит геолокацию (шторка + пилюля), «Разрешить» →
+системный диалог Android → координаты доходят до страницы (48.5578, 135.1182).
+Смоук 5/5.
+---
+ UI/Android/CMakeLists.txt                     |   1 +
+ .../main/cpp/GeolocationProviderAndroid.cpp   | 252 ++++++++++++++++++
+ .../src/main/cpp/GeolocationProviderAndroid.h |  49 ++++
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |   6 +
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |   5 +
+ .../tech/tenlux/ladybird/LocationBridge.kt    | 192 +++++++++++++
+ 6 files changed, 505 insertions(+)
+ create mode 100755 UI/Android/src/main/cpp/GeolocationProviderAndroid.cpp
+ create mode 100755 UI/Android/src/main/cpp/GeolocationProviderAndroid.h
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/LocationBridge.kt
+
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index dc83400241..bfee9cfbe9 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -1,6 +1,7 @@
+ add_library(ladybird SHARED
+     src/main/cpp/LadybirdActivity.cpp
+     src/main/cpp/WebViewImplementationNative.cpp
++    src/main/cpp/GeolocationProviderAndroid.cpp
+     src/main/cpp/WebViewImplementationNativeJNI.cpp
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+diff --git a/UI/Android/src/main/cpp/GeolocationProviderAndroid.cpp b/UI/Android/src/main/cpp/GeolocationProviderAndroid.cpp
+new file mode 100755
+index 0000000000..3187ff4426
+--- /dev/null
++++ b/UI/Android/src/main/cpp/GeolocationProviderAndroid.cpp
+@@ -0,0 +1,252 @@
++#include "GeolocationProviderAndroid.h"
++#include "JNIHelpers.h"
++
++#include <AK/Format.h>
++#include <AK/String.h>
++#include <jni.h>
++
++namespace Ladybird {
++
++AndroidGeolocationProvider* AndroidGeolocationProvider::s_instance = nullptr;
++jobject s_location_bridge_instance = nullptr;
++
++
++static jobject location_bridge_instance()
++{
++    return s_location_bridge_instance;
++}
++
++static jclass location_bridge_class(JNIEnv* env)
++{
++    if (!s_location_bridge_instance)
++        return nullptr;
++    return env->GetObjectClass(s_location_bridge_instance);
++}
++
++static void call_static_void(char const* method, char const* signature, u64 id)
++{
++    JavaEnvironment env(global_vm);
++    auto* instance = location_bridge_instance();
++    if (!instance)
++        return;
++    auto* cls = location_bridge_class(env.get());
++    if (!cls)
++        return;
++    auto* method_id = env.get()->GetMethodID(cls, method, signature);
++    env.get()->DeleteLocalRef(cls);
++    if (!method_id) {
++        env.get()->ExceptionClear();
++        warnln("GEO: нет метода LocationBridge::{}", method);
++        return;
++    }
++    env.get()->CallVoidMethod(instance, method_id, static_cast<jlong>(id));
++    if (env.get()->ExceptionCheck())
++        env.get()->ExceptionClear();
++}
++
++Optional<Core::GeolocationAuthorization> AndroidGeolocationProvider::authorization_from_java()
++{
++    JavaEnvironment env(global_vm);
++    auto* instance = location_bridge_instance();
++    if (!instance)
++        return {};
++    auto* cls = location_bridge_class(env.get());
++    if (!cls)
++        return {};
++    auto* signature = env.get()->GetMethodID(cls, "authorization", "()I");
++    env.get()->DeleteLocalRef(cls);
++    if (!signature) {
++        env.get()->ExceptionClear();
++        return {};
++    }
++    auto value = env.get()->CallIntMethod(instance, signature);
++    if (env.get()->ExceptionCheck()) {
++        env.get()->ExceptionClear();
++        return {};
++    }
++    switch (value) {
++    case 0:
++        return Core::GeolocationAuthorization::NotDetermined;
++    case 1:
++        return Core::GeolocationAuthorization::Authorized;
++    case 2:
++        return Core::GeolocationAuthorization::Denied;
++    default:
++        return Core::GeolocationAuthorization::Unknown;
++    }
++}
++
++Core::GeolocationAuthorization AndroidGeolocationProvider::authorization() const
++{
++    return authorization_from_java().value_or(Core::GeolocationAuthorization::Unknown);
++}
++
++NonnullOwnPtr<AndroidGeolocationProvider> AndroidGeolocationProvider::create()
++{
++    auto provider = adopt_own(*new AndroidGeolocationProvider());
++    s_instance = provider.ptr();
++    return provider;
++}
++
++ErrorOr<Core::GeolocationProvider::RequestId, Core::GeolocationError> AndroidGeolocationProvider::request_current_position(SuccessCallback on_success, ErrorCallback on_error)
++{
++    auto id = m_next_id++;
++    m_position_callbacks.set(id, move(on_success));
++    m_position_error_callbacks.set(id, move(on_error));
++    call_static_void("requestCurrentPosition", "(J)V", id);
++    return id;
++}
++
++void AndroidGeolocationProvider::cancel_current_position_request(RequestId id)
++{
++    call_static_void("cancelCurrentPosition", "(J)V", id);
++    m_position_callbacks.remove(id);
++    m_position_error_callbacks.remove(id);
++}
++
++ErrorOr<Core::GeolocationProvider::WatchId, Core::GeolocationError> AndroidGeolocationProvider::start_watching_position(SuccessCallback on_success, ErrorCallback on_error)
++{
++    auto id = m_next_id++;
++    m_watch_callbacks.set(id, move(on_success));
++    m_watch_error_callbacks.set(id, move(on_error));
++    call_static_void("startWatching", "(J)V", id);
++    return id;
++}
++
++void AndroidGeolocationProvider::stop_watching_position(WatchId id)
++{
++    call_static_void("stopWatching", "(J)V", id);
++    m_watch_callbacks.remove(id);
++    m_watch_error_callbacks.remove(id);
++}
++
++void AndroidGeolocationProvider::did_receive_position(u64 id, bool is_watch, double latitude, double longitude, double accuracy)
++{
++    if (!s_instance)
++        return;
++    Core::GeolocationCoordinates coordinates;
++    coordinates.latitude = latitude;
++    coordinates.longitude = longitude;
++    coordinates.accuracy = accuracy;
++
++    auto callback = is_watch ? s_instance->m_watch_callbacks.take(id) : s_instance->m_position_callbacks.take(id);
++    if (!callback.has_value())
++        return;
++    auto value = callback.release_value();
++    // Однократный запрос забирает и колбэк ошибки; watch оставляет его до остановки.
++    if (!is_watch)
++        s_instance->m_position_error_callbacks.remove(id);
++    value(coordinates);
++}
++
++void AndroidGeolocationProvider::did_fail(u64 id, bool is_watch, int error_type, StringView message)
++{
++    if (!s_instance)
++        return;
++    Core::GeolocationError error;
++    switch (error_type) {
++    case 0:
++        error.type = Core::GeolocationError::Type::PermissionDenied;
++        break;
++    case 2:
++        error.type = Core::GeolocationError::Type::Timeout;
++        break;
++    default:
++        error.type = Core::GeolocationError::Type::PositionUnavailable;
++        break;
++    }
++    error.message = MUST(String::from_utf8(message));
++
++    auto callback = is_watch ? s_instance->m_watch_error_callbacks.take(id) : s_instance->m_position_error_callbacks.take(id);
++    if (!callback.has_value())
++        return;
++    auto value = callback.release_value();
++    if (!is_watch) {
++        s_instance->m_position_callbacks.remove(id);
++    } else {
++        s_instance->m_watch_error_callbacks.set(id, move(value));
++    }
++    value(error);
++}
++
++void AndroidGeolocationProvider::did_change_authorization(int authorization)
++{
++    (void)authorization;
++    if (!s_instance)
++        return;
++    if (s_instance->on_authorization_change)
++        s_instance->on_authorization_change();
++}
++
++bool android_geolocation_provider_is_available()
++{
++    JavaEnvironment env(global_vm);
++    auto* instance = location_bridge_instance();
++    if (!instance)
++        return false;
++    auto* cls = location_bridge_class(env.get());
++    if (!cls)
++        return false;
++    auto* method = env.get()->GetMethodID(cls, "isAvailable", "()Z");
++    env.get()->DeleteLocalRef(cls);
++    if (!method) {
++        env.get()->ExceptionClear();
++        return false;
++    }
++    auto result = env.get()->CallBooleanMethod(instance, method);
++    if (env.get()->ExceptionCheck()) {
++        env.get()->ExceptionClear();
++        return false;
++    }
++    return result == JNI_TRUE;
++}
++
++ErrorOr<NonnullOwnPtr<Core::GeolocationProvider>> create_android_geolocation_provider()
++{
++    return AndroidGeolocationProvider::create();
++}
++
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeRegister(JNIEnv*, jobject);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeLocationResult(JNIEnv*, jobject, jlong, jboolean, jdouble, jdouble, jdouble);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeLocationError(JNIEnv*, jobject, jlong, jboolean, jint, jstring);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeAuthorizationChanged(JNIEnv*, jobject, jint);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeLocationResult(JNIEnv*, jobject, jlong id, jboolean is_watch, jdouble latitude, jdouble longitude, jdouble accuracy)
++{
++    Ladybird::AndroidGeolocationProvider::did_receive_position(static_cast<u64>(id), is_watch == JNI_TRUE, latitude, longitude, accuracy);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeLocationError(JNIEnv* env, jobject, jlong id, jboolean is_watch, jint error_type, jstring message)
++{
++    auto* chars = message ? env->GetStringUTFChars(message, nullptr) : nullptr;
++    StringView text { chars ? chars : "location error", chars ? strlen(chars) : 13 };
++    Ladybird::AndroidGeolocationProvider::did_fail(static_cast<u64>(id), is_watch == JNI_TRUE, error_type, text);
++    if (chars)
++        env->ReleaseStringUTFChars(message, chars);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeAuthorizationChanged(JNIEnv*, jobject, jint authorization)
++{
++    Ladybird::AndroidGeolocationProvider::did_change_authorization(authorization);
++}
++
++// Kotlin сообщает свой класс, чтобы нативная сторона кешировала корректный jclass.
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LocationBridge_nativeRegister(JNIEnv* env, jobject thiz)
++{
++    if (Ladybird::s_location_bridge_instance)
++        return;
++    Ladybird::s_location_bridge_instance = env->NewGlobalRef(thiz);
++}
+diff --git a/UI/Android/src/main/cpp/GeolocationProviderAndroid.h b/UI/Android/src/main/cpp/GeolocationProviderAndroid.h
+new file mode 100755
+index 0000000000..4bece4548a
+--- /dev/null
++++ b/UI/Android/src/main/cpp/GeolocationProviderAndroid.h
+@@ -0,0 +1,49 @@
++#pragma once
++
++#include <AK/Function.h>
++#include <AK/HashMap.h>
++#include <AK/NonnullOwnPtr.h>
++#include <LibCore/GeolocationProvider.h>
++
++namespace Ladybird {
++
++// Android-провайдер геолокации: движок спрашивает координаты, а мы идём в
++// LocationManager через Kotlin-мост LocationBridge.
++class AndroidGeolocationProvider final : public Core::GeolocationProvider {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    static NonnullOwnPtr<AndroidGeolocationProvider> create();
++    virtual ~AndroidGeolocationProvider() override = default;
++
++    virtual ErrorOr<RequestId, Core::GeolocationError> request_current_position(SuccessCallback on_success, ErrorCallback on_error) override;
++    virtual void cancel_current_position_request(RequestId) override;
++    virtual ErrorOr<WatchId, Core::GeolocationError> start_watching_position(SuccessCallback on_success, ErrorCallback on_error) override;
++    virtual void stop_watching_position(WatchId) override;
++
++    virtual Core::GeolocationAuthorization authorization() const override;
++
++    // Вызываются из JNI, когда Kotlin отдаёт координаты или ошибку.
++    static void did_receive_position(u64 id, bool is_watch, double latitude, double longitude, double accuracy);
++    static void did_fail(u64 id, bool is_watch, int error_type, StringView message);
++    // Разрешение системы изменилось: движок ждёт этот сигнал, чтобы отпустить отложенные запросы.
++    static void did_change_authorization(int authorization);
++
++private:
++    AndroidGeolocationProvider() = default;
++
++    static Optional<Core::GeolocationAuthorization> authorization_from_java();
++
++    HashMap<RequestId, SuccessCallback> m_position_callbacks;
++    HashMap<RequestId, ErrorCallback> m_position_error_callbacks;
++    HashMap<WatchId, SuccessCallback> m_watch_callbacks;
++    HashMap<WatchId, ErrorCallback> m_watch_error_callbacks;
++    u64 m_next_id { 1 };
++
++    static AndroidGeolocationProvider* s_instance;
++};
++
++bool android_geolocation_provider_is_available();
++ErrorOr<NonnullOwnPtr<Core::GeolocationProvider>> create_android_geolocation_provider();
++
++}
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 78a83950e0..76825efe6f 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -23,6 +23,8 @@
+ #include <LibCore/Timer.h>
+ #include <LibFileSystem/FileSystem.h>
+ #include <LibWebView/Application.h>
++#include <LibCore/GeolocationProvider.h>
++#include "GeolocationProviderAndroid.h"
+ #include <LibWebView/Utilities.h>
+ 
+ namespace Ladybird {
+@@ -295,6 +297,10 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     // Лончер хелперов нужен ДО Application::create: оно само запускает RequestServer и ImageDecoder.
+     Ladybird::install_android_helper_launcher(env, s_java_instance, resource_dir);
+ 
++    // Геолокация: ставим Android-провайдер до создания Application, иначе движок
++    // решит, что провайдера нет, и выставит геолокации глобальный «запрещено».
++    Core::GeolocationProvider::set_provider_functions(&Ladybird::create_android_geolocation_provider, &Ladybird::android_geolocation_provider_is_available);
++
+     auto application_or_error = Application::create(arguments);
+     if (application_or_error.is_error()) {
+         warnln("Android: не удалось создать Application: {}", application_or_error.error());
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 89449fdcba..a18abd44cc 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -251,6 +251,9 @@ class LadybirdActivity : AppCompatActivity() {
+             android.util.Log.w("Ladybird", "CA bundle: не прочитать: $error")
+         }
+ 
++        // Геолокация: мост к LocationManager нужен до initNativeCode.
++        LocationBridge.attach(applicationContext)
++
+         val userDir = applicationContext.getExternalFilesDir(null)!!.absolutePath;
+         initNativeCode(resourceDir, "Ladybird", timerService, userDir)
+ 
+@@ -846,6 +849,8 @@ class LadybirdActivity : AppCompatActivity() {
+         dismissPermissionPopup()
+         if (webView != null && promptId >= 0)
+             webView.permissionPromptOutcome(promptId, outcome)
++        // Геолокация: движок держит «система запретила», пока мы не сообщим об изменении.
++        LocationBridge.notifyAuthorizationChanged()
+         // Решение могло измениться: пилюля либо покажет разрешение, либо свернётся.
+         binding.indicatorCapsule.post { refreshPermissionIndicator() }
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LocationBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LocationBridge.kt
+new file mode 100755
+index 0000000000..dd886c191c
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LocationBridge.kt
+@@ -0,0 +1,192 @@
++package tech.tenlux.ladybird
++
++import android.Manifest
++import android.content.Context
++import android.content.pm.PackageManager
++import android.location.Location
++import android.location.LocationListener
++import android.location.LocationManager
++import android.os.Build
++import android.os.CancellationSignal
++import android.os.Looper
++
++/**
++ * Мост к Android LocationManager для провайдера геолокации движка.
++ * Нативные методы объявлены здесь и вызываются из C++ (GeolocationProviderAndroid.cpp).
++ */
++object LocationBridge {
++    private const val ERROR_PERMISSION_DENIED = 0
++    private const val ERROR_POSITION_UNAVAILABLE = 1
++    private const val ERROR_TIMEOUT = 2
++
++    private var appContext: Context? = null
++    private var locationManager: LocationManager? = null
++    private val listeners = HashMap<Long, LocationListener>()
++    private val cancellations = HashMap<Long, CancellationSignal>()
++
++    fun attach(context: Context) {
++        appContext = context.applicationContext
++        locationManager = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
++        // Отдаём нативной стороне свой класс: иначе FindClass с нативного потока не находит его.
++        nativeRegister()
++    }
++
++    // --- вызовы из C++ ---
++
++    fun isAvailable(): Boolean {
++        val manager = locationManager ?: return false
++        return try {
++            manager.allProviders.isNotEmpty()
++        } catch (_: Exception) {
++            false
++        }
++    }
++
++    /** Сообщить движку, что системное разрешение могло измениться. */
++    fun notifyAuthorizationChanged() {
++        nativeAuthorizationChanged(authorization())
++    }
++
++    /** 0 NotDetermined, 1 Authorized, 2 Denied, 3 Unknown. */
++    fun authorization(): Int {
++        val context = appContext ?: return 3
++        return if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
++            1
++        else
++            2
++    }
++
++    fun requestCurrentPosition(id: Long) {
++        val context = appContext ?: return fail(id, false, ERROR_POSITION_UNAVAILABLE, "нет контекста")
++        val manager = locationManager ?: return fail(id, false, ERROR_POSITION_UNAVAILABLE, "нет LocationManager")
++        if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
++            fail(id, false, ERROR_PERMISSION_DENIED, "нет разрешения на геолокацию")
++            return
++        }
++        val provider = bestProvider(manager)
++        if (provider == null) {
++            fail(id, false, ERROR_POSITION_UNAVAILABLE, "нет включённых провайдеров геолокации")
++            return
++        }
++        try {
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
++                val signal = CancellationSignal()
++                cancellations[id] = signal
++                val executor = java.util.concurrent.Executor { command ->
++                    android.os.Handler(android.os.Looper.getMainLooper()).post(command)
++                }
++                manager.getCurrentLocation(provider, signal, executor) { location ->
++                    if (cancellations.remove(id) != null || location != null) {
++                        if (location != null)
++                            deliver(id, false, location)
++                        else
++                            fail(id, false, ERROR_POSITION_UNAVAILABLE, "координаты недоступны")
++                    }
++                }
++            } else {
++                val listener = object : LocationListener {
++                    override fun onLocationChanged(location: Location) {
++                        @Suppress("DEPRECATION")
++                        manager.removeUpdates(this)
++                        deliver(id, false, location)
++                    }
++
++                    override fun onProviderDisabled(provider: String) {
++                        fail(id, false, ERROR_POSITION_UNAVAILABLE, "провайдер отключён")
++                    }
++
++                    @Deprecated("Deprecated in Java")
++                    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {
++                    }
++                }
++                listeners[id] = listener
++                @Suppress("DEPRECATION")
++                manager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
++            }
++            // Страховка: страница не должна висеть вечно, если фикса нет.
++            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
++                if (cancellations.remove(id) != null || listeners.remove(id) != null)
++                    fail(id, false, ERROR_TIMEOUT, "таймаут геолокации")
++            }, 20_000L)
++        } catch (error: SecurityException) {
++            fail(id, false, ERROR_PERMISSION_DENIED, "нет разрешения: ${error.message}")
++        } catch (error: Exception) {
++            fail(id, false, ERROR_POSITION_UNAVAILABLE, "ошибка запроса: ${error.message}")
++        }
++    }
++
++    fun cancelCurrentPosition(id: Long) {
++        cancellations.remove(id)?.cancel()
++    }
++
++    fun startWatching(id: Long) {
++        val context = appContext ?: return fail(id, true, ERROR_POSITION_UNAVAILABLE, "нет контекста")
++        val manager = locationManager ?: return fail(id, true, ERROR_POSITION_UNAVAILABLE, "нет LocationManager")
++        if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
++            fail(id, true, ERROR_PERMISSION_DENIED, "нет разрешения на геолокацию")
++            return
++        }
++        val provider = bestProvider(manager)
++        if (provider == null) {
++            fail(id, true, ERROR_POSITION_UNAVAILABLE, "нет включённых провайдеров геолокации")
++            return
++        }
++        val listener = object : LocationListener {
++            override fun onLocationChanged(location: Location) = deliver(id, true, location)
++            override fun onProviderDisabled(provider: String) {
++                fail(id, true, ERROR_POSITION_UNAVAILABLE, "провайдер отключён")
++            }
++
++            @Deprecated("Deprecated in Java")
++            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {
++            }
++        }
++        listeners[id] = listener
++        try {
++            manager.requestLocationUpdates(provider, 1000L, 0f, listener, Looper.getMainLooper())
++        } catch (error: Exception) {
++            listeners.remove(id)
++            fail(id, true, ERROR_POSITION_UNAVAILABLE, "ошибка подписки: ${error.message}")
++        }
++    }
++
++    fun stopWatching(id: Long) {
++        val listener = listeners.remove(id) ?: return
++        try {
++            locationManager?.removeUpdates(listener)
++        } catch (_: Exception) {
++        }
++    }
++
++    // Сначала сетевой провайдер: он даёт ответ быстро (грубо, но для веба хватает),
++    // GPS включаем вторым — на улице он точнее, но в помещении может не дать фикс.
++    private fun bestProvider(manager: LocationManager): String? {
++        return try {
++            when {
++                manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
++                manager.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
++                else -> null
++            }
++        } catch (_: Exception) {
++            null
++        }
++    }
++
++    private fun deliver(id: Long, isWatch: Boolean, location: Location) {
++        nativeLocationResult(id, isWatch, location.latitude, location.longitude, location.accuracy.toDouble())
++    }
++
++    private fun fail(id: Long, isWatch: Boolean, errorType: Int, message: String) {
++        nativeLocationError(id, isWatch, errorType, message)
++    }
++
++    // --- методы, реализованные в C++ ---
++
++    private external fun nativeLocationResult(id: Long, isWatch: Boolean, latitude: Double, longitude: Double, accuracy: Double)
++
++    private external fun nativeLocationError(id: Long, isWatch: Boolean, errorType: Int, message: String)
++
++    private external fun nativeAuthorizationChanged(authorization: Int)
++
++    private external fun nativeRegister()
++}

@@ -1,0 +1,69 @@
+From 5990bd3c70342c8a7840cd7a507d77f0f8549787 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 16:39:02 +1000
+Subject: [PATCH 198/222] =?UTF-8?q?UI:=20=D0=BA=D0=B0=D0=B4=D1=80=20=D0=BC?=
+ =?UTF-8?q?=D0=B0=D1=81=D1=88=D1=82=D0=B0=D0=B1=D0=B8=D1=80=D1=83=D0=B5?=
+ =?UTF-8?q?=D1=82=D1=81=D1=8F=20=D0=BD=D0=B0=20=D0=B2=D0=B5=D1=81=D1=8C=20?=
+ =?UTF-8?q?View=20=D0=B8=20=D0=B2=D1=8C=D1=8E=D0=BF=D0=BE=D1=80=D1=82=20?=
+ =?UTF-8?q?=D0=BF=D0=B5=D1=80=D0=B5=D1=81=D1=87=D0=B8=D1=82=D1=8B=D0=B2?=
+ =?UTF-8?q?=D0=B0=D0=B5=D1=82=D1=81=D1=8F=20=D0=BF=D0=BE=D1=81=D0=BB=D0=B5?=
+ =?UTF-8?q?=20fullscreen?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+При входе в полный экран панель скрывается и View растёт; пока движок не пришлёт
+кадр нового размера, битмап остаётся прежним — внизу появлялась неперерисованная
+полоса. Теперь:
+- onDraw растягивает кадр на весь View (drawBitmap с src/dst), а не рисует 1:1;
+- после скрытия панели просим движок пересчитать геометрию (nudgeViewport) и
+  перерисовываем.
+
+Смоук 5/5.
+---
+ .../java/tech/tenlux/ladybird/LadybirdActivity.kt    |  8 ++++++++
+ .../src/main/java/tech/tenlux/ladybird/WebView.kt    | 12 +++++++++++-
+ 2 files changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 110a182fb6..ba7204f7f6 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -2155,6 +2155,14 @@ class LadybirdActivity : AppCompatActivity() {
+         val controller = window.insetsController ?: return
+         if (enabled) {
+             binding.bottomBar.visibility = android.view.View.GONE
++            // Панель скрылась и вьюпорт вырос: просим движок пересчитать геометрию,
++            // иначе внизу остаётся неперерисованная полоса от старого кадра.
++            binding.webViewContainer.post {
++                tabs.getOrNull(activeIndex)?.webView?.let { web ->
++                    web.nudgeViewport()
++                    web.invalidate()
++                }
++            }
+             controller.hide(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
+             controller.systemBarsBehavior =
+                 android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index fa4874e562..5235605178 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -732,7 +732,17 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         recordDraw()
+         if (!externalPresentationActive) {
+             viewImpl.drawIntoBitmap(contentBitmap)
+-            canvas.drawBitmap(contentBitmap, 0f, 0f, null)
++            // Кадр растягиваем на весь View: во время смены размера (например, при уходе
++            // в полный экран) битмап кадр может быть ещё старого размера, и без
++            // масштабирования внизу оставалась неперерисованная полоса.
++            if (contentBitmap.width > 0 && contentBitmap.height > 0) {
++                canvas.drawBitmap(
++                    contentBitmap,
++                    null,
++                    android.graphics.Rect(0, 0, width, height),
++                    null,
++                )
++            }
+         }
+         if (perfStatsEnabled) {
+             frameCosts.add((System.nanoTime() - frameStarted) / 1000)

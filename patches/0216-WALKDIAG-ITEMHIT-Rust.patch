@@ -1,0 +1,97 @@
+From 03e76be249f44f1211f9ce48fb446a3115dece61 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 00:20:42 +1000
+Subject: [PATCH 216/222] =?UTF-8?q?=D0=94=D0=B8=D0=B0=D0=B3=D0=BD=D0=BE?=
+ =?UTF-8?q?=D1=81=D1=82=D0=B8=D0=BA=D0=B0=20=D1=85=D0=B8=D1=82-=D1=82?=
+ =?UTF-8?q?=D0=B5=D1=81=D1=82=D0=B0:=20WALKDIAG=20=D0=B8=20ITEMHIT=20?=
+ =?UTF-8?q?=D0=B2=20Rust?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ВРЕМЕННО, убрать после разбора (план _memory/tasks/youtube-input-sync-fix.md):
+- WALKDIAG — какое смещение применяется к точке при обходе (point → local);
+- ITEMHIT — какой paint-item совпал, его rect и локальная точка.
+
+Данные: для тапа в (120, 362) при прокрутке 1220 walk даёт local=(120, 1582.4) и
+совпадает элемент с rect (1481.2 .. 1638.0) — это строка 10, то есть ВЕРНО.
+Значит сам Rust-обход уже считает правильно, а клик всё равно уходит в «строку 8»
+(CLICKDIAG): расхождение появляется ПОСЛЕ хит-теста — в книге учёта pointer/touch
+цели или в кэше «hit test items on screen». Это следующая точка разбора.
+Смоук 5/5.
+---
+ Libraries/LibWeb/Rust/src/painting/ffi.rs     |  2 +-
+ .../src/painting/ffi/main_thread_entries.rs   |  2 +-
+ .../LibWeb/Rust/src/painting/hit_test/walk.rs | 26 +++++++++++++++++--
+ 3 files changed, 26 insertions(+), 4 deletions(-)
+
+diff --git a/Libraries/LibWeb/Rust/src/painting/ffi.rs b/Libraries/LibWeb/Rust/src/painting/ffi.rs
+index 18cb841dad..f562584a13 100644
+--- a/Libraries/LibWeb/Rust/src/painting/ffi.rs
++++ b/Libraries/LibWeb/Rust/src/painting/ffi.rs
+@@ -23,7 +23,7 @@ use crate::painting::visual_animation_builder::CompositorAnimationEffectState;
+ use crate::render_state::{DocumentHost, RenderWait};
+ use std::ffi::c_void;
+ 
+-mod main_thread_entries;
++pub(crate) mod main_thread_entries;
+ 
+ pub(crate) use main_thread_entries::{MainThreadFfiEntry, main_visual_context_tree};
+ 
+diff --git a/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs b/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
+index d909c19a0a..65468e06a6 100644
+--- a/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
++++ b/Libraries/LibWeb/Rust/src/painting/ffi/main_thread_entries.rs
+@@ -1063,7 +1063,7 @@ fn ffi_point_hit(
+ 
+ /// ANDROID: пишет строку в файл, путь к которому задал хост в `LADYBIRD_RUST_DIAG_LOG`
+ /// (`eprintln!` из Rust не попадает в logcat на Android).
+-fn diag_log(message: &str) {
++pub(crate) fn diag_log(message: &str) {
+     use std::io::Write;
+     if let Ok(path) = std::env::var("LADYBIRD_RUST_DIAG_LOG") {
+         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+diff --git a/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs b/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs
+index c834b06125..9c9c3808a3 100644
+--- a/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs
++++ b/Libraries/LibWeb/Rust/src/painting/hit_test/walk.rs
+@@ -229,6 +229,18 @@ impl<R: PaintRead> HitTestItemSink for PointWalk<'_, R> {
+             return;
+         };
+         if item_contains_point(self.rows, self.callbacks, &item, local) {
++            // WALKDIAG: временная диагностика — какой элемент и в какой системе координат совпал.
++            crate::painting::ffi::main_thread_entries::diag_log(&format!(
++                "ITEMHIT paintable={:?} kind={:?} rect=({}, {})..({}, {}) local=({}, {})",
++                item.paintable,
++                item.kind,
++                f64::from(item.rect.left().raw_value()) / 64.0,
++                f64::from(item.rect.top().raw_value()) / 64.0,
++                f64::from(item.rect.right().raw_value()) / 64.0,
++                f64::from(item.rect.bottom().raw_value()) / 64.0,
++                local.x,
++                local.y,
++            ));
+             self.hits_of_producer_in_paint_order.push(PointHit {
+                 item,
+                 local_point: to_css_point(local),
+@@ -239,8 +251,18 @@ impl<R: PaintRead> HitTestItemSink for PointWalk<'_, R> {
+ 
+ impl<R: PaintRead> PointWalk<'_, R> {
+     fn local_point(&self, context: ContextRef, clip_behavior: ClipBehavior) -> Option<FloatPoint> {
+-        self.viewport_mapping
+-            .point_to_local(context, self.point, ViewportSpace::VisualViewport, clip_behavior)
++        let mapped = self.viewport_mapping
++            .point_to_local(context, self.point, ViewportSpace::VisualViewport, clip_behavior);
++        // WALKDIAG: временная диагностика — какое смещение применяется к точке хит-теста.
++        crate::painting::ffi::main_thread_entries::diag_log(&format!(
++            "WALK point=({}, {}) context={:?} local={:?} clip={:?}",
++            f64::from(self.point.x.raw_value()) / 64.0,
++            f64::from(self.point.y.raw_value()) / 64.0,
++            context,
++            mapped.map(|p| (p.x, p.y)),
++            clip_behavior,
++        ));
++        mapped
+     }
+ 
+     fn local_point_inside_clips(&mut self, context: ContextRef) -> Option<FloatPoint> {

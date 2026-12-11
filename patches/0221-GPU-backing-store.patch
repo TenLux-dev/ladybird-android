@@ -1,0 +1,124 @@
+From fe4fb31de00333ce9b93321e04b8932307d01540 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 01:55:20 +1000
+Subject: [PATCH 221/222] =?UTF-8?q?GPU:=20=D0=BE=D1=82=D0=BB=D0=BE=D0=B6?=
+ =?UTF-8?q?=D0=B5=D0=BD=D0=BD=D0=BE=D0=B5=20=D1=80=D0=B0=D0=B7=D1=80=D1=83?=
+ =?UTF-8?q?=D1=88=D0=B5=D0=BD=D0=B8=D0=B5=20backing=20store=20=E2=80=94=20?=
+ =?UTF-8?q?=D0=BA=D1=80=D1=8D=D1=88=20=D0=BD=D0=B0=20=D1=80=D0=B5=D1=81?=
+ =?UTF-8?q?=D0=B0=D0=B9=D0=B7=D0=B5=20=D0=BF=D0=BE=D0=B1=D0=B5=D0=B6=D0=B4?=
+ =?UTF-8?q?=D1=91=D0=BD?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Причина оставшегося падения при повороте во время прокрутки: при ресайзе
+BackingStoreManager::allocate_backing_stores делал m_backing_stores.clear(),
+уничтожая Skia-поверхности, пока GPU ещё рисовал в них (SIGSEGV в libGLES_mali.so
+fault 0x248, а без quiesce — SIGTRAP в GrResourceCache).
+
+Теперь старые стор(ы) не разрушаются на месте: они переезжают в отложенный список, а
+уничтожаются, когда на GPU не остаётся работы (CompositorState::gpu_work_finished,
+m_gpu_work_in_flight пуст → BackingStoreManager::destroy_retired_backing_stores).
+Skia-flush из SwapchainSurface::quiesce убран: на Mali он сам падал на GLES-пути.
+
+Проверено на Moto с GPU-флагом: 9 циклов «поворот экрана прямо во время прокрутки»
+(лента YouTube, свайпы до/после поворота), затем открытие видео и страница микса —
+композитор ни разу не упал, swapchain пересоздавался ok=true, страница рендерилась.
+Смоук 5/5. GPU пока за флагом.
+---
+ .../AndroidHardwareBufferSurface.cpp          |  8 ++++----
+ Services/Compositor/BackingStoreManager.cpp   | 19 ++++++++++++++++++-
+ Services/Compositor/BackingStoreManager.h     |  5 +++++
+ Services/Compositor/CompositorState.cpp       |  3 +++
+ 4 files changed, 30 insertions(+), 5 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index b6da9936b2..219f501dc1 100755
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -869,12 +869,12 @@ ErrorOr<NonnullOwnPtr<SwapchainSurface>> SwapchainSurface::create(Swapchain& swa
+ void SwapchainSurface::quiesce()
+ {
+     m_current_surface = nullptr;
++    // Ждём только Vulkan-очередь. Skia-flush здесь не делаем: на Mali (Moto) Skia-очистка
++    // идёт GLES-путём и в этот момент падает, потому что поверхность уже заменяется с другого
++    // потока. Ресурсы Skia освободятся позже обычным путём, когда контекст спокойно дойдёт
++    // до своей очистки.
+     if (m_swapchain)
+         m_swapchain->wait_idle();
+-    if (m_backend) {
+-        m_backend->sk_context()->flushAndSubmit(GrSyncCpu::kYes);
+-        m_backend->sk_context()->performDeferredCleanup(std::chrono::milliseconds(0));
+-    }
+ }
+ 
+ SwapchainSurface::~SwapchainSurface()
+diff --git a/Services/Compositor/BackingStoreManager.cpp b/Services/Compositor/BackingStoreManager.cpp
+index 328015e6a6..91b5f16888 100644
+--- a/Services/Compositor/BackingStoreManager.cpp
++++ b/Services/Compositor/BackingStoreManager.cpp
+@@ -212,9 +212,26 @@ Optional<BackingStoreManager::Allocation> BackingStoreManager::resize_backing_st
+     return {};
+ }
+ 
++Vector<BackingStoreManager::BackingStore>& BackingStoreManager::retired_backing_stores()
++{
++    static Vector<BackingStore> storage;
++    return storage;
++}
++
++void BackingStoreManager::destroy_retired_backing_stores()
++{
++    retired_backing_stores().clear();
++}
++
+ ErrorOr<Optional<BackingStoreManager::Publication>> BackingStoreManager::allocate_backing_stores(Allocation const& allocation, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context, PublicationMode publication_mode, [[maybe_unused]] GpuSharing gpu_sharing, RefPtr<WindowServer> window_server_showing_stores)
+ {
+-    m_backing_stores.clear();
++    // Старые поверхности не разрушаем здесь: в этот момент GPU может ещё рисовать в них
++    // (поворот экрана во время прокрутки). Откладываем до момента, когда работа на GPU кончится.
++    if (!m_backing_stores.is_empty()) {
++        for (auto& store : m_backing_stores)
++            retired_backing_stores().append(move(store));
++        m_backing_stores.clear();
++    }
+     m_rendering_store_index.clear();
+     m_latest_rendered_store_index.clear();
+     m_publication_mode = publication_mode;
+diff --git a/Services/Compositor/BackingStoreManager.h b/Services/Compositor/BackingStoreManager.h
+index 6061b1ae26..16ce9f4eee 100644
+--- a/Services/Compositor/BackingStoreManager.h
++++ b/Services/Compositor/BackingStoreManager.h
+@@ -67,6 +67,10 @@ public:
+ 
+     void invalidate() { m_allocated_size = {}; }
+ 
++    // Уничтожает поверхности, отложенные при последней переаллокации. Зовётся, когда на GPU
++    // не осталось работы: иначе Skia/драйвер падают, освобождая ресурсы, которые ещё рисуются.
++    static void destroy_retired_backing_stores();
++
+     bool is_valid() const;
+     bool is_rendering() const { return m_rendering_store_index.has_value(); }
+     bool has_available_buffer() const;
+@@ -123,6 +127,7 @@ private:
+     RefPtr<WindowServer> m_window_server_showing_stores;
+     size_t m_initial_backing_store_count { 0 };
+     Vector<BackingStore> m_backing_stores;
++    static Vector<BackingStore>& retired_backing_stores();
+     Optional<size_t> m_rendering_store_index;
+     Optional<size_t> m_latest_rendered_store_index;
+ };
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index 5b72552d19..6ad8b420b2 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -1491,6 +1491,9 @@ void CompositorState::gpu_work_finished(u64 token)
+     if (m_gpu_work_in_flight.is_empty() && m_gpu_completion_timer)
+         m_gpu_completion_timer->stop();
+     m_core.gpu_work_finished(token);
++    // Работа на GPU кончилась — теперь безопасно разрушить поверхности, отложенные при ресайзе.
++    if (m_gpu_work_in_flight.is_empty())
++        BackingStoreManager::destroy_retired_backing_stores();
+ }
+ 
+ void CompositorState::hand_off_once_gpu_work_is_scheduled([[maybe_unused]] u64 token)

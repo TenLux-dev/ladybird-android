@@ -1,0 +1,98 @@
+From e8541232722029281e7bdf8e4f0f9a6ef69f18d1 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 08:19:52 +1000
+Subject: [PATCH 178/222] =?UTF-8?q?UI:=20=D0=BF=D0=BE=D0=BA=D0=B0=20=D0=B8?=
+ =?UTF-8?q?=D0=B4=D1=91=D1=82=20=D0=B2=D0=B8=D0=B4=D0=B5=D0=BE,=20=D1=8D?=
+ =?UTF-8?q?=D0=BA=D1=80=D0=B0=D0=BD=20=D0=BD=D0=B5=20=D0=B3=D0=B0=D1=81?=
+ =?UTF-8?q?=D0=BD=D0=B5=D1=82?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+on_screen_wake_lock_state_changed не обрабатывался: движок держит wake lock,
+пока элемент media играет, но Android об этом не знал, и экран засыпал посреди
+видео.
+
+Теперь состояние уходит в Kotlin и превращается в keepScreenOn у вью вкладки:
+Acquired — держим экран, Released — отпускаем.
+
+Проверено на Moto: видео играет (flower.mp4), WindowManager показывает нашу
+активити в mHoldScreenWindow, то есть экран удерживается.
+---
+ UI/Android/src/main/cpp/WebViewImplementationNative.cpp    | 7 +++++++
+ UI/Android/src/main/cpp/WebViewImplementationNative.h      | 2 ++
+ UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp | 6 ++++++
+ .../java/tech/tenlux/ladybird/WebViewImplementation.kt     | 5 +++++
+ 4 files changed, 20 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index a2285e2788..4ccc779f9e 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -224,6 +224,13 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->DeleteLocalRef(maximum_string);
+     };
+ 
++    // Screen Wake Lock: держим экран включённым, пока страница просит.
++    on_screen_wake_lock_state_changed = [this](Web::ScreenWakeLockState state) {
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_screen_wake_lock_changed_method,
++            state == Web::ScreenWakeLockState::Acquired ? JNI_TRUE : JNI_FALSE);
++    };
++
+     // <input type=color>: текущий цвет как ARGB.
+     on_request_color_picker = [this](Color current_color) {
+         JavaEnvironment env(global_vm);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 00d7e4f842..d499dac426 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -93,6 +93,8 @@ public:
+     static jmethodID on_title_change_method;
+     static jmethodID on_request_date_picker_method;
+     static jmethodID on_request_color_picker_method;
++    // Screen Wake Lock: страница просит не гасить экран (видео, презентации).
++    static jmethodID on_screen_wake_lock_changed_method;
+     // Результат пробного touchmove: true — страница отменила touch и владеет жестом.
+     static jmethodID on_touch_move_handled_method;
+     // Контекстное меню (долгое нажатие): вид, ссылка, адрес страницы, выделенный текст.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 1a159b0d51..a6f755befa 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -34,6 +34,7 @@ jmethodID WebViewImplementationNative::on_select_dropdown_method;
+ jmethodID WebViewImplementationNative::on_title_change_method;
+ jmethodID WebViewImplementationNative::on_request_date_picker_method;
+ jmethodID WebViewImplementationNative::on_request_color_picker_method;
++jmethodID WebViewImplementationNative::on_screen_wake_lock_changed_method;
+ jmethodID WebViewImplementationNative::on_touch_move_handled_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -172,6 +173,11 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_request_color_picker_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onScreenWakeLockChanged", "(Z)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_screen_wake_lock_changed_method = method;
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index fe0311ca5f..00c1ce3b22 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -398,6 +398,11 @@ class WebViewImplementation(private val view: WebView) {
+             nativeColorPickerUpdate(nativeInstance, argb ?: 0, argb != null, closed)
+     }
+ 
++    // Screen Wake Lock: страница просит не гасить экран, пока идёт видео/презентация.
++    fun onScreenWakeLockChanged(active: Boolean) {
++        view.keepScreenOn = active
++    }
++
+     // --- выпадающий список <select> ---
+     fun onSelectDropdown(json: String) {
+         view.onSelectDropdown(json)

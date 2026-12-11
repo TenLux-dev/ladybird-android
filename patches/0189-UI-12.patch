@@ -1,0 +1,191 @@
+From 513b15c9c5ef29feaff7fe5a35ed85e08debe7b9 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 14:53:13 +1000
+Subject: [PATCH 189/222] =?UTF-8?q?UI:=20=D1=81=D0=B2=D0=BE=D0=B1=D0=BE?=
+ =?UTF-8?q?=D0=B4=D0=BD=D1=8B=D0=B9=20=D0=B2=D1=8B=D0=B1=D0=BE=D1=80=20?=
+ =?UTF-8?q?=D1=86=D0=B2=D0=B5=D1=82=D0=B0=20=D0=B2=D0=BC=D0=B5=D1=81=D1=82?=
+ =?UTF-8?q?=D0=BE=20=D0=BF=D0=B0=D0=BB=D0=B8=D1=82=D1=80=D1=8B=20=D0=B8?=
+ =?UTF-8?q?=D0=B7=2012?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+У <input type=color> была только палитра готовых оттенков — произвольный цвет
+выбрать нельзя. Теперь открывается диалог: живой предпросмотр, ползунки R/G/B
+с числами, «Отмена» и «Готово».
+
+Пока крутим ползунки, движок получает предпросмотр (colorPickerUpdate с closed=false);
+по «Готово» уходит окончательный цвет, при закрытии без подтверждения — отмена.
+Строки добавлены в en и ru.
+
+На Moto проверено: диалог открывается с текущим цветом страницы (44/108/184 для
+#2c6cb8), предпросмотр совпадает, «Готово» отдаёт цвет обратно странице.
+Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 121 ++++++++++++++++--
+ UI/Android/src/main/res/values-ru/strings.xml |   2 +
+ UI/Android/src/main/res/values/strings.xml    |   2 +
+ 3 files changed, 111 insertions(+), 14 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index a1aace899e..ffb785ff08 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -970,24 +970,117 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
+-    // <input type=color>: простая палитра, выбор сразу уходит в движок.
++    // <input type=color>: свой выбор цвета — палитра быстрых оттенков плюс ползунки R/G/B.
++    // Пока крутим ползунки, движок получает предпросмотр; по «Готово» — окончательный цвет.
+     private fun showColorPicker(webView: WebView, currentColor: Int) {
+-        val palette = intArrayOf(
+-            0xFF000000.toInt(), 0xFF444444.toInt(), 0xFF888888.toInt(), 0xFFCCCCCC.toInt(), 0xFFFFFFFF.toInt(),
+-            0xFFE53935.toInt(), 0xFFFB8C00.toInt(), 0xFFFDD835.toInt(), 0xFF43A047.toInt(),
+-            0xFF1E88E5.toInt(), 0xFF8E24AA.toInt(), 0xFF6D4C41.toInt(),
++        var red = (currentColor shr 16) and 0xFF
++        var green = (currentColor shr 8) and 0xFF
++        var blue = currentColor and 0xFF
++        var confirmed = false
++
++        val density = resources.displayMetrics.density
++        fun px(value: Int) = (value * density).toInt()
++
++        val content = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(px(20), px(16), px(20), px(4))
++        }
++
++        val preview = android.view.View(this).apply {
++            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, px(56))
++            background = android.graphics.drawable.GradientDrawable().apply {
++                cornerRadius = px(12).toFloat()
++                setColor(argb(red, green, blue))
++                setStroke(px(1), themeColor(R.color.lucent_light_line, R.color.lucent_dark_line))
++            }
++        }
++        content.addView(preview)
++
++        val valueLabels = arrayOfNulls<android.widget.TextView>(3)
++        fun updateColor() {
++            val color = argb(red, green, blue)
++            (preview.background as? android.graphics.drawable.GradientDrawable)?.setColor(color)
++            preview.invalidate()
++            valueLabels[0]?.text = red.toString()
++            valueLabels[1]?.text = green.toString()
++            valueLabels[2]?.text = blue.toString()
++            // Живой предпросмотр в движке: страница видит цвет до подтверждения.
++            webView.colorPickerUpdate(color, false)
++        }
++
++        data class Channel(val label: String, val set: (Int) -> Unit)
++
++        val channels = listOf(
++            Channel("R") { value -> red = value },
++            Channel("G") { value -> green = value },
++            Channel("B") { value -> blue = value },
+         )
+-        val items = palette.map { argb ->
+-            LucentDialogs.Item(title = String.format("#%06X", argb and 0xFFFFFF))
++        channels.forEachIndexed { index, channel ->
++            val row = LinearLayout(this).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = android.view.Gravity.CENTER_VERTICAL
++                setPadding(0, px(10), 0, 0)
++            }
++            row.addView(TextView(this).apply {
++                text = channel.label
++                setTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
++                textSize = 14f
++                layoutParams = LinearLayout.LayoutParams(px(20), LinearLayout.LayoutParams.WRAP_CONTENT)
++            })
++            val current = when (index) {
++                0 -> red
++                1 -> green
++                else -> blue
++            }
++            val seekBar = android.widget.SeekBar(this).apply {
++                max = 255
++                progress = current
++                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
++                setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
++                    override fun onProgressChanged(bar: android.widget.SeekBar, progress: Int, fromUser: Boolean) {
++                        channel.set(progress)
++                        updateColor()
++                    }
++
++                    override fun onStartTrackingTouch(bar: android.widget.SeekBar) {}
++
++                    override fun onStopTrackingTouch(bar: android.widget.SeekBar) {}
++                })
++            }
++            row.addView(seekBar)
++            val valueLabel = TextView(this).apply {
++                text = current.toString()
++                setTextColor(themeColor(R.color.lucent_light_text, R.color.lucent_dark_text))
++                textSize = 14f
++                gravity = android.view.Gravity.END
++                layoutParams = LinearLayout.LayoutParams(px(40), LinearLayout.LayoutParams.WRAP_CONTENT)
++            }
++            valueLabels[index] = valueLabel
++            row.addView(valueLabel)
++            content.addView(row)
+         }
+-        LucentDialogs.sheet(
+-            this,
+-            getString(R.string.app_name),
+-            items,
+-            onDismiss = { webView.colorPickerUpdate(null, true) },
+-        ) { index ->
+-            webView.colorPickerUpdate(palette[index], true)
++
++        val dialog = android.app.AlertDialog.Builder(this)
++            .setTitle(getString(R.string.color_picker_title))
++            .setView(content)
++            .setPositiveButton(getString(R.string.color_picker_done)) { _, _ ->
++                confirmed = true
++                webView.colorPickerUpdate(argb(red, green, blue), true)
++            }
++            .setNegativeButton(getString(R.string.action_cancel)) { _, _ ->
++            }
++            .create()
++
++        dialog.setOnDismissListener {
++            // Закрыли без подтверждения — сообщаем движку, что выбор отменён.
++            if (!confirmed)
++                webView.colorPickerUpdate(null, true)
+         }
++        dialog.show()
++    }
++
++    private fun argb(red: Int, green: Int, blue: Int): Int {
++        return (0xFF shl 24) or ((red and 0xFF) shl 16) or ((green and 0xFF) shl 8) or (blue and 0xFF)
+     }
+ 
+     private fun showSelectDropdown(webView: WebView, json: String) {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 2fce885208..353f6e180e 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -9,6 +9,8 @@
+     <string name="action_menu">Меню</string>
+     <string name="action_tabs">Вкладки</string>
+     <string name="action_close">Закрыть</string>
++    <string name="color_picker_title">Выбор цвета</string>
++    <string name="color_picker_done">Готово</string>
+     <string name="action_cancel">Отмена</string>
+     <string name="action_share">Поделиться</string>
+     <string name="action_copy">Копировать</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 1b0c3f6bb1..ba4bd4ffa5 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -9,6 +9,8 @@
+     <string name="action_menu">Menu</string>
+     <string name="action_tabs">Tabs</string>
+     <string name="action_close">Close</string>
++    <string name="color_picker_title">Pick a color</string>
++    <string name="color_picker_done">Done</string>
+     <string name="action_cancel">Cancel</string>
+     <string name="action_share">Share</string>
+     <string name="action_copy">Copy</string>

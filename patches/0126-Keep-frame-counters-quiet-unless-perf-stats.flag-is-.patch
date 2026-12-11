@@ -1,7 +1,7 @@
 From f0efb54986fc432694e5806476f859c11c4e6130 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 01:12:15 +1000
-Subject: [PATCH 126/149] Keep frame counters quiet unless perf-stats.flag is
+Subject: [PATCH 126/222] Keep frame counters quiet unless perf-stats.flag is
  present
 
 ---

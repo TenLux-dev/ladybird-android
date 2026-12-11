@@ -1,0 +1,81 @@
+From 9c4fbb1b50802adcb81780f3d622d0a001928251 Mon Sep 17 00:00:00 2001
+From: Shannon Booth <shannon.ml.booth@gmail.com>
+Date: Sun, 6 Dec 2026 22:43:22 +0100
+Subject: [PATCH 160/222] LibJS: Pick the this value of every call kind in one
+ place
+
+(cherry picked from commit c1ab2341b34afae0797106e544497b95a58d4fde)
+---
+ .../LibJS/Rust/src/bytecode/codegen/stream.rs | 31 +++++++------------
+ 1 file changed, 11 insertions(+), 20 deletions(-)
+
+diff --git a/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs b/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs
+index aed4bf783e..1163326711 100644
+--- a/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs
++++ b/Libraries/LibJS/Rust/src/bytecode/codegen/stream.rs
+@@ -2380,6 +2380,13 @@ impl Generator<'_> {
+         self.push_value(dst, first_temporary);
+     }
+ 
++    fn callee_and_this_value(&mut self, callee: Val) -> (Operand, Operand) {
++        if callee.kind == ValKind::Callee {
++            return (callee.a, callee.b);
++        }
++        (callee.a, self.context.constants.add_undefined())
++    }
++
+     #[inline(always)]
+     pub(super) fn call(&mut self, argument_count: usize) {
+         let values = &self.context.stream.values;
+@@ -2400,11 +2407,7 @@ impl Generator<'_> {
+             self.push_value(dst, callee.first_temporary);
+             return;
+         }
+-        let (callee_operand, this_value) = if callee.kind == ValKind::Callee {
+-            (callee.a, callee.b)
+-        } else {
+-            (callee.a, self.context.constants.add_undefined())
+-        };
++        let (callee_operand, this_value) = self.callee_and_this_value(callee);
+         self.release_temporaries_from(callee.first_temporary);
+         let dst = self.temporary();
+         let call_feedback = self.next_call_feedback();
+@@ -2458,11 +2461,7 @@ impl Generator<'_> {
+         }
+         let arguments = self.take_operands(argument_count);
+         let callee = self.pop_value();
+-        let (callee_operand, this_value) = if callee.kind == ValKind::Callee {
+-            (callee.a, callee.b)
+-        } else {
+-            (callee.a, self.context.constants.add_undefined())
+-        };
++        let (callee_operand, this_value) = self.callee_and_this_value(callee);
+         self.release_temporaries_from(callee.first_temporary);
+         let dst = self.temporary();
+         let call_feedback = self.next_call_feedback();
+@@ -2484,11 +2483,7 @@ impl Generator<'_> {
+     pub(super) fn direct_eval_with_array(&mut self) {
+         let (arguments, _) = self.pop_operand();
+         let callee = self.pop_value();
+-        let (callee_operand, this_value) = if callee.kind == ValKind::Callee {
+-            (callee.a, callee.b)
+-        } else {
+-            (callee.a, self.context.constants.add_undefined())
+-        };
++        let (callee_operand, this_value) = self.callee_and_this_value(callee);
+         self.release_temporaries_from(callee.first_temporary);
+         let dst = self.temporary();
+         let call_feedback = self.next_call_feedback();
+@@ -2508,11 +2503,7 @@ impl Generator<'_> {
+     pub(super) fn call_with_array(&mut self) {
+         let (arguments, _) = self.pop_operand();
+         let callee = self.pop_value();
+-        let (callee_operand, this_value) = if callee.kind == ValKind::Callee {
+-            (callee.a, callee.b)
+-        } else {
+-            (callee.a, self.context.constants.add_undefined())
+-        };
++        let (callee_operand, this_value) = self.callee_and_this_value(callee);
+         self.release_temporaries_from(callee.first_temporary);
+         let dst = self.temporary();
+         let call_feedback = self.next_call_feedback();

@@ -1,0 +1,117 @@
+From b569fff60d447b4d25cb677f93a1d4d93d02f969 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 13:24:18 +1000
+Subject: [PATCH 185/222] =?UTF-8?q?UI:=20=D0=BA=D0=B0=D1=80=D1=82=D0=BE?=
+ =?UTF-8?q?=D1=87=D0=BA=D0=B0=20=D0=B7=D0=B0=D0=BF=D1=80=D0=BE=D1=81=D0=B0?=
+ =?UTF-8?q?=20=D1=80=D0=B0=D0=B7=D1=80=D0=B5=D1=88=D0=B5=D0=BD=D0=B8=D1=8F?=
+ =?UTF-8?q?=20=E2=80=94=20=D1=80=D0=B0=D0=B7=D0=B2=D1=91=D1=80=D0=BD=D1=83?=
+ =?UTF-8?q?=D1=82=D1=8B=D0=B9=20=D1=82=D0=B5=D0=BA=D1=81=D1=82,=20=D0=BE?=
+ =?UTF-8?q?=D0=B1=D0=B2=D0=BE=D0=B4=D0=BA=D0=B0,=20=D0=B1=D0=B5=D0=B7=20?=
+ =?UTF-8?q?=D1=82=D0=B5=D0=BD=D0=B8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+По замечаниям владельца:
+- текст стал фразой: «Сайт "origin" запрашивает разрешение:» и ниже действие
+  («Присылать уведомления», «Определять местоположение», «Использовать микрофон»);
+- тень (elevation 8dp) убрана, вместо неё обводка в акцентном цвете;
+- строки добавлены в en и ru.
+
+Проверено на Moto: карточка показывает Site "http://127.0.0.1:8210" asks for
+permission: / Send you notifications, рамка видна, тени нет. Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 27 ++++++++++---------
+ UI/Android/src/main/res/values-ru/strings.xml |  4 +++
+ UI/Android/src/main/res/values/strings.xml    |  4 +++
+ 3 files changed, 22 insertions(+), 13 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 21349c2849..89449fdcba 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -714,9 +714,9 @@ class LadybirdActivity : AppCompatActivity() {
+         pendingPromptName = name
+ 
+         val what = when (name) {
+-            "geolocation" -> getString(R.string.perm_geolocation)
+-            "microphone" -> getString(R.string.perm_microphone)
+-            "notifications" -> getString(R.string.perm_notifications)
++            "geolocation" -> getString(R.string.perm_ask_geolocation)
++            "microphone" -> getString(R.string.perm_ask_microphone)
++            "notifications" -> getString(R.string.perm_ask_notifications)
+             else -> name
+         }
+         val site = origin.ifEmpty { getString(R.string.app_name) }
+@@ -725,30 +725,31 @@ class LadybirdActivity : AppCompatActivity() {
+         expandIndicator(permissionIconFor(name))
+         startPermissionPulse()
+ 
++        // Тень не нужна (владелец попросил убрать), вместо неё — обводка.
+         val card = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+             background = android.graphics.drawable.GradientDrawable().apply {
+                 cornerRadius = dp(18).toFloat()
+                 setColor(themeColor(R.color.lucent_light_sheet, R.color.lucent_dark_sheet))
+-                setStroke(dp(1), themeColor(R.color.lucent_light_line, R.color.lucent_dark_line))
++                setStroke(dp(1), themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent))
+             }
+             setPadding(dp(16), dp(14), dp(16), dp(12))
+-            elevation = dp(8).toFloat()
++            elevation = 0f
+         }
+ 
++        // Развёрнутый текст: «Сайт "…" запрашивает разрешение:» и что именно просит.
+         card.addView(TextView(this).apply {
+-            text = site
+-            setTextColor(themeColor(R.color.lucent_light_dim, R.color.lucent_dark_dim))
+-            textSize = 12f
+-            letterSpacing = 0.06f
+-            isAllCaps = true
+-            setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
++            text = getString(R.string.perm_site_asks, site)
++            setTextColor(themeColor(R.color.lucent_light_text, R.color.lucent_dark_text))
++            textSize = 14f
++            setPadding(0, 0, 0, dp(4))
+         })
+         card.addView(TextView(this).apply {
+             text = what
+-            setTextColor(themeColor(R.color.lucent_light_text, R.color.lucent_dark_text))
++            setTextColor(themeColor(R.color.lucent_light_accent, R.color.lucent_dark_accent))
+             textSize = 15f
+-            setPadding(0, dp(4), 0, dp(10))
++            setTypeface(android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
++            setPadding(0, 0, 0, dp(10))
+         })
+ 
+         val buttons = LinearLayout(this).apply {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 00b28c444d..2fce885208 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -48,6 +48,10 @@
+     <string name="ctx_copy_link">Копировать адрес ссылки</string>
+     <string name="ctx_copy_selection">Копировать выделенное</string>
+     <string name="ctx_select_all">Выделить всё</string>
++    <string name="perm_site_asks">Сайт \u0022%1$s\u0022 запрашивает разрешение:</string>
++    <string name="perm_ask_geolocation">Определять местоположение</string>
++    <string name="perm_ask_microphone">Использовать микрофон</string>
++    <string name="perm_ask_notifications">Присылать уведомления</string>
+     <string name="perm_geolocation">определять ваше местоположение</string>
+     <string name="perm_microphone">использовать микрофон</string>
+     <string name="perm_notifications">присылать уведомления</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 0b5de6f0f0..1b0c3f6bb1 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -54,6 +54,10 @@
+     <string name="ctx_copy_link">Copy link address</string>
+     <string name="ctx_copy_selection">Copy selection</string>
+     <string name="ctx_select_all">Select all</string>
++    <string name="perm_site_asks">Site \u0022%1$s\u0022 asks for permission:</string>
++    <string name="perm_ask_geolocation">Know your location</string>
++    <string name="perm_ask_microphone">Use the microphone</string>
++    <string name="perm_ask_notifications">Send you notifications</string>
+     <string name="perm_geolocation">know your location</string>
+     <string name="perm_microphone">use the microphone</string>
+     <string name="perm_notifications">send you notifications</string>

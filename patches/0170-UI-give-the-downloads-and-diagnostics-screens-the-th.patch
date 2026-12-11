@@ -1,0 +1,35 @@
+From c60f924d9a9671bce5a81c2619027aafaea20e51 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Fri, 11 Dec 2026 04:39:28 +1000
+Subject: [PATCH 170/222] UI: give the downloads and diagnostics screens the
+ theme bars
+
+---
+ .../src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt    | 1 +
+ .../src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt      | 1 +
+ 2 files changed, 2 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+index 0ad5b6ab6f..58860c8c7b 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+@@ -34,6 +34,7 @@ class DiagnosticsActivity : Activity() {
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
++        ThemeHelper.applySystemBars(this)
+         super.onCreate(savedInstanceState)
+ 
+         val density = resources.displayMetrics.density
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+index dc19c68905..fd1bc02d2d 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
+@@ -46,6 +46,7 @@ class DownloadsActivity : Activity() {
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
++        ThemeHelper.applySystemBars(this)
+         super.onCreate(savedInstanceState)
+ 
+         val root = LinearLayout(this).apply {

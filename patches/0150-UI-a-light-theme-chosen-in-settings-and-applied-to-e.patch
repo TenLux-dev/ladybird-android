@@ -1,0 +1,495 @@
+From 12a3fc73c900661cc63292149b459c335c9660c7 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Thu, 10 Dec 2026 22:31:33 +1000
+Subject: [PATCH 150/222] UI: a light theme, chosen in settings and applied to
+ every screen
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  4 +-
+ .../tech/tenlux/ladybird/LucentDialogs.kt     | 33 ++++-----
+ .../java/tech/tenlux/ladybird/ProgressLine.kt |  2 +-
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 62 ++++++++++++++--
+ .../tech/tenlux/ladybird/StartPageView.kt     | 14 ++--
+ .../java/tech/tenlux/ladybird/ThemeHelper.kt  | 70 +++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  7 ++
+ UI/Android/src/main/res/values/colors.xml     | 44 +++++++++---
+ UI/Android/src/main/res/values/strings.xml    |  7 ++
+ UI/Android/src/main/res/values/themes.xml     | 14 ++--
+ 10 files changed, 205 insertions(+), 52 deletions(-)
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 2346d3965d..7e045c4655 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -149,11 +149,12 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     override fun attachBaseContext(newBase: android.content.Context) {
+-        super.attachBaseContext(LocaleHelper.wrap(newBase))
++        super.attachBaseContext(ThemeHelper.wrap(LocaleHelper.wrap(newBase)))
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        ThemeHelper.applySystemBars(this)
+ 
+ 
+         resourceDir = TransferAssets.transferAssets(this)
+@@ -728,6 +729,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     override fun onResume() {
++        ThemeHelper.applySystemBars(this)
+         super.onResume()
+         registerBackCallbackIfNeeded()
+         // Язык могли сменить в настройках, пока мы были в фоне: пересоздаёмся, чтобы строки обновились.
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index 788b242efb..e1eab8a582 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -26,11 +26,8 @@ import android.widget.TextView
+  * Один и тот же вид у меню браузера, вкладок, истории и настроек.
+  */
+ object LucentDialogs {
+-    private const val COLOR_SHEET = "#161616"
+-    private const val COLOR_LINE = "#262626"
+-    private const val COLOR_TEXT = "#E8E8E8"
+-    private const val COLOR_DIM = "#8A8A8A"
+-    private const val COLOR_ACCENT = "#3F88E4"
++    // Цвета берём из ресурсов: светлая и тёмная тема отличаются только ими.
++    private fun color(activity: android.app.Activity, resource: Int): Int = activity.getColor(resource)
+ 
+     data class Item(
+         val title: String,
+@@ -94,15 +91,15 @@ object LucentDialogs {
+             orientation = LinearLayout.VERTICAL
+             background = GradientDrawable().apply {
+                 cornerRadius = dp(activity, 20).toFloat()
+-                setColor(Color.parseColor(COLOR_SHEET))
+-                setStroke(dp(activity, 1), Color.parseColor(COLOR_LINE))
++                setColor(color(activity, R.color.lucent_sheet))
++                setStroke(dp(activity, 1), color(activity, R.color.lucent_line))
+             }
+             setPadding(dp(activity, 18), dp(activity, 16), dp(activity, 18), dp(activity, 18))
+         }
+ 
+         root.addView(TextView(activity).apply {
+             text = title
+-            setTextColor(Color.parseColor(COLOR_DIM))
++            setTextColor(color(activity, R.color.lucent_dim))
+             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+             letterSpacing = 0.06f
+             isAllCaps = true
+@@ -111,7 +108,7 @@ object LucentDialogs {
+ 
+         val message = TextView(activity).apply {
+             text = messageText
+-            setTextColor(Color.parseColor(COLOR_TEXT))
++            setTextColor(color(activity, R.color.lucent_text))
+             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+             setPadding(0, dp(activity, 10), 0, dp(activity, 4))
+         }
+@@ -160,8 +157,8 @@ object LucentDialogs {
+             orientation = LinearLayout.VERTICAL
+             background = GradientDrawable().apply {
+                 cornerRadius = dp(activity, 20).toFloat()
+-                setColor(Color.parseColor(COLOR_SHEET))
+-                setStroke(dp(activity, 1), Color.parseColor(COLOR_LINE))
++                setColor(color(activity, R.color.lucent_sheet))
++                setStroke(dp(activity, 1), color(activity, R.color.lucent_line))
+             }
+             setPadding(dp(activity, 6), dp(activity, 8), dp(activity, 6), dp(activity, 8))
+         }
+@@ -169,7 +166,7 @@ object LucentDialogs {
+         if (title != null) {
+             root.addView(TextView(activity).apply {
+                 text = title
+-                setTextColor(Color.parseColor(COLOR_DIM))
++                setTextColor(color(activity, R.color.lucent_dim))
+                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                 letterSpacing = 0.06f
+                 isAllCaps = true
+@@ -196,18 +193,18 @@ object LucentDialogs {
+             } ?: item.iconRes?.let { icon ->
+                 ImageView(activity).apply {
+                     setImageResource(icon)
+-                    setColorFilter(Color.parseColor(if (item.accent) COLOR_ACCENT else COLOR_TEXT))
++                    setColorFilter(color(activity, if (item.accent) R.color.lucent_accent else R.color.lucent_text))
+                 }
+             } ?: item.title.take(1).uppercase().let { letter ->
+                 TextView(activity).apply {
+                     text = letter
+                     gravity = Gravity.CENTER
+-                    setTextColor(Color.parseColor(COLOR_TEXT))
++                    setTextColor(color(activity, R.color.lucent_text))
+                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                     setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                     background = GradientDrawable().apply {
+                         cornerRadius = dp(activity, 9).toFloat()
+-                        setColor(Color.parseColor("#1F1F1F"))
++                        setColor(color(activity, R.color.lucent_field))
+                     }
+                 }
+             }
+@@ -222,13 +219,13 @@ object LucentDialogs {
+             }
+             texts.addView(TextView(activity).apply {
+                 text = item.title
+-                setTextColor(Color.parseColor(if (item.accent) COLOR_ACCENT else COLOR_TEXT))
++                setTextColor(color(activity, if (item.accent) R.color.lucent_accent else R.color.lucent_text))
+                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+             })
+             item.subtitle?.let { subtitle ->
+                 texts.addView(TextView(activity).apply {
+                     text = subtitle
+-                    setTextColor(Color.parseColor(COLOR_DIM))
++                    setTextColor(color(activity, R.color.lucent_dim))
+                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                     maxLines = 1
+                     ellipsize = android.text.TextUtils.TruncateAt.END
+@@ -240,7 +237,7 @@ object LucentDialogs {
+                 val dot = View(activity)
+                 dot.background = GradientDrawable().apply {
+                     shape = GradientDrawable.OVAL
+-                    setColor(Color.parseColor(COLOR_ACCENT))
++                    setColor(color(activity, R.color.lucent_accent))
+                 }
+                 dot.layoutParams = LinearLayout.LayoutParams(dp(activity, 9), dp(activity, 9))
+                 row.addView(dot)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
+index f3108e3e75..e220384942 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
+@@ -28,7 +28,7 @@ class ProgressLine @JvmOverloads constructor(
+ ) : View(context, attrs) {
+ 
+     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-        color = Color.parseColor("#3F88E4")
++        color = ThemeHelper.color(context, R.color.lucent_light_accent, R.color.lucent_dark_accent)
+     }
+ 
+     private var phase = 0f
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index b8f6810208..d869d1ea76 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -28,19 +28,22 @@ class SettingsActivity : Activity() {
+     private lateinit var visitStore: VisitStore
+     private lateinit var body: LinearLayout
+ 
+-    private val colorBg = Color.parseColor("#0B0B0B")
+-    private val colorCard = Color.parseColor("#161616")
+-    private val colorLine = Color.parseColor("#262626")
+-    private val colorText = Color.parseColor("#E8E8E8")
+-    private val colorDim = Color.parseColor("#8A8A8A")
+-    private val colorAccent = Color.parseColor("#3F88E4")
++    private val colorBg by lazy { ThemeHelper.color(this, R.color.lucent_light_bg, R.color.lucent_dark_bg) }
++    private val colorCard by lazy { ThemeHelper.color(this, R.color.lucent_light_sheet, R.color.lucent_dark_sheet) }
++    private val colorLine by lazy { ThemeHelper.color(this, R.color.lucent_light_line, R.color.lucent_dark_line) }
++    private val colorText by lazy { ThemeHelper.color(this, R.color.lucent_light_text, R.color.lucent_dark_text) }
++    private val colorDim by lazy { ThemeHelper.color(this, R.color.lucent_light_dim, R.color.lucent_dark_dim) }
++    private val colorAccent by lazy { ThemeHelper.color(this, R.color.lucent_light_accent, R.color.lucent_dark_accent) }
+ 
+     override fun attachBaseContext(newBase: android.content.Context) {
+-        super.attachBaseContext(LocaleHelper.wrap(newBase))
++        super.attachBaseContext(ThemeHelper.wrap(LocaleHelper.wrap(newBase)))
+     }
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
++        android.util.Log.w("Ladybird", "THEME-DIAG: режим=${ThemeHelper.mode(this)} uiMode=${resources.configuration.uiMode} ночь=${resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK} цвет_фона=0x${Integer.toHexString(colorBg)}")
++
+         super.onCreate(savedInstanceState)
++        ThemeHelper.applySystemBars(this)
+         window.statusBarColor = colorBg
+         window.navigationBarColor = colorBg
+         visitStore = VisitStore(this)
+@@ -115,6 +118,12 @@ class SettingsActivity : Activity() {
+                 subtitle = languageSubtitle(),
+             ) { showLanguageSheet() }
+         )
++        body.addView(
++            row(
++                title = getString(R.string.settings_theme),
++                subtitle = themeSubtitle(),
++            ) { showThemeSheet() }
++        )
+         body.addView(
+             row(
+                 title = getString(R.string.settings_site_version),
+@@ -363,6 +372,45 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
++    private fun themeSubtitle(): String = when (ThemeHelper.mode(this)) {
++        ThemeHelper.MODE_LIGHT -> getString(R.string.settings_theme_light)
++        ThemeHelper.MODE_DARK -> getString(R.string.settings_theme_dark)
++        else -> getString(R.string.settings_theme_system)
++    }
++
++    private fun showThemeSheet() {
++        val mode = ThemeHelper.mode(this)
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.settings_theme),
++            listOf(
++                LucentDialogs.Item(
++                    getString(R.string.settings_theme_system),
++                    subtitle = getString(R.string.settings_theme_system_sub),
++                    checked = mode == ThemeHelper.MODE_SYSTEM,
++                ),
++                LucentDialogs.Item(
++                    getString(R.string.settings_theme_light),
++                    subtitle = getString(R.string.settings_theme_light_sub),
++                    checked = mode == ThemeHelper.MODE_LIGHT,
++                ),
++                LucentDialogs.Item(
++                    getString(R.string.settings_theme_dark),
++                    subtitle = getString(R.string.settings_theme_dark_sub),
++                    checked = mode == ThemeHelper.MODE_DARK,
++                ),
++            ),
++        ) { index ->
++            val chosen = when (index) {
++                1 -> ThemeHelper.MODE_LIGHT
++                2 -> ThemeHelper.MODE_DARK
++                else -> ThemeHelper.MODE_SYSTEM
++            }
++            ThemeHelper.setMode(this, chosen)
++            recreate()
++        }
++    }
++
+     private fun showDesktopModeSheet() {
+         val desktop = BrowserPrefs.isDesktopMode(this)
+         LucentDialogs.sheet(
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
+index 85e65dd660..e1cb05af2c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
+@@ -270,13 +270,13 @@ class StartPageView(context: Context) : LinearLayout(context) {
+     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+ 
+     private inner class Palette {
+-        val background = Color.parseColor("#0B0B0B")
+-        val surface = Color.parseColor("#141414")
+-        val surfaceLine = Color.parseColor("#1E1E1E")
+-        val tile = Color.parseColor("#161616")
+-        val line = Color.parseColor("#242424")
+-        val text = Color.parseColor("#E8E8E8")
+-        val dim = Color.parseColor("#8A8A8A")
++        val background = ThemeHelper.color(context, R.color.lucent_light_bg, R.color.lucent_dark_bg)
++        val surface = ThemeHelper.color(context, R.color.lucent_light_surface, R.color.lucent_dark_surface)
++        val surfaceLine = ThemeHelper.color(context, R.color.lucent_light_line, R.color.lucent_dark_line)
++        val tile = ThemeHelper.color(context, R.color.lucent_light_sheet, R.color.lucent_dark_sheet)
++        val line = ThemeHelper.color(context, R.color.lucent_light_line, R.color.lucent_dark_line)
++        val text = ThemeHelper.color(context, R.color.lucent_light_text, R.color.lucent_dark_text)
++        val dim = ThemeHelper.color(context, R.color.lucent_light_dim, R.color.lucent_dark_dim)
+     }
+ 
+     private companion object {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
+new file mode 100644
+index 0000000000..0405602277
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
+@@ -0,0 +1,70 @@
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.content.res.Configuration
++
++/**
++ * Тема интерфейса: системная, всегда светлая или всегда тёмная.
++ *
++ * Цвета выбираются здесь, а не ночными ресурсами: наши экраны строятся кодом, и Activity
++ * не всегда получает переопределённую конфигурацию до первого layout. Явный выбор цвета
++ * одинаково работает на всех экранах.
++ */
++object ThemeHelper {
++    private const val PREFS = "theme"
++    private const val KEY_MODE = "mode"
++
++    const val MODE_SYSTEM = "system"
++    const val MODE_LIGHT = "light"
++    const val MODE_DARK = "dark"
++
++    fun mode(context: Context): String =
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, MODE_SYSTEM) ?: MODE_SYSTEM
++
++    fun setMode(context: Context, mode: String) {
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, mode).apply()
++    }
++
++    /** Тёмная ли тема сейчас: выбор пользователя важнее системной настройки. */
++    fun isDark(context: Context): Boolean = when (mode(context)) {
++        MODE_LIGHT -> false
++        MODE_DARK -> true
++        else -> {
++            val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
++            night == Configuration.UI_MODE_NIGHT_YES
++        }
++    }
++
++    /**
++     * Переопределяет ночной режим в конфигурации, если тема выбрана принудительно: так XML-темы и
++     * диалоги-шторки получают правильные значения атрибутов.
++     */
++    fun wrap(base: Context): Context {
++        val mode = mode(base)
++        if (mode == MODE_SYSTEM)
++            return base
++        val configuration = Configuration(base.resources.configuration)
++        val nightMode = if (mode == MODE_DARK) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
++        if (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == nightMode)
++            return base
++        configuration.uiMode = (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or nightMode
++        return base.createConfigurationContext(configuration)
++    }
++
++    /** Цвет палитры для текущей темы. */
++    fun color(context: Context, lightResource: Int, darkResource: Int): Int =
++        context.getColor(if (isDark(context)) darkResource else lightResource)
++
++    /** Иконки в системных панелях должны быть контрастны фону темы. */
++    fun applySystemBars(activity: android.app.Activity) {
++        val light = !isDark(activity)
++        activity.window?.let { window ->
++            androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
++                isAppearanceLightStatusBars = light
++                isAppearanceLightNavigationBars = light
++            }
++            window.statusBarColor = color(activity, R.color.lucent_light_bg, R.color.lucent_dark_bg)
++            window.navigationBarColor = color(activity, R.color.lucent_light_bg, R.color.lucent_dark_bg)
++        }
++    }
++}
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 39ce6440de..8e86c354b4 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -114,6 +114,13 @@
+     <string name="settings_start_page_minimal_sub">только поиск и 4 сайта</string>
+     <string name="settings_start_full_short">обычная</string>
+     <string name="settings_start_minimal_short">минимальная</string>
++    <string name="settings_theme">Тема оформления</string>
++    <string name="settings_theme_system">Как в системе</string>
++    <string name="settings_theme_light">Светлая</string>
++    <string name="settings_theme_dark">Тёмная</string>
++    <string name="settings_theme_system_sub">Светлая или тёмная — по настройке телефона</string>
++    <string name="settings_theme_light_sub">Всегда светлая</string>
++    <string name="settings_theme_dark_sub">Всегда тёмная</string>
+     <string name="settings_site_version">Версия сайта</string>
+     <string name="settings_site_version_full_sub">полная (как на ПК)</string>
+     <string name="settings_site_version_mobile_sub">мобильная</string>
+diff --git a/UI/Android/src/main/res/values/colors.xml b/UI/Android/src/main/res/values/colors.xml
+index b35c9d0ccd..7fb555d5d1 100644
+--- a/UI/Android/src/main/res/values/colors.xml
++++ b/UI/Android/src/main/res/values/colors.xml
+@@ -9,15 +9,37 @@
+     <color name="white">#FFFFFFFF</color>
+     <color name="grey">#FF6B6B6B</color>
+ 
+-    <!-- Токены Lucent UI (тёмная тема) -->
+-    <color name="lucent_bg">#FF0B0B0B</color>
+-    <color name="lucent_surface">#FF131313</color>
+-    <color name="lucent_sheet">#FF161616</color>
+-    <color name="lucent_field">#FF1B1B1B</color>
+-    <color name="lucent_line">#FF262626</color>
+-    <color name="lucent_text">#FFE8E8E8</color>
+-    <color name="lucent_dim">#FF8A8A8A</color>
+-    <color name="lucent_accent">#FF3F88E4</color>
+-    <color name="lucent_accent_dim">#FF2C6CB8</color>
+-    <color name="lucent_ripple">#22FFFFFF</color>
++    <!-- Палитра Lucent UI: светлая и тёмная. Выбор между ними делает ThemeHelper, поэтому обе
++         живут в одном файле и не зависят от ночного режима системы. -->
++    <color name="lucent_light_bg">#FFF7F7F8</color>
++    <color name="lucent_light_surface">#FFFFFFFF</color>
++    <color name="lucent_light_sheet">#FFFFFFFF</color>
++    <color name="lucent_light_field">#FFF1F1F3</color>
++    <color name="lucent_light_line">#FFE2E2E5</color>
++    <color name="lucent_light_text">#FF16171A</color>
++    <color name="lucent_light_dim">#FF6F7276</color>
++    <color name="lucent_light_accent">#FF2C6CB8</color>
++
++    <color name="lucent_dark_bg">#FF0B0B0B</color>
++    <color name="lucent_dark_surface">#FF131313</color>
++    <color name="lucent_dark_sheet">#FF161616</color>
++    <color name="lucent_dark_field">#FF1B1B1B</color>
++    <color name="lucent_dark_line">#FF262626</color>
++    <color name="lucent_dark_text">#FFE8E8E8</color>
++    <color name="lucent_dark_dim">#FF8A8A8A</color>
++    <color name="lucent_dark_accent">#FF3F88E4</color>
++
++    <!-- Значения по умолчанию для тем, которые их не переопределяют. -->
++    <color name="lucent_bg">@color/lucent_light_bg</color>
++    <color name="lucent_surface">@color/lucent_light_surface</color>
++    <color name="lucent_sheet">@color/lucent_light_sheet</color>
++    <color name="lucent_field">@color/lucent_light_field</color>
++    <color name="lucent_line">@color/lucent_light_line</color>
++    <color name="lucent_text">@color/lucent_light_text</color>
++    <color name="lucent_dim">@color/lucent_light_dim</color>
++    <color name="lucent_accent">@color/lucent_light_accent</color>
++    <color name="lucent_accent_dim">@color/lucent_light_accent</color>
++    <color name="lucent_light_accent_dim">#FF1F5295</color>
++    <color name="lucent_dark_accent_dim">#FF2C6CB8</color>
++    <color name="lucent_ripple">#14000000</color>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 0555d3f4a2..49ae3216b0 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -125,6 +125,13 @@
+     <string name="settings_start_page_minimal_sub">search and 4 sites only</string>
+     <string name="settings_start_full_short">standard</string>
+     <string name="settings_start_minimal_short">minimal</string>
++    <string name="settings_theme">Appearance</string>
++    <string name="settings_theme_system">Follow the system</string>
++    <string name="settings_theme_light">Light</string>
++    <string name="settings_theme_dark">Dark</string>
++    <string name="settings_theme_system_sub">Light or dark, as the phone is set</string>
++    <string name="settings_theme_light_sub">Always light</string>
++    <string name="settings_theme_dark_sub">Always dark</string>
+     <string name="settings_site_version">Site version</string>
+     <string name="settings_site_version_full_sub">full (desktop)</string>
+     <string name="settings_site_version_mobile_sub">mobile</string>
+diff --git a/UI/Android/src/main/res/values/themes.xml b/UI/Android/src/main/res/values/themes.xml
+index b6aa60b646..8d5f0301de 100644
+--- a/UI/Android/src/main/res/values/themes.xml
++++ b/UI/Android/src/main/res/values/themes.xml
+@@ -1,6 +1,6 @@
+ <resources xmlns:tools="http://schemas.android.com/tools">
+-    <!-- Базовая тема приложения: тёмная, в токенах Lucent UI. -->
+-    <style name="Theme.Ladybird" parent="Theme.MaterialComponents.NoActionBar">
++    <!-- Базовая тема приложения: светлая, в токенах Lucent UI. Ночная живёт в values-night. -->
++    <style name="Theme.Ladybird" parent="Theme.MaterialComponents.Light.NoActionBar">
+         <item name="colorPrimary">@color/lucent_accent</item>
+         <item name="colorPrimaryVariant">@color/lucent_accent_dim</item>
+         <item name="colorOnPrimary">@color/white</item>
+@@ -16,21 +16,21 @@
+         <item name="android:editTextBackground">@null</item>
+         <item name="windowActionBar">false</item>
+         <item name="windowNoTitle">true</item>
+-        <item name="android:windowLightStatusBar">false</item>
+-        <item name="android:windowLightNavigationBar">false</item>
++        <item name="android:windowLightStatusBar">true</item>
++        <item name="android:windowLightNavigationBar">true</item>
+     </style>
+ 
+     <!-- Оформление диалогов-«шторок» -->
+-    <style name="Theme.Ladybird.Sheet" parent="Theme.MaterialComponents.Dialog.Alert">
++    <style name="Theme.Ladybird.Sheet" parent="Theme.MaterialComponents.Light.Dialog.Alert">
+         <item name="android:windowBackground">@android:color/transparent</item>
+         <item name="android:windowIsFloating">false</item>
+         <item name="android:windowNoTitle">true</item>
+-        <item name="android:backgroundDimAmount">0.6</item>
++        <item name="android:backgroundDimAmount">0.4</item>
+         <item name="colorPrimary">@color/lucent_accent</item>
+         <item name="colorOnSurface">@color/lucent_text</item>
+         <item name="colorSurface">@color/lucent_sheet</item>
+         <item name="android:textColorPrimary">@color/lucent_text</item>
+         <item name="android:textColorSecondary">@color/lucent_dim</item>
+-        <item name="android:windowLightStatusBar">false</item>
++        <item name="android:windowLightStatusBar">true</item>
+     </style>
+ </resources>

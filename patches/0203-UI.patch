@@ -1,0 +1,112 @@
+From a77b762f6bdf1c87f2fa4c18d0535fad5e9969c2 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 17:41:49 +1000
+Subject: [PATCH 203/222] =?UTF-8?q?UI:=20=D1=81=D0=B2=D0=B0=D0=B9=D0=BF=20?=
+ =?UTF-8?q?=D0=BE=D1=82=20=D0=BA=D1=80=D0=B0=D1=8F=20=D1=8D=D0=BA=D1=80?=
+ =?UTF-8?q?=D0=B0=D0=BD=D0=B0=20=E2=80=94=20=D0=BD=D0=B0=D0=B7=D0=B0=D0=B4?=
+ =?UTF-8?q?=20=D0=BF=D0=BE=20=D0=B8=D1=81=D1=82=D0=BE=D1=80=D0=B8=D0=B8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Как в других мобильных браузерах: жест начинается у левого или правого края
+(24dp), при горизонтальном движении больше 64dp и заметно более горизонтальном,
+чем вертикальном, отменяем touch-контакт страницы и уводим вкладку назад
+(handleBack: история, а если её нет — обычный выход).
+
+Проверено на Moto: со страницы perm-test.html свайп от левого края возвращает
+на предыдущую страницу. Смоук 5/5.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  4 +++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 35 +++++++++++++++++++
+ 2 files changed, 39 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 183cc47528..adf27299cd 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -532,6 +532,10 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onFullscreenChanged = { fullscreen ->
+             runOnUiThread { setBrowserFullscreen(fullscreen) }
+         }
++        // Свайп от края экрана — назад по истории, как в мобильных браузерах.
++        tab.webView.onEdgeSwipeBack = {
++            runOnUiThread { handleBack() }
++        }
+         tab.webView.onProcessDied = {
+             runOnUiThread { handlePageProcessDied() }
+         }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 2919562fe8..cbc15ed07c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -478,6 +478,14 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var downX: Float = 0f
+     private var downY: Float = 0f
+ 
++    // Жест «назад» от края экрана, как в других мобильных браузерах.
++    var onEdgeSwipeBack: () -> Unit = {}
++    private var edgeSwipeCandidate = false
++    private var edgeSwipeConsumed = false
++    private var edgeSwipeStartX = 0f
++    private val edgeSwipeZone: Float get() = 24f * resources.displayMetrics.density
++    private val edgeSwipeDistance: Float get() = 64f * resources.displayMetrics.density
++
+     override fun onTouchEvent(event: MotionEvent): Boolean {
+         // Щипок двумя пальцами: пока палец не один, прокрутку не отправляем,
+         // а меняем масштаб страницы.
+@@ -536,6 +544,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 // Иначе движок видит зажатую кнопку на время всей прокрутки и залипает.
+                 downX = event.x
+                 downY = event.y
++                edgeSwipeCandidate = downX <= edgeSwipeZone || downX >= width - edgeSwipeZone
++                edgeSwipeConsumed = false
++                edgeSwipeStartX = downX
+ 
+                 // Долгое нажатие без движения — контекстное меню (как в мобильных браузерах).
+                 longPressX = event.x
+@@ -582,6 +593,21 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 lastTouchX = event.x
+                 velocityTracker?.addMovement(event)
+ 
++                // Свайп от края: уводим в историю назад, не отдавая жест странице.
++                if (edgeSwipeCandidate && !edgeSwipeConsumed) {
++                    val fromEdge = event.x - edgeSwipeStartX
++                    val vertical = abs(event.y - downY)
++                    if (abs(fromEdge) > edgeSwipeDistance && abs(fromEdge) > vertical * 1.5f) {
++                        edgeSwipeConsumed = true
++                        touchSlopReached = true
++                        viewImpl.touchEvent(3, event.x, event.y, event.rawX, event.rawY)
++                        touchContactCanceled = true
++                        return true
++                    }
++                }
++                if (edgeSwipeConsumed)
++                    return true
++
+                 if (!touchSlopReached) {
+                     if (abs(dy) < 8f && abs(dx) < 8f)
+                         return true
+@@ -618,6 +644,13 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+             MotionEvent.ACTION_UP -> {
+                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                 longPressRunnable = null
++                if (edgeSwipeConsumed) {
++                    edgeSwipeConsumed = false
++                    edgeSwipeCandidate = false
++                    touchSlopReached = false
++                    onEdgeSwipeBack()
++                    return true
++                }
+                 if (isSelecting) {
+                     isSelecting = false
+                     touchSlopReached = false
+@@ -654,6 +687,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+             MotionEvent.ACTION_CANCEL -> {
+                 longPressRunnable?.let { longPressHandler.removeCallbacks(it) }
+                 longPressRunnable = null
++                edgeSwipeConsumed = false
++                edgeSwipeCandidate = false
+                 if (isSelecting) {
+                     isSelecting = false
+                     viewImpl.mouseEvent(MotionEvent.ACTION_UP, event.x, event.y, event.rawX, event.rawY)

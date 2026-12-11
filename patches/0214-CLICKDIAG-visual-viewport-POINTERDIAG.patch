@@ -1,0 +1,82 @@
+From 31643bc2e098a821b7771bafc57e004cad9a87f3 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 21:48:19 +1000
+Subject: [PATCH 214/222] =?UTF-8?q?=D0=94=D0=B8=D0=B0=D0=B3=D0=BD=D0=BE?=
+ =?UTF-8?q?=D1=81=D1=82=D0=B8=D0=BA=D0=B0=20=D0=B2=D0=B2=D0=BE=D0=B4=D0=B0?=
+ =?UTF-8?q?:=20CLICKDIAG=20=D0=B8=20visual=20viewport=20=D0=B2=20POINTERDI?=
+ =?UTF-8?q?AG?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ВРЕМЕННО, убрать после разбора (план _memory/tasks/youtube-input-sync-fix.md).
+CLICKDIAG печатает текст узлов down/up/click, scroll_y, pos_y и bounding rect
+цели; POINTERDIAG — ещё и visual viewport offset/scale.
+
+Данные на стенде: down/up/click = «строка 8», которую хит-тест видит с
+viewport-верхом −69.6 и высотой 156.8 CSS (то есть строки в движке 156.8 CSS при
+140 CSS в разметке страницы: движок держит масштаб ~1.12), при этом тап пришёл с
+pos_y=362 и scroll_y=1237. Значит хит-тест сопоставляет точку и содержимое по
+другим единицам — расхождение ≈430 CSS по содержимому. visual viewport offset=0,
+scale=1. Смоук 5/5.
+---
+ Libraries/LibWeb/Page/EventHandler.cpp | 38 ++++++++++++++++++++++++--
+ 1 file changed, 36 insertions(+), 2 deletions(-)
+
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index 8bbad0dc6e..c07680a97d 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -5109,9 +5109,12 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+     // POINTERDIAG: временная диагностика — что видит обработчик pointer/touch-событий.
+     {
+         auto offset = m_navigable->viewport_scroll_offset();
+-        warnln("POINTERDIAG: type={} pos=({} {}) scroll=({} {}) pid={}",
++        auto visual_offset = document->visual_viewport()->offset();
++        warnln("POINTERDIAG: type={} pos=({} {}) scroll=({} {}) visual_off=({} {}) scale={} pid={}",
+             static_cast<int>(input.type), visual_viewport_position.x().to_double(), visual_viewport_position.y().to_double(),
+-            offset.x().to_double(), offset.y().to_double(), properties->pointer_id);
++            offset.x().to_double(), offset.y().to_double(),
++            visual_offset.x().to_double(), visual_offset.y().to_double(),
++            document->visual_viewport()->scale(), properties->pointer_id);
+     }
+ 
+     auto it = m_additional_pointers.find(properties->pointer_id);
+@@ -5522,6 +5525,37 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+             return EventResult::Handled;
+         if (name == UIEvents::EventNames::pointerup && input.button == UIEvents::MouseButton::Primary && !pointer.suppress_click) {
+             auto click_target = target_for_click_event(pointer.down_target.ptr().ptr(), *target, capture_target);
++            // CLICKDIAG: временная диагностика — на какой узел уходит клик и что было в down/up.
++            {
++                auto describe = [](GC::Ptr<DOM::Node> node) -> ByteString {
++                    if (!node)
++                        return "null";
++                    auto text = node->text_content();
++                    if (text.has_value()) {
++                        auto value = text->to_utf8();
++                        auto view = value.bytes_as_string_view();
++                        return view.length() > 24 ? ByteString { view.substring_view(0, 24) } : ByteString { view };
++                    }
++                    return ByteString::formatted("<{}>", node->node_name());
++                };
++                auto rect_of = [&](GC::Ptr<DOM::Node> node) -> ByteString {
++                    if (!node)
++                        return "null";
++                    auto* element = as_if<DOM::Element>(node.ptr());
++                    if (!element)
++                        return "not-element";
++                    auto rect = element->get_bounding_client_rect();
++                    return ByteString::formatted("top={} h={}", rect.top(), rect.height());
++                };
++                warnln("CLICKDIAG: down=[{}] up=[{}] click=[{}] scroll_y={} pos_y={} down_rect={} click_rect={}",
++                    describe(pointer.down_target.ptr().ptr()),
++                    describe(*target),
++                    describe(click_target),
++                    m_navigable->viewport_scroll_offset().y().to_double(),
++                    visual_viewport_position.y().to_double(),
++                    rect_of(pointer.down_target.ptr().ptr()),
++                    rect_of(click_target));
++            }
+             if (click_target) {
+                 document->update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseUp);
+                 auto click_coordinates = coordinates;

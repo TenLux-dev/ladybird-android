@@ -1,0 +1,665 @@
+From ae7bc70fa227a1e901a22906a838365735a22546 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 14:41:46 +1000
+Subject: [PATCH 188/222] =?UTF-8?q?UI:=20=D1=83=D0=B2=D0=B5=D0=B4=D0=BE?=
+ =?UTF-8?q?=D0=BC=D0=BB=D0=B5=D0=BD=D0=B8=D1=8F=20=D1=81=D0=B0=D0=B9=D1=82?=
+ =?UTF-8?q?=D0=BE=D0=B2=20=D0=B4=D0=BE=D1=85=D0=BE=D0=B4=D1=8F=D1=82=20?=
+ =?UTF-8?q?=D0=B4=D0=BE=20=D1=81=D0=B8=D1=81=D1=82=D0=B5=D0=BC=D0=BD=D0=BE?=
+ =?UTF-8?q?=D0=B9=20=D1=88=D1=82=D0=BE=D1=80=D0=BA=D0=B8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Разрешение на уведомления спрашивали, но дальше движок использовал заглушку:
+show() сразу отдавал ошибку, поэтому new Notification(...) на странице ничего не
+показывал.
+
+Что сделано:
+- AndroidNotificationBackend: показ и закрытие уведомления, клик и смахивание
+  возвращаются в движок; os_authorization_is_undetermined для Android 13+;
+- NotificationBridge.kt: канал site-notifications, NotificationManager, PendingIntent
+  на открытие браузера и на смахивание (NotificationDismissReceiver);
+- LadybirdActivity: бэкенд подменяется сразу после создания Application, а клик
+  по уведомлению доходит до движка через EXTRA_NOTIFICATION_ID;
+- JNI: класс и объект моста кешируются global ref (локальная ссылка в GetMethodID
+  роняет ART), DeleteLocalRef для глобального класса убран.
+
+Проверено на Moto: страница просит разрешение → «Разрешить» → в системной шторке
+появляется уведомление «Привет с сайта» / «Это уведомление из движка Ladybird».
+Смоук 5/5.
+---
+ UI/Android/CMakeLists.txt                     |   1 +
+ UI/Android/src/main/AndroidManifest.xml       |   4 +
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |   7 +
+ .../main/cpp/NotificationBackendAndroid.cpp   | 176 ++++++++++++++++++
+ .../src/main/cpp/NotificationBackendAndroid.h |  29 +++
+ UI/Android/src/main/cpp/NotificationBridge.kt | 129 +++++++++++++
+ .../main/cpp/NotificationDismissReceiver.kt   |  14 ++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  16 ++
+ .../tenlux/ladybird/NotificationBridge.kt     | 129 +++++++++++++
+ .../ladybird/NotificationDismissReceiver.kt   |  14 ++
+ 10 files changed, 519 insertions(+)
+ create mode 100755 UI/Android/src/main/cpp/NotificationBackendAndroid.cpp
+ create mode 100755 UI/Android/src/main/cpp/NotificationBackendAndroid.h
+ create mode 100755 UI/Android/src/main/cpp/NotificationBridge.kt
+ create mode 100755 UI/Android/src/main/cpp/NotificationDismissReceiver.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/NotificationBridge.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/NotificationDismissReceiver.kt
+
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index bfee9cfbe9..16e6d59d56 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -2,6 +2,7 @@ add_library(ladybird SHARED
+     src/main/cpp/LadybirdActivity.cpp
+     src/main/cpp/WebViewImplementationNative.cpp
+     src/main/cpp/GeolocationProviderAndroid.cpp
++    src/main/cpp/NotificationBackendAndroid.cpp
+     src/main/cpp/WebViewImplementationNativeJNI.cpp
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 1d440639f0..79dcdbacdc 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -125,6 +125,10 @@
+             android:enabled="true"
+             android:exported="false"
+             android:process=":AudioServer" />
++        <receiver
++            android:name=".NotificationDismissReceiver"
++            android:exported="false" />
++
+     </application>
+ 
+ </manifest>
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 76825efe6f..9a9417a8b7 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -25,6 +25,8 @@
+ #include <LibWebView/Application.h>
+ #include <LibCore/GeolocationProvider.h>
+ #include "GeolocationProviderAndroid.h"
++#include "NotificationBackendAndroid.h"
++#include <LibWebView/NotificationManager.h>
+ #include <LibWebView/Utilities.h>
+ 
+ namespace Ladybird {
+@@ -309,6 +311,11 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     s_application = application_or_error.release_value();
+     static_cast<Application&>(*s_application).install_download_observer();
+ 
++    // Уведомления сайтов: заменяем заглушку движка на системную шторку Android.
++    auto notification_backend = adopt_own(*new Ladybird::AndroidNotificationBackend());
++    Ladybird::AndroidNotificationBackend::set_instance(notification_backend.ptr());
++    WebView::NotificationManager::the().set_backend(move(notification_backend));
++
+     s_main_event_loop = Core::EventLoop::current_weak();
+     s_initialized = true;
+ /*     warnln("ANDROID uiloop: главный цикл сохранён для execMainEventLoop"); */
+diff --git a/UI/Android/src/main/cpp/NotificationBackendAndroid.cpp b/UI/Android/src/main/cpp/NotificationBackendAndroid.cpp
+new file mode 100755
+index 0000000000..b3ef7a98fc
+--- /dev/null
++++ b/UI/Android/src/main/cpp/NotificationBackendAndroid.cpp
+@@ -0,0 +1,176 @@
++#include "NotificationBackendAndroid.h"
++#include "JNIHelpers.h"
++
++#include <AK/Format.h>
++#include <AK/String.h>
++#include <jni.h>
++
++namespace Ladybird {
++
++static jobject s_notification_bridge_instance = nullptr;
++static jclass s_notification_bridge_class = nullptr;
++static AndroidNotificationBackend* s_backend_instance = nullptr;
++
++static jclass notification_bridge_class()
++{
++    // Класс кешируем как global ref: локальная ссылка живёт до конца JNI-вызова,
++    // а метод ищется позже — с висячей ссылкой ART падает в GetMethodID.
++    if (!s_notification_bridge_instance)
++        return nullptr;
++    return s_notification_bridge_class;
++}
++
++AndroidNotificationBackend* AndroidNotificationBackend::instance()
++{
++    return s_backend_instance;
++}
++
++void AndroidNotificationBackend::set_instance(AndroidNotificationBackend* backend)
++{
++    s_backend_instance = backend;
++}
++
++void AndroidNotificationBackend::show(WebView::PlatformNotification const& notification)
++{
++    JavaEnvironment env(global_vm);
++    auto* cls = notification_bridge_class();
++    if (!cls) {
++        if (on_failed)
++            on_failed(notification.id);
++        return;
++    }
++    auto* method = env.get()->GetMethodID(cls, "show", "(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z");
++    if (!method) {
++        env.get()->ExceptionClear();
++        if (on_failed)
++            on_failed(notification.id);
++        return;
++    }
++
++    auto title = env.jstring_from_ak_string(notification.data.title.to_utf8());
++    auto body = env.jstring_from_ak_string(notification.data.body.to_utf8());
++    auto attribution = env.jstring_from_ak_string(notification.attribution);
++    auto shown = env.get()->CallBooleanMethod(s_notification_bridge_instance, method,
++        static_cast<jlong>(notification.id), title, body, attribution);
++    env.get()->DeleteLocalRef(title);
++    env.get()->DeleteLocalRef(body);
++    env.get()->DeleteLocalRef(attribution);
++    if (!shown) {
++        if (on_failed)
++            on_failed(notification.id);
++        return;
++    }
++    // Kotlin сразу сообщает показ через nativeShown; здесь добиваем для случая,
++    // когда платформа не присылает колбэк.
++    if (on_shown)
++        on_shown(notification.id);
++}
++
++void AndroidNotificationBackend::close(u64 id)
++{
++    JavaEnvironment env(global_vm);
++    auto* cls = notification_bridge_class();
++    if (!cls)
++        return;
++    auto* method = env.get()->GetMethodID(cls, "close", "(J)V");
++    if (!method) {
++        env.get()->ExceptionClear();
++        return;
++    }
++    env.get()->CallVoidMethod(s_notification_bridge_instance, method, static_cast<jlong>(id));
++    if (env.get()->ExceptionCheck())
++        env.get()->ExceptionClear();
++    if (on_closed)
++        on_closed(id, ByUser::No);
++}
++
++bool AndroidNotificationBackend::os_authorization_is_undetermined() const
++{
++    JavaEnvironment env(global_vm);
++    auto* cls = notification_bridge_class();
++    if (!cls)
++        return false;
++    auto* method = env.get()->GetMethodID(cls, "osAuthorizationUndetermined", "()Z");
++    if (!method) {
++        env.get()->ExceptionClear();
++        return false;
++    }
++    auto result = env.get()->CallBooleanMethod(s_notification_bridge_instance, method);
++    if (env.get()->ExceptionCheck()) {
++        env.get()->ExceptionClear();
++        return false;
++    }
++    return result == JNI_TRUE;
++}
++
++void AndroidNotificationBackend::dispatch_shown(u64 id)
++{
++    if (s_backend_instance && s_backend_instance->on_shown)
++        s_backend_instance->on_shown(id);
++}
++
++void AndroidNotificationBackend::dispatch_failed(u64 id)
++{
++    if (s_backend_instance && s_backend_instance->on_failed)
++        s_backend_instance->on_failed(id);
++}
++
++void AndroidNotificationBackend::dispatch_clicked(u64 id)
++{
++    if (s_backend_instance && s_backend_instance->on_clicked)
++        s_backend_instance->on_clicked(id);
++}
++
++void AndroidNotificationBackend::dispatch_closed(u64 id, bool by_user)
++{
++    if (s_backend_instance && s_backend_instance->on_closed)
++        s_backend_instance->on_closed(id, by_user ? WebView::NotificationBackend::ByUser::Yes : WebView::NotificationBackend::ByUser::No);
++}
++
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeRegister(JNIEnv* env, jobject thiz);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeShown(JNIEnv*, jobject, jlong);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeFailed(JNIEnv*, jobject, jlong);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeClicked(JNIEnv*, jobject, jlong);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeClosed(JNIEnv*, jobject, jlong, jboolean);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeRegister(JNIEnv* env, jobject thiz)
++{
++    if (Ladybird::s_notification_bridge_instance)
++        return;
++    Ladybird::s_notification_bridge_instance = env->NewGlobalRef(thiz);
++    auto* cls = env->GetObjectClass(thiz);
++    Ladybird::s_notification_bridge_class = reinterpret_cast<jclass>(env->NewGlobalRef(cls));
++    env->DeleteLocalRef(cls);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeShown(JNIEnv*, jobject, jlong id)
++{
++    Ladybird::AndroidNotificationBackend::dispatch_shown(static_cast<u64>(id));
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeFailed(JNIEnv*, jobject, jlong id)
++{
++    Ladybird::AndroidNotificationBackend::dispatch_failed(static_cast<u64>(id));
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeClicked(JNIEnv*, jobject, jlong id)
++{
++    Ladybird::AndroidNotificationBackend::dispatch_clicked(static_cast<u64>(id));
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_NotificationBridge_nativeClosed(JNIEnv*, jobject, jlong id, jboolean by_user)
++{
++    Ladybird::AndroidNotificationBackend::dispatch_closed(static_cast<u64>(id), by_user == JNI_TRUE);
++}
+diff --git a/UI/Android/src/main/cpp/NotificationBackendAndroid.h b/UI/Android/src/main/cpp/NotificationBackendAndroid.h
+new file mode 100755
+index 0000000000..9d76886ace
+--- /dev/null
++++ b/UI/Android/src/main/cpp/NotificationBackendAndroid.h
+@@ -0,0 +1,29 @@
++#pragma once
++
++#include <LibWebView/NotificationBackend.h>
++
++namespace Ladybird {
++
++// Показ уведомлений сайта через системную шторку Android.
++class AndroidNotificationBackend final : public WebView::NotificationBackend {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    AndroidNotificationBackend() = default;
++    virtual ~AndroidNotificationBackend() override = default;
++
++    virtual void show(WebView::PlatformNotification const&) override;
++    virtual void close(u64 id) override;
++    virtual bool os_authorization_is_undetermined() const override;
++
++    // Вызываются из JNI, когда пользователь взаимодействует с уведомлением.
++    static void dispatch_shown(u64 id);
++    static void dispatch_failed(u64 id);
++    static void dispatch_clicked(u64 id);
++    static void dispatch_closed(u64 id, bool by_user);
++
++    static AndroidNotificationBackend* instance();
++    static void set_instance(AndroidNotificationBackend*);
++};
++
++}
+diff --git a/UI/Android/src/main/cpp/NotificationBridge.kt b/UI/Android/src/main/cpp/NotificationBridge.kt
+new file mode 100755
+index 0000000000..77118f4254
+--- /dev/null
++++ b/UI/Android/src/main/cpp/NotificationBridge.kt
+@@ -0,0 +1,129 @@
++package tech.tenlux.ladybird
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import android.os.Build
++
++/**
++ * Мост к системной шторке Android для уведомлений сайтов.
++ * Нативные методы вызываются из C++ (NotificationBackendAndroid.cpp).
++ */
++object NotificationBridge {
++    const val EXTRA_NOTIFICATION_ID = "web_notification_id"
++    private const val CHANNEL_ID = "site-notifications"
++
++    private var appContext: Context? = null
++    private var manager: NotificationManager? = null
++
++    fun attach(context: Context) {
++        appContext = context.applicationContext
++        manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
++        createChannel()
++        nativeRegister()
++    }
++
++    private fun createChannel() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
++            return
++        val channel = NotificationChannel(
++            CHANNEL_ID,
++            "Site notifications",
++            NotificationManager.IMPORTANCE_DEFAULT,
++        ).apply {
++            description = "Notifications from websites"
++        }
++        manager?.createNotificationChannel(channel)
++    }
++
++    /** Показывает уведомление сайта; false — показать не удалось. */
++    fun show(id: Long, title: String, body: String, attribution: String): Boolean {
++        val context = appContext ?: return false
++        val systemManager = manager ?: return false
++        if (!mayShowNotifications(context))
++            return false
++        return try {
++            val notification = Notification.Builder(context, CHANNEL_ID)
++                .setSmallIcon(R.drawable.ic_lock)
++                .setContentTitle(title.ifEmpty { attribution })
++                .setContentText(body)
++                .setSubText(attribution)
++                .setAutoCancel(true)
++                .setContentIntent(clickIntent(context, id))
++                .setDeleteIntent(dismissIntent(context, id))
++                .build()
++            systemManager.notify(notificationTag(id), id.toInt(), notification)
++            nativeShown(id)
++            true
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdNotify", "не показать уведомление: $error")
++            nativeFailed(id)
++            false
++        }
++    }
++
++    fun close(id: Long) {
++        manager?.cancel(notificationTag(id), id.toInt())
++    }
++
++    fun closeFromUser(id: Long) {
++        close(id)
++    }
++
++    /** Вызывается из Activity, когда пользователь тапнул по уведомлению. */
++    fun handleClick(id: Long) {
++        close(id)
++        nativeClicked(id)
++    }
++
++    /** Вызывается из BroadcastReceiver, когда пользователь смахнул уведомление. */
++    fun handleDismiss(id: Long) {
++        nativeClosed(id, true)
++    }
++
++    private fun mayShowNotifications(context: Context): Boolean {
++        return if (Build.VERSION.SDK_INT >= 33)
++            context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED
++        else
++            true
++    }
++
++    fun osAuthorizationUndetermined(): Boolean {
++        if (Build.VERSION.SDK_INT < 33)
++            return false
++        val context = appContext ?: return false
++        return context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") !=
++            android.content.pm.PackageManager.PERMISSION_GRANTED
++    }
++
++    private fun notificationTag(id: Long): String = "site-$id"
++
++    private fun clickIntent(context: Context, id: Long): PendingIntent {
++        val intent = Intent(context, LadybirdActivity::class.java).apply {
++            action = Intent.ACTION_VIEW
++            putExtra(EXTRA_NOTIFICATION_ID, id)
++            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
++        }
++        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++        return PendingIntent.getActivity(context, id.toInt(), intent, flags)
++    }
++
++    private fun dismissIntent(context: Context, id: Long): PendingIntent {
++        val intent = Intent(context, NotificationDismissReceiver::class.java).apply {
++            putExtra(EXTRA_NOTIFICATION_ID, id)
++        }
++        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++        return PendingIntent.getBroadcast(context, id.toInt(), intent, flags)
++    }
++
++    // --- методы, реализованные в C++ ---
++
++    private external fun nativeRegister()
++    private external fun nativeShown(id: Long)
++    private external fun nativeFailed(id: Long)
++    private external fun nativeClicked(id: Long)
++    private external fun nativeClosed(id: Long, byUser: Boolean)
++}
+diff --git a/UI/Android/src/main/cpp/NotificationDismissReceiver.kt b/UI/Android/src/main/cpp/NotificationDismissReceiver.kt
+new file mode 100755
+index 0000000000..527034e08b
+--- /dev/null
++++ b/UI/Android/src/main/cpp/NotificationDismissReceiver.kt
+@@ -0,0 +1,14 @@
++package tech.tenlux.ladybird
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++
++/** Пользователь смахнул уведомление сайта: сообщаем движку, что оно закрыто. */
++class NotificationDismissReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent) {
++        val id = intent.getLongExtra(NotificationBridge.EXTRA_NOTIFICATION_ID, -1L)
++        if (id >= 0)
++            NotificationBridge.handleDismiss(id)
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index a18abd44cc..a1aace899e 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -253,10 +253,19 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         // Геолокация: мост к LocationManager нужен до initNativeCode.
+         LocationBridge.attach(applicationContext)
++        NotificationBridge.attach(applicationContext)
+ 
+         val userDir = applicationContext.getExternalFilesDir(null)!!.absolutePath;
+         initNativeCode(resourceDir, "Ladybird", timerService, userDir)
+ 
++        // Запуск по тапу на уведомлении сайта.
++        intent?.getLongExtra(NotificationBridge.EXTRA_NOTIFICATION_ID, -1L)?.let { id ->
++            if (id >= 0) {
++                intent.removeExtra(NotificationBridge.EXTRA_NOTIFICATION_ID)
++                NotificationBridge.handleClick(id)
++            }
++        }
++
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)
+ 
+@@ -1280,6 +1289,13 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     override fun onNewIntent(intent: Intent) {
+         super.onNewIntent(intent)
++        // Тап по уведомлению сайта: сообщаем движку и закрываем его.
++        intent?.getLongExtra(NotificationBridge.EXTRA_NOTIFICATION_ID, -1L)?.let { id ->
++            if (id >= 0) {
++                intent.removeExtra(NotificationBridge.EXTRA_NOTIFICATION_ID)
++                NotificationBridge.handleClick(id)
++            }
++        }
+         setIntent(intent)
+         // Ссылка из другого приложения открывается в активной вкладке.
+         val url = resolveUserInput(intent.dataString ?: return)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationBridge.kt
+new file mode 100755
+index 0000000000..77118f4254
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationBridge.kt
+@@ -0,0 +1,129 @@
++package tech.tenlux.ladybird
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.PendingIntent
++import android.content.Context
++import android.content.Intent
++import android.os.Build
++
++/**
++ * Мост к системной шторке Android для уведомлений сайтов.
++ * Нативные методы вызываются из C++ (NotificationBackendAndroid.cpp).
++ */
++object NotificationBridge {
++    const val EXTRA_NOTIFICATION_ID = "web_notification_id"
++    private const val CHANNEL_ID = "site-notifications"
++
++    private var appContext: Context? = null
++    private var manager: NotificationManager? = null
++
++    fun attach(context: Context) {
++        appContext = context.applicationContext
++        manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
++        createChannel()
++        nativeRegister()
++    }
++
++    private fun createChannel() {
++        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
++            return
++        val channel = NotificationChannel(
++            CHANNEL_ID,
++            "Site notifications",
++            NotificationManager.IMPORTANCE_DEFAULT,
++        ).apply {
++            description = "Notifications from websites"
++        }
++        manager?.createNotificationChannel(channel)
++    }
++
++    /** Показывает уведомление сайта; false — показать не удалось. */
++    fun show(id: Long, title: String, body: String, attribution: String): Boolean {
++        val context = appContext ?: return false
++        val systemManager = manager ?: return false
++        if (!mayShowNotifications(context))
++            return false
++        return try {
++            val notification = Notification.Builder(context, CHANNEL_ID)
++                .setSmallIcon(R.drawable.ic_lock)
++                .setContentTitle(title.ifEmpty { attribution })
++                .setContentText(body)
++                .setSubText(attribution)
++                .setAutoCancel(true)
++                .setContentIntent(clickIntent(context, id))
++                .setDeleteIntent(dismissIntent(context, id))
++                .build()
++            systemManager.notify(notificationTag(id), id.toInt(), notification)
++            nativeShown(id)
++            true
++        } catch (error: Exception) {
++            android.util.Log.w("LadybirdNotify", "не показать уведомление: $error")
++            nativeFailed(id)
++            false
++        }
++    }
++
++    fun close(id: Long) {
++        manager?.cancel(notificationTag(id), id.toInt())
++    }
++
++    fun closeFromUser(id: Long) {
++        close(id)
++    }
++
++    /** Вызывается из Activity, когда пользователь тапнул по уведомлению. */
++    fun handleClick(id: Long) {
++        close(id)
++        nativeClicked(id)
++    }
++
++    /** Вызывается из BroadcastReceiver, когда пользователь смахнул уведомление. */
++    fun handleDismiss(id: Long) {
++        nativeClosed(id, true)
++    }
++
++    private fun mayShowNotifications(context: Context): Boolean {
++        return if (Build.VERSION.SDK_INT >= 33)
++            context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED
++        else
++            true
++    }
++
++    fun osAuthorizationUndetermined(): Boolean {
++        if (Build.VERSION.SDK_INT < 33)
++            return false
++        val context = appContext ?: return false
++        return context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") !=
++            android.content.pm.PackageManager.PERMISSION_GRANTED
++    }
++
++    private fun notificationTag(id: Long): String = "site-$id"
++
++    private fun clickIntent(context: Context, id: Long): PendingIntent {
++        val intent = Intent(context, LadybirdActivity::class.java).apply {
++            action = Intent.ACTION_VIEW
++            putExtra(EXTRA_NOTIFICATION_ID, id)
++            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
++        }
++        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++        return PendingIntent.getActivity(context, id.toInt(), intent, flags)
++    }
++
++    private fun dismissIntent(context: Context, id: Long): PendingIntent {
++        val intent = Intent(context, NotificationDismissReceiver::class.java).apply {
++            putExtra(EXTRA_NOTIFICATION_ID, id)
++        }
++        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
++        return PendingIntent.getBroadcast(context, id.toInt(), intent, flags)
++    }
++
++    // --- методы, реализованные в C++ ---
++
++    private external fun nativeRegister()
++    private external fun nativeShown(id: Long)
++    private external fun nativeFailed(id: Long)
++    private external fun nativeClicked(id: Long)
++    private external fun nativeClosed(id: Long, byUser: Boolean)
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationDismissReceiver.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationDismissReceiver.kt
+new file mode 100755
+index 0000000000..527034e08b
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationDismissReceiver.kt
+@@ -0,0 +1,14 @@
++package tech.tenlux.ladybird
++
++import android.content.BroadcastReceiver
++import android.content.Context
++import android.content.Intent
++
++/** Пользователь смахнул уведомление сайта: сообщаем движку, что оно закрыто. */
++class NotificationDismissReceiver : BroadcastReceiver() {
++    override fun onReceive(context: Context, intent: Intent) {
++        val id = intent.getLongExtra(NotificationBridge.EXTRA_NOTIFICATION_ID, -1L)
++        if (id >= 0)
++            NotificationBridge.handleDismiss(id)
++    }
++}

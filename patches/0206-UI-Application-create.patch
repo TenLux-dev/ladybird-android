@@ -1,0 +1,44 @@
+From 00a3a1d67150ef45a1a01f61365fb9c9154c4185 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 18:09:28 +1000
+Subject: [PATCH 206/222] =?UTF-8?q?UI:=20=D0=BC=D0=B5=D0=B4=D0=B8=D0=B0-?=
+ =?UTF-8?q?=D1=81=D0=B5=D1=81=D1=81=D0=B8=D1=8F=20=D0=B7=D0=B0=D1=80=D0=B0?=
+ =?UTF-8?q?=D0=B1=D0=BE=D1=82=D0=B0=D0=BB=D0=B0=20=E2=80=94=20=D1=83=D1=81?=
+ =?UTF-8?q?=D1=82=D0=B0=D0=BD=D0=BE=D0=B2=D0=BA=D0=B0=20=D0=B1=D1=8D=D0=BA?=
+ =?UTF-8?q?=D0=B5=D0=BD=D0=B4=D0=B0=20=D0=BF=D0=BE=D1=81=D0=BB=D0=B5=20App?=
+ =?UTF-8?q?lication::create?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Медиа-бэкенд ставится в Application::execute(), а Android-порт execute() не
+вызывает: своя активация и свой цикл событий. Поэтому бэкенд никогда не
+подключался и уведомление не появлялось.
+
+Ставим его в initNativeCode сразу после Application::create (через базовый класс,
+чтобы не трогать доступ у нашего Application).
+
+Проверено на Moto: страница с <audio> и воспроизведением даёт живую медиа-сессию
+(dumpsys media_session: LadybirdPage, active=true) и уведомление в шторке
+(MediaStyle, 3 действия) с названием страницы. Смоук 5/5.
+---
+ UI/Android/src/main/cpp/LadybirdActivity.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index dee5a4e9b7..4f67b8b70d 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -349,6 +349,12 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     s_application = application_or_error.release_value();
+     static_cast<Application&>(*s_application).install_download_observer();
+ 
++    // Медиа-сессия: апстрим ставит бэкенд в Application::execute(), а Android-порт
++    // execute() не вызывает, поэтому ставим здесь.
++    // Вызовы через базовый класс: у нашего Application эти члены объявлены в закрытой части.
++    static_cast<WebView::Application&>(*s_application).set_media_session_platform_backend(
++        static_cast<WebView::Application&>(*s_application).create_media_session_platform_backend());
++
+     // Уведомления сайтов: заменяем заглушку движка на системную шторку Android.
+     auto notification_backend = adopt_own(*new Ladybird::AndroidNotificationBackend());
+     Ladybird::AndroidNotificationBackend::set_instance(notification_backend.ptr());

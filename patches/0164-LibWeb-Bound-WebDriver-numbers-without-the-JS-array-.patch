@@ -1,0 +1,45 @@
+From b50bbe879ce9815433005b1eb565fe4252e28bcf Mon Sep 17 00:00:00 2001
+From: Andreas Kling <andreas@ladybird.org>
+Date: Mon, 7 Dec 2026 12:29:12 +0100
+Subject: [PATCH 164/222] LibWeb: Bound WebDriver numbers without the JS
+ array-like limit
+
+Reading a number property of a WebDriver payload checked that it is a
+safe integer against the largest array-like index of LibJS, which is
+the same value. WebDriver now names that bound itself.
+
+(cherry picked from commit 4e200b4c33e364c8318a9c0a7fe9f56499e056d3)
+---
+ Libraries/LibWeb/WebDriver/Properties.h | 8 +++++---
+ 1 file changed, 5 insertions(+), 3 deletions(-)
+
+diff --git a/Libraries/LibWeb/WebDriver/Properties.h b/Libraries/LibWeb/WebDriver/Properties.h
+index 07f11f2fd4..254bcb7508 100644
+--- a/Libraries/LibWeb/WebDriver/Properties.h
++++ b/Libraries/LibWeb/WebDriver/Properties.h
+@@ -10,7 +10,6 @@
+ #include <AK/JsonObject.h>
+ #include <AK/JsonValue.h>
+ #include <AK/String.h>
+-#include <LibJS/Runtime/Value.h>
+ #include <LibWebCommon/WebDriver/Error.h>
+ 
+ namespace Web::WebDriver {
+@@ -24,12 +23,15 @@ static ErrorOr<PropertyType, WebDriver::Error> get_property(JsonObject const& pa
+         return WebDriver::Error::from_code(ErrorCode::InvalidArgument, MUST(String::formatted("No property called '{}' present", key)));
+ 
+     auto is_safe_number = []<typename T>(T value) {
++        // NB: A safe integer is one that a double holds exactly, from -(2^53 - 1) to 2^53 - 1.
++        static constexpr u64 max_safe_integer = (1ull << 53) - 1;
++
+         if constexpr (sizeof(T) >= 8) {
+-            if (value > static_cast<T>(JS::MAX_ARRAY_LIKE_INDEX))
++            if (value > static_cast<T>(max_safe_integer))
+                 return false;
+ 
+             if constexpr (IsSigned<T>) {
+-                if (value < -static_cast<T>(JS::MAX_ARRAY_LIKE_INDEX))
++                if (value < -static_cast<T>(max_safe_integer))
+                     return false;
+             }
+         }

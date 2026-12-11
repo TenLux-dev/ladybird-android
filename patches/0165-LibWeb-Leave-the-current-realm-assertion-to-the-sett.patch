@@ -1,0 +1,37 @@
+From e9031c44d4bfb36b9b03251c10f803a4a8659bbd Mon Sep 17 00:00:00 2001
+From: Andreas Kling <andreas@ladybird.org>
+Date: Mon, 7 Dec 2026 12:19:32 +0100
+Subject: [PATCH 165/222] LibWeb: Leave the current realm assertion to the
+ settings object
+
+Resolving a module specifier without a referring script asserted that
+there is a current realm through the C++ VM, right before taking the
+current settings object, which asserts the same.
+
+(cherry picked from commit db2ee458f6bc19c5bdea0def1b847ae83f6ed26d)
+---
+ Libraries/LibWeb/HTML/Scripting/Fetching.cpp | 4 +---
+ 1 file changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/Libraries/LibWeb/HTML/Scripting/Fetching.cpp b/Libraries/LibWeb/HTML/Scripting/Fetching.cpp
+index b9c814b249..4d80418e9a 100644
+--- a/Libraries/LibWeb/HTML/Scripting/Fetching.cpp
++++ b/Libraries/LibWeb/HTML/Scripting/Fetching.cpp
+@@ -191,8 +191,6 @@ Utf16String module_type_from_module_request(JS::ModuleRequest const& module_requ
+ // https://html.spec.whatwg.org/multipage/webappapis.html#resolve-a-module-specifier
+ WebIDL::ExceptionOr<URL::URL> resolve_module_specifier(Optional<Script&> referring_script, Utf16View specifier)
+ {
+-    auto& vm = JS::VM::the();
+-
+     // 1. Let settingsObject and baseURL be null.
+     GC::Ptr<EnvironmentSettingsObject> settings_object;
+     Optional<URL::URL> base_url;
+@@ -208,7 +206,7 @@ WebIDL::ExceptionOr<URL::URL> resolve_module_specifier(Optional<Script&> referri
+     // 3. Otherwise:
+     else {
+         // 1. Assert: there is a current realm.
+-        VERIFY(vm.current_realm());
++        // NB: current_settings_object() asserts this.
+ 
+         // 2. Set settingsObject to the current settings object.
+         settings_object = current_settings_object();

@@ -1,0 +1,35 @@
+From 1a7d974ffad409c07baef74f9ee9caf0890539f5 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 22:30:54 +1000
+Subject: [PATCH 215/222] =?UTF-8?q?=D0=94=D0=B8=D0=B0=D0=B3=D0=BD=D0=BE?=
+ =?UTF-8?q?=D1=81=D1=82=D0=B8=D0=BA=D0=B0:=20dpq/v=D1=8C=D1=8E=D0=BF=D0=BE?=
+ =?UTF-8?q?=D1=80=D1=82=20=D0=B2=20CLICKDIAG=20(=D0=B2=D1=80=D0=B5=D0=BC?=
+ =?UTF-8?q?=D0=B5=D0=BD=D0=BD=D1=8B=D0=B5=20=D0=BB=D0=BE=D0=B3=D0=B8)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+CLICKDIAG теперь печатает dpr, размер вьюпорта в CSS и bounding rect цели.
+Данные: dpr=2.5, viewport 432x914, зума нет (156.8 CSS = 140 + padding 16 +
+border 1), а первый тап после инерции всё равно уходит в строку выше на 2–3.
+Смоук 5/5.
+---
+ Libraries/LibWeb/Page/EventHandler.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index c07680a97d..5b85b0d4ce 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -5547,7 +5547,10 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
+                     auto rect = element->get_bounding_client_rect();
+                     return ByteString::formatted("top={} h={}", rect.top(), rect.height());
+                 };
+-                warnln("CLICKDIAG: down=[{}] up=[{}] click=[{}] scroll_y={} pos_y={} down_rect={} click_rect={}",
++                auto viewport = m_navigable->viewport_rect();
++                warnln("CLICKDIAG: dpr={} viewport_css=({}x{}) down=[{}] up=[{}] click=[{}] scroll_y={} pos_y={} down_rect={} click_rect={}",
++                    m_navigable->page().client().device_pixels_per_css_pixel(),
++                    viewport.width().to_double(), viewport.height().to_double(),
+                     describe(pointer.down_target.ptr().ptr()),
+                     describe(*target),
+                     describe(click_target),

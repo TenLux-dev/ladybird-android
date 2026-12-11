@@ -1,0 +1,28 @@
+From df289b5edbc64958681fc61ee6eb92201fe27d72 Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Fri, 11 Dec 2026 03:01:19 +1000
+Subject: [PATCH 168/222] LibMediaCodecs: keep the video frame pool budget
+ phone-sized on Android
+
+---
+ Libraries/LibMediaCodecs/VideoFramePool.h | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/Libraries/LibMediaCodecs/VideoFramePool.h b/Libraries/LibMediaCodecs/VideoFramePool.h
+index 22d575c7dc..782b2a9d5a 100644
+--- a/Libraries/LibMediaCodecs/VideoFramePool.h
++++ b/Libraries/LibMediaCodecs/VideoFramePool.h
+@@ -48,7 +48,13 @@ class MEDIACODECS_API VideoFramePool final : public AtomicRefCounted<VideoFrameP
+ public:
+     static constexpr u32 MIN_SLOT_COUNT = 4;
+     static constexpr u32 MAX_SLOT_COUNT = 8;
++#if defined(AK_OS_ANDROID)
++    // На телефоне фреймы декодера — самая крупная временная память процесса: держим бюджет ниже
++    // настольного, чтобы видео высокого разрешения не занимало сотни мегабайт.
++    static constexpr size_t DEFAULT_BYTE_BUDGET = 64 * MiB;
++#else
+     static constexpr size_t DEFAULT_BYTE_BUDGET = 256 * MiB;
++#endif
+ 
+     static ErrorOr<NonnullRefPtr<VideoFramePool>> create(size_t byte_budget = DEFAULT_BYTE_BUDGET);
+     ~VideoFramePool();

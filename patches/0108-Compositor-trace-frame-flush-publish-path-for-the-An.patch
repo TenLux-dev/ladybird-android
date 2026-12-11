@@ -1,7 +1,7 @@
 From b2d877babb784df1fc7283487e8d69d779c7e04a Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 9 Dec 2026 19:32:49 +1000
-Subject: [PATCH 108/149] Compositor: trace frame flush/publish path for the
+Subject: [PATCH 108/222] Compositor: trace frame flush/publish path for the
  Android GPU experiment
 
 ---

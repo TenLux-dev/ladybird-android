@@ -1,0 +1,63 @@
+From 453331df3722016fd75eb934eb9e6058b96c300c Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 15:50:17 +1000
+Subject: [PATCH 194/222] =?UTF-8?q?UI:=20=D1=88=D1=82=D0=BE=D1=80=D0=BA?=
+ =?UTF-8?q?=D0=B0=20=C2=AB=D0=9F=D1=80=D0=BE=D1=88=D0=BB=D1=8B=D0=B9=20?=
+ =?UTF-8?q?=D0=B7=D0=B0=D0=BF=D1=83=D1=81=D0=BA=20=D0=B7=D0=B0=D0=B2=D0=B5?=
+ =?UTF-8?q?=D1=80=D1=88=D0=B8=D0=BB=D1=81=D1=8F=20=D1=81=D0=B1=D0=BE=D0=B5?=
+ =?UTF-8?q?=D0=BC=C2=BB=20=D0=B8=20crashlog=20=D0=B2=20=D0=B4=D0=B8=D0=B0?=
+ =?UTF-8?q?=D0=B3=D0=BD=D0=BE=D1=81=D1=82=D0=B8=D0=BA=D0=B5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- в onCreate появился вызов showPreviousCrashReport (раньше функция была, но её
+  никто не звал — отчёт не показывался);
+- убран дублирующий inflate/setContentView;
+- экран «Диагностика» первым делом показывает crashlog.txt (наши Java-исключения
+  и нативные сигналы), дальше — системные отчёты ApplicationExitInfo.
+
+Проверено на Moto: положил тестовый crashlog.txt, после запуска выехала шторка
+«Прошлый запуск завершился сбоем» с «Отправить отчёт» и «Удалить отчёт», файл
+после показа удаляется. Смоук 5/5.
+---
+ .../java/tech/tenlux/ladybird/DiagnosticsActivity.kt   | 10 ++++++++++
+ .../main/java/tech/tenlux/ladybird/LadybirdActivity.kt |  4 ++--
+ 2 files changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+index 58860c8c7b..4e8888ac5f 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
+@@ -109,6 +109,16 @@ class DiagnosticsActivity : Activity() {
+         builder.appendLine("abi: ${Build.SUPPORTED_ABIS.joinToString()}")
+         builder.appendLine()
+ 
++        val crashLogFile = CrashLog.file()
++        if (crashLogFile != null && crashLogFile.exists()) {
++            // Наш собственный лог падений (Java-исключения и сигналы) — первым в списке.
++            val own = runCatching { crashLogFile.readText().take(128 * 1024) }.getOrNull()
++            if (!own.isNullOrBlank()) {
++                builder.appendLine("=== crashlog.txt ===")
++                builder.appendLine(own.take(4000))
++                builder.appendLine()
++            }
++        }
+         val reports = CrashReports.recent(this, limit = 5)
+         if (reports.isEmpty()) {
+             builder.appendLine(getString(R.string.diagnostics_no_reports))
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 9c976a4a39..871b3fcb60 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -269,8 +269,8 @@ class LadybirdActivity : AppCompatActivity() {
+         CrashLog.install(this)
+         binding = ActivityMainBinding.inflate(layoutInflater)
+         setContentView(binding.root)
+-        binding = ActivityMainBinding.inflate(layoutInflater)
+-        setContentView(binding.root)
++        // Отчёт о сбое прошлого запуска показываем после первого кадра.
++        binding.root.post { showPreviousCrashReport() }
+         maybeRunVulkanSwapchainTest()
+         maybeOfferPresentSurface()
+         maybeRunHardwareBufferShareTest()

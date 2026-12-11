@@ -1,7 +1,7 @@
 From 53aa227371c7bda3bab7fa45d27ec1e32b9fff93 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 05:57:41 +1000
-Subject: [PATCH 133/149] UI/Android: let the compositor scroll asynchronously
+Subject: [PATCH 133/222] UI/Android: let the compositor scroll asynchronously
  and synthesize the fling from wheel gesture phases
 
 ---

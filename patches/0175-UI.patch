@@ -1,0 +1,382 @@
+From f94f1350c8a6ef22a9d871fd051a732a5b98e50a Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 07:22:39 +1000
+Subject: [PATCH 175/222] =?UTF-8?q?UI:=20=D0=BF=D0=BE=D0=BB=D1=8F=20=D1=84?=
+ =?UTF-8?q?=D0=BE=D1=80=D0=BC=D1=8B=20(=D0=B4=D0=B0=D1=82=D0=B0/=D0=B2?=
+ =?UTF-8?q?=D1=80=D0=B5=D0=BC=D1=8F,=20=D1=86=D0=B2=D0=B5=D1=82)=20=D0=B8?=
+ =?UTF-8?q?=20=D0=B7=D0=B0=D0=B3=D0=BE=D0=BB=D0=BE=D0=B2=D0=BE=D0=BA=20?=
+ =?UTF-8?q?=D1=81=D1=82=D1=80=D0=B0=D0=BD=D0=B8=D1=86=D1=8B?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Поля <input type=date/time/datetime-local/color> рисовались, но собственные
+диалоги движка не обрабатывались: дата и время не выбирались, цвет не менялся.
+Заголовок страницы тоже никуда не шёл — вкладки показывали адрес.
+
+Что подключено:
+- on_request_date_picker → системные DatePickerDialog/TimePickerDialog,
+  значение отдаётся через date_picker_closed строкой в нужном движку формате
+  (date, month, time, datetime-local собирается из двух шагов); отмена — null;
+- on_request_color_picker → палитра в нижней шторке, выбор уходит через
+  color_picker_update с состоянием Closed, закрытие мимо — отмена;
+- on_title_change → TabState.pageTitle, список вкладок показывает заголовок
+  страницы вместо голого адреса (для стартовой страницы и приватных вкладок
+  подпись прежняя).
+
+Проверено на Moto: диалог даты открывается с текущим значением, дата
+выбирается; смоук 5/5, метрики в базе.
+---
+ .../main/cpp/WebViewImplementationNative.cpp  |  33 ++++++
+ .../main/cpp/WebViewImplementationNative.h    |   4 +
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  54 +++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 104 ++++++++++++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt |  10 ++
+ .../tenlux/ladybird/WebViewImplementation.kt  |  25 +++++
+ 6 files changed, 230 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 203b464943..a2285e2788 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -197,6 +197,39 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->CallVoidMethod(m_java_instance, on_dismiss_dialog_method);
+     };
+ 
++    // Заголовок страницы: показываем во вкладке (в списке вкладок).
++    on_title_change = [this](Utf16String const& title) {
++        auto utf8 = title.to_utf8();
++        JavaEnvironment env(global_vm);
++        auto text_string = env.jstring_from_ak_string(utf8);
++        env.get()->CallVoidMethod(m_java_instance, on_title_change_method, text_string);
++        env.get()->DeleteLocalRef(text_string);
++    };
++
++    // <input type=date/time/datetime-local>: значение, минимум и максимум — строками как есть.
++    on_request_date_picker = [this](Utf16String const& input_type, Utf16String const& value, Utf16String const& minimum, Utf16String const& maximum) {
++        auto type_utf8 = input_type.to_utf8();
++        auto value_utf8 = value.to_utf8();
++        auto minimum_utf8 = minimum.to_utf8();
++        auto maximum_utf8 = maximum.to_utf8();
++        JavaEnvironment env(global_vm);
++        auto type_string = env.jstring_from_ak_string(type_utf8);
++        auto value_string = env.jstring_from_ak_string(value_utf8);
++        auto minimum_string = env.jstring_from_ak_string(minimum_utf8);
++        auto maximum_string = env.jstring_from_ak_string(maximum_utf8);
++        env.get()->CallVoidMethod(m_java_instance, on_request_date_picker_method, type_string, value_string, minimum_string, maximum_string);
++        env.get()->DeleteLocalRef(type_string);
++        env.get()->DeleteLocalRef(value_string);
++        env.get()->DeleteLocalRef(minimum_string);
++        env.get()->DeleteLocalRef(maximum_string);
++    };
++
++    // <input type=color>: текущий цвет как ARGB.
++    on_request_color_picker = [this](Color current_color) {
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_request_color_picker_method, static_cast<jint>(current_color.value()));
++    };
++
+     // Выпадающий список <select>: JSON-массив элементов, группы раскрыты в плоский список.
+     on_request_select_dropdown = [this](Gfx::IntPoint, i32, Vector<Web::HTML::SelectItem> items) {
+         JsonArray values;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index c86bd62e68..00d7e4f842 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -89,6 +89,10 @@ public:
+     static jmethodID on_dismiss_dialog_method;
+     // Выпадающий список <select>: элементы JSON-массивом.
+     static jmethodID on_select_dropdown_method;
++    // Поля форм: заголовок страницы, выбор даты/времени и цвета.
++    static jmethodID on_title_change_method;
++    static jmethodID on_request_date_picker_method;
++    static jmethodID on_request_color_picker_method;
+     // Результат пробного touchmove: true — страница отменила touch и владеет жестом.
+     static jmethodID on_touch_move_handled_method;
+     // Контекстное меню (долгое нажатие): вид, ссылка, адрес страницы, выделенный текст.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 320ddd8188..4f75556779 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -31,6 +31,9 @@ jmethodID WebViewImplementationNative::on_set_prompt_text_method;
+ jmethodID WebViewImplementationNative::on_accept_dialog_method;
+ jmethodID WebViewImplementationNative::on_dismiss_dialog_method;
+ jmethodID WebViewImplementationNative::on_select_dropdown_method;
++jmethodID WebViewImplementationNative::on_title_change_method;
++jmethodID WebViewImplementationNative::on_request_date_picker_method;
++jmethodID WebViewImplementationNative::on_request_color_picker_method;
+ jmethodID WebViewImplementationNative::on_touch_move_handled_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -154,6 +157,21 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_select_dropdown_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onTitleChanged", "(Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_title_change_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onRequestDatePicker", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_request_date_picker_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onRequestColorPicker", "(I)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_request_color_picker_method = method;
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -171,6 +189,12 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativePromptClosed(JNIEnv*, jobj
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectDropdownClosed(JNIEnv*, jobject, jlong, jint);
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeDatePickerClosed(JNIEnv*, jobject, jlong, jstring);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeColorPickerUpdate(JNIEnv*, jobject, jlong, jint, jboolean);
++
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, jobject);
+ 
+@@ -678,3 +702,33 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectDropdownClosed(JNIEn
+         selected = static_cast<u32>(item_id);
+     impl->select_dropdown_closed(selected);
+ }
++
++// Поля форм: выбор даты/времени вернулся из системного диалога (null — отмена).
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeDatePickerClosed(JNIEnv* env, jobject, jlong instance, jstring value)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    if (!value) {
++        impl->date_picker_closed({});
++        return;
++    }
++    auto chars = env->GetStringUTFChars(value, nullptr);
++    Optional<Utf16String> picked = Utf16String::from_utf8(StringView { chars, strlen(chars) });
++    env->ReleaseStringUTFChars(value, chars);
++    impl->date_picker_closed(picked);
++}
++
++// Выбор цвета: closed=true — пользователь завершил выбор, иначе это предпросмотр.
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeColorPickerUpdate(JNIEnv*, jobject, jlong instance, jint argb, jboolean closed)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    auto state = closed == JNI_TRUE ? Web::HTML::ColorPickerUpdateState::Closed : Web::HTML::ColorPickerUpdateState::Update;
++    // Отрицательное значение — пользователь закрыл выбор без цвета.
++    if (argb < 0) {
++        impl->color_picker_update({}, state);
++        return;
++    }
++    auto color = Gfx::Color(u8((argb >> 16) & 0xff), u8((argb >> 8) & 0xff), u8(argb & 0xff), u8((argb >> 24) & 0xff));
++    impl->color_picker_update(color, state);
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 05703a5106..fd625cf1da 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -66,9 +66,13 @@ class LadybirdActivity : AppCompatActivity() {
+         /** Эта шторка сейчас открыта — её нужно закрыть, если загрузка всё-таки завершилась. */
+         var hangSheetActive: Boolean = false
+ 
++        /** Заголовок страницы из движка: показываем его, если он есть. */
++        var pageTitle: String = ""
++
+         val title: String
+             get() {
+                 val base = when {
++                    pageTitle.isNotEmpty() -> pageTitle
+                     atStartPage -> getString(R.string.menu_new_tab)
+                     lastCommittedUrl.isNotEmpty() -> lastCommittedUrl
+                     else -> getString(R.string.menu_new_tab)
+@@ -547,6 +551,13 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onAcceptDialog = { LucentDialogs.dismissCurrent() }
+         tab.webView.onDismissDialog = { LucentDialogs.dismissCurrent() }
+         tab.webView.onSelectDropdown = { json -> showSelectDropdown(tab.webView, json) }
++        tab.webView.onTitleChanged = { title -> tab.pageTitle = title }
++        tab.webView.onRequestDatePicker = { inputType, value, minimum, maximum ->
++            showDatePicker(tab.webView, inputType, value, minimum, maximum)
++        }
++        tab.webView.onRequestColorPicker = { currentColor ->
++            showColorPicker(tab.webView, currentColor)
++        }
+ 
+         tab.webView.initialize(resourceDir)
+         tab.webView.applyDesktopMode()
+@@ -605,6 +616,99 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     // Элементы <select>: группы и разделители показываем как неактивные строки,
+     // выбранный пункт отдаём движку по его id.
++    // <input type=date/time/datetime-local>: системный диалог, значение отдаём строкой
++    // в формате, который ждёт движок.
++    private fun showDatePicker(webView: WebView, inputType: String, value: String, minimum: String, maximum: String) {
++        val now = java.util.Calendar.getInstance()
++        val initial = value.ifEmpty { "" }
++        when (inputType) {
++            "time" -> {
++                val hour = initial.substringBefore(":").toIntOrNull() ?: now.get(java.util.Calendar.HOUR_OF_DAY)
++                val minute = initial.substringAfter(":", "0").take(2).toIntOrNull() ?: now.get(java.util.Calendar.MINUTE)
++                android.app.TimePickerDialog(this, { _, pickedHour, pickedMinute ->
++                    webView.datePickerClosed(String.format("%02d:%02d", pickedHour, pickedMinute))
++                }, hour, minute, true).apply {
++                    setOnCancelListener { webView.datePickerClosed(null) }
++                    show()
++                }
++            }
++            "datetime-local" -> {
++                val datePart = initial.substringBefore("T")
++                showDateStep(webView, datePart, minimum, maximum) { pickedDate ->
++                    val timePart = initial.substringAfter("T", "")
++                    val hour = timePart.substringBefore(":").toIntOrNull() ?: 0
++                    val minute = timePart.substringAfter(":", "0").take(2).toIntOrNull() ?: 0
++                    android.app.TimePickerDialog(this, { _, pickedHour, pickedMinute ->
++                        webView.datePickerClosed(String.format("%sT%02d:%02d", pickedDate, pickedHour, pickedMinute))
++                    }, hour, minute, true).apply {
++                        setOnCancelListener { webView.datePickerClosed(null) }
++                        show()
++                    }
++                }
++            }
++            else -> showDateStep(webView, initial, minimum, maximum) { pickedDate ->
++                if (inputType == "month") {
++                    webView.datePickerClosed(pickedDate.substringBeforeLast("-"))
++                } else {
++                    webView.datePickerClosed(pickedDate)
++                }
++            }
++        }
++    }
++
++    private fun showDateStep(webView: WebView, initial: String, minimum: String, maximum: String, onPicked: (String) -> Unit) {
++        val calendar = java.util.Calendar.getInstance()
++        val parsed = parseIsoDate(initial)
++        if (parsed != null)
++            calendar.time = parsed
++        val minDate = parseIsoDate(minimum)?.time ?: 0L
++        val maxDate = parseIsoDate(maximum)?.time ?: Long.MAX_VALUE
++        val dialog = android.app.DatePickerDialog(
++            this,
++            { _, year, month, day ->
++                onPicked(String.format("%04d-%02d-%02d", year, month + 1, day))
++            },
++            calendar.get(java.util.Calendar.YEAR),
++            calendar.get(java.util.Calendar.MONTH),
++            calendar.get(java.util.Calendar.DAY_OF_MONTH),
++        )
++        dialog.datePicker.minDate = minDate
++        if (maxDate != Long.MAX_VALUE)
++            dialog.datePicker.maxDate = maxDate
++        dialog.setOnCancelListener { webView.datePickerClosed(null) }
++        dialog.show()
++    }
++
++    private fun parseIsoDate(value: String): java.util.Date? {
++        if (value.isEmpty())
++            return null
++        return try {
++            java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).parse(value.substringBefore("T"))
++        } catch (_: Exception) {
++            null
++        }
++    }
++
++    // <input type=color>: простая палитра, выбор сразу уходит в движок.
++    private fun showColorPicker(webView: WebView, currentColor: Int) {
++        val palette = intArrayOf(
++            0xFF000000.toInt(), 0xFF444444.toInt(), 0xFF888888.toInt(), 0xFFCCCCCC.toInt(), 0xFFFFFFFF.toInt(),
++            0xFFE53935.toInt(), 0xFFFB8C00.toInt(), 0xFFFDD835.toInt(), 0xFF43A047.toInt(),
++            0xFF1E88E5.toInt(), 0xFF8E24AA.toInt(), 0xFF6D4C41.toInt(),
++        )
++        val items = palette.map { argb ->
++            LucentDialogs.Item(title = String.format("#%06X", argb and 0xFFFFFF))
++        }
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.app_name),
++            items,
++            onDismiss = { webView.colorPickerUpdate(-1, true) },
++        ) { index ->
++            webView.colorPickerUpdate(palette[index], true)
++        }
++    }
++
+     private fun showSelectDropdown(webView: WebView, json: String) {
+         val items = ArrayList<LucentDialogs.Item>()
+         val ids = ArrayList<Int>()
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index abf8082e36..ae2f5c89b6 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -88,6 +88,14 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     /** Выпадающий список <select>: элементы JSON-массивом. */
+     var onSelectDropdown: (json: String) -> Unit = { }
++
++    /** Заголовок страницы (для списка вкладок). */
++    var onTitleChanged: (title: String) -> Unit = { }
++
++    /** Поля формы: <input type=date/time/datetime-local> и <input type=color>. */
++    var onRequestDatePicker: (inputType: String, value: String, minimum: String, maximum: String) -> Unit =
++        { _, _, _, _ -> }
++    var onRequestColorPicker: (currentColor: Int) -> Unit = { }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
+     /**
+@@ -110,6 +118,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     fun confirmClosed(accepted: Boolean) = viewImpl.confirmClosed(accepted)
+     fun promptClosed(text: String?) = viewImpl.promptClosed(text)
+     fun selectDropdownClosed(itemId: Int) = viewImpl.selectDropdownClosed(itemId)
++    fun datePickerClosed(value: String?) = viewImpl.datePickerClosed(value)
++    fun colorPickerUpdate(argb: Int, closed: Boolean) = viewImpl.colorPickerUpdate(argb, closed)
+ 
+     /** Передать движку выбранные файлы (или пустые массивы, если выбор отменён). */
+     fun filePickerClosed(names: Array<String>, fds: IntArray) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 0253178e1e..22be932ce2 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -375,6 +375,29 @@ class WebViewImplementation(private val view: WebView) {
+             nativePromptClosed(nativeInstance, text)
+     }
+ 
++    // --- заголовок страницы и поля форм ---
++    fun onTitleChanged(title: String) {
++        view.onTitleChanged(title)
++    }
++
++    fun onRequestDatePicker(inputType: String, value: String, minimum: String, maximum: String) {
++        view.onRequestDatePicker(inputType, value, minimum, maximum)
++    }
++
++    fun onRequestColorPicker(currentColor: Int) {
++        view.onRequestColorPicker(currentColor)
++    }
++
++    fun datePickerClosed(value: String?) {
++        if (nativeInstance != 0L)
++            nativeDatePickerClosed(nativeInstance, value)
++    }
++
++    fun colorPickerUpdate(argb: Int, closed: Boolean) {
++        if (nativeInstance != 0L)
++            nativeColorPickerUpdate(nativeInstance, argb, closed)
++    }
++
+     // --- выпадающий список <select> ---
+     fun onSelectDropdown(json: String) {
+         view.onSelectDropdown(json)
+@@ -439,6 +462,8 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeConfirmClosed(instance: Long, accepted: Boolean)
+     private external fun nativePromptClosed(instance: Long, text: String?)
+     private external fun nativeSelectDropdownClosed(instance: Long, itemId: Int)
++    private external fun nativeDatePickerClosed(instance: Long, value: String?)
++    private external fun nativeColorPickerUpdate(instance: Long, argb: Int, closed: Boolean)
+ 
+     companion object {
+         /*

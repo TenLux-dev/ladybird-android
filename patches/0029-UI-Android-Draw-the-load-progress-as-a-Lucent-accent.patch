@@ -1,7 +1,7 @@
 From d1727081b73ec3eac50275f0f8cf8ff8e5e38264 Mon Sep 17 00:00:00 2001
 From: root <root@DESKTOP-P6VKDA6.localdomain>
 Date: Mon, 7 Dec 2026 21:30:23 +1000
-Subject: [PATCH 029/149] UI/Android: Draw the load progress as a Lucent accent
+Subject: [PATCH 029/222] UI/Android: Draw the load progress as a Lucent accent
  line
 
 ---

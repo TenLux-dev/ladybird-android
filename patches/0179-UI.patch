@@ -1,0 +1,310 @@
+From 89f17deaa246324eee55b5eed01de2e23d599c27 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 08:54:43 +1000
+Subject: [PATCH 179/222] =?UTF-8?q?UI:=20=D0=B2=D1=81=D1=82=D0=B0=D0=B2?=
+ =?UTF-8?q?=D0=BA=D0=B0=20=D0=B8=D0=B7=20=D1=81=D0=B8=D1=81=D1=82=D0=B5?=
+ =?UTF-8?q?=D0=BC=D0=BD=D0=BE=D0=B3=D0=BE=20=D0=B1=D1=83=D1=84=D0=B5=D1=80?=
+ =?UTF-8?q?=D0=B0=20=D0=BE=D0=B1=D0=BC=D0=B5=D0=BD=D0=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Копирование наружу работало, а обратно — нет: движок спрашивает буфер через
+виртуальные clipboard_item()/read_clipboard_item()/insert_clipboard_item(), но
+в порте они не были переопределены, поэтому страница всегда видела пустой буфер.
+
+Что сделано:
+- WebViewImplementationNative переопределяет эти три метода: текст читается и
+  пишется через Android ClipboardManager (JNI getClipboardText/setClipboardText);
+- пункт «Вставить» в главном меню браузера вызывает paste_from_clipboard() —
+  движок сам решает, куда применить текст (в фокусе должно быть поле ввода).
+
+Не проверено на живой вставке: в этой сборке движка нет JS-API clipboard
+(navigator.clipboard отсутствует), а положить текст в системный буфер из
+автоматизации не удалось. Проверять руками: скопировать текст в другом
+приложении, открыть страницу с полем, тапнуть в поле, меню → «Вставить».
+
+Смоук 5/5.
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 52 +++++++++++++++++++
+ .../main/cpp/WebViewImplementationNative.h    |  8 +++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 22 ++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 18 ++++---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 19 +++++++
+ .../tenlux/ladybird/WebViewImplementation.kt  | 13 +++++
+ UI/Android/src/main/res/values-ru/strings.xml |  1 +
+ UI/Android/src/main/res/values/strings.xml    |  1 +
+ 8 files changed, 127 insertions(+), 7 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 4ccc779f9e..4a0613de88 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -21,6 +21,7 @@
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/ImageFormats/PNGWriter.h>
+ #include <LibGfx/SharedImageBuffer.h>
++#include <LibWebCommon/Clipboard/SystemClipboard.h>
+ #include <LibWebCommon/Page/InputEvent.h>
+ #include <LibWebCommon/WebView/ConsoleOutput.h>
+ #include <LibWebView/PageBackingStores.h>
+@@ -953,3 +954,54 @@ void WebViewImplementationNative::wheel_event(float x, float y, double delta_x,
+ }
+ 
+ }
++
++// Буфер обмена Android: движок спрашивает текст для вставки и отдаёт скопированный.
++// Строки короткие, поэтому синхронный JNI-вызов допустим: он идёт с UI-потока.
++static Optional<ByteString> read_java_clipboard(JNIEnv* env, jobject instance, jmethodID method)
++{
++    auto value = static_cast<jstring>(env->CallObjectMethod(instance, method));
++    if (!value)
++        return {};
++    auto chars = env->GetStringUTFChars(value, nullptr);
++    ByteString text { chars };
++    env->ReleaseStringUTFChars(value, chars);
++    env->DeleteLocalRef(value);
++    if (text.is_empty())
++        return {};
++    return text;
++}
++
++Web::Clipboard::SystemClipboardItem Ladybird::WebViewImplementationNative::clipboard_item() const
++{
++    Ladybird::JavaEnvironment env(global_vm);
++    auto text = read_java_clipboard(env.get(), m_java_instance, get_clipboard_text_method);
++    if (!text.has_value())
++        return {};
++
++    Web::Clipboard::SystemClipboardRepresentation representation {
++        MUST(String::from_utf8("text/plain"sv)),
++        move(*text),
++    };
++    Web::Clipboard::SystemClipboardItem item;
++    item.system_clipboard_representations.append(move(representation));
++    return item;
++}
++
++void Ladybird::WebViewImplementationNative::read_clipboard_item(Function<void(Web::Clipboard::SystemClipboardItem)> callback) const
++{
++    // Android отдаёт буфер синхронно, поэтому отвечаем сразу.
++    callback(clipboard_item());
++}
++
++void Ladybird::WebViewImplementationNative::insert_clipboard_item(Web::Clipboard::SystemClipboardItem item)
++{
++    for (auto& representation : item.system_clipboard_representations) {
++        if (auto* text = representation.data.get_pointer<ByteString>()) {
++            Ladybird::JavaEnvironment env(global_vm);
++            auto value = env.jstring_from_ak_string(MUST(String::from_utf8(text->view())));
++            env.get()->CallVoidMethod(m_java_instance, set_clipboard_text_method, value);
++            env.get()->DeleteLocalRef(value);
++            return;
++        }
++    }
++}
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index d499dac426..3988008602 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -61,6 +61,11 @@ public:
+     // «Версия для ПК»: UA процесса переключается между мобильным и десктопным.
+     void set_desktop_mode(bool desktop);
+ 
++    // Системный буфер обмена Android: текст читается и пишется через Kotlin.
++    virtual Web::Clipboard::SystemClipboardItem clipboard_item() const override;
++    virtual void read_clipboard_item(Function<void(Web::Clipboard::SystemClipboardItem)>) const override;
++    virtual void insert_clipboard_item(Web::Clipboard::SystemClipboardItem) override;
++
+     static jclass global_class_reference;
+     static jmethodID invalidate_layout_method;
+     static jmethodID on_load_start_method;
+@@ -95,6 +100,9 @@ public:
+     static jmethodID on_request_color_picker_method;
+     // Screen Wake Lock: страница просит не гасить экран (видео, презентации).
+     static jmethodID on_screen_wake_lock_changed_method;
++    // Буфер обмена: чтение и запись системного текста.
++    static jmethodID get_clipboard_text_method;
++    static jmethodID set_clipboard_text_method;
+     // Результат пробного touchmove: true — страница отменила touch и владеет жестом.
+     static jmethodID on_touch_move_handled_method;
+     // Контекстное меню (долгое нажатие): вид, ссылка, адрес страницы, выделенный текст.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index a6f755befa..a52cfdbe03 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -35,6 +35,8 @@ jmethodID WebViewImplementationNative::on_title_change_method;
+ jmethodID WebViewImplementationNative::on_request_date_picker_method;
+ jmethodID WebViewImplementationNative::on_request_color_picker_method;
+ jmethodID WebViewImplementationNative::on_screen_wake_lock_changed_method;
++jmethodID WebViewImplementationNative::get_clipboard_text_method;
++jmethodID WebViewImplementationNative::set_clipboard_text_method;
+ jmethodID WebViewImplementationNative::on_touch_move_handled_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -178,6 +180,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_screen_wake_lock_changed_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "getClipboardText", "()Ljava/lang/String;");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::get_clipboard_text_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "setClipboardText", "(Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::set_clipboard_text_method = method;
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -195,6 +207,9 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativePromptClosed(JNIEnv*, jobj
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectDropdownClosed(JNIEnv*, jobject, jlong, jint);
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativePasteFromClipboard(JNIEnv*, jobject, jlong);
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeDatePickerClosed(JNIEnv*, jobject, jlong, jstring);
+ 
+@@ -738,3 +753,10 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeColorPickerUpdate(JNIEnv*,
+     auto color = Gfx::Color(u8((argb >> 16) & 0xff), u8((argb >> 8) & 0xff), u8(argb & 0xff), u8((argb >> 24) & 0xff));
+     impl->color_picker_update(color, state);
+ }
++
++// Команда «Вставить» из контекстного меню: движок сам решит, куда применить текст.
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativePasteFromClipboard(JNIEnv*, jobject, jlong instance)
++{
++    reinterpret_cast<WebViewImplementationNative*>(instance)->paste_from_clipboard(Web::Clipboard::PasteMode::PlainTextOnly);
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index eeb085fa2c..7b7ee99d1f 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1305,6 +1305,8 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+         items += LucentDialogs.Item(getString(R.string.ctx_select_all), iconRes = R.drawable.ic_select)
+         actions += { view.selectAll() }
++        items += LucentDialogs.Item(getString(R.string.ctx_paste), iconRes = R.drawable.ic_copy)
++        actions += { tabs.getOrNull(activeIndex)?.webView?.pasteFromClipboard() }
+         items += LucentDialogs.Item(getString(R.string.ctx_copy_page_url), iconRes = R.drawable.ic_copy)
+         actions += { copyToClipboard(pageUrl) }
+         items += LucentDialogs.Item(getString(R.string.action_share), iconRes = R.drawable.ic_share)
+@@ -1620,6 +1622,7 @@ class LadybirdActivity : AppCompatActivity() {
+                     iconRes = R.drawable.ic_star,
+                 ),
+                 LucentDialogs.Item(getString(R.string.menu_bookmarks), iconRes = R.drawable.ic_star),
++                LucentDialogs.Item(getString(R.string.ctx_paste), iconRes = R.drawable.ic_copy),
+                 LucentDialogs.Item(getString(R.string.menu_find), iconRes = R.drawable.ic_search),
+                 LucentDialogs.Item(getString(R.string.action_share), iconRes = R.drawable.ic_share),
+                 LucentDialogs.Item(getString(R.string.menu_home), iconRes = R.drawable.ic_home),
+@@ -1644,13 +1647,14 @@ class LadybirdActivity : AppCompatActivity() {
+                 4 -> togglePrivateMode()
+                 5 -> toggleBookmark()
+                 6 -> showBookmarksDialog()
+-                7 -> showFindDialog()
+-                8 -> shareCurrentPage()
+-                9 -> goToStartPageInCurrentTab()
+-                10 -> toggleDesktopMode()
+-                11 -> openNewTab()
+-                12 -> closeTab(activeIndex)
+-                13 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
++                7 -> tabs.getOrNull(activeIndex)?.webView?.pasteFromClipboard()
++                8 -> showFindDialog()
++                9 -> shareCurrentPage()
++                10 -> goToStartPageInCurrentTab()
++                11 -> toggleDesktopMode()
++                12 -> openNewTab()
++                13 -> closeTab(activeIndex)
++                14 -> startActivity(android.content.Intent(this, SettingsActivity::class.java))
+             }
+         }
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index b15800ec97..f14b7b0197 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -113,6 +113,25 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.dispose()
+     }
+ 
++    /** Системный буфер обмена: читаем текст для вставки и пишем скопированное движком. */
++    fun readClipboardText(): String? {
++        val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
++            ?: return null
++        val clip = manager.primaryClip ?: return null
++        if (clip.itemCount == 0)
++            return null
++        return clip.getItemAt(0).coerceToText(context)?.toString()?.takeIf { it.isNotEmpty() }
++    }
++
++    fun writeClipboardText(text: String) {
++        val manager = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
++            ?: return
++        manager.setPrimaryClip(android.content.ClipData.newPlainText("Ladybird", text))
++    }
++
++    /** Команда «Вставить» из контекстного меню. */
++    fun pasteFromClipboard() = viewImpl.pasteFromClipboard()
++
+     /** Ответы на JS-диалоги. */
+     fun alertClosed() = viewImpl.alertClosed()
+     fun confirmClosed(accepted: Boolean) = viewImpl.confirmClosed(accepted)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 00c1ce3b22..972ea8e7d6 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -398,6 +398,18 @@ class WebViewImplementation(private val view: WebView) {
+             nativeColorPickerUpdate(nativeInstance, argb ?: 0, argb != null, closed)
+     }
+ 
++    // Буфер обмена: движок читает системный текст и пишет в него скопированное.
++    fun getClipboardText(): String? = view.readClipboardText()
++
++    fun setClipboardText(text: String) {
++        view.writeClipboardText(text)
++    }
++
++    fun pasteFromClipboard() {
++        if (nativeInstance != 0L)
++            nativePasteFromClipboard(nativeInstance)
++    }
++
+     // Screen Wake Lock: страница просит не гасить экран, пока идёт видео/презентация.
+     fun onScreenWakeLockChanged(active: Boolean) {
+         view.keepScreenOn = active
+@@ -468,6 +480,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativePromptClosed(instance: Long, text: String?)
+     private external fun nativeSelectDropdownClosed(instance: Long, itemId: Int)
+     private external fun nativeDatePickerClosed(instance: Long, value: String?)
++    private external fun nativePasteFromClipboard(instance: Long)
+     private external fun nativeColorPickerUpdate(instance: Long, argb: Int, hasColor: Boolean, closed: Boolean)
+ 
+     companion object {
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 8e86c354b4..1976cd4657 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -48,6 +48,7 @@
+     <string name="ctx_copy_link">Копировать адрес ссылки</string>
+     <string name="ctx_copy_selection">Копировать выделенное</string>
+     <string name="ctx_select_all">Выделить всё</string>
++    <string name="ctx_paste">Вставить</string>
+     <string name="ctx_copy_page_url">Копировать адрес страницы</string>
+     <string name="ctx_share_link">Поделиться ссылкой</string>
+ 
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 49ae3216b0..0a5892fe37 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -54,6 +54,7 @@
+     <string name="ctx_copy_link">Copy link address</string>
+     <string name="ctx_copy_selection">Copy selection</string>
+     <string name="ctx_select_all">Select all</string>
++    <string name="ctx_paste">Paste</string>
+     <string name="ctx_copy_page_url">Copy page address</string>
+     <string name="ctx_share_link">Share link</string>
+ 

@@ -1,0 +1,325 @@
+From 0aed53529b62bf3cb31faeef8de012a10b862f8d Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 17:26:32 +1000
+Subject: [PATCH 201/222] =?UTF-8?q?AudioServer:=20=D0=BF=D0=B5=D1=80=D0=B5?=
+ =?UTF-8?q?=D1=87=D0=B5=D0=BD=D1=8C=20=D0=B0=D1=83=D0=B4=D0=B8=D0=BE=D1=83?=
+ =?UTF-8?q?=D1=81=D1=82=D1=80=D0=BE=D0=B9=D1=81=D1=82=D0=B2=20=D0=BD=D0=B0?=
+ =?UTF-8?q?=20Android?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+getUserMedia висел вечно, потому что движок ждёт непустой список аудиоустройств
+(AudioDevices::has_device_list), а на Android не было ни перечисления устройств,
+ни подписки на их изменения.
+
+- AudioDevicesBridge.kt: AudioManager.getDevices + AudioDeviceCallback, отдаёт
+  список микрофонов и динамиков строкой (направление, id, название, группа,
+  частота, каналы, по умолчанию);
+- AudioDevicesAndroid.cpp: реализация watch_platform_audio_devices через JNI,
+  собирает AudioDeviceEnumeration и переотправляет её при изменениях;
+- AudioServerService.cpp: наблюдение за устройствами подключено так же, как в
+  апстримном main.cpp (deferred_invoke на живом цикле событий);
+- CMake: Android-ветка получила AUDIOSERVER_DEVICE_WATCH и новый файл.
+
+Проверено на Moto: getUserMedia теперь доходит до шторки разрешения (микрофон),
+после Allow и системного диалога страница получает NotReadableError — это уже
+ожидаемо, потому что захват (AUDIOSERVER_CAPTURE_BACKEND / AAudio input) ещё не
+реализован. Смоук 5/5.
+---
+ Services/AudioServer/AudioDevicesAndroid.cpp  | 127 ++++++++++++++++++
+ Services/AudioServer/CMakeLists.txt           |   4 +-
+ .../src/main/cpp/AudioServerService.cpp       |   9 ++
+ .../tenlux/ladybird/AudioDevicesBridge.kt     |  89 ++++++++++++
+ .../tenlux/ladybird/AudioServerService.kt     |   6 +
+ 5 files changed, 233 insertions(+), 2 deletions(-)
+ create mode 100755 Services/AudioServer/AudioDevicesAndroid.cpp
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/AudioDevicesBridge.kt
+
+diff --git a/Services/AudioServer/AudioDevicesAndroid.cpp b/Services/AudioServer/AudioDevicesAndroid.cpp
+new file mode 100755
+index 0000000000..5365cc290c
+--- /dev/null
++++ b/Services/AudioServer/AudioDevicesAndroid.cpp
+@@ -0,0 +1,127 @@
++#include <AudioServer/PlatformAudio.h>
++
++#include <AK/String.h>
++#include <AK/StringView.h>
++#include <AK/Vector.h>
++#include <jni.h>
++#include <string.h>
++
++extern JavaVM* global_vm;
++
++namespace Audio {
++
++static AudioDeviceListCallback s_device_list_callback;
++static jobject s_audio_devices_bridge = nullptr;
++static jclass s_audio_devices_bridge_class = nullptr;
++
++void report_devices_from_java();
++
++static ByteString to_byte_string(StringView view)
++{
++    return MUST(String::from_utf8(view)).to_byte_string();
++}
++
++void report_devices_from_java()
++{
++    if (!s_device_list_callback)
++        return;
++
++    auto* cls = s_audio_devices_bridge_class;
++    if (!cls || !s_audio_devices_bridge) {
++        s_device_list_callback(AudioDeviceEnumeration {});
++        return;
++    }
++
++    JavaVM* vm = global_vm;
++    JNIEnv* env = nullptr;
++    if (!vm || vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) {
++        if (vm && vm->AttachCurrentThread(&env, nullptr) != JNI_OK)
++            return;
++    }
++
++    auto* method = env->GetMethodID(cls, "listDevices", "()Ljava/lang/String;");
++    if (!method) {
++        env->ExceptionClear();
++        s_device_list_callback(AudioDeviceEnumeration {});
++        return;
++    }
++    auto* result = static_cast<jstring>(env->CallObjectMethod(s_audio_devices_bridge, method));
++    if (env->ExceptionCheck()) {
++        env->ExceptionClear();
++        s_device_list_callback(AudioDeviceEnumeration {});
++        return;
++    }
++    if (!result) {
++        s_device_list_callback(AudioDeviceEnumeration {});
++        return;
++    }
++
++    auto const* chars = env->GetStringUTFChars(result, nullptr);
++    AudioDeviceEnumeration enumeration;
++    if (chars) {
++        StringView text { chars, strlen(chars) };
++        for (auto line : text.split_view('\n')) {
++            if (line.is_empty())
++                continue;
++            Vector<StringView, 8> parts;
++            size_t start = 0;
++            while (start <= line.length()) {
++                auto end = line.find('\t', start);
++                if (!end.has_value()) {
++                    parts.append(line.substring_view(start));
++                    break;
++                }
++                parts.append(line.substring_view(start, end.value() - start));
++                start = end.value() + 1;
++            }
++            if (parts.size() < 7)
++                continue;
++            AudioDeviceInfo info;
++            auto direction = parts[0];
++            info.dom_device_id = ByteString::formatted("{}{}", direction == "I" ? "input:"sv : "output:"sv, parts[1]);
++            info.label = to_byte_string(parts[2]);
++            info.group_id = to_byte_string(parts[3]);
++            info.sample_rate_hz = parts[4].to_number<u32>().value_or(48000);
++            info.channel_count = parts[5].to_number<u32>().value_or(1);
++            info.is_default = parts[6] == "1"sv;
++            if (direction == "I")
++                enumeration.inputs.append(move(info));
++            else
++                enumeration.outputs.append(move(info));
++        }
++        env->ReleaseStringUTFChars(result, chars);
++    }
++    env->DeleteLocalRef(result);
++
++    s_device_list_callback(move(enumeration));
++}
++
++void watch_platform_audio_devices(AudioDeviceListCallback on_device_list)
++{
++    s_device_list_callback = move(on_device_list);
++    report_devices_from_java();
++}
++
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_AudioDevicesBridge_nativeRegister(JNIEnv*, jobject);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_AudioDevicesBridge_nativeDeviceListChanged(JNIEnv*, jobject);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_AudioDevicesBridge_nativeRegister(JNIEnv* env, jobject thiz)
++{
++    if (Audio::s_audio_devices_bridge)
++        return;
++    Audio::s_audio_devices_bridge = env->NewGlobalRef(thiz);
++    auto* cls = env->GetObjectClass(thiz);
++    Audio::s_audio_devices_bridge_class = reinterpret_cast<jclass>(env->NewGlobalRef(cls));
++    env->DeleteLocalRef(cls);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_AudioDevicesBridge_nativeDeviceListChanged(JNIEnv*, jobject)
++{
++    Audio::report_devices_from_java();
++}
+diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
+index 1a4cccffe3..f3b966e3f6 100644
+--- a/Services/AudioServer/CMakeLists.txt
++++ b/Services/AudioServer/CMakeLists.txt
+@@ -78,8 +78,8 @@ elseif (LADYBIRD_AUDIO_BACKEND STREQUAL "WASAPI")
+ elseif (ANDROID)
+     # Android: устройство открывает AAudio (NDK), захват и наблюдение за устройствами пока не реализованы —
+     # PlatformAudio.cpp оставляет для них свои fallback'и.
+-    target_sources(audioserverservice PRIVATE PlaybackStreamAAudio.cpp)
+-    target_compile_definitions(audioserverservice PRIVATE AUDIOSERVER_PLAYBACK_BACKEND=1)
++    target_sources(audioserverservice PRIVATE PlaybackStreamAAudio.cpp AudioDevicesAndroid.cpp)
++    target_compile_definitions(audioserverservice PRIVATE AUDIOSERVER_PLAYBACK_BACKEND=1 AUDIOSERVER_DEVICE_WATCH=1)
+     target_link_libraries(audioserverservice PRIVATE aaudio)
+ elseif (DEFINED LADYBIRD_AUDIO_BACKEND)
+     message(FATAL_ERROR "Please update ${CMAKE_CURRENT_LIST_FILE} for audio backend ${LADYBIRD_AUDIO_BACKEND}")
+diff --git a/UI/Android/src/main/cpp/AudioServerService.cpp b/UI/Android/src/main/cpp/AudioServerService.cpp
+index c128444bd8..0492bf8ffc 100644
+--- a/UI/Android/src/main/cpp/AudioServerService.cpp
++++ b/UI/Android/src/main/cpp/AudioServerService.cpp
+@@ -7,6 +7,7 @@
+ #include "LadybirdServiceBase.h"
+ #include <AudioServer/ControlConnection.h>
+ #include <AudioServer/PlatformAudio.h>
++
+ #include <AudioServer/Tabs.h>
+ #include <LibAudio/AudioDevices.h>
+ #include <LibCore/EventLoop.h>
+@@ -20,6 +21,14 @@ ErrorOr<int> service_main(int ipc_socket)
+ {
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
++    // Перечень аудиоустройств: движку (enumerateDevices/getUserMedia) нужен список,
++    // иначе getUserMedia висит вечно. Как и в апстриме, наблюдение стартует на живом цикле.
++    event_loop.deferred_invoke([] {
++        Audio::watch_platform_audio_devices([](ErrorOr<Audio::AudioDeviceEnumeration> devices) {
++            Audio::AudioDevices::the().report_device_list(move(devices));
++        });
++    });
++
+     auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+     auto client = IPC::new_client_connection<AudioServer::ControlConnection>(make<IPC::Transport>(move(socket)));
+     AudioServer::Tabs::the().set_control_connection(*client);
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/AudioDevicesBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioDevicesBridge.kt
+new file mode 100755
+index 0000000000..818b6ae50d
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioDevicesBridge.kt
+@@ -0,0 +1,89 @@
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.media.AudioDeviceCallback
++import android.media.AudioDeviceInfo
++import android.media.AudioManager
++import android.os.Handler
++import android.os.Looper
++
++/**
++ * Список аудиоустройств для процесса AudioServer: движку нужен перечень микрофонов
++ * и динамиков, иначе getUserMedia висит, а enumerateDevices пуст.
++ *
++ * Формат строки на устройство (поля через табуляцию):
++ *   вход/выход, id, название, группа, частота, каналы, по умолчанию (1/0)
++ */
++object AudioDevicesBridge {
++    private var manager: AudioManager? = null
++    private var callback: AudioDeviceCallback? = null
++
++    fun attach(context: Context) {
++        val audioManager = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
++        manager = audioManager
++        nativeRegister()
++        if (callback == null) {
++            val deviceCallback = object : AudioDeviceCallback() {
++                override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
++                    nativeDeviceListChanged()
++                }
++
++                override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
++                    nativeDeviceListChanged()
++                }
++            }
++            callback = deviceCallback
++            runCatching {
++                audioManager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
++            }
++        }
++        nativeDeviceListChanged()
++    }
++
++    /** Перечень устройств в строчном формате; первая строка — количество. */
++    fun listDevices(): String {
++        val audioManager = manager ?: return ""
++        val builder = StringBuilder()
++        val devices = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_ALL) }.getOrNull() ?: return ""
++        for (device in devices) {
++            val input = device.isSource
++            val output = device.isSink
++            if (!input && !output)
++                continue
++            val direction = if (input) "I" else "O"
++            val defaultFlag = if (isDefault(audioManager, device, direction)) "1" else "0"
++            val rate = device.sampleRates.firstOrNull()?.takeIf { it > 0 } ?: 48000
++            val channels = device.channelCounts.firstOrNull()?.takeIf { it > 0 } ?: 1
++            val group = groupFor(device)
++            builder.append(direction).append('\t')
++                .append(device.id).append('\t')
++                .append(device.productName.toString().replace('\t', ' ')).append('\t')
++                .append(group).append('\t')
++                .append(rate).append('\t')
++                .append(channels).append('\t')
++                .append(defaultFlag).append('\n')
++        }
++        return builder.toString()
++    }
++
++    private fun isDefault(audioManager: AudioManager, device: AudioDeviceInfo, direction: String): Boolean {
++        val preferred = if (direction == "I")
++            AudioDeviceInfo.TYPE_BUILTIN_MIC
++        else
++            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
++        if (device.type == preferred)
++            return true
++        return device.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
++            device.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
++            device.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
++            device.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
++    }
++
++    private fun groupFor(device: AudioDeviceInfo): String {
++        val address = device.address
++        return if (address.isNullOrEmpty() || address == "00:00:00:00:00:00") device.productName.toString() else address
++    }
++
++    private external fun nativeRegister()
++    private external fun nativeDeviceListChanged()
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/AudioServerService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioServerService.kt
+index dbd68c5af8..d7f20071c1 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/AudioServerService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioServerService.kt
+@@ -13,6 +13,12 @@ class AudioServerService : LadybirdServiceBase("AudioServerService") {
+         return false
+     }
+ 
++    override fun onCreate() {
++        super.onCreate()
++        // Перечень аудиоустройств нужен движку для enumerateDevices/getUserMedia.
++        AudioDevicesBridge.attach(applicationContext)
++    }
++
+     companion object {
+         init {
+             System.loadLibrary("audioserverservice")

@@ -1,0 +1,243 @@
+From afc7c41e974603d920a959b5e720c6318aae7b91 Mon Sep 17 00:00:00 2001
+From: Timothy Flynn <trflynn89@pm.me>
+Date: Mon, 7 Dec 2026 09:09:21 -0500
+Subject: [PATCH 172/222] LibWeb+LibWebCommon+WebContent: Preserve selected
+ file handles in IPC
+
+We originally transferred files to WebContent as an IPC file without
+reading the file into memory in any UI-side process. This regressed
+with the introduction of the Hub process, which would read the file
+into memory and then transfer those bytes to WebContent over IPC.
+
+Forward the file handle through the Hub to WebContent to avoid copying
+file contents and hitting IPC byte buffer limits. Move clipboard items
+into the paste action so it can consume the file handles directly.
+
+Only dispatch cancel for an empty picker response. If a selected file
+cannot be read, log the failure and retain the current selection.
+
+(cherry picked from commit 4ba91b3a5e1faa9da6a4403dac79dcf266293a9d)
+---
+ Libraries/LibWeb/HTML/HTMLInputElement.cpp    |  8 ++++--
+ Libraries/LibWeb/HTML/LocalNavigable.cpp      |  4 +--
+ Libraries/LibWeb/HTML/LocalNavigable.h        |  2 +-
+ .../LibWeb/Page/DragAndDropEventHandler.cpp   |  9 +++++--
+ Libraries/LibWeb/Page/EventHandler.cpp        | 16 ++++++-----
+ Libraries/LibWeb/Page/EventHandler.h          |  2 +-
+ Libraries/LibWebCommon/HTML/SelectedFile.cpp  | 27 ++++++++++---------
+ Libraries/LibWebCommon/HTML/SelectedFile.h    |  2 +-
+ Services/WebContent/ConnectionFromClient.cpp  |  2 +-
+ 9 files changed, 43 insertions(+), 29 deletions(-)
+
+diff --git a/Libraries/LibWeb/HTML/HTMLInputElement.cpp b/Libraries/LibWeb/HTML/HTMLInputElement.cpp
+index 78358ab470..2dd8c57665 100644
+--- a/Libraries/LibWeb/HTML/HTMLInputElement.cpp
++++ b/Libraries/LibWeb/HTML/HTMLInputElement.cpp
+@@ -661,14 +661,18 @@ void HTMLInputElement::did_select_files(Span<SelectedFile> selected_files, Multi
+ 
+     for (auto& selected_file : selected_files) {
+         auto contents = selected_file.take_contents();
++        if (contents.is_error()) {
++            warnln("Unable to read selected file {}: {}", selected_file.name(), contents.error());
++            return;
++        }
+ 
+-        auto mime_type = MimeSniff::Resource::sniff(contents);
++        auto mime_type = MimeSniff::Resource::sniff(contents.value());
+ 
+         // FIXME: The FileAPI should use ByteString for file names.
+         auto file_name = selected_file.name();
+ 
+         // FIXME: Fill in other fields (e.g. last_modified).
+-        auto file = FileAPI::File::create(contents, file_name, Utf16String::from_ascii_without_validation(mime_type.essence().bytes()));
++        auto file = FileAPI::File::create(contents.value(), file_name, Utf16String::from_ascii_without_validation(mime_type.essence().bytes()));
+         files->add_file(file);
+     }
+ 
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+index 6379226228..565cbd5d34 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
++++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
+@@ -6559,11 +6559,11 @@ void LocalNavigable::paste(Utf16View text)
+     m_event_handler.perform_paste_action(data_store, nullptr);
+ }
+ 
+-void LocalNavigable::paste_from_clipboard(Vector<Clipboard::SystemClipboardItem> const& system_clipboard_data)
++void LocalNavigable::paste_from_clipboard(Vector<Clipboard::SystemClipboardItem> system_clipboard_data)
+ {
+     // The UI process hands over the system clipboard's contents with its Paste command, keeping every supported
+     // clipboard representation — where a bare-text handover would keep only the text.
+-    (void)m_event_handler.perform_paste_action(system_clipboard_data);
++    (void)m_event_handler.perform_paste_action(move(system_clipboard_data));
+ }
+ 
+ void LocalNavigable::undo()
+diff --git a/Libraries/LibWeb/HTML/LocalNavigable.h b/Libraries/LibWeb/HTML/LocalNavigable.h
+index bf5b77b628..d0d5f79c47 100644
+--- a/Libraries/LibWeb/HTML/LocalNavigable.h
++++ b/Libraries/LibWeb/HTML/LocalNavigable.h
+@@ -286,7 +286,7 @@ public:
+     Utf16String cut_selected_text() const;
+     void select_all();
+     void paste(Utf16View);
+-    void paste_from_clipboard(Vector<Clipboard::SystemClipboardItem> const&);
++    void paste_from_clipboard(Vector<Clipboard::SystemClipboardItem>);
+     void undo();
+     void redo();
+     void set_marked_text_from_input_method(Utf16View text);
+diff --git a/Libraries/LibWeb/Page/DragAndDropEventHandler.cpp b/Libraries/LibWeb/Page/DragAndDropEventHandler.cpp
+index da89037504..f2d0840082 100644
+--- a/Libraries/LibWeb/Page/DragAndDropEventHandler.cpp
++++ b/Libraries/LibWeb/Page/DragAndDropEventHandler.cpp
+@@ -131,13 +131,18 @@ EventResult DragAndDropEventHandler::handle_drag_start(
+     //        The file's contents and name.
+     for (auto& file : files) {
+         auto contents = file.take_contents();
+-        auto mime_type = MimeSniff::Resource::sniff(contents);
++        if (contents.is_error()) {
++            warnln("Unable to read dragged file {}: {}", file.name(), contents.error());
++            continue;
++        }
++
++        auto mime_type = MimeSniff::Resource::sniff(contents.value());
+ 
+         m_drag_data_store->add_item({
+             .kind = HTML::DragDataStoreItem::Kind::File,
+             .type_string = Utf16String::from_utf8(mime_type.essence()),
+             .data = {},
+-            .file_data = move(contents),
++            .file_data = contents.release_value(),
+             .file_name = file.name(),
+         });
+     }
+diff --git a/Libraries/LibWeb/Page/EventHandler.cpp b/Libraries/LibWeb/Page/EventHandler.cpp
+index dac4e771db..52fc3cdda1 100644
+--- a/Libraries/LibWeb/Page/EventHandler.cpp
++++ b/Libraries/LibWeb/Page/EventHandler.cpp
+@@ -2885,7 +2885,7 @@ EventResult EventHandler::perform_paste_action(Clipboard::PasteMode paste_mode)
+             Clipboard::apply_paste_mode(item, paste_mode);
+ 
+         if (auto navigable = document->navigable())
+-            navigable->event_handler().perform_paste_action(system_clipboard_data);
++            navigable->event_handler().perform_paste_action(move(system_clipboard_data));
+     }));
+ 
+     return EventResult::Handled;
+@@ -2894,7 +2894,7 @@ EventResult EventHandler::perform_paste_action(Clipboard::PasteMode paste_mode)
+ // https://w3c.github.io/clipboard-apis/#paste-action
+ // This is the paste action from the point where the system clipboard's contents are in hand, either because async
+ // retrieval of them above finished, or because the UI process handed them over with its own Paste command.
+-EventResult EventHandler::perform_paste_action(Vector<Clipboard::SystemClipboardItem> const& system_clipboard_data)
++EventResult EventHandler::perform_paste_action(Vector<Clipboard::SystemClipboardItem> system_clipboard_data)
+ {
+     auto data_store = HTML::DragDataStore::create();
+ 
+@@ -2919,7 +2919,7 @@ EventResult EventHandler::perform_paste_action(Vector<Clipboard::SystemClipboard
+     };
+ 
+     if (!system_clipboard_data.is_empty()) {
+-        for (auto const& representation : system_clipboard_data.first().system_clipboard_representations) {
++        for (auto& representation : system_clipboard_data.first().system_clipboard_representations) {
+             auto mime_type = MimeSniff::MimeType::parse(representation.name);
+             if (!mime_type.has_value())
+                 continue;
+@@ -2939,9 +2939,13 @@ EventResult EventHandler::perform_paste_action(Vector<Clipboard::SystemClipboard
+                         add_file_item(move(essence), "image.png"_utf16, text.to_byte_buffer());
+                     }
+                 },
+-                [&](HTML::SelectedFile const& file) {
+-                    auto contents = file;
+-                    add_file_item(move(essence), file.name(), contents.take_contents());
++                [&](HTML::SelectedFile& file) {
++                    auto contents = file.take_contents();
++                    if (contents.is_error()) {
++                        warnln("Unable to read clipboard file {}: {}", file.name(), contents.error());
++                        return;
++                    }
++                    add_file_item(move(essence), file.name(), contents.release_value());
+                 });
+         }
+     }
+diff --git a/Libraries/LibWeb/Page/EventHandler.h b/Libraries/LibWeb/Page/EventHandler.h
+index f697ee02d3..8c4a67c063 100644
+--- a/Libraries/LibWeb/Page/EventHandler.h
++++ b/Libraries/LibWeb/Page/EventHandler.h
+@@ -130,7 +130,7 @@ public:
+     EventResult handle_drag_and_drop_event(DragEvent::Type, CSSPixelPoint, CSSPixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, Vector<HTML::SelectedFile> files);
+     EventResult handle_pinch_event(CSSPixelPoint, PinchEvent const&, Optional<RemoteInputEventTarget>* remote_target);
+     [[nodiscard]] EventResult perform_paste_action(Clipboard::PasteMode);
+-    EventResult perform_paste_action(Vector<Clipboard::SystemClipboardItem> const& system_clipboard_data);
++    EventResult perform_paste_action(Vector<Clipboard::SystemClipboardItem> system_clipboard_data);
+     // A null system_clipboard_data stands for content the UI process pastes in its place, like the primary selection.
+     EventResult perform_paste_action(NonnullRefPtr<HTML::DragDataStore> const&, Vector<Clipboard::SystemClipboardItem> const* system_clipboard_data);
+ 
+diff --git a/Libraries/LibWebCommon/HTML/SelectedFile.cpp b/Libraries/LibWebCommon/HTML/SelectedFile.cpp
+index 938f2f1f5e..18014b2714 100644
+--- a/Libraries/LibWebCommon/HTML/SelectedFile.cpp
++++ b/Libraries/LibWebCommon/HTML/SelectedFile.cpp
+@@ -50,10 +50,17 @@ SelectedFile& SelectedFile::operator=(SelectedFile const& other)
+     return *this;
+ }
+ 
+-ByteBuffer SelectedFile::take_contents()
++ErrorOr<ByteBuffer> SelectedFile::take_contents()
+ {
+-    VERIFY(m_file_or_contents.has<ByteBuffer>());
+-    return move(m_file_or_contents.get<ByteBuffer>());
++    // NB: The visitor order matches Variant<IPC::File, ByteBuffer>.
++    return m_file_or_contents.visit(
++        [&](IPC::File& contents) -> ErrorOr<ByteBuffer> {
++            auto file = TRY(Core::File::adopt_fd(contents.take_fd(), Core::File::OpenMode::Read));
++            return file->read_until_eof();
++        },
++        [&](ByteBuffer& contents) -> ErrorOr<ByteBuffer> {
++            return move(contents);
++        });
+ }
+ 
+ }
+@@ -72,14 +79,8 @@ ErrorOr<Web::HTML::SelectedFile> IPC::decode(Decoder& decoder)
+     auto name = TRY(decoder.decode<Utf16String>());
+     auto file_or_contents = TRY((decoder.decode<Variant<IPC::File, ByteBuffer>>()));
+ 
+-    ByteBuffer contents;
+-
+-    if (file_or_contents.has<IPC::File>()) {
+-        auto file = TRY(Core::File::adopt_fd(file_or_contents.get<IPC::File>().take_fd(), Core::File::OpenMode::Read));
+-        contents = TRY(file->read_until_eof());
+-    } else {
+-        contents = move(file_or_contents.get<ByteBuffer>());
+-    }
+-
+-    return Web::HTML::SelectedFile { move(name), move(contents) };
++    // The Hub can forward the file to WebContent using the same descriptor.
++    return file_or_contents.visit([&](auto& data) {
++        return Web::HTML::SelectedFile { move(name), move(data) };
++    });
+ }
+diff --git a/Libraries/LibWebCommon/HTML/SelectedFile.h b/Libraries/LibWebCommon/HTML/SelectedFile.h
+index b826560086..c08e17d9bc 100644
+--- a/Libraries/LibWebCommon/HTML/SelectedFile.h
++++ b/Libraries/LibWebCommon/HTML/SelectedFile.h
+@@ -33,7 +33,7 @@ public:
+ 
+     Utf16String const& name() const { return m_name; }
+     auto const& file_or_contents() const { return m_file_or_contents; }
+-    ByteBuffer take_contents();
++    ErrorOr<ByteBuffer> take_contents();
+ 
+ private:
+     Utf16String m_name;
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 1360c77504..cf40f9a76a 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -3371,7 +3371,7 @@ void ConnectionFromClient::paste_from_clipboard(Web::PageId page_id, Vector<Web:
+ {
+     if (auto page = this->page(page_id); page.has_value()) {
+         if (auto navigable = page->page().hosted_focused_navigable())
+-            navigable->paste_from_clipboard(system_clipboard_data);
++            navigable->paste_from_clipboard(move(system_clipboard_data));
+     }
+ }
+ 

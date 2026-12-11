@@ -1,0 +1,586 @@
+From 9cfd7c9cfcb339a4e16282699a4a508d8477005a Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Fri, 11 Dec 2026 07:01:54 +1000
+Subject: [PATCH 174/222] =?UTF-8?q?UI:=20JS-=D0=B4=D0=B8=D0=B0=D0=BB=D0=BE?=
+ =?UTF-8?q?=D0=B3=D0=B8=20=D1=81=D1=82=D1=80=D0=B0=D0=BD=D0=B8=D1=86=D1=8B?=
+ =?UTF-8?q?=20=D0=B8=20=D0=B2=D1=8B=D0=BF=D0=B0=D0=B4=D0=B0=D1=8E=D1=89?=
+ =?UTF-8?q?=D0=B8=D0=B5=20=D1=81=D0=BF=D0=B8=D1=81=D0=BA=D0=B8=20<select>?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Раньше страница с alert/confirm/prompt висела: движок просил UI показать
+диалог, а обработчиков в порте не было. Так же не работали <select>:
+элемент рисовался, но по нажатию ничего не происходило.
+
+Что подключено:
+- on_request_alert/confirm/prompt → нижняя шторка LucentDialogs (для prompt —
+  AlertDialog с полем ввода и курсором в конце значения), закрытие уходит
+  обратно через alert_closed/confirm_closed/prompt_closed;
+- on_request_accept_dialog/on_request_dismiss_dialog закрывают текущий диалог,
+  когда страница сама просит (уход с документа);
+- on_request_select_dropdown → JSON элементов (опции, группы, разделители) →
+  шторка с галочкой у выбранного; выбор отдаётся через select_dropdown_closed,
+  закрытие шторки мимо — как отмена;
+- у LucentDialogs.sheet появился onDismiss: закрытие тапом мимо окна тоже
+  сообщает движку ответ, иначе страница ждала бы его вечно.
+
+Проверено на Moto: confirm → true, prompt → введённое значение, select → value
+из option; смоук 5/5, метрики в базе.
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 83 +++++++++++++++++
+ .../main/cpp/WebViewImplementationNative.h    |  9 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 92 +++++++++++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 86 +++++++++++++++++
+ .../tech/tenlux/ladybird/LucentDialogs.kt     | 66 +++++++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 17 ++++
+ .../tenlux/ladybird/WebViewImplementation.kt  | 54 +++++++++++
+ 7 files changed, 407 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 2c33aa3784..203b464943 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -10,6 +10,8 @@
+ #include "WebViewImplementationNative.h"
+ #include "JNIHelpers.h"
+ #include <AK/Format.h>
++#include <AK/JsonArray.h>
++#include <AK/JsonObject.h>
+ #include <AK/StringBuilder.h>
+ #include <AK/Time.h>
+ #if defined(__aarch64__)
+@@ -152,6 +154,87 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+         env.get()->CallVoidMethod(m_java_instance, invalidate_layout_method);
+     };
+ 
++    // JS-диалоги: страница ждёт ответа, поэтому запрос уходит в Kotlin, а закрытие
++    // возвращается вызовами alert_closed/confirm_closed/prompt_closed.
++    on_request_alert = [this](Utf16String const& message) {
++        auto utf8 = message.to_utf8();
++        JavaEnvironment env(global_vm);
++        auto text = env.jstring_from_ak_string(utf8);
++        env.get()->CallVoidMethod(m_java_instance, on_alert_dialog_method, text);
++        env.get()->DeleteLocalRef(text);
++    };
++    on_request_confirm = [this](Utf16String const& message) {
++        auto utf8 = message.to_utf8();
++        JavaEnvironment env(global_vm);
++        auto text = env.jstring_from_ak_string(utf8);
++        env.get()->CallVoidMethod(m_java_instance, on_confirm_dialog_method, text);
++        env.get()->DeleteLocalRef(text);
++    };
++    on_request_prompt = [this](Utf16String const& message, Utf16String const& default_text) {
++        auto message_utf8 = message.to_utf8();
++        auto default_utf8 = default_text.to_utf8();
++        JavaEnvironment env(global_vm);
++        auto message_string = env.jstring_from_ak_string(message_utf8);
++        auto default_string = env.jstring_from_ak_string(default_utf8);
++        env.get()->CallVoidMethod(m_java_instance, on_prompt_dialog_method, message_string, default_string);
++        env.get()->DeleteLocalRef(message_string);
++        env.get()->DeleteLocalRef(default_string);
++    };
++    on_request_set_prompt_text = [this](Utf16String const& text) {
++        auto utf8 = text.to_utf8();
++        JavaEnvironment env(global_vm);
++        auto text_string = env.jstring_from_ak_string(utf8);
++        env.get()->CallVoidMethod(m_java_instance, on_set_prompt_text_method, text_string);
++        env.get()->DeleteLocalRef(text_string);
++    };
++    // Страница просит закрыть диалог сама (например, документ выгружается).
++    on_request_accept_dialog = [this] {
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_accept_dialog_method);
++    };
++    on_request_dismiss_dialog = [this] {
++        JavaEnvironment env(global_vm);
++        env.get()->CallVoidMethod(m_java_instance, on_dismiss_dialog_method);
++    };
++
++    // Выпадающий список <select>: JSON-массив элементов, группы раскрыты в плоский список.
++    on_request_select_dropdown = [this](Gfx::IntPoint, i32, Vector<Web::HTML::SelectItem> items) {
++        JsonArray values;
++        auto append_option = [&](Web::HTML::SelectItemOption const& option) {
++            JsonObject object;
++            object.set("t"sv, "o"sv);
++            object.set("id"sv, option.id);
++            object.set("d"sv, option.disabled);
++            object.set("s"sv, option.selected);
++            object.set("l"sv, option.label.to_utf8());
++            values.must_append(move(object));
++        };
++        for (auto const& item : items) {
++            item.visit(
++                [&](Web::HTML::SelectItemOption const& option) {
++                    append_option(option);
++                },
++                [&](Web::HTML::SelectItemOptionGroup const& group) {
++                    JsonObject object;
++                    object.set("t"sv, "g"sv);
++                    object.set("l"sv, group.label.to_utf8());
++                    values.must_append(move(object));
++                    for (auto const& option : group.items)
++                        append_option(option);
++                },
++                [&](Web::HTML::SelectItemSeparator const&) {
++                    JsonObject object;
++                    object.set("t"sv, "s"sv);
++                    values.must_append(move(object));
++                });
++        }
++
++        JavaEnvironment env(global_vm);
++        auto json_string = env.jstring_from_ak_string(values.serialized());
++        env.get()->CallVoidMethod(m_java_instance, on_select_dropdown_method, json_string);
++        env.get()->DeleteLocalRef(json_string);
++    };
++
+     // Адресная строка: обновляем её по on_url_change (в момент on_load_start url() ещё старый).
+     on_url_change = [this](URL::URL const& url) {
+         // Новая страница — начинаем считать прогресс заново.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index d22f50cfdd..c86bd62e68 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -80,6 +80,15 @@ public:
+     static jmethodID on_fullscreen_changed_method;
+     // Страница просит выбрать файлы: JSON-массив accept-токенов и флаг «несколько».
+     static jmethodID on_file_picker_requested_method;
++    // JS-диалоги страницы.
++    static jmethodID on_alert_dialog_method;
++    static jmethodID on_confirm_dialog_method;
++    static jmethodID on_prompt_dialog_method;
++    static jmethodID on_set_prompt_text_method;
++    static jmethodID on_accept_dialog_method;
++    static jmethodID on_dismiss_dialog_method;
++    // Выпадающий список <select>: элементы JSON-массивом.
++    static jmethodID on_select_dropdown_method;
+     // Результат пробного touchmove: true — страница отменила touch и владеет жестом.
+     static jmethodID on_touch_move_handled_method;
+     // Контекстное меню (долгое нажатие): вид, ссылка, адрес страницы, выделенный текст.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index dad352f9da..320ddd8188 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -24,6 +24,13 @@ jmethodID WebViewImplementationNative::on_find_in_page_method;
+ jmethodID WebViewImplementationNative::on_context_menu_method;
+ jmethodID WebViewImplementationNative::on_fullscreen_changed_method;
+ jmethodID WebViewImplementationNative::on_file_picker_requested_method;
++jmethodID WebViewImplementationNative::on_alert_dialog_method;
++jmethodID WebViewImplementationNative::on_confirm_dialog_method;
++jmethodID WebViewImplementationNative::on_prompt_dialog_method;
++jmethodID WebViewImplementationNative::on_set_prompt_text_method;
++jmethodID WebViewImplementationNative::on_accept_dialog_method;
++jmethodID WebViewImplementationNative::on_dismiss_dialog_method;
++jmethodID WebViewImplementationNative::on_select_dropdown_method;
+ jmethodID WebViewImplementationNative::on_touch_move_handled_method;
+ 
+ extern "C" JNIEXPORT void JNICALL
+@@ -112,11 +119,58 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeClassInit(J
+     if (!method)
+         TODO();
+     WebViewImplementationNative::on_file_picker_requested_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onAlertDialog", "(Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_alert_dialog_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onConfirmDialog", "(Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_confirm_dialog_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onPromptDialog", "(Ljava/lang/String;Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_prompt_dialog_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onSetPromptText", "(Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_set_prompt_text_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onAcceptDialog", "()V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_accept_dialog_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onDismissDialog", "()V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_dismiss_dialog_method = method;
++
++    method = env->GetMethodID(WebViewImplementationNative::global_class_reference, "onSelectDropdown", "(Ljava/lang/String;)V");
++    if (!method)
++        TODO();
++    WebViewImplementationNative::on_select_dropdown_method = method;
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeFilePickerClosed(JNIEnv*, jobject, jlong, jobjectArray, jintArray);
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeAlertClosed(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeConfirmClosed(JNIEnv*, jobject, jlong, jboolean);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativePromptClosed(JNIEnv*, jobject, jlong, jstring);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectDropdownClosed(JNIEnv*, jobject, jlong, jint);
++
+ extern "C" JNIEXPORT jlong JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInit(JNIEnv*, jobject);
+ 
+@@ -586,3 +640,41 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeFilePickerClosed(JNIEnv* e
+ 
+     web_view.file_picker_closed(move(selected_files));
+ }
++
++// JS-диалоги: Kotlin вернул ответ, страница может продолжать выполнение.
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeAlertClosed(JNIEnv*, jobject, jlong instance)
++{
++    reinterpret_cast<WebViewImplementationNative*>(instance)->alert_closed();
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeConfirmClosed(JNIEnv*, jobject, jlong instance, jboolean accepted)
++{
++    reinterpret_cast<WebViewImplementationNative*>(instance)->confirm_closed(accepted == JNI_TRUE);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativePromptClosed(JNIEnv* env, jobject, jlong instance, jstring text)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    if (!text) {
++        impl->prompt_closed({});
++        return;
++    }
++    auto chars = env->GetStringUTFChars(text, nullptr);
++    Optional<Utf16String> response = Utf16String::from_utf8(StringView { chars, strlen(chars) });
++    env->ReleaseStringUTFChars(text, chars);
++    impl->prompt_closed(response);
++}
++
++// id < 0 — список закрыт без выбора.
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSelectDropdownClosed(JNIEnv*, jobject, jlong instance, jint item_id)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    Optional<u32> selected;
++    if (item_id >= 0)
++        selected = static_cast<u32>(item_id);
++    impl->select_dropdown_closed(selected);
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index a735a0a1f7..05703a5106 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -538,6 +538,15 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onFilePickerRequested = { acceptJson, allowMultiple ->
+             openFilePicker(tab.webView, acceptJson, allowMultiple)
+         }
++        tab.webView.onAlertDialog = { message -> showAlertDialog(tab.webView, message) }
++        tab.webView.onConfirmDialog = { message -> showConfirmDialog(tab.webView, message) }
++        tab.webView.onPromptDialog = { message, defaultText ->
++            showPromptDialog(tab.webView, message, defaultText)
++        }
++        // Страница просит закрыть диалог сама — например, документ выгружается.
++        tab.webView.onAcceptDialog = { LucentDialogs.dismissCurrent() }
++        tab.webView.onDismissDialog = { LucentDialogs.dismissCurrent() }
++        tab.webView.onSelectDropdown = { json -> showSelectDropdown(tab.webView, json) }
+ 
+         tab.webView.initialize(resourceDir)
+         tab.webView.applyDesktopMode()
+@@ -563,6 +572,83 @@ class LadybirdActivity : AppCompatActivity() {
+         }, if (isFirst) 1500 else 600)
+     }
+ 
++    private fun showAlertDialog(webView: WebView, message: String) {
++        LucentDialogs.sheet(
++            this,
++            null,
++            listOf(
++                LucentDialogs.Item(title = message),
++                LucentDialogs.Item(title = getString(android.R.string.ok), accent = true),
++            ),
++            onDismiss = { webView.alertClosed() },
++        ) { webView.alertClosed() }
++    }
++
++    private fun showConfirmDialog(webView: WebView, message: String) {
++        LucentDialogs.sheet(
++            this,
++            null,
++            listOf(
++                LucentDialogs.Item(title = message),
++                LucentDialogs.Item(title = getString(android.R.string.ok), accent = true),
++                LucentDialogs.Item(title = getString(R.string.action_cancel)),
++            ),
++            onDismiss = { webView.confirmClosed(false) },
++        ) { index -> webView.confirmClosed(index == 1) }
++    }
++
++    private fun showPromptDialog(webView: WebView, message: String, defaultText: String) {
++        LucentDialogs.prompt(this, null, message, defaultText) { result ->
++            webView.promptClosed(result)
++        }
++    }
++
++    // Элементы <select>: группы и разделители показываем как неактивные строки,
++    // выбранный пункт отдаём движку по его id.
++    private fun showSelectDropdown(webView: WebView, json: String) {
++        val items = ArrayList<LucentDialogs.Item>()
++        val ids = ArrayList<Int>()
++        try {
++            val array = JSONArray(json)
++            for (index in 0 until array.length()) {
++                val element = array.optJSONObject(index) ?: continue
++                when (element.optString("t")) {
++                    "g" -> {
++                        items.add(LucentDialogs.Item(title = element.optString("l"), enabled = false))
++                        ids.add(-1)
++                    }
++                    "s" -> {
++                        items.add(LucentDialogs.Item(title = "\u2014", enabled = false))
++                        ids.add(-1)
++                    }
++                    else -> {
++                        items.add(
++                            LucentDialogs.Item(
++                                title = element.optString("l"),
++                                checked = element.optBoolean("s"),
++                                enabled = !element.optBoolean("d"),
++                            )
++                        )
++                        ids.add(element.optInt("id", -1))
++                    }
++                }
++            }
++        } catch (_: Exception) {
++            webView.selectDropdownClosed(-1)
++            return
++        }
++        if (items.isEmpty()) {
++            webView.selectDropdownClosed(-1)
++            return
++        }
++        LucentDialogs.sheet(
++            this,
++            null,
++            items,
++            onDismiss = { webView.selectDropdownClosed(-1) },
++        ) { index -> webView.selectDropdownClosed(ids.getOrElse(index) { -1 }) }
++    }
++
+     private fun openFilePicker(webView: WebView, acceptJson: String, allowMultiple: Boolean) {
+         pendingFilePickerTab = webView
+         val mimeTypes = mimeTypesFromAccept(acceptJson)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index cf991b485e..24b02d63ec 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -147,8 +147,11 @@ object LucentDialogs {
+         title: String?,
+         items: List<Item>,
+         onLongPick: ((Int) -> Unit)? = null,
++        onDismiss: (() -> Unit)? = null,
+         onPick: (Int) -> Unit,
+     ) {
++        var picked = false
++
+         // Activity уже уходит — показывать окно нельзя (BadTokenException).
+         if (activity.isFinishing || activity.isDestroyed)
+             return
+@@ -247,6 +250,7 @@ object LucentDialogs {
+             row.setOnClickListener {
+                 if (!item.enabled)
+                     return@setOnClickListener
++                picked = true
+                 dialog.dismiss()
+                 onPick(index)
+             }
+@@ -293,9 +297,71 @@ object LucentDialogs {
+         dialog.setOnDismissListener {
+             if (currentDialog === dialog)
+                 currentDialog = null
++            // Закрыли тапом мимо окна: страница ждёт ответа, поэтому сообщаем об отмене.
++            if (!picked)
++                onDismiss?.invoke()
++        }
++        currentDialog = dialog
++        dialog.show()
++    }
++
++    /** Ввод строки для JS prompt: возвращает текст или null, если пользователь отменил. */
++    fun prompt(
++        activity: Activity,
++        title: String?,
++        message: String,
++        defaultText: String,
++        onResult: (String?) -> Unit,
++    ) {
++        if (activity.isFinishing || activity.isDestroyed)
++            return
++        val input = android.widget.EditText(activity).apply {
++            setText(defaultText)
++            setSelection(defaultText.length)
++            setSingleLine()
++            setTextColor(color(activity, R.color.lucent_text))
++            setHintTextColor(color(activity, R.color.lucent_dim))
++        }
++        val padding = dp(activity, 16)
++        val container = LinearLayout(activity).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(padding, dp(activity, 8), padding, 0)
++            if (message.isNotEmpty())
++                addView(TextView(activity).apply {
++                    text = message
++                    setTextColor(color(activity, R.color.lucent_text))
++                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++                    setPadding(0, 0, 0, dp(activity, 8))
++                })
++            addView(input)
++        }
++        var answered = false
++        fun finish(value: String?) {
++            if (answered)
++                return
++            answered = true
++            onResult(value)
+         }
++        val dialog = android.app.AlertDialog.Builder(activity)
++            .setTitle(title ?: activity.getString(R.string.app_name))
++            .setView(container)
++            .setPositiveButton(android.R.string.ok) { _, _ -> finish(input.text.toString()) }
++            .setNegativeButton(android.R.string.cancel) { _, _ -> finish(null) }
++            .setOnCancelListener { finish(null) }
++            .create()
+         currentDialog = dialog
++        dialog.setOnDismissListener {
++            if (currentDialog === dialog)
++                currentDialog = null
++            // Закрыли программно (например, страница ушла): ответить всё равно нужно.
++            finish(null)
++        }
+         dialog.show()
++        // Курсор в конец значения: иначе ввод с клавиатуры попадает перед текстом по умолчанию.
++        dialog.window?.decorView?.post {
++            input.requestFocus()
++            input.setSelection(input.text.length)
++        }
+     }
+ 
+     fun confirm(activity: Activity, title: String, message: String, positive: String, onPositive: () -> Unit) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index dc5e4813d9..abf8082e36 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -77,6 +77,17 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     /** Страница просит выбрать файлы: (accept-токены JSON, можно несколько). */
+     var onFilePickerRequested: (acceptJson: String, allowMultiple: Boolean) -> Unit = { _, _ -> }
++
++    /** JS-диалоги страницы. */
++    var onAlertDialog: (message: String) -> Unit = { }
++    var onConfirmDialog: (message: String) -> Unit = { }
++    var onPromptDialog: (message: String, defaultText: String) -> Unit = { _, _ -> }
++    var onSetPromptText: (text: String) -> Unit = { }
++    var onAcceptDialog: () -> Unit = { }
++    var onDismissDialog: () -> Unit = { }
++
++    /** Выпадающий список <select>: элементы JSON-массивом. */
++    var onSelectDropdown: (json: String) -> Unit = { }
+     // Направление прокрутки пальцем: -1 — вниз по странице (палец идёт вверх), +1 — обратно.
+     var onScrollDirection: (direction: Int) -> Unit = { }
+     /**
+@@ -94,6 +105,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         viewImpl.dispose()
+     }
+ 
++    /** Ответы на JS-диалоги. */
++    fun alertClosed() = viewImpl.alertClosed()
++    fun confirmClosed(accepted: Boolean) = viewImpl.confirmClosed(accepted)
++    fun promptClosed(text: String?) = viewImpl.promptClosed(text)
++    fun selectDropdownClosed(itemId: Int) = viewImpl.selectDropdownClosed(itemId)
++
+     /** Передать движку выбранные файлы (или пустые массивы, если выбор отменён). */
+     fun filePickerClosed(names: Array<String>, fds: IntArray) {
+         viewImpl.filePickerClosed(names, fds)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index f02ddd2615..0253178e1e 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -335,6 +335,56 @@ class WebViewImplementation(private val view: WebView) {
+         view.onFilePickerRequested(acceptJson, allowMultiple)
+     }
+ 
++    // --- JS-диалоги ---
++    fun onAlertDialog(message: String) {
++        view.onAlertDialog(message)
++    }
++
++    fun onConfirmDialog(message: String) {
++        view.onConfirmDialog(message)
++    }
++
++    fun onPromptDialog(message: String, defaultText: String) {
++        view.onPromptDialog(message, defaultText)
++    }
++
++    fun onSetPromptText(text: String) {
++        view.onSetPromptText(text)
++    }
++
++    fun onAcceptDialog() {
++        view.onAcceptDialog()
++    }
++
++    fun onDismissDialog() {
++        view.onDismissDialog()
++    }
++
++    fun alertClosed() {
++        if (nativeInstance != 0L)
++            nativeAlertClosed(nativeInstance)
++    }
++
++    fun confirmClosed(accepted: Boolean) {
++        if (nativeInstance != 0L)
++            nativeConfirmClosed(nativeInstance, accepted)
++    }
++
++    fun promptClosed(text: String?) {
++        if (nativeInstance != 0L)
++            nativePromptClosed(nativeInstance, text)
++    }
++
++    // --- выпадающий список <select> ---
++    fun onSelectDropdown(json: String) {
++        view.onSelectDropdown(json)
++    }
++
++    fun selectDropdownClosed(itemId: Int) {
++        if (nativeInstance != 0L)
++            nativeSelectDropdownClosed(nativeInstance, itemId)
++    }
++
+     // Kotlin выбрал файлы (или отменил выбор): отдаём имена и открытые дескрипторы движку.
+     fun filePickerClosed(names: Array<String>, fds: IntArray) {
+         if (nativeInstance != 0L)
+@@ -385,6 +435,10 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeKeyEvent(instance: Long, keyCode: Int, codePoint: Int, modifierState: Int, pressed: Boolean)
+     private external fun nativeGoBack(instance: Long)
+     private external fun nativeFilePickerClosed(instance: Long, names: Array<String>, fds: IntArray)
++    private external fun nativeAlertClosed(instance: Long)
++    private external fun nativeConfirmClosed(instance: Long, accepted: Boolean)
++    private external fun nativePromptClosed(instance: Long, text: String?)
++    private external fun nativeSelectDropdownClosed(instance: Long, itemId: Int)
+ 
+     companion object {
+         /*

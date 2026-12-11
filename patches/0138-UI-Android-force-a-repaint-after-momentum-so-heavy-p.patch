@@ -1,7 +1,7 @@
 From e84e56d271cda25d3c3eb6d02e982c54ca812fde Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Thu, 10 Dec 2026 14:50:00 +1000
-Subject: [PATCH 138/149] UI/Android: force a repaint after momentum, so heavy
+Subject: [PATCH 138/222] UI/Android: force a repaint after momentum, so heavy
  pages do not stay blank after a fling
 
 ---
