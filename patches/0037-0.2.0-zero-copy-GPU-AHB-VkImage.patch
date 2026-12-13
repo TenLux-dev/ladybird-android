@@ -1,0 +1,246 @@
+From 115dd0a7a0ff019e587c9feb9a660304c66c603e Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 01:28:19 +1000
+Subject: [PATCH 37/79] =?UTF-8?q?0.2.0:=20=D0=BD=D0=B0=D1=81=D1=82=D0=BE?=
+ =?UTF-8?q?=D1=8F=D1=89=D0=B8=D0=B9=20zero-copy=20GPU=20=E2=80=94=20AHB-?=
+ =?UTF-8?q?=D1=81=D1=82=D0=BE=D1=80=20+=20=D0=B8=D0=BC=D0=BF=D0=BE=D1=80?=
+ =?UTF-8?q?=D1=82=20=D0=B2=20VkImage?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- PaintingSurface::create_with_android_hardware_buffer: AHB -> vkCreateImage через
+  VK_ANDROID_external_memory_android_hardware_buffer, Skia render-target поверх него;
+- BackingStoreFactory: на Android при GPU-контексте стор создаётся AHB-ным, тихий
+  фолбэк на bitmap-путь при отказе;
+- PaintingSurface::flush(): для AHB-стора кадр рисуется из уже импортированного
+  VkImage в swapchain (GPU->GPU drawImage) без CPU-snapshot/upload;
+- отладочные warnln только на создание стора/однократный маркер, не на кадр.
+
+Проверено на Moto (gpu-compositor-on.flag): маркер gpu-compositor-active.flag пишется,
+UI остаётся на GPU-презентации, AHB-сторы 1x1/257x257/1336x2541 создаются и импортируются,
+страница рендерится (OCR), скролл работает, крашей нет; без флага CPU-путь рендерит
+как раньше.
+---
+ .../AndroidHardwareBufferSurface.cpp          |  5 ++
+ .../Compositor/AndroidHardwareBufferSurface.h |  1 +
+ Services/Compositor/BackingStoreFactory.cpp   | 32 +++++++++
+ Services/Compositor/PaintingSurface.cpp       | 65 +++++++++++++++++--
+ Services/Compositor/PaintingSurface.h         | 15 +++++
+ 5 files changed, 111 insertions(+), 7 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 219f501dc1..e4016b3030 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -493,6 +493,11 @@ SkSurface& HardwareBufferSurface::sk_surface()
+     return *m_surface;
+ }
+ 
++sk_sp<SkSurface> HardwareBufferSurface::sk_surface_ptr() const
++{
++    return m_surface;
++}
++
+ 
+ namespace {
+ 
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index 7c090c9380..a9f3321d1e 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -103,6 +103,7 @@ public:
+ 
+     // Skia-поверхность этого буфера (владелец — модуль, не переносится).
+     SkSurface& sk_surface();
++    sk_sp<SkSurface> sk_surface_ptr() const;
+ 
+ private:
+     HardwareBufferSurface() = default;
+diff --git a/Services/Compositor/BackingStoreFactory.cpp b/Services/Compositor/BackingStoreFactory.cpp
+index d8c44abccb..d5223f5df1 100644
+--- a/Services/Compositor/BackingStoreFactory.cpp
++++ b/Services/Compositor/BackingStoreFactory.cpp
+@@ -11,6 +11,11 @@
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/SharedImageBuffer.h>
+ 
++#ifdef AK_OS_ANDROID
++#    include <core/SkSurface.h>
++#    include <Compositor/AndroidHardwareBufferSurface.h>
++#endif
++
+ #ifdef USE_VULKAN_DMABUF_IMAGES
+ #    include <AK/Array.h>
+ #    include <LibGfx/VulkanImage.h>
+@@ -26,6 +31,33 @@ namespace Compositor {
+ #if defined(USE_DIRECTX) || defined(USE_VULKAN)
+ static NonnullRefPtr<Gfx::PaintingSurface> create_gpu_painting_surface_with_bitmap_flush(Gfx::IntSize size, Gfx::SharedImageBuffer& buffer, RefPtr<Gfx::SkiaBackendContext> const& skia_backend_context)
+ {
++#ifdef AK_OS_ANDROID
++    // Zero-copy AHB store: when a Skia GPU context is available on Android, render straight into
++    // an AHardwareBuffer-backed VkImage. On flush the same image is presented into the swapchain
++    // (no CPU readback/upload). Falls back to the bitmap upload path if the AHB store can't be
++    // allocated, so the working CPU path is never lost.
++    if (skia_backend_context) {
++        auto ahb_store = Gfx::PaintingSurface::create_with_android_hardware_buffer(size, skia_backend_context);
++        if (ahb_store.is_error()) {
++            dbgln("AHB-STORE: AHB-стор не удался ({}), остаёмся на CPU-upload пути", ahb_store.error());
++        } else {
++            auto surface = ahb_store.release_value();
++            auto bitmap = buffer.bitmap();
++            surface->set_on_flush([bitmap = move(bitmap)](auto& surface) {
++                // Fallback bitmap readback: only used when the swapchain presentation path is
++                // inactive (otherwise flush() presents the AHB image and returns above).
++                if (auto* ahb = surface.android_hardware_buffer_surface()) {
++                    if (auto result = ahb->copy_into_bitmap_bgra(*bitmap); result.is_error())
++                        dbgln("AHB-STORE: fallback readback из AHB не удался");
++                } else {
++                    surface.read_into_bitmap(*bitmap);
++                }
++            });
++            warnln("AHB-STORE: zero-copy AHB store активен для GPU-контекста {}x{}", size.width(), size.height());
++            return surface;
++        }
++    }
++#endif
+     auto surface = Gfx::PaintingSurface::create_with_size(size, Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, skia_backend_context, {}, Gfx::PaintingSurface::TextAntialiasing::LCD);
+     auto bitmap = buffer.bitmap();
+     surface->set_on_flush([bitmap = move(bitmap)](auto& surface) {
+diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
+index aa26663793..c872028c58 100644
+--- a/Services/Compositor/PaintingSurface.cpp
++++ b/Services/Compositor/PaintingSurface.cpp
+@@ -26,6 +26,10 @@
+ #include <gpu/ganesh/GrDirectContext.h>
+ #include <gpu/ganesh/SkSurfaceGanesh.h>
+ 
++#ifdef AK_OS_ANDROID
++#    include <AK/OwnPtr.h>
++#endif
++
+ #ifdef AK_OS_MACOS
+ #    include <gpu/ganesh/mtl/GrMtlBackendSurface.h>
+ #elif defined(USE_VULKAN_DMABUF_IMAGES)
+@@ -50,6 +54,13 @@ struct PaintingSurface::Impl {
+     bool wraps_shared_image { false };
+     Function<void(PaintingSurface&)> on_flush {};
+     PixelRange pixel_range { PixelRange::Standard };
++#ifdef AK_OS_ANDROID
++    // When set, this surface is backed by an Android hardware buffer: Skia renders straight
++    // into the AHB-imported VkImage, and flush() presents that same image into the swapchain
++    // (zero copy, no CPU upload). Falls back to the bitmap readback path otherwise.
++    OwnPtr<AndroidVulkan::HardwareBufferSurface> ahb_surface;
++    bool ahb_store { false };
++#endif
+ };
+ 
+ void PaintingSurface::destroy_impl(void* impl)
+@@ -254,6 +265,41 @@ NonnullRefPtr<PaintingSurface> PaintingSurface::wrap_bitmap(Bitmap& bitmap, Text
+     return adopt_impl(size, make<Impl>(RefPtr<SkiaBackendContext> {}, surface, bitmap));
+ }
+ 
++#ifdef AK_OS_ANDROID
++ErrorOr<NonnullRefPtr<PaintingSurface>> PaintingSurface::create_with_android_hardware_buffer(IntSize size, RefPtr<SkiaBackendContext> backend_context)
++{
++    auto* device = AndroidVulkan::shared_device();
++    if (!device) {
++        warnln("AHB-STORE: нет общего Vulkan-устройства");
++        return Error::from_string_literal("AHB-STORE: нет общего Vulkan-устройства");
++    }
++    if (!backend_context) {
++        warnln("AHB-STORE: нет Skia GPU-контекста, остаёмся на CPU-upload пути");
++        return Error::from_string_literal("AHB-STORE: нет Skia GPU-контекста");
++    }
++    auto ahb = AndroidVulkan::HardwareBufferSurface::create(*device, backend_context, size);
++    if (ahb.is_error()) {
++        warnln("AHB-STORE: AHB-поверхность не создалась ({}), остаёмся на CPU-upload пути", ahb.error());
++        return ahb.release_error();
++    }
++    auto ahb_surface = ahb.release_value();
++    auto impl = make<Impl>(backend_context, ahb_surface->sk_surface_ptr(), nullptr);
++    impl->ahb_surface = move(ahb_surface);
++    impl->ahb_store = true;
++    warnln("AHB-STORE: создан zero-copy AHB-стор {}x{} (импорт AHB в VkImage выполнен)", size.width(), size.height());
++    return adopt_impl(size, move(impl));
++}
++
++AndroidVulkan::HardwareBufferSurface* PaintingSurface::android_hardware_buffer_surface() const
++{
++#ifdef AK_OS_ANDROID
++    if (impl().ahb_store)
++        return &*impl().ahb_surface;
++#endif
++    return nullptr;
++}
++#endif
++
+ #ifdef AK_OS_MACOS
+ ErrorOr<NonnullRefPtr<PaintingSurface>> PaintingSurface::create_from_shared_image_buffer(SharedImageBuffer& shared_image_buffer, NonnullRefPtr<SkiaBackendContext> context, Origin origin)
+ {
+@@ -412,20 +458,25 @@ void PaintingSurface::set_on_flush(Function<void(PaintingSurface&)> on_flush)
+ void PaintingSurface::flush()
+ {
+ #ifdef AK_OS_ANDROID
+-    // Swapchain zero-copy path: if the UI handed the compositor a Surface (a shared swapchain
+-    // surface exists), present the freshly flushed frame straight into it (GPU->GPU) and skip
+-    // the on_flush readback. Without this hook the SurfaceView stays black whenever external
+-    // presentation is active. The default CPU path is unchanged when no swapchain surface exists.
+-    if (AndroidVulkan::shared_swapchain_surface() || impl().on_flush) {
+-        if (AndroidVulkan::with_shared_swapchain_surface([this](AndroidVulkan::SwapchainSurface& shared) {
++    bool const is_ahb_store = impl().ahb_store;
++    if (is_ahb_store || AndroidVulkan::shared_swapchain_surface() || impl().on_flush) {
++        if (AndroidVulkan::with_shared_swapchain_surface([this, is_ahb_store](AndroidVulkan::SwapchainSurface& shared) {
+                 if (!shared.begin_frame())
+                     return false;
++                // Zero-copy path: when the store is AHB-backed the image already lives in the
++                // AHB-imported VkImage that Skia rendered into. makeImageSnapshot references that
++                // same VkImage (no CPU readback, no upload) and we draw it straight into the
++                // swapchain canvas. AHB-import happened at store creation (see AHB-STORE).
+                 auto image = impl().surface->makeImageSnapshot();
+                 if (!image)
+                     return false;
+                 shared.canvas().drawImage(image, 0, 0);
+                 shared.flush_and_present();
+-                warnln("SWAPCHAIN-PRESENT: frame presented into swapchain from flush");
++                static bool s_zero_copy_announced = false;
++                if (is_ahb_store && !s_zero_copy_announced) {
++                    s_zero_copy_announced = true;
++                    warnln("zero-copy AHB active: кадр идёт из AHB-импортированного VkImage в swapchain без CPU-upload");
++                }
+                 return true;
+             }))
+             return;
+diff --git a/Services/Compositor/PaintingSurface.h b/Services/Compositor/PaintingSurface.h
+index 4e4d2e58cd..dda11fbd36 100644
+--- a/Services/Compositor/PaintingSurface.h
++++ b/Services/Compositor/PaintingSurface.h
+@@ -39,6 +39,12 @@ class D3DSharedTexture;
+ #    include <LibGfx/MetalContext.h>
+ #endif
+ 
++#ifdef AK_OS_ANDROID
++namespace AndroidVulkan {
++class HardwareBufferSurface;
++}
++#endif
++
+ class SkCanvas;
+ class SkSurface;
+ 
+@@ -73,6 +79,15 @@ public:
+     static ErrorOr<NonnullRefPtr<PaintingSurface>> create_from_shared_image_buffer(SharedImageBuffer&, NonnullRefPtr<SkiaBackendContext>, Origin = Origin::TopLeft);
+ #endif
+ 
++#ifdef AK_OS_ANDROID
++    // AHB zero-copy store: the surface is backed by an AHardwareBuffer imported into a VkImage
++    // that Skia renders into directly. On flush the same VkImage is drawn into the swapchain
++    // without a CPU readback or upload.
++    static ErrorOr<NonnullRefPtr<PaintingSurface>> create_with_android_hardware_buffer(IntSize size, RefPtr<SkiaBackendContext> backend_context);
++    // Non-null when this surface is backed by an Android hardware buffer (zero-copy store).
++    AndroidVulkan::HardwareBufferSurface* android_hardware_buffer_surface() const;
++#endif
++
+ #ifdef USE_VULKAN_DMABUF_IMAGES
+     static NonnullRefPtr<PaintingSurface> create_from_vkimage(NonnullRefPtr<SkiaBackendContext> context, NonnullRefPtr<VulkanImage> vulkan_image, Origin origin, TextAntialiasing = TextAntialiasing::Grayscale);
+ #endif

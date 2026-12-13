@@ -1,0 +1,34 @@
+From f2f9e36d56fffc9dfe2a25d3462d5e187456b4db Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 11:14:54 +1000
+Subject: [PATCH 06/79] =?UTF-8?q?0.2.0:=20=D0=BF=D0=BE=D0=B4=D0=BA=D0=BB?=
+ =?UTF-8?q?=D1=8E=D1=87=D0=B8=D1=82=D1=8C=20Android-=D1=82=D1=83=D0=BB?=
+ =?UTF-8?q?=D1=87=D0=B5=D0=B9=D0=BD=20=D0=B2=20root=20CMakeLists?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Без блока if (VCPKG_TARGET_ANDROID) include(UI/Android/vcpkg_android.cmake) CMake собирался
+без NDK-тулчейна: AGP падал с «lateinit property sysroot», а CMake писал, что
+ANDROID_ABI/ANDROID_NDK/ANDROID_PLATFORM/ANDROID_STL/VCPKG_TARGET_ANDROID не использованы.
+---
+ CMakeLists.txt | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b7894f5f17..86db7aeb51 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -2,6 +2,12 @@ cmake_minimum_required(VERSION 3.25)
+ 
+ include("Meta/CMake/environment.cmake")
+ 
++if (VCPKG_TARGET_ANDROID)
++    # Android: vcpkg_android.cmake обязан загрузиться до project(), иначе CMAKE_TOOLCHAIN_FILE
++    # не будет выставлен (из Gradle его не задать).
++    include("UI/Android/vcpkg_android.cmake")
++endif()
++
+ # vcpkg flags depend on what linker we are using
+ include("Meta/CMake/use_linker.cmake")
+ 

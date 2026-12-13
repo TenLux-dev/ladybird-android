@@ -1,0 +1,444 @@
+From f2c502922abf230d94a46b0bcede28c687b23911 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 21:18:03 +1000
+Subject: [PATCH 74/79] =?UTF-8?q?LibMediaCodecs:=20blacklist=20=D1=81?=
+ =?UTF-8?q?=D0=B1=D0=BE=D0=B9=D0=BD=D1=8B=D1=85=20=D0=B0=D0=BF=D0=BF=D0=B0?=
+ =?UTF-8?q?=D1=80=D0=B0=D1=82=D0=BD=D1=8B=D1=85=20=D0=B4=D0=B5=D0=BA=D0=BE?=
+ =?UTF-8?q?=D0=B4=D0=B5=D1=80=D0=BE=D0=B2=20=D0=B8=20=D0=BE=D1=82=D0=BA?=
+ =?UTF-8?q?=D0=B0=D1=82=20=D0=BD=D0=B0=20FFmpeg?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Аппаратные MediaCodec-декодеры теперь можно пробовать первыми (флаг
+mediacodec-first.flag; по умолчанию оставлен проверенный FFmpeg-first baseline).
+
+При ошибке/остановке декодера — в том числе для уже запущенного потока — producers
+пересоздают декодер из следующего набора (FFmpeg), а сбойный выбор заносится в
+blacklist процесса, чтобы следующие потоки его не выбирали. Аудио-путь получил
+такой же откат. Диагностические логи показывают выбранный декодер и причину отката.
+
+Проверено на Moto (MTK, c2.mtk.avc.decoder): аппаратный декодер падает с
+'MediaCodec decoder stopped accepting input'; срабатывает blacklist + fallback на
+FFmpeg, поток продолжает играть, без крашей и смерти MediaServer. Baseline без
+флага — FFmpeg-first, как в 0.2.0.
+---
+ .../Producers/DecodedAudioProducer.cpp        | 27 +++++++++++
+ .../Producers/DecodedVideoProducer.cpp        | 20 ++++++--
+ .../LibMediaCodecs/AudioDecoderRegistry.cpp   | 38 ++++++++++++++-
+ .../LibMediaCodecs/AudioDecoderRegistry.h     |  5 ++
+ Libraries/LibMediaCodecs/DecoderError.h       | 17 +++++++
+ .../LibMediaCodecs/VideoDecoderRegistry.cpp   | 48 +++++++++++++++++--
+ .../LibMediaCodecs/VideoDecoderRegistry.h     |  8 +++-
+ .../VideoDecoderServerConnection.cpp          |  2 +-
+ .../src/main/cpp/MediaServerService.cpp       | 36 ++++++++++----
+ 9 files changed, 180 insertions(+), 21 deletions(-)
+
+diff --git a/Libraries/LibMedia/Producers/DecodedAudioProducer.cpp b/Libraries/LibMedia/Producers/DecodedAudioProducer.cpp
+index 0fe60b528f..6beb4386aa 100644
+--- a/Libraries/LibMedia/Producers/DecodedAudioProducer.cpp
++++ b/Libraries/LibMedia/Producers/DecodedAudioProducer.cpp
+@@ -234,6 +234,24 @@ DecoderErrorOr<void> DecodedAudioProducer::ThreadData::receive_into_decoder(Code
+         return {};
+     }
+ 
++    // A decoder that was created successfully can still fail to decode the stream (e.g. a MediaCodec C2 component
++    // reporting err=3 / 0x80000000 on a frame). Fall back to the next decoder set immediately instead of surfacing
++    // the error to the element, keeping the software FFmpeg path intact as the fallback.
++    // Benign stream events (EndOfStream) flush the decoder, they are not decoder failures.
++    if (receive_result.is_error() && !is_stream_control_flow(receive_result.error().category()) && receive_result.error().category() != DecoderErrorCategory::EndOfStream) {
++        record_decoder_fallback(receive_result.error());
++        m_decoder_that_failed_due_to_missing_features = m_decoder_selection;
++        if (auto replacement_or_error = create_decoder_for_frame(frame, exchange(m_decoder_that_failed_due_to_missing_features, {})); replacement_or_error.is_error()) {
++            warnln("DecodedAudioProducer: falling back after decode error failed to create a replacement decoder: {}", replacement_or_error.error());
++            return replacement_or_error.release_error();
++        } else {
++            auto replacement = replacement_or_error.release_value();
++            warnln("DecodedAudioProducer: fallback installed {} (set={}, idx={})", replacement.decoder->name(), replacement.selection.set_index(), replacement.selection.decoder_index());
++            install_decoder(move(replacement), frame);
++            return receive_into_decoder(frame);
++        }
++    }
++
+     if (receive_result.is_error() && receive_result.error().category() == DecoderErrorCategory::EndOfStream) {
+         dbgln("DecodedAudioProducer: Decoder refused a frame at {} after reaching EOS", frame.presentation_timestamp());
+         return {};
+@@ -257,6 +275,7 @@ void DecodedAudioProducer::ThreadData::install_decoder(CreatedAudioDecoder creat
+     m_decoder_codec_id = frame.codec_id();
+     // Reporting starts without going back for anything, so the decoder is named even while it isn't reported on.
+     update_decoder_name_in_debug_info();
++    warnln("DecodedAudioProducer: installed audio decoder {} (set={}, idx={})", m_decoder->name(), m_decoder_selection.set_index(), m_decoder_selection.decoder_index());
+ }
+ 
+ void DecodedAudioProducer::ThreadData::update_decoder_name_in_debug_info()
+@@ -268,12 +287,20 @@ void DecodedAudioProducer::ThreadData::update_decoder_name_in_debug_info()
+ 
+ void DecodedAudioProducer::ThreadData::record_decoder_fallback(DecoderError const& error)
+ {
++    if (m_decoder_selection.has_value() && is_decoder_error_blacklistable(error.category()))
++        blacklist_audio_decoder_selection(m_decoder_selection);
++    if (m_decoder)
++        warnln("DecodedAudioProducer: fallback: {} -> next decoder, reason: {}", m_decoder->name(), error);
+     auto locker = take_lock();
+     record_decoder_fallback_while_locked(error);
+ }
+ 
+ void DecodedAudioProducer::ThreadData::record_decoder_fallback_while_locked(DecoderError const& error)
+ {
++    if (m_decoder_selection.has_value() && is_decoder_error_blacklistable(error.category()))
++        blacklist_audio_decoder_selection(m_decoder_selection);
++    if (m_decoder)
++        warnln("DecodedAudioProducer: fallback-while-locked: {} -> next decoder, reason: {}", m_decoder->name(), error);
+     m_decoding_debug_info.record_fallback(m_decoder->name(), error);
+ }
+ 
+diff --git a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+index c552e6fd45..3876098259 100644
+--- a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
++++ b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
+@@ -258,7 +258,9 @@ DecoderErrorOr<void> DecodedVideoProducer::ThreadData::receive_into_decoder(Code
+             warnln("DecodedVideoProducer: falling back after decode error failed to create a replacement decoder: {}", replacement_or_error.error());
+             return replacement_or_error.release_error();
+         } else {
+-            install_decoder(replacement_or_error.release_value(), frame);
++            auto replacement = replacement_or_error.release_value();
++            warnln("DecodedVideoProducer: fallback installed {} (set={}, idx={})", replacement.decoder->name(), replacement.selection.set_index(), replacement.selection.decoder_index());
++            install_decoder(move(replacement), frame);
+             return receive_into_decoder(frame, intent);
+         }
+     }
+@@ -304,6 +306,7 @@ void DecodedVideoProducer::ThreadData::install_decoder(CreatedVideoDecoder creat
+     m_decoder_codec_id = frame.codec_id();
+     m_decoder_was_created_for_alpha_coded_beside_pictures = has_flag(frame.flags(), FrameFlags::AlphaIsCodedBesidePictures);
+     update_decoder_name_in_debug_info();
++    warnln("DecodedVideoProducer: installed video decoder {} (set={}, idx={})", m_decoder->name(), m_decoder_selection.set_index(), m_decoder_selection.decoder_index());
+ }
+ 
+ void DecodedVideoProducer::ThreadData::update_decoder_name_in_debug_info()
+@@ -315,14 +318,18 @@ void DecodedVideoProducer::ThreadData::update_decoder_name_in_debug_info()
+ 
+ void DecodedVideoProducer::ThreadData::record_decoder_fallback(DecoderError const& error)
+ {
+-    if (m_decoder) { warnln("DecodedVideoProducer: fallback from {} after decode error: {}", m_decoder->name(), error); } else { warnln("DecodedVideoProducer: fallback from none after decode error: {}", error); }
++    if (m_decoder_selection.has_value() && is_decoder_error_blacklistable(error.category()))
++        blacklist_video_decoder_selection(m_decoder_selection);
++    if (m_decoder) { warnln("DecodedVideoProducer: fallback: {} -> next decoder, reason: {}", m_decoder->name(), error); } else { warnln("DecodedVideoProducer: fallback from none, reason: {}", error); }
+     auto locker = take_lock();
+     record_decoder_fallback_while_locked(error);
+ }
+ 
+ void DecodedVideoProducer::ThreadData::record_decoder_fallback_while_locked(DecoderError const& error)
+ {
+-    if (m_decoder) { warnln("DecodedVideoProducer: fallback-while-locked from {} after decode error: {}", m_decoder->name(), error); } else { warnln("DecodedVideoProducer: fallback-while-locked from none after decode error: {}", error); }
++    if (m_decoder_selection.has_value() && is_decoder_error_blacklistable(error.category()))
++        blacklist_video_decoder_selection(m_decoder_selection);
++    if (m_decoder) { warnln("DecodedVideoProducer: fallback-while-locked: {} -> next decoder, reason: {}", m_decoder->name(), error); } else { warnln("DecodedVideoProducer: fallback-while-locked from none, reason: {}", error); }
+     if (m_decoder)
+         m_decoding_debug_info.record_fallback(m_decoder->name(), error);
+     else
+@@ -1084,7 +1091,8 @@ void DecodedVideoProducer::ThreadData::push_data_and_decode_some_frames()
+                 return;
+             // A decoder that cannot decode the stream (MediaCodec C2 err=3/0x80000000 on this device) is replaced
+             // with the next decoder set on the spot, so the software FFmpeg path still plays the video.
+-            if (m_last_coded_frame_for_fallback.has_value()) {
++            // Benign stream events (EndOfStream) are handled below, not as decoder failures.
++            if (m_last_coded_frame_for_fallback.has_value() && frame_result.error().category() != DecoderErrorCategory::EndOfStream) {
+                 // NB: install_decoder() внутри берёт тот же мьютекс (update_decoder_name_in_debug_info),
+                 // поэтому создание декодера делаем под локом, а установку — уже без него. Иначе
+                 // non-recursive AK::Mutex падает в ak_verification_failed (SIGTRAP на fallback-пути).
+@@ -1101,7 +1109,9 @@ void DecodedVideoProducer::ThreadData::push_data_and_decode_some_frames()
+                     }
+                 }
+                 if (replacement.has_value()) {
+-                    install_decoder(replacement.release_value(), *m_last_coded_frame_for_fallback);
++                    auto installed_replacement = replacement.release_value();
++                    warnln("DecodedVideoProducer: output-error fallback installed {} (set={}, idx={})", installed_replacement.decoder->name(), installed_replacement.selection.set_index(), installed_replacement.selection.decoder_index());
++                    install_decoder(move(installed_replacement), *m_last_coded_frame_for_fallback);
+                     continue;
+                 }
+             }
+diff --git a/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp b/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
+index 019d490d3f..783e5c9f4c 100644
+--- a/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
++++ b/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
+@@ -16,6 +16,35 @@ static Vector<ReadonlySpan<AudioDecoderRegistration>>& installed_audio_decoder_s
+     return *sets;
+ }
+ 
++static Vector<AudioDecoderSelection>& audio_decoder_blacklist()
++{
++    static NeverDestroyed<Vector<AudioDecoderSelection>> selections;
++    return *selections;
++}
++
++void blacklist_audio_decoder_selection(AudioDecoderSelection selection)
++{
++    if (!selection.has_value())
++        return;
++    for (auto const& existing : audio_decoder_blacklist()) {
++        if (existing == selection)
++            return;
++    }
++    audio_decoder_blacklist().append(selection);
++    warnln("MediaRegistry: blacklisted audio decoder set={} idx={} after decode error", selection.set_index(), selection.decoder_index());
++}
++
++bool is_audio_decoder_selection_blacklisted(AudioDecoderSelection selection)
++{
++    if (!selection.has_value())
++        return false;
++    for (auto const& existing : audio_decoder_blacklist()) {
++        if (existing == selection)
++            return true;
++    }
++    return false;
++}
++
+ void install_audio_decoders(Vector<ReadonlySpan<AudioDecoderRegistration>> sets)
+ {
+     VERIFY(sets.size() <= MAXIMUM_DECODER_SET_COUNT);
+@@ -28,11 +57,16 @@ void install_audio_decoders(Vector<ReadonlySpan<AudioDecoderRegistration>> sets)
+ 
+ Optional<DecoderCapabilities> audio_decoder_capabilities(ParsedCodec const& codec)
+ {
++    i32 set_index = 0;
+     for (auto set : installed_audio_decoder_sets()) {
+-        for (auto const& registration : set) {
++        for (u32 decoder_index = 0; decoder_index < set.size(); decoder_index++) {
++            if (is_audio_decoder_selection_blacklisted(AudioDecoderSelection { set_index, decoder_index }))
++                continue;
++            auto const& registration = set[decoder_index];
+             if (auto capabilities = registration.capabilities(codec); capabilities.has_value())
+                 return capabilities;
+         }
++        ++set_index;
+     }
+     return {};
+ }
+@@ -52,6 +86,8 @@ DecoderErrorOr<CreatedAudioDecoder> create_audio_decoder(ParsedCodec const& code
+     for (; set_index < static_cast<i32>(sets.size()); set_index++, first_decoder_index = 0) {
+         auto set = sets[set_index];
+         for (auto decoder_index = first_decoder_index; decoder_index < set.size(); decoder_index++) {
++            if (is_audio_decoder_selection_blacklisted(AudioDecoderSelection { set_index, decoder_index }))
++                continue;
+             auto const& registration = set[decoder_index];
+             if (!registration.capabilities(codec).has_value())
+                 continue;
+diff --git a/Libraries/LibMediaCodecs/AudioDecoderRegistry.h b/Libraries/LibMediaCodecs/AudioDecoderRegistry.h
+index 4b4b0f23e4..4a68bb67b1 100644
+--- a/Libraries/LibMediaCodecs/AudioDecoderRegistry.h
++++ b/Libraries/LibMediaCodecs/AudioDecoderRegistry.h
+@@ -35,6 +35,11 @@ struct CreatedAudioDecoder {
+ // Each process installs the sets of audio decoders it hosts, in priority order, before it decodes anything.
+ MEDIACODECS_API void install_audio_decoders(Vector<ReadonlySpan<AudioDecoderRegistration>>);
+ 
++// Marks an audio decoder selection as unusable for the rest of the process: after a decode error the failed
++// decoder is skipped when probing capabilities and creating decoders, so later streams fall back to the next set.
++MEDIACODECS_API void blacklist_audio_decoder_selection(AudioDecoderSelection);
++MEDIACODECS_API bool is_audio_decoder_selection_blacklisted(AudioDecoderSelection);
++
+ MEDIACODECS_API Optional<DecoderCapabilities> audio_decoder_capabilities(ParsedCodec const&);
+ 
+ // Creates the highest-priority decoder that can decode the codec, or if a selection is given, the first after it.
+diff --git a/Libraries/LibMediaCodecs/DecoderError.h b/Libraries/LibMediaCodecs/DecoderError.h
+index 73bee64b61..435c9af9a3 100644
+--- a/Libraries/LibMediaCodecs/DecoderError.h
++++ b/Libraries/LibMediaCodecs/DecoderError.h
+@@ -50,6 +50,23 @@ inline bool is_stream_control_flow(DecoderErrorCategory category)
+     return false;
+ }
+ 
++// True for errors that indicate a genuinely broken/blacklist-worthy decoder (not ordinary stream events
++// such as end-of-stream, a benign flush, a decoder needing resubmission, or flow-control statuses).
++inline bool is_decoder_error_blacklistable(DecoderErrorCategory category)
++{
++    switch (category) {
++    case DecoderErrorCategory::Aborted:
++    case DecoderErrorCategory::PermanentlyUnavailable:
++    case DecoderErrorCategory::EndOfStream:
++    case DecoderErrorCategory::NeedsMoreInput:
++    case DecoderErrorCategory::TryAgain:
++    case DecoderErrorCategory::NeedsResubmission:
++        return false;
++    default:
++        return true;
++    }
++}
++
+ class DecoderError {
+ public:
+     template<OneOf<StringView, ByteString> T>
+diff --git a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
+index 74b08265b4..3c50f22691 100644
+--- a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
++++ b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
+@@ -23,6 +23,35 @@ static Vector<VideoDecoderSet>& installed_video_decoder_sets()
+     return *sets;
+ }
+ 
++static Vector<VideoDecoderSelection>& video_decoder_blacklist()
++{
++    static NeverDestroyed<Vector<VideoDecoderSelection>> selections;
++    return *selections;
++}
++
++void blacklist_video_decoder_selection(VideoDecoderSelection selection)
++{
++    if (!selection.has_value())
++        return;
++    for (auto const& existing : video_decoder_blacklist()) {
++        if (existing == selection)
++            return;
++    }
++    video_decoder_blacklist().append(selection);
++    warnln("MediaRegistry: blacklisted video decoder set={} idx={} after decode error", selection.set_index(), selection.decoder_index());
++}
++
++bool is_video_decoder_selection_blacklisted(VideoDecoderSelection selection)
++{
++    if (!selection.has_value())
++        return false;
++    for (auto const& existing : video_decoder_blacklist()) {
++        if (existing == selection)
++            return true;
++    }
++    return false;
++}
++
+ void install_video_decoders(Vector<VideoDecoderSet> sets)
+ {
+     VERIFY(sets.size() <= MAXIMUM_DECODER_SET_COUNT);
+@@ -37,9 +66,12 @@ void install_video_decoders(Vector<VideoDecoderSet> sets)
+     warnln("MediaRegistry: install_video_decoders sets={}", n_sets);
+ }
+ 
+-Optional<DecoderCapabilities> video_decoder_set_capabilities(ReadonlySpan<VideoDecoderRegistration> set, ParsedCodec const& codec)
++Optional<DecoderCapabilities> video_decoder_set_capabilities(ReadonlySpan<VideoDecoderRegistration> set, ParsedCodec const& codec, i32 set_index)
+ {
+-    for (auto const& registration : set) {
++    for (u32 decoder_index = 0; decoder_index < set.size(); decoder_index++) {
++        if (is_video_decoder_selection_blacklisted(VideoDecoderSelection { set_index, decoder_index }))
++            continue;
++        auto const& registration = set[decoder_index];
+         if (auto capabilities = registration.capabilities(codec); capabilities.has_value())
+             return capabilities;
+     }
+@@ -52,6 +84,8 @@ DecoderErrorOr<VideoDecoderInSet> create_video_decoder_in_set(i32 set_index, Rea
+     if (search == DecoderSearch::OnlyAtIndex)
+         end_index = min(end_index, static_cast<size_t>(first_decoder_index) + 1);
+     for (auto decoder_index = first_decoder_index; decoder_index < end_index; decoder_index++) {
++        if (is_video_decoder_selection_blacklisted(VideoDecoderSelection { set_index, decoder_index }))
++            continue;
+         auto const& registration = set[decoder_index];
+         if (!registration.capabilities(codec).has_value())
+             continue;
+@@ -70,13 +104,15 @@ DecoderErrorOr<VideoDecoderInSet> create_video_decoder_in_set(i32 set_index, Rea
+ 
+ Optional<DecoderCapabilities> video_decoder_capabilities(ParsedCodec const& codec)
+ {
++    i32 set_index = 0;
+     for (auto const& set : installed_video_decoder_sets()) {
+         auto capabilities = set.visit(
+-            [&](ReadonlySpan<VideoDecoderRegistration> registrations) { return video_decoder_set_capabilities(registrations, codec); },
++            [&](ReadonlySpan<VideoDecoderRegistration> registrations) { return video_decoder_set_capabilities(registrations, codec, set_index); },
+             [&](DelegatedVideoDecoderSet const& delegated) { return delegated.capabilities(codec); },
+             [](WrappingVideoDecoderSet const&) -> Optional<DecoderCapabilities> { return {}; });
+         if (capabilities.has_value())
+             return capabilities;
++        ++set_index;
+     }
+     return {};
+ }
+@@ -120,7 +156,11 @@ DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_video_decoder_at(ParsedCodec
+     VERIFY(selection.has_value());
+     VERIFY(selection.set_index() < static_cast<i32>(sets.size()));
+     auto decoder = TRY(sets[selection.set_index()].visit(
+-        [&](ReadonlySpan<VideoDecoderRegistration> registrations) { return create_video_decoder_in_set(selection.set_index(), registrations, codec, codec_initialization_data, selection.decoder_index(), DecoderSearch::OnlyAtIndex); },
++        [&](ReadonlySpan<VideoDecoderRegistration> registrations) -> DecoderErrorOr<VideoDecoderInSet> {
++            if (is_video_decoder_selection_blacklisted(VideoDecoderSelection { selection.set_index(), selection.decoder_index() }))
++                return DecoderError::format(DecoderErrorCategory::NotImplemented, "Video decoder set={} idx={} is blacklisted after an error", selection.set_index(), selection.decoder_index());
++            return create_video_decoder_in_set(selection.set_index(), registrations, codec, codec_initialization_data, selection.decoder_index(), DecoderSearch::OnlyAtIndex);
++        },
+         [&](DelegatedVideoDecoderSet const& delegated) {
+             return delegated.create(codec, codec_initialization_data, selection.decoder_index(), DecoderSearch::OnlyAtIndex);
+         },
+diff --git a/Libraries/LibMediaCodecs/VideoDecoderRegistry.h b/Libraries/LibMediaCodecs/VideoDecoderRegistry.h
+index 7d5d35f038..d300e2e132 100644
+--- a/Libraries/LibMediaCodecs/VideoDecoderRegistry.h
++++ b/Libraries/LibMediaCodecs/VideoDecoderRegistry.h
+@@ -90,8 +90,14 @@ constexpr WrappedDecoderPosition first_wrapped_decoder_position(u32 first_decode
+ // Each process installs the sets of video decoders it uses, in priority order, before it decodes anything.
+ MEDIACODECS_API void install_video_decoders(Vector<VideoDecoderSet>);
+ 
++// Marks a decoder selection as unusable for the rest of the process: after a decode error the failed
++// decoder is skipped both when probing capabilities and when creating decoders, so later streams fall
++// back to the next set (the software FFmpeg decoder) without re-trying the broken decoder.
++MEDIACODECS_API void blacklist_video_decoder_selection(VideoDecoderSelection);
++MEDIACODECS_API bool is_video_decoder_selection_blacklisted(VideoDecoderSelection);
++
+ // For the decoders of a set that this process hosts, including on behalf of a process that delegates to it.
+-MEDIACODECS_API Optional<DecoderCapabilities> video_decoder_set_capabilities(ReadonlySpan<VideoDecoderRegistration>, ParsedCodec const&);
++MEDIACODECS_API Optional<DecoderCapabilities> video_decoder_set_capabilities(ReadonlySpan<VideoDecoderRegistration>, ParsedCodec const&, i32 set_index);
+ MEDIACODECS_API DecoderErrorOr<VideoDecoderInSet> create_video_decoder_in_set(i32 set_index, ReadonlySpan<VideoDecoderRegistration>, ParsedCodec const&, ReadonlyBytes codec_initialization_data, u32 decoder_index, DecoderSearch);
+ 
+ MEDIACODECS_API Optional<DecoderCapabilities> video_decoder_capabilities(ParsedCodec const&);
+diff --git a/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp b/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp
+index 45f86d556e..fe5dfaa517 100644
+--- a/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp
++++ b/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp
+@@ -423,7 +423,7 @@ Messages::VideoDecoderServer::DecoderCapabilitiesResponse VideoDecoderServerConn
+ {
+     if (track_type_from_codec_id(codec.codec_id()) != TrackType::Video)
+         return Optional<DecoderCapabilities> {};
+-    return video_decoder_set_capabilities(m_hosted_decoders, codec);
++    return video_decoder_set_capabilities(m_hosted_decoders, codec, 0);
+ }
+ 
+ void VideoDecoderServerConnection::create_decoder(u64 decoder_id, u32 generation, ParsedCodec codec, u32 first_hosted_decoder_index, DecoderSearch decoder_search, ByteBuffer codec_initialization_data)
+diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
+index f5aed964e7..9a4c559123 100644
+--- a/UI/Android/src/main/cpp/MediaServerService.cpp
++++ b/UI/Android/src/main/cpp/MediaServerService.cpp
+@@ -33,15 +33,33 @@ ErrorOr<int> service_main(int ipc_socket)
+ 
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+-    // Сначала аппаратные MediaCodec: они экономят батарею и тянут 4K. FFmpeg остаётся запасным
+-    // вариантом (VP8/VP9/AV1/Opus и прочее, чего может не быть в MediaCodec конкретного устройства).
+-    // Android: MediaCodec-декодеры участвуют в выборе (первый набор), FFmpeg — фолбэк.
+-    // Стабильный порядок: программный FFmpeg первым (проверен на устройстве: видео и звук идут),
+-    // аппаратный MediaCodec вторым — включается для кодеков, которых нет у FFmpeg конкретного устройства
+-    // (в probe capabilities он отвечает только если на устройстве есть подходящий кодек).
+-    Media::install_video_decoders({ Media::ffmpeg_video_decoders(), Media::MediaCodec::video_decoders() });
+-    Media::install_audio_decoders({ Media::audio_decoders(), Media::MediaCodec::audio_decoders() });
+-    warnln("MediaServer: установлены наборы видео-декодеров: FFmpeg + MediaCodec (софт первым, аппаратный фолбэк); аудио: FFmpeg + MediaCodec");
++    // Android: порядок наборов декодеров конфигурируется флагом
++    // /storage/emulated/0/Android/data/tech.tenlux.ladybird/files/ffmpeg-first.flag:
++    //   флаг отсутствует (по умолчанию) — MediaCodec-first: аппаратный декодер, если он есть на устройстве
++    //       для кодека; при любой ошибке/остановке декодера (в т.ч. для уже запущенного потока)
++    //       DecodedVideoProducer/DecodedAudioProducer пересоздают декодер из следующего набора (FFmpeg),
++    //       а сбойный выбор заносится в blacklist на время процесса, чтобы следующие потоки его не выбирали.
++    //   флаг присутствует — безопасный порядок FFmpeg-first (проверенный на устройстве baseline),
++    //       аппаратный MediaCodec остаётся фолбэком для кодеков, которых нет у FFmpeg.
++    // По умолчанию — безопасный порядок FFmpeg-first (проверен на устройстве baseline). Аппаратный MediaCodec-first
++    // включается флагом mediacodec-first.flag: там, где HW-декодер работает, он экономит батарею; при ошибке/остановке
++    // декодера (в т.ч. для запущенного потока) producers пересоздают декодер из следующего набора (FFmpeg) и заносят
++    // сбойный выбор в blacklist процесса.
++    static bool s_mediacodec_first = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/mediacodec-first.flag"sv);
++    if (!s_mediacodec_first) {
++        // Стабильный порядок: программный FFmpeg первым (проверен на устройстве: видео и звук идут),
++        // аппаратный MediaCodec вторым — включается для кодеков, которых нет у FFmpeg конкретного устройства
++        // (в probe capabilities он отвечает только если на устройстве есть подходящий кодек).
++        Media::install_video_decoders({ Media::ffmpeg_video_decoders(), Media::MediaCodec::video_decoders() });
++        Media::install_audio_decoders({ Media::audio_decoders(), Media::MediaCodec::audio_decoders() });
++        warnln("MediaServer: порядок видео-декодеров: FFmpeg-first (baseline), MediaCodec-фолбэк; аудио так же (mediacodec-first.flag отсутствует)");
++    } else {
++        // Сначала аппаратные MediaCodec: они экономят батарею и тянут 4K. FFmpeg остаётся запасным
++        // вариантом (VP8/VP9/AV1/Opus и прочее, чего может не быть в MediaCodec конкретного устройства).
++        Media::install_video_decoders({ Media::MediaCodec::video_decoders(), Media::ffmpeg_video_decoders() });
++        Media::install_audio_decoders({ Media::MediaCodec::audio_decoders(), Media::audio_decoders() });
++        warnln("MediaServer: порядок видео-декодеров: MediaCodec-first (аппаратный), FFmpeg-фолбэк (mediacodec-first.flag включён); аудио: MediaCodec-first, FFmpeg-фолбэк");
++    }
+ 
+     // MEM-DIAG-PERIODIC: под флагом диагностики раз в 10 секунд показываем, сколько памяти держит
+     // процесс медиасервера и что из этого — крупные живые блоки нашего аллокатора.

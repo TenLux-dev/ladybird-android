@@ -1,0 +1,40 @@
+From 1bdd9227de4a14f4e803b998bb2f4eba06c8a5da Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 06:07:50 +1000
+Subject: [PATCH 46/79] =?UTF-8?q?0.2.0:=20=D1=81=D0=BD=D0=B0=D1=87=D0=B0?=
+ =?UTF-8?q?=D0=BB=D0=B0=20momentum-=D0=BA=D0=BE=D0=BB=D0=B5=D1=81=D0=BE,?=
+ =?UTF-8?q?=20=D0=B7=D0=B0=D0=B2=D0=B5=D1=80=D1=88=D0=B5=D0=BD=D0=B8=D0=B5?=
+ =?UTF-8?q?=20=D0=B6=D0=B5=D1=81=D1=82=D0=B0=20=E2=80=94=20=D0=BF=D0=BE?=
+ =?UTF-8?q?=D1=81=D0=BB=D0=B5=20=D0=B8=D0=BD=D0=B5=D1=80=D1=86=D0=B8=D0=B8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 1b570d5f4b..6bba2aa85c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -495,6 +495,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 flingVelocityY *= decay
+                 if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 25f) {
+                     flingCallback = null
++                    // Инерция закончилась — закрываем жест прокрутки, чтобы движок
++                    // не считал его висящим (иначе следующий тап может промахиваться).
++                    viewImpl.wheelEvent(width / 2f, height / 2f, 0.0f, 0.0f, 3)
+                     return
+                 }
+                 flingChoreographer.postFrameCallback(this)
+@@ -745,7 +748,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                             flingVx = tracker.xVelocity
+                             flingVy = tracker.yVelocity
+                         }
+-                        viewImpl.wheelEvent(event.x, event.y, 0f, 0f, 3)
++                        // Сначала momentum-колесо, потом (по завершении инерции) Ended:
++                        // если послать Ended раньше momentum, движок не докручивает.
+                         startFling(-flingVx, -flingVy)
+                         // Эксперимент: после инерции главный поток не всегда успевает перерисовать
+                         // новые участки (на github остаются белые полосы). Просим полную перерисовку,

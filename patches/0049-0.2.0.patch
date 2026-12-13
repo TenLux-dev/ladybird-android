@@ -1,0 +1,40 @@
+From 566677cacaf6dc70872222fbe977370ddb111fbb Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 06:33:52 +1000
+Subject: [PATCH 49/79] =?UTF-8?q?0.2.0:=20=D1=83=D0=B1=D1=80=D0=B0=D1=82?=
+ =?UTF-8?q?=D1=8C=20=D0=BE=D1=82=D0=BB=D0=B0=D0=B4=D0=BE=D1=87=D0=BD=D1=8B?=
+ =?UTF-8?q?=D0=B5=20=D0=BB=D0=BE=D0=B3=D0=B8=20=D0=B8=D0=BD=D0=B5=D1=80?=
+ =?UTF-8?q?=D1=86=D0=B8=D0=B8?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt | 5 -----
+ 1 file changed, 5 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 3b9e8876e3..2cd605655c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -476,12 +476,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         flingLastFrameMillis = 0L
+         val centerX = width / 2f
+         val centerY = height / 2f
+-        var frameCount = 0
+         val callback = object : android.view.Choreographer.FrameCallback {
+             override fun doFrame(frameTimeNanos: Long) {
+-                frameCount += 1
+-                if (frameCount % 10 == 1)
+-                    android.util.Log.i("LadybirdFling", "frame=$frameCount vx=$flingVelocityX vy=$flingVelocityY")
+                 val now = android.os.SystemClock.uptimeMillis()
+                 val last = flingLastFrameMillis
+                 flingLastFrameMillis = now
+@@ -503,7 +499,6 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 flingVelocityX *= decay
+                 flingVelocityY *= decay
+                 if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 25f) {
+-                    android.util.Log.i("LadybirdFling", "stop at frame=$frameCount vx=$flingVelocityX vy=$flingVelocityY")
+                     flingCallback = null
+                     // Инерция закончилась — закрываем жест прокрутки, чтобы движок
+                     // не считал его висящим (иначе следующий тап может промахиваться).

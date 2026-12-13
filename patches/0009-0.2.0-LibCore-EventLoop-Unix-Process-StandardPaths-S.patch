@@ -1,0 +1,92 @@
+From b5a02c1759dbd15fa450f2837bb9f36d51e1579e Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 12:18:19 +1000
+Subject: [PATCH 09/79] =?UTF-8?q?0.2.0:=20=D0=BF=D0=BE=D1=80=D1=82=20?=
+ =?UTF-8?q?=D0=BD=D0=B0=D1=88=D0=B8=D1=85=20=D0=BF=D1=80=D0=B0=D0=B2=D0=BE?=
+ =?UTF-8?q?=D0=BA=20LibCore=20(EventLoop=20Unix/Process/StandardPaths/Syst?=
+ =?UTF-8?q?em)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Libraries/LibCore/EventLoopImplementationUnix.cpp |  2 +-
+ Libraries/LibCore/Process.h                       |  5 +++++
+ Libraries/LibCore/StandardPaths.cpp               | 12 ++++++++++++
+ Libraries/LibCore/System.cpp                      |  4 ++--
+ 4 files changed, 20 insertions(+), 3 deletions(-)
+
+diff --git a/Libraries/LibCore/EventLoopImplementationUnix.cpp b/Libraries/LibCore/EventLoopImplementationUnix.cpp
+index 10c298302c..e91e15b1fc 100644
+--- a/Libraries/LibCore/EventLoopImplementationUnix.cpp
++++ b/Libraries/LibCore/EventLoopImplementationUnix.cpp
+@@ -339,7 +339,7 @@ try_select_again:
+ 
+ #ifdef AK_OS_ANDROID
+             // FIXME: Make the check work under Android, perhaps use ALooper.
+-            ThreadEventQueue::current().post_event(notifier, Core::Event::Type::NotifierActivation);
++            ThreadEventQueue::current().post_event(&notifier, Core::Event::Type::NotifierActivation);
+ #else
+             auto revents = thread_data.poll_fds[i].revents;
+ 
+diff --git a/Libraries/LibCore/Process.h b/Libraries/LibCore/Process.h
+index 7492b1c930..13691bcf29 100644
+--- a/Libraries/LibCore/Process.h
++++ b/Libraries/LibCore/Process.h
+@@ -192,6 +192,11 @@ public:
+     static void wait_for_debugger_and_break();
+     static ErrorOr<bool> is_being_debugged();
+ 
++#if defined(AK_OS_ANDROID)
++    // На Android хелперы Ladybird живут потоками внутри процесса приложения, отдельного pid у них нет.
++    static Process for_android_helper(pid_t pid) { return Process(pid); }
++#endif
++
+     pid_t pid() const;
+ #if defined(AK_OS_WINDOWS)
+     Handle const& handle() const { return m_handle; }
+diff --git a/Libraries/LibCore/StandardPaths.cpp b/Libraries/LibCore/StandardPaths.cpp
+index 0a295e4d83..5983a592b1 100644
+--- a/Libraries/LibCore/StandardPaths.cpp
++++ b/Libraries/LibCore/StandardPaths.cpp
+@@ -305,6 +305,18 @@ ErrorOr<ByteString> StandardPaths::runtime_directory()
+ #elif defined(AK_OS_LINUX)
+     auto uid = getuid();
+     builder.appendff("/run/user/{}", uid);
++#elif defined(AK_OS_ANDROID)
++    // На Android каталога /tmp нет. Берём XDG_RUNTIME_DIR, который выставляет Activity,
++    // иначе — каталог, доступный приложению.
++    if (auto const* runtime_dir = getenv("XDG_RUNTIME_DIR"); runtime_dir && *runtime_dir) {
++        builder.appendff("{}", runtime_dir);
++    } else {
++        builder.appendff("/data/local/tmp/runtime_{}", getuid());
++        auto error_or_stat = System::stat(builder.string_view());
++        if (error_or_stat.is_error()) {
++            MUST(System::mkdir(builder.string_view(), 0700));
++        }
++    }
+ #elif defined(AK_OS_WINDOWS)
+     builder.appendff("{}", getenv("TEMP"));
+ #else
+diff --git a/Libraries/LibCore/System.cpp b/Libraries/LibCore/System.cpp
+index 461bee530b..cd66479435 100644
+--- a/Libraries/LibCore/System.cpp
++++ b/Libraries/LibCore/System.cpp
+@@ -25,7 +25,7 @@
+ #include <termios.h>
+ #include <unistd.h>
+ 
+-#if defined(AK_OS_LINUX) && !defined(MFD_CLOEXEC)
++#if (defined(AK_OS_LINUX) || defined(AK_OS_ANDROID)) && !defined(MFD_CLOEXEC)
+ #    include <linux/memfd.h>
+ #    include <sys/syscall.h>
+ 
+@@ -249,7 +249,7 @@ ErrorOr<void> release_address_space(void* address, size_t size)
+ ErrorOr<int> anon_create([[maybe_unused]] size_t size, [[maybe_unused]] int options, [[maybe_unused]] AllowSealing allow_sealing)
+ {
+     int fd = -1;
+-#if defined(AK_OS_LINUX) || defined(AK_OS_FREEBSD)
++#if defined(AK_OS_LINUX) || defined(AK_OS_FREEBSD) || defined(AK_OS_ANDROID)
+     auto linux_options = ((options & O_CLOEXEC) > 0) ? MFD_CLOEXEC : 0;
+ #    ifdef MFD_ALLOW_SEALING
+     if (allow_sealing == AllowSealing::Yes)

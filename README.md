@@ -21,7 +21,7 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 * Modern websites: GitHub, Wikipedia, Habr, Ozon, Avito, Kinopoisk, and most others we tried.
 * Bookmarks, a private tab mode (no history, favicons or session), and ad/tracker blocking with EasyList.
 * A diagnostics screen with the last crash reports, and stuck-tab recovery.
-* Video H.264/H.265 through the platform's MediaCodec decoders; AAC/MP3 audio through AAudio.
+* Video H.264/H.265 on the platform's hardware MediaCodec decoders (hardware-first, FFmpeg fallback); AAC/MP3 audio through AAudio.
 * YouTube — video and audio — without Google Play Services.
 * Fullscreen video (Back exits), tabs with session restore, find in page, drag selection, context
   menu, downloads, pinch zoom, color emoji.
@@ -53,10 +53,65 @@ The event loop is an `ALooper`-based implementation of LibCore's event loop; tim
 rasterized by Skia on the GPU and presented zero-copy through a Vulkan swapchain (the CPU path,
 which copies the frame to the UI process and draws it with `Canvas.drawBitmap`, remains as a
 fallback).
-Media decoding uses MediaCodec wrappers (H.264/H.265/AAC) with FFmpeg kept as a fallback for the
-codecs MediaCodec may not provide; audio output is an AAudio `PlaybackStream` backend.
+Media decoding goes straight to `MediaCodec` through the NDK (`AMediaCodec`), with FFmpeg kept as a
+fallback for the codecs the device may not decode at all and for streams a hardware decoder refuses;
+audio output is an AAudio `PlaybackStream` backend. See [our own MediaCodec client](#our-own-mediacodec-client).
+
+### Our own MediaCodec client
+
+We drive the platform decoder ourselves instead of going through FFmpeg's `mediacodec` wrapper. That
+costs more work, and it is what lets the port deal with vendor decoder bugs directly:
+
+* **Codec-specific data in the right place.** Some decoders (`c2.mtk.avc.decoder` on MediaTek, for
+  one) accept the SPS/PPS in the format and then stall: they expect those buffers in the input queue
+  before the first frame. We resend the codec-specific data as `CODEC_CONFIG` buffers right after
+  `start()`, and again after a flush.
+* **Access units split into NAL units.** The same decoder rejects an access unit that carries
+  several NAL units in one buffer; the input queue stops accepting buffers and playback dies after a
+  second. We hand each NAL unit over as its own input buffer, with `KEY_FRAME` on the first one.
+* **A failed decoder is not fatal.** A decoder that errors or stops accepting input is blacklisted
+  for the rest of the process, and the stream is recreated on the next decoder set - even in the
+  middle of playback. Hardware decoders are preferred by default; a `ffmpeg-first.flag` file in the
+  app's files directory restores the software-first order.
+* **VP9 without a configuration record.** VP9 in WebM says nothing about the picture size up front,
+  and MediaCodec will not configure without one. The codec is created on the first coded frame instead:
+  its header gives the size (superframes included), and the frame goes in as one buffer. Profiles the
+  pixel copy cannot handle, and mid-stream size changes, go to FFmpeg rather than decode wrongly.
+* **Room to grow.** Talking to the decoder directly keeps the door open for surface output and
+  zero-copy presentation later, and for hardware AV1 (its sequence header carries the picture size the
+  decoder has to be configured with).
+
+The result on a MediaTek device: H.264 that used to fall back to software now decodes on
+`c2.mtk.avc.decoder`, YouTube VP9 decodes on `c2.mtk.vp9.decoder`, with FFmpeg still there as the
+safety net.
 
 More details: [`docs/architecture.md`](docs/architecture.md).
+
+
+## Performance
+
+Reference numbers from one Motorola G60s (Android 12, 6 GB RAM, 1080x2460) on release 0.2.2, GPU path
+on. Cold start on each page, 20 s to load, then six swipes over two minutes; five pages: Wikipedia
+(Android), BBC, GitHub, The Verge, CNN. CPU is the sum of utime+stime of every process of the app,
+read from /proc. Memory is `dumpsys meminfo <package>` (TOTAL PSS) after loading Wikipedia.
+
+| Metric | Ladybird 0.2.2 | Chrome on the same device |
+|---|---|---|
+| CPU, five pages | 495.6 s | 552.8 s |
+| PSS, Wikipedia | 150.6 MB | 232.9 MB |
+| RSS, Wikipedia | 253.3 MB | 375.2 MB |
+
+Frames per second, from a test page with 600 elements moved by CSS transforms and 1500 circles drawn on a
+canvas (average of three runs; the screen runs at 60 Hz):
+
+| Scenario | Ladybird 0.2.2 | Chrome |
+|---|---|---|
+| 600 elements, CSS transform | about 38-40 FPS | about 58-59 FPS |
+| 1500 circles on canvas | about 22 FPS | 60 FPS |
+
+These are a first look, not a benchmark suite: one run, one device, ad-heavy pages make CPU noisy,
+and Chrome runs background services the port does not. Battery was not measured at all - the device
+was on USB power.
 
 ## Repository layout
 

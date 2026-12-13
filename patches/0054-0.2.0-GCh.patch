@@ -1,0 +1,492 @@
+From 1af86ce3ff37d03a98e87624cad2e269393f49d6 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 07:40:02 +1000
+Subject: [PATCH 54/79] =?UTF-8?q?0.2.0:=20=D1=87=D0=B8=D1=81=D1=82=D0=BA?=
+ =?UTF-8?q?=D0=B0=20=D0=BC=D1=91=D1=80=D1=82=D0=B2=D0=BE=D0=B3=D0=BE=20?=
+ =?UTF-8?q?=D0=BA=D0=BE=D0=B4=D0=B0=20=D0=B8=20=D0=BE=D1=82=D0=BB=D0=B0?=
+ =?UTF-8?q?=D0=B4=D0=BE=D1=87=D0=BD=D1=8B=D1=85=20=D0=BB=D0=BE=D0=B3=D0=BE?=
+ =?UTF-8?q?=D0=B2=20(=D0=B0=D1=83=D0=B4=D0=B8=D1=82=20GCh)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- удалены дубликаты NotificationBridge.kt/NotificationDismissReceiver.kt из src/main/cpp
+  (не компилировались) и локальный MediaServerService.cpp.bak;
+- удалён мёртвый forceRepaintAfterFling() (0 вызовов; замена geometry сбрасывала скролл);
+- удалены 8 неиспользуемых строк (default+ru), 2 drawable и template-цвета;
+- console.log/info страницы теперь пишутся только с perf-stats.flag, warning/error — всегда;
+- сообщение «GPU-путь не портирован» из warnln переведено в dbgln;
+- отчёт аудита: _work/gch/out/deadcode-report.md.
+---
+ Services/Compositor/SkiaBackendContext.cpp    |   4 +-
+ Services/Compositor/SkiaVulkanTest.cpp        |   2 +-
+ .../src/main/cpp/MediaServerService.cpp.bak   |  67 ---------
+ UI/Android/src/main/cpp/NotificationBridge.kt | 129 ------------------
+ .../main/cpp/NotificationDismissReceiver.kt   |  14 --
+ .../main/cpp/WebViewImplementationNative.cpp  |   9 +-
+ .../main/java/tech/tenlux/ladybird/WebView.kt |  20 ---
+ UI/Android/src/main/res/drawable/sheet_bg.xml |   6 -
+ .../src/main/res/drawable/start_tile_bg.xml   |   6 -
+ UI/Android/src/main/res/values-ru/strings.xml |   8 --
+ UI/Android/src/main/res/values/colors.xml     |   8 --
+ UI/Android/src/main/res/values/strings.xml    |   8 --
+ 12 files changed, 9 insertions(+), 272 deletions(-)
+ delete mode 100644 UI/Android/src/main/cpp/MediaServerService.cpp.bak
+ delete mode 100755 UI/Android/src/main/cpp/NotificationBridge.kt
+ delete mode 100755 UI/Android/src/main/cpp/NotificationDismissReceiver.kt
+ delete mode 100644 UI/Android/src/main/res/drawable/sheet_bg.xml
+ delete mode 100644 UI/Android/src/main/res/drawable/start_tile_bg.xml
+
+diff --git a/Services/Compositor/SkiaBackendContext.cpp b/Services/Compositor/SkiaBackendContext.cpp
+index 3dfdf4ae0a..9f9709419e 100644
+--- a/Services/Compositor/SkiaBackendContext.cpp
++++ b/Services/Compositor/SkiaBackendContext.cpp
+@@ -14,10 +14,8 @@
+ #ifdef USE_DIRECTX
+ #    include <LibGfx/Direct3DContext.h>
+ #endif
+-#include <AK/ByteString.h>
+-#include <AK/FileSystemPath.h>
+ #include <LibCore/File.h>
+-#include <LibCore/System.h>
++#include <LibFileSystem/FileSystem.h>
+ #include <Compositor/SkiaBackendContext.h>
+ 
+ #include <core/SkGraphics.h>
+diff --git a/Services/Compositor/SkiaVulkanTest.cpp b/Services/Compositor/SkiaVulkanTest.cpp
+index 6f2ea57ea0..6b48d7d6eb 100644
+--- a/Services/Compositor/SkiaVulkanTest.cpp
++++ b/Services/Compositor/SkiaVulkanTest.cpp
+@@ -225,7 +225,7 @@ RefPtr<Gfx::SkiaBackendContext> create_backend_context()
+     // новую композиторную архитектуру тега (LibCompositing/frames) — на GPU сейчас чёрный
+     // экран. Временное поведение: CPU по умолчанию, GPU включается явным флагом.
+     if (!FileSystem::exists(ByteString::formatted("{}/gpu-compositor-on.flag", files_dir))) {
+-        warnln("GPU-COMPOSITOR: 0.2.0 — GPU-путь не портирован, по умолчанию CPU (включить: gpu-compositor-on.flag)");
++        dbgln("GPU-COMPOSITOR: GPU включён не был, по умолчанию CPU (включить: gpu-compositor-on.flag)");
+         return nullptr;
+     }
+ 
+diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp.bak b/UI/Android/src/main/cpp/MediaServerService.cpp.bak
+deleted file mode 100644
+index 013d699d5f..0000000000
+--- a/UI/Android/src/main/cpp/MediaServerService.cpp.bak
++++ /dev/null
+@@ -1,67 +0,0 @@
+-/*
+- * Copyright (c) 2026-present, the Ladybird developers.
+- *
+- * SPDX-License-Identifier: BSD-2-Clause
+- */
+-
+-#include <AK/kmalloc.h>
+-#include <LibCore/Timer.h>
+-#include <LibFileSystem/FileSystem.h>
+-#include "LadybirdServiceBase.h"
+-#include <LibAudio/ClientConnection.h>
+-#include <LibCore/EventLoop.h>
+-#include <LibCore/System.h>
+-#include <LibIPC/SingleServer.h>
+-#include <LibMedia/DecoderRegistrations.h>
+-#include <LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h>
+-#include <LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h>
+-#include <MediaServer/ConnectionFromClient.h>
+-#include <LibMediaCodecs/FFmpeg/BundledFFmpeg.h>
+-
+-// Android-сервис MediaServer: управляющее соединение держит UI-процесс, рендерер (WebContent)
+-// подключается через ConnectNewClient. Декодеры программные (FFmpeg собран под Android);
+-// VideoDecoderServer в порте пока нет, поэтому remote-декодеры не регистрируем.
+-
+-ErrorOr<int> service_main(int ipc_socket)
+-{
+-    // Android: FFmpeg собран и слинкован статически, но init-вызов из main.cpp сервиса
+-    // (например Services/MediaServer/main.cpp) сюда не попадает — без него
+-    // FFmpegFunctions::bundled() падает с VERIFY (SIGTRAP).
+-    TRY(Media::FFmpeg::load_bundled_ffmpeg());
+-    // Android: ak_kmalloc_* диагностика есть только в AK порта (lb/src); в теге 2026.50.1 символов нет.
+-    // ak_kmalloc_enable_eager_purge();
+-
+-    auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+-
+-    // Сначала аппаратные MediaCodec: они экономят батарею и тянут 4K. FFmpeg остаётся запасным
+-    // вариантом (VP8/VP9/AV1/Opus и прочее, чего может не быть в MediaCodec конкретного устройства).
+-    // Android: MediaCodec-декодеры участвуют в выборе (первый набор), FFmpeg — фолбэк.
+-    // Стабильный порядок: программный FFmpeg первым (проверен на устройстве: видео и звук идут),
+-    // аппаратный MediaCodec вторым — включается для кодеков, которых нет у FFmpeg конкретного устройства
+-    // (в probe capabilities он отвечает только если на устройстве есть подходящий кодек).
+-    Media::install_video_decoders({ Media::ffmpeg_video_decoders(), Media::MediaCodec::video_decoders() });
+-    Media::install_audio_decoders({ Media::audio_decoders(), Media::MediaCodec::audio_decoders() });
+-    warnln("MediaServer: установлены наборы видео-декодеров: MediaCodec + FFmpeg; аудио: MediaCodec + FFmpeg");
+-
+-    // MEM-DIAG-PERIODIC: под флагом диагностики раз в 10 секунд показываем, сколько памяти держит
+-    // процесс медиасервера и что из этого — крупные живые блоки нашего аллокатора.
+-    static Optional<NonnullRefPtr<Core::Timer>> s_memory_diag_timer;
+-    if (!s_memory_diag_timer.has_value() && FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv)) {
+-        s_memory_diag_timer = Core::Timer::create_repeating(AK::Duration::from_seconds(10), [] {
+-            // ak_kmalloc_log_process_info();
+-            // ak_kmalloc_log_large_blocks(1024 * 1024);
+-        });
+-        (*s_memory_diag_timer)->start();
+-    }
+-
+-    auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
+-    auto transport = TRY(IPC::Transport::from_socket(move(socket)));
+-    auto client = IPC::new_client_connection<MediaServer::ConnectionFromClient>(move(transport), MediaServer::ConnectionFromClient::Role::Controller);
+-
+-    // Звук воспроизводит AudioServer, которого UI поднимает по запросу.
+-    Audio::ClientConnection::set_transport_factory([client] {
+-        return client->request_audio_server_transport();
+-    });
+-
+-    return event_loop.exec();
+-}
+\ No newline at end of file
+diff --git a/UI/Android/src/main/cpp/NotificationBridge.kt b/UI/Android/src/main/cpp/NotificationBridge.kt
+deleted file mode 100755
+index 77118f4254..0000000000
+--- a/UI/Android/src/main/cpp/NotificationBridge.kt
++++ /dev/null
+@@ -1,129 +0,0 @@
+-package tech.tenlux.ladybird
+-
+-import android.app.Notification
+-import android.app.NotificationChannel
+-import android.app.NotificationManager
+-import android.app.PendingIntent
+-import android.content.Context
+-import android.content.Intent
+-import android.os.Build
+-
+-/**
+- * Мост к системной шторке Android для уведомлений сайтов.
+- * Нативные методы вызываются из C++ (NotificationBackendAndroid.cpp).
+- */
+-object NotificationBridge {
+-    const val EXTRA_NOTIFICATION_ID = "web_notification_id"
+-    private const val CHANNEL_ID = "site-notifications"
+-
+-    private var appContext: Context? = null
+-    private var manager: NotificationManager? = null
+-
+-    fun attach(context: Context) {
+-        appContext = context.applicationContext
+-        manager = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+-        createChannel()
+-        nativeRegister()
+-    }
+-
+-    private fun createChannel() {
+-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O)
+-            return
+-        val channel = NotificationChannel(
+-            CHANNEL_ID,
+-            "Site notifications",
+-            NotificationManager.IMPORTANCE_DEFAULT,
+-        ).apply {
+-            description = "Notifications from websites"
+-        }
+-        manager?.createNotificationChannel(channel)
+-    }
+-
+-    /** Показывает уведомление сайта; false — показать не удалось. */
+-    fun show(id: Long, title: String, body: String, attribution: String): Boolean {
+-        val context = appContext ?: return false
+-        val systemManager = manager ?: return false
+-        if (!mayShowNotifications(context))
+-            return false
+-        return try {
+-            val notification = Notification.Builder(context, CHANNEL_ID)
+-                .setSmallIcon(R.drawable.ic_lock)
+-                .setContentTitle(title.ifEmpty { attribution })
+-                .setContentText(body)
+-                .setSubText(attribution)
+-                .setAutoCancel(true)
+-                .setContentIntent(clickIntent(context, id))
+-                .setDeleteIntent(dismissIntent(context, id))
+-                .build()
+-            systemManager.notify(notificationTag(id), id.toInt(), notification)
+-            nativeShown(id)
+-            true
+-        } catch (error: Exception) {
+-            android.util.Log.w("LadybirdNotify", "не показать уведомление: $error")
+-            nativeFailed(id)
+-            false
+-        }
+-    }
+-
+-    fun close(id: Long) {
+-        manager?.cancel(notificationTag(id), id.toInt())
+-    }
+-
+-    fun closeFromUser(id: Long) {
+-        close(id)
+-    }
+-
+-    /** Вызывается из Activity, когда пользователь тапнул по уведомлению. */
+-    fun handleClick(id: Long) {
+-        close(id)
+-        nativeClicked(id)
+-    }
+-
+-    /** Вызывается из BroadcastReceiver, когда пользователь смахнул уведомление. */
+-    fun handleDismiss(id: Long) {
+-        nativeClosed(id, true)
+-    }
+-
+-    private fun mayShowNotifications(context: Context): Boolean {
+-        return if (Build.VERSION.SDK_INT >= 33)
+-            context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED
+-        else
+-            true
+-    }
+-
+-    fun osAuthorizationUndetermined(): Boolean {
+-        if (Build.VERSION.SDK_INT < 33)
+-            return false
+-        val context = appContext ?: return false
+-        return context.checkSelfPermission("android.permission.POST_NOTIFICATIONS") !=
+-            android.content.pm.PackageManager.PERMISSION_GRANTED
+-    }
+-
+-    private fun notificationTag(id: Long): String = "site-$id"
+-
+-    private fun clickIntent(context: Context, id: Long): PendingIntent {
+-        val intent = Intent(context, LadybirdActivity::class.java).apply {
+-            action = Intent.ACTION_VIEW
+-            putExtra(EXTRA_NOTIFICATION_ID, id)
+-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+-        }
+-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+-        return PendingIntent.getActivity(context, id.toInt(), intent, flags)
+-    }
+-
+-    private fun dismissIntent(context: Context, id: Long): PendingIntent {
+-        val intent = Intent(context, NotificationDismissReceiver::class.java).apply {
+-            putExtra(EXTRA_NOTIFICATION_ID, id)
+-        }
+-        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+-        return PendingIntent.getBroadcast(context, id.toInt(), intent, flags)
+-    }
+-
+-    // --- методы, реализованные в C++ ---
+-
+-    private external fun nativeRegister()
+-    private external fun nativeShown(id: Long)
+-    private external fun nativeFailed(id: Long)
+-    private external fun nativeClicked(id: Long)
+-    private external fun nativeClosed(id: Long, byUser: Boolean)
+-}
+diff --git a/UI/Android/src/main/cpp/NotificationDismissReceiver.kt b/UI/Android/src/main/cpp/NotificationDismissReceiver.kt
+deleted file mode 100755
+index 527034e08b..0000000000
+--- a/UI/Android/src/main/cpp/NotificationDismissReceiver.kt
++++ /dev/null
+@@ -1,14 +0,0 @@
+-package tech.tenlux.ladybird
+-
+-import android.content.BroadcastReceiver
+-import android.content.Context
+-import android.content.Intent
+-
+-/** Пользователь смахнул уведомление сайта: сообщаем движку, что оно закрыто. */
+-class NotificationDismissReceiver : BroadcastReceiver() {
+-    override fun onReceive(context: Context, intent: Intent) {
+-        val id = intent.getLongExtra(NotificationBridge.EXTRA_NOTIFICATION_ID, -1L)
+-        if (id >= 0)
+-            NotificationBridge.handleDismiss(id)
+-    }
+-}
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 3e5e934ffd..32302b1527 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -350,8 +350,13 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+             return;
+         }
+         if (auto const* log = output.output.get_pointer<WebView::ConsoleLog>()) {
+-            // Временно: пишем все уровни, чтобы увидеть, что страница вообще успевает сказать.
+-            (void)log->level;
++            // К релизу: в logcat пишем предупреждения и ошибки страницы; остальные уровни —
++            // только если рядом лежит perf-stats.flag (диагностическая сборка).
++            static bool const verbose_console = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/perf-stats.flag"sv);
++            auto const level = log->level;
++            bool const important = level == JS::ConsoleLogLevel::Error || level == JS::ConsoleLogLevel::Warning;
++            if (!important && !verbose_console)
++                return;
+             StringBuilder builder;
+             for (size_t index = 0; index < log->arguments.size(); ++index) {
+                 if (index > 0)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 4df14326e3..40469d8025 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -430,26 +430,6 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         velocityTracker = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
+     }
+ 
+-    // Форсирует перерисовку видимой области: меняем высоту вьюпорта на 1px и обратно.
+-    private fun forceRepaintAfterFling() {
+-        flingRepaintHandler.removeCallbacks(flingRepaintRunnable)
+-        // Движок применяет смещение прокрутки к кадру, поэтому просим кадр сразу и ещё раз чуть позже:
+-        // иначе тап в первые сотни миллисекунд после инерции считается по старому смещению.
+-        if (width > 0 && height > 0) {
+-            viewImpl.setViewportGeometry(width, height + 1)
+-            viewImpl.setViewportGeometry(width, height)
+-        }
+-        flingRepaintHandler.postDelayed(flingRepaintRunnable, 120L)
+-    }
+-
+-    private val flingRepaintHandler = android.os.Handler(android.os.Looper.getMainLooper())
+-    private val flingRepaintRunnable = Runnable {
+-        if (width <= 0 || height <= 0)
+-            return@Runnable
+-        viewImpl.setViewportGeometry(width, height + 1)
+-        viewImpl.setViewportGeometry(width, height)
+-    }
+-
+     private fun cancelFling() {
+         val wasFlinging = flingCallback != null
+         flingCallback?.let { flingChoreographer.removeFrameCallback(it) }
+diff --git a/UI/Android/src/main/res/drawable/sheet_bg.xml b/UI/Android/src/main/res/drawable/sheet_bg.xml
+deleted file mode 100644
+index 89555bb3c4..0000000000
+--- a/UI/Android/src/main/res/drawable/sheet_bg.xml
++++ /dev/null
+@@ -1,6 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+-    <corners android:radius="20dp" />
+-    <solid android:color="@color/lucent_sheet" />
+-    <stroke android:width="1dp" android:color="@color/lucent_line" />
+-</shape>
+diff --git a/UI/Android/src/main/res/drawable/start_tile_bg.xml b/UI/Android/src/main/res/drawable/start_tile_bg.xml
+deleted file mode 100644
+index 5637c383b0..0000000000
+--- a/UI/Android/src/main/res/drawable/start_tile_bg.xml
++++ /dev/null
+@@ -1,6 +0,0 @@
+-<?xml version="1.0" encoding="utf-8"?>
+-<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+-    <corners android:radius="18dp" />
+-    <solid android:color="#161616" />
+-    <stroke android:width="1dp" android:color="#242424" />
+-</shape>
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 9a90562a14..bf733e05f0 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -3,7 +3,6 @@
+ <resources>
+     <string name="app_name">Ladybird</string>
+     <string name="url_edit_default">Введите адрес или запрос</string>
+-    <string name="action_back">Назад</string>
+     <string name="action_forward">Вперёд</string>
+     <string name="action_reload">Обновить</string>
+     <string name="action_menu">Меню</string>
+@@ -13,8 +12,6 @@
+     <string name="color_picker_done">Готово</string>
+     <string name="action_cancel">Отмена</string>
+     <string name="action_share">Поделиться</string>
+-    <string name="action_copy">Копировать</string>
+-    <string name="action_open">Открыть</string>
+ 
+     <string name="press_back_again_to_exit">Нажмите ещё раз, чтобы выйти</string>
+     <string name="copied">Скопировано</string>
+@@ -35,7 +32,6 @@
+     <string name="tabs_title">ВКЛАДКИ</string>
+     <string name="tabs_cannot_close_last">Последнюю вкладку закрыть нельзя</string>
+ 
+-    <string name="history_title">История</string>
+     <string name="history_empty">История пуста — вы на первой странице</string>
+     <string name="history_back">назад</string>
+     <string name="history_forward">вперёд</string>
+@@ -86,9 +82,6 @@
+     <string name="download_open">Открыть файл</string>
+     <string name="download_share">Поделиться файлом</string>
+     <string name="download_no_app">Нет приложения для этого файла</string>
+-    <string name="download_open_failed">Не удалось открыть %1$s: %2$s</string>
+-    <string name="download_share_failed">Не удалось поделиться %1$s: %2$s</string>
+-    <string name="external_open_failed">Внешняя ссылка не открылась: %1$s</string>
+ 
+     <string name="security_title">Соединение</string>
+     <string name="security_secure">Соединение защищено</string>
+@@ -150,7 +143,6 @@
+     <string name="settings_site_version">Версия сайта</string>
+     <string name="settings_site_version_full_sub">полная (как на ПК)</string>
+     <string name="settings_site_version_mobile_sub">мобильная</string>
+-    <string name="settings_site_version_sheet">Версия сайта</string>
+     <string name="settings_mobile">Мобильная</string>
+     <string name="settings_mobile_sub">как на телефоне — по умолчанию</string>
+     <string name="settings_full">Полная (как на ПК)</string>
+diff --git a/UI/Android/src/main/res/values/colors.xml b/UI/Android/src/main/res/values/colors.xml
+index 7fb555d5d1..e992dc20c8 100644
+--- a/UI/Android/src/main/res/values/colors.xml
++++ b/UI/Android/src/main/res/values/colors.xml
+@@ -1,13 +1,6 @@
+ <?xml version="1.0" encoding="utf-8"?>
+ <resources>
+-    <color name="purple_200">#FFBB86FC</color>
+-    <color name="purple_500">#FF6200EE</color>
+-    <color name="purple_700">#FF3700B3</color>
+-    <color name="teal_200">#FF03DAC5</color>
+-    <color name="teal_700">#FF018786</color>
+-    <color name="black">#FF000000</color>
+     <color name="white">#FFFFFFFF</color>
+-    <color name="grey">#FF6B6B6B</color>
+ 
+     <!-- Палитра Lucent UI: светлая и тёмная. Выбор между ними делает ThemeHelper, поэтому обе
+          живут в одном файле и не зависят от ночного режима системы. -->
+@@ -39,7 +32,6 @@
+     <color name="lucent_dim">@color/lucent_light_dim</color>
+     <color name="lucent_accent">@color/lucent_light_accent</color>
+     <color name="lucent_accent_dim">@color/lucent_light_accent</color>
+-    <color name="lucent_light_accent_dim">#FF1F5295</color>
+     <color name="lucent_dark_accent_dim">#FF2C6CB8</color>
+     <color name="lucent_ripple">#14000000</color>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 6a467c5a8b..0142b75b79 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -3,7 +3,6 @@
+ <resources>
+     <string name="app_name">Ladybird</string>
+     <string name="url_edit_default">Enter URL...</string>
+-    <string name="action_back">Back</string>
+     <string name="action_forward">Forward</string>
+     <string name="action_reload">Reload</string>
+     <string name="action_menu">Menu</string>
+@@ -13,8 +12,6 @@
+     <string name="color_picker_done">Done</string>
+     <string name="action_cancel">Cancel</string>
+     <string name="action_share">Share</string>
+-    <string name="action_copy">Copy</string>
+-    <string name="action_open">Open</string>
+ 
+     <!-- Toasts and common -->
+     <string name="press_back_again_to_exit">Press back again to exit</string>
+@@ -42,7 +39,6 @@
+     <string name="tabs_cannot_close_last">The last tab cannot be closed</string>
+ 
+     <!-- History sheet -->
+-    <string name="history_title">History</string>
+     <string name="history_empty">History is empty — you are on the first page</string>
+     <string name="history_back">back</string>
+     <string name="history_forward">forward</string>
+@@ -99,9 +95,6 @@
+     <string name="download_open">Open file</string>
+     <string name="download_share">Share file</string>
+     <string name="download_no_app">No app can open this file</string>
+-    <string name="download_open_failed">Could not open %1$s: %2$s</string>
+-    <string name="download_share_failed">Could not share %1$s: %2$s</string>
+-    <string name="external_open_failed">Could not open external link %1$s</string>
+ 
+     <!-- Connection indicator -->
+     <string name="security_title">Connection</string>
+@@ -166,7 +159,6 @@
+     <string name="settings_site_version">Site version</string>
+     <string name="settings_site_version_full_sub">full (desktop)</string>
+     <string name="settings_site_version_mobile_sub">mobile</string>
+-    <string name="settings_site_version_sheet">Site version</string>
+     <string name="settings_mobile">Mobile</string>
+     <string name="settings_mobile_sub">like on a phone — default</string>
+     <string name="settings_full">Full (desktop)</string>

@@ -1,0 +1,28 @@
+From b9e2620873ed1382fc0d4db4f264d27a589ad4c9 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 15:39:25 +1000
+Subject: [PATCH 67/79] =?UTF-8?q?0.2.0:=20fix=20=D1=81=D0=B1=D0=BE=D1=80?=
+ =?UTF-8?q?=D0=BA=D0=B8=20JNI-=D0=BE=D0=B1=D1=8A=D1=8F=D0=B2=D0=BB=D0=B5?=
+ =?UTF-8?q?=D0=BD=D0=B8=D1=8F=20nativeSetViewportGeometry?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+После вставки nativeSetScreenRect объявление nativeSetViewportGeometry осталось
+без extern "C" JNIEXPORT — компилятор требовал спецификатор типа.
+---
+ UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index d332a9dab4..0ceed15a3f 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -320,6 +320,7 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetScreenRect(JNIEnv*, job
+     impl->set_screen_rect(width, height, available_width, available_height);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetViewportGeometry(JNIEnv*, jobject /* thiz */, jlong, jint, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL

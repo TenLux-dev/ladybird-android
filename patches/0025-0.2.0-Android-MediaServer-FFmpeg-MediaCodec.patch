@@ -1,0 +1,35 @@
+From 9848e88c7e94bf3c511af6b0534f5eab88ae9d2d Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 18:26:32 +1000
+Subject: [PATCH 25/79] =?UTF-8?q?0.2.0:=20Android=20MediaServer=20?=
+ =?UTF-8?q?=E2=80=94=20=D1=82=D0=BE=D0=BB=D1=8C=D0=BA=D0=BE=20=D0=BF=D1=80?=
+ =?UTF-8?q?=D0=BE=D0=B3=D1=80=D0=B0=D0=BC=D0=BC=D0=BD=D1=8B=D0=B5=20FFmpeg?=
+ =?UTF-8?q?-=D0=B4=D0=B5=D0=BA=D0=BE=D0=B4=D0=B5=D1=80=D1=8B=20(MediaCodec?=
+ =?UTF-8?q?=20=D0=BD=D0=B5=20=D0=BF=D0=BE=D1=80=D1=82=D0=B8=D1=80=D0=BE?=
+ =?UTF-8?q?=D0=B2=D0=B0=D0=BD=D1=8B)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/src/main/cpp/MediaServerService.cpp | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
+index d8e0075f03..67f0af33c4 100644
+--- a/UI/Android/src/main/cpp/MediaServerService.cpp
++++ b/UI/Android/src/main/cpp/MediaServerService.cpp
+@@ -35,8 +35,11 @@ ErrorOr<int> service_main(int ipc_socket)
+ 
+     // Сначала аппаратные MediaCodec: они экономят батарею и тянут 4K. FFmpeg остаётся запасным
+     // вариантом (VP8/VP9/AV1/Opus и прочее, чего может не быть в MediaCodec конкретного устройства).
+-    Media::install_video_decoders({ Media::MediaCodec::video_decoders(), Media::ffmpeg_video_decoders() });
+-    Media::install_audio_decoders({ Media::MediaCodec::audio_decoders(), Media::audio_decoders() });
++    // Android: наши MediaCodec-декодеры компилируются, но ещё не портированы под новый API
++    // (падают на первом video_decoder_capabilities). Пока только программный FFmpeg —
++    // стабильно, хотя и без аппаратного ускорения.
++    Media::install_video_decoders({ Media::ffmpeg_video_decoders() });
++    Media::install_audio_decoders({ Media::audio_decoders() });
+ 
+     // MEM-DIAG-PERIODIC: под флагом диагностики раз в 10 секунд показываем, сколько памяти держит
+     // процесс медиасервера и что из этого — крупные живые блоки нашего аллокатора.

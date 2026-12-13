@@ -1,0 +1,44 @@
+From 4a865709a4f139f6d0e26ea7353e89dbcb3b3ce9 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 12:53:16 +1000
+Subject: [PATCH 11/79] =?UTF-8?q?0.2.0:=20=D0=B2=D1=80=D0=B5=D0=BC=D0=B5?=
+ =?UTF-8?q?=D0=BD=D0=BD=D0=BE=20=D0=BE=D1=82=D0=BA=D0=BB=D1=8E=D1=87=D0=B8?=
+ =?UTF-8?q?=D1=82=D1=8C=20MediaCodec-=D0=B4=D0=B5=D0=BA=D0=BE=D0=B4=D0=B5?=
+ =?UTF-8?q?=D1=80=D1=8B=20=D0=BD=D0=B0=20Android=20(=D0=BD=D0=B5=20=D0=BF?=
+ =?UTF-8?q?=D0=BE=D1=80=D1=82=D0=B8=D1=80=D0=BE=D0=B2=D0=B0=D0=BD=D1=8B=20?=
+ =?UTF-8?q?=D0=BF=D0=BE=D0=B4=20=D0=BD=D0=BE=D0=B2=D1=8B=D0=B9=20API)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Libraries/LibMediaCodecs/CMakeLists.txt | 16 +++++++++-------
+ 1 file changed, 9 insertions(+), 7 deletions(-)
+
+diff --git a/Libraries/LibMediaCodecs/CMakeLists.txt b/Libraries/LibMediaCodecs/CMakeLists.txt
+index 96ccb53033..2aa99420f5 100644
+--- a/Libraries/LibMediaCodecs/CMakeLists.txt
++++ b/Libraries/LibMediaCodecs/CMakeLists.txt
+@@ -56,13 +56,15 @@ if (WIN32)
+     )
+ endif()
+ 
+-if (ANDROID)
+-    # Аппаратные декодеры Android (MediaCodec): H.264/H.265/AAC через NDK.
+-    list(APPEND SOURCES
+-        MediaCodec/MediaCodecAudioDecoder.cpp
+-        MediaCodec/MediaCodecVideoDecoder.cpp
+-    )
+-endif()
++# FIXME(0.2.0): аппаратные MediaCodec-декодеры временно отключены — наши файлы ещё не
++# адаптированы к новому API тега (HighDynamicRangeMetadataTracker, новые чистые виртуалы).
++# Мягкое декодирование через FFmpeg работает как раньше.
++# if (ANDROID)
++#     list(APPEND SOURCES
++#         MediaCodec/MediaCodecAudioDecoder.cpp
++#         MediaCodec/MediaCodecVideoDecoder.cpp
++#     )
++# endif()
+ 
+ if (USE_VULKAN_DMABUF_IMAGES)
+     list(APPEND SOURCES

@@ -1,0 +1,62 @@
+From 39d800f99a832a683f419a6d2aefde85adc84cf7 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 02:05:30 +1000
+Subject: [PATCH 38/79] =?UTF-8?q?0.2.0:=20=D0=BF=D1=80=D0=B8=D0=B3=D0=BB?=
+ =?UTF-8?q?=D1=83=D1=88=D0=B8=D1=82=D1=8C=20=D0=BE=D1=82=D0=BB=D0=B0=D0=B4?=
+ =?UTF-8?q?=D0=BE=D1=87=D0=BD=D1=8B=D0=B5=20=D0=BB=D0=BE=D0=B3=D0=B8=20AHB?=
+ =?UTF-8?q?-=D1=81=D1=82=D0=BE=D1=80=D0=B0=20(dbgln=20=D0=B2=D0=BC=D0=B5?=
+ =?UTF-8?q?=D1=81=D1=82=D0=BE=20warnln)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Services/Compositor/BackingStoreFactory.cpp | 2 +-
+ Services/Compositor/PaintingSurface.cpp     | 8 ++++----
+ 2 files changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/Services/Compositor/BackingStoreFactory.cpp b/Services/Compositor/BackingStoreFactory.cpp
+index d5223f5df1..0013540216 100644
+--- a/Services/Compositor/BackingStoreFactory.cpp
++++ b/Services/Compositor/BackingStoreFactory.cpp
+@@ -53,7 +53,7 @@ static NonnullRefPtr<Gfx::PaintingSurface> create_gpu_painting_surface_with_bitm
+                     surface.read_into_bitmap(*bitmap);
+                 }
+             });
+-            warnln("AHB-STORE: zero-copy AHB store активен для GPU-контекста {}x{}", size.width(), size.height());
++            dbgln("AHB-STORE: zero-copy AHB store активен для GPU-контекста {}x{}", size.width(), size.height());
+             return surface;
+         }
+     }
+diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
+index c872028c58..c1b725b346 100644
+--- a/Services/Compositor/PaintingSurface.cpp
++++ b/Services/Compositor/PaintingSurface.cpp
+@@ -270,23 +270,23 @@ ErrorOr<NonnullRefPtr<PaintingSurface>> PaintingSurface::create_with_android_har
+ {
+     auto* device = AndroidVulkan::shared_device();
+     if (!device) {
+-        warnln("AHB-STORE: нет общего Vulkan-устройства");
++        dbgln("AHB-STORE: нет общего Vulkan-устройства");
+         return Error::from_string_literal("AHB-STORE: нет общего Vulkan-устройства");
+     }
+     if (!backend_context) {
+-        warnln("AHB-STORE: нет Skia GPU-контекста, остаёмся на CPU-upload пути");
++        dbgln("AHB-STORE: нет Skia GPU-контекста, остаёмся на CPU-upload пути");
+         return Error::from_string_literal("AHB-STORE: нет Skia GPU-контекста");
+     }
+     auto ahb = AndroidVulkan::HardwareBufferSurface::create(*device, backend_context, size);
+     if (ahb.is_error()) {
+-        warnln("AHB-STORE: AHB-поверхность не создалась ({}), остаёмся на CPU-upload пути", ahb.error());
++        dbgln("AHB-STORE: AHB-поверхность не создалась ({}), остаёмся на CPU-upload пути", ahb.error());
+         return ahb.release_error();
+     }
+     auto ahb_surface = ahb.release_value();
+     auto impl = make<Impl>(backend_context, ahb_surface->sk_surface_ptr(), nullptr);
+     impl->ahb_surface = move(ahb_surface);
+     impl->ahb_store = true;
+-    warnln("AHB-STORE: создан zero-copy AHB-стор {}x{} (импорт AHB в VkImage выполнен)", size.width(), size.height());
++    dbgln("AHB-STORE: создан zero-copy AHB-стор {}x{} (импорт AHB в VkImage выполнен)", size.width(), size.height());
+     return adopt_impl(size, move(impl));
+ }
+ 

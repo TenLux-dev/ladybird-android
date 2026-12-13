@@ -1,0 +1,99 @@
+From 3215cf1a6fde73fea613a5faef005d5c3130e6c2 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 15:28:01 +1000
+Subject: [PATCH 65/79] =?UTF-8?q?0.2.0:=20=D1=81=D0=BE=D0=BE=D0=B1=D1=89?=
+ =?UTF-8?q?=D0=B0=D1=82=D1=8C=20=D0=B4=D0=B2=D0=B8=D0=B6=D0=BA=D1=83=20?=
+ =?UTF-8?q?=D1=80=D0=B5=D0=B0=D0=BB=D1=8C=D0=BD=D1=8B=D0=B9=20=D1=80=D0=B0?=
+ =?UTF-8?q?=D0=B7=D0=BC=D0=B5=D1=80=20=D1=8D=D0=BA=D1=80=D0=B0=D0=BD=D0=B0?=
+ =?UTF-8?q?=20(screen.width/height)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Порт не отдавал ViewImplementation::screen_rects(), поэтому движок использовал
+умолчание 1920x1080: страницы видели screen=768x432 CSS в портрете, а мобильный
+YouTube в полноэкранном режиме считал вёрстку по неверному экрану (гигантские
+субтитры и растянутое видео). Теперь UI передаёт размер дисплея в физических
+пикселях при каждом изменении размера вьюпорта.
+---
+ .../main/cpp/WebViewImplementationNative.cpp  | 19 +++++++++++++++++++
+ .../main/cpp/WebViewImplementationNative.h    |  8 ++++++++
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  9 +++++++++
+ 3 files changed, 36 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 5918a5fd62..16b7316ef2 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -680,6 +680,25 @@ void WebViewImplementationNative::did_change_state()
+         can_navigate_forward() ? JNI_TRUE : JNI_FALSE);
+ }
+ 
++void WebViewImplementationNative::set_screen_rect(int width, int height, int available_width, int available_height)
++{
++    m_screen_rect = { { 0, 0 }, { width, height } };
++    m_available_screen_rect = { { 0, 0 }, { available_width, available_height } };
++    m_have_screen_rect = true;
++    update_screen_rects();
++}
++
++Optional<WebView::ViewImplementation::ScreenRects> WebViewImplementationNative::screen_rects() const
++{
++    if (!m_have_screen_rect)
++        return {};
++    WebView::ViewImplementation::ScreenRects rects;
++    rects.rects.append(m_screen_rect);
++    rects.available_rects.append(m_available_screen_rect);
++    rects.main_screen_index = 0;
++    return rects;
++}
++
+ void WebViewImplementationNative::set_viewport_geometry(int width, int height)
+ {
+     reset_viewport_size({ width, height });
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index b618753995..9c59a2d862 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -29,6 +29,11 @@ public:
+     void paint_into_bitmap(void* android_bitmap_raw, AndroidBitmapInfo const& info);
+     void set_frame_target(JNIEnv*, jobject bitmap);
+ 
++    // Реальный размер экрана в физических пикселях: движок использует его для
++    // screen.width/height и для полноэкранной вёрстки (например, мобильного YouTube).
++    void set_screen_rect(int width, int height, int available_width, int available_height);
++    virtual Optional<ScreenRects> screen_rects() const override;
++
+     void set_viewport_geometry(int width, int height);
+     void set_device_pixel_ratio(double device_pixel_ratio);
+     void set_zoom_level(double zoom_level);
+@@ -147,6 +152,9 @@ private:
+     virtual void did_request_context_menu(WebView::ContextMenuRequest) override;
+ 
+     jobject m_java_instance;
++    Web::DevicePixelRect m_screen_rect;
++    Web::DevicePixelRect m_available_screen_rect;
++    bool m_have_screen_rect { false };
+ 
+     // Ожидающие ответа запросы разрешений от сайтов: id → колбэк движка.
+     HashMap<i32, Function<void(Web::Permissions::PromptOutcome)>> m_permission_prompt_callbacks;
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 9bc7f4f874..d332a9dab4 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -311,6 +311,15 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetFrameTarget(JNIEnv* env
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetScreenRect(JNIEnv*, jobject /* thiz */, jlong, jint, jint, jint, jint);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetScreenRect(JNIEnv*, jobject /* thiz */, jlong instance, jint width, jint height, jint available_width, jint available_height)
++{
++    auto* impl = reinterpret_cast<Ladybird::WebViewImplementationNative*>(instance);
++    impl->set_screen_rect(width, height, available_width, available_height);
++}
++
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetViewportGeometry(JNIEnv*, jobject /* thiz */, jlong, jint, jint);
+ 
+ extern "C" JNIEXPORT void JNICALL

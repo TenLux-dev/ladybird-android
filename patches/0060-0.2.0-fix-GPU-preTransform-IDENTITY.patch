@@ -1,0 +1,45 @@
+From 62d0c0d6448ed141ebb3c551c7cd4856acb764ce Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 12:19:05 +1000
+Subject: [PATCH 60/79] =?UTF-8?q?0.2.0:=20fix=20=D0=BF=D0=BE=D0=B2=D0=BE?=
+ =?UTF-8?q?=D1=80=D0=BE=D1=82=D0=B0=20=D0=B2=20GPU-=D1=80=D0=B5=D0=B6?=
+ =?UTF-8?q?=D0=B8=D0=BC=D0=B5=20=E2=80=94=20preTransform=3DIDENTITY,=20?=
+ =?UTF-8?q?=D0=B5=D1=81=D0=BB=D0=B8=20=D0=BF=D0=BE=D0=B4=D0=B4=D0=B5=D1=80?=
+ =?UTF-8?q?=D0=B6=D0=B8=D0=B2=D0=B0=D0=B5=D1=82=D1=81=D1=8F?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+В landscape SurfaceView отдаёт surface с currentTransform=ROTATE_90; мы объявляли
+preTransform=currentTransform, но рисовали кадр без такого поворота — контент и видео
+показывались боком и растянуто. Если драйвер поддерживает IDENTITY, выбираем его:
+поворот применяет SurfaceFlinger.
+---
+ .../Compositor/AndroidHardwareBufferSurface.cpp    | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index c29903e572..e5365345c4 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -686,7 +686,19 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
+     swapchain_info.imageArrayLayers = 1;
+     swapchain_info.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+     swapchain_info.imageSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+-    swapchain_info.preTransform = capabilities.currentTransform;
++    // SurfaceView после поворота экрана отдаёт surface с текущим transform окна
++    // (на телефонах natural orientation = portrait, поэтому в landscape это ROTATE_90/270).
++    // Если объявить preTransform = ROTATE_90 и при этом рисовать кадр без поворота,
++    // контент показывается боком и растянутым. Предпочитаем IDENTITY: тогда поворот
++    // применяет SurfaceFlinger, а мы всегда рисуем «как есть».
++    auto const identity_supported = (capabilities.supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) != 0;
++    if (identity_supported)
++        swapchain_info.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++    else
++        swapchain_info.preTransform = capabilities.currentTransform;
++    warnln("SWAPCHAIN: preTransform={} (current={}, supported=0x{:x}) extent {}x{}",
++        static_cast<int>(swapchain_info.preTransform), static_cast<int>(capabilities.currentTransform),
++        static_cast<unsigned>(capabilities.supportedTransforms), extent.width, extent.height);
+     swapchain_info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
+     swapchain_info.presentMode = present_mode;
+     swapchain_info.clipped = VK_TRUE;

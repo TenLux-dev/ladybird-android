@@ -1,0 +1,149 @@
+From 8824b14b96fdf1bac62b2ac7d770c88918f91501 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 16:38:31 +1000
+Subject: [PATCH 71/79] =?UTF-8?q?0.2.0:=20=D1=83=D0=B1=D1=80=D0=B0=D1=82?=
+ =?UTF-8?q?=D1=8C=20=D0=BE=D1=82=D0=BB=D0=B0=D0=B4=D0=BA=D1=83=20=D0=BF?=
+ =?UTF-8?q?=D0=B5=D1=80=D0=B5=D0=B4=20=D1=84=D0=B8=D0=BD=D0=B0=D0=BB=D1=8C?=
+ =?UTF-8?q?=D0=BD=D0=BE=D0=B9=20=D1=81=D0=B1=D0=BE=D1=80=D0=BA=D0=BE=D0=B9?=
+ =?UTF-8?q?=20(GEO-=D0=BB=D0=BE=D0=B3=20=D0=B8=20debug-eval.js)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../main/cpp/WebViewImplementationNative.cpp  |  1 -
+ .../main/cpp/WebViewImplementationNative.h    |  3 --
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 13 ---------
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  1 -
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 29 -------------------
+ .../tenlux/ladybird/WebViewImplementation.kt  |  8 -----
+ 6 files changed, 55 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 46e464254d..a15883c2f0 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -707,7 +707,6 @@ Optional<WebView::ViewImplementation::ScreenRects> WebViewImplementationNative::
+ 
+ void WebViewImplementationNative::set_viewport_geometry(int width, int height)
+ {
+-    warnln("GEO: set_viewport_geometry {}x{}", width, height);
+     reset_viewport_size({ width, height });
+     m_bitmap_size = { width, height };
+     // Без handle_resize() движок не пересоздаёт backing store под новый размер,
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index b7e245d8a8..5583cb55ff 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -34,9 +34,6 @@ public:
+     void set_screen_rect(int width, int height, int available_width, int available_height);
+     virtual Optional<ScreenRects> screen_rects() const override;
+ 
+-    // Выполнить JS в странице (отладка через файл debug-eval.js).
+-    void run_debug_javascript(String const& source) { run_javascript(source); }
+-
+     void set_viewport_geometry(int width, int height);
+     void set_device_pixel_ratio(double device_pixel_ratio);
+     void set_zoom_level(double zoom_level);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 623169b580..39e0a6c7e4 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -316,19 +316,6 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetFrameTarget(JNIEnv* env
+     impl->set_frame_target(env, bitmap);
+ }
+ 
+-extern "C" JNIEXPORT void JNICALL
+-Java_tech_tenlux_ladybird_WebViewImplementation_nativeRunJavaScript(JNIEnv*, jobject /* thiz */, jlong, jstring);
+-
+-extern "C" JNIEXPORT void JNICALL
+-Java_tech_tenlux_ladybird_WebViewImplementation_nativeRunJavaScript(JNIEnv* env, jobject /* thiz */, jlong instance, jstring source)
+-{
+-    auto* impl = reinterpret_cast<Ladybird::WebViewImplementationNative*>(instance);
+-    char const* raw = env->GetStringUTFChars(source, nullptr);
+-    auto text = String::from_utf8(StringView { raw, strlen(raw) }).release_value_but_fixme_should_propagate_errors();
+-    env->ReleaseStringUTFChars(source, raw);
+-    impl->run_debug_javascript(text);
+-}
+-
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetScreenRect(JNIEnv*, jobject /* thiz */, jlong, jint, jint, jint, jint);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 322f756950..b310273e2f 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -545,7 +545,6 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView.onFullscreenChanged = { fullscreen ->
+             runOnUiThread { setBrowserFullscreen(fullscreen) }
+         }
+-        tab.webView.startDebugEvalWatcher()
+         // screen.orientation.lock() со страницы (YouTube в полном экране принудительно
+         // просит ландшафт, независимо от системного автоповорота).
+         tab.webView.onScreenOrientationLock = { lockType ->
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 3c6a670b77..2869b1dc08 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -786,35 +786,6 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         invalidate()
+     }
+ 
+-    private var debugEvalWatcher: Runnable? = null
+-
+-    /** Отладка: если в files лежит debug-eval.js — выполняем его текст в странице и удаляем файл. */
+-    fun startDebugEvalWatcher() {
+-        if (debugEvalWatcher != null)
+-            return
+-        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+-        val runnable = object : Runnable {
+-            override fun run() {
+-                try {
+-                    val dir = context.getExternalFilesDir(null) ?: return
+-                    val file = java.io.File(dir, "debug-eval.js")
+-                    if (file.exists()) {
+-                        val source = file.readText()
+-                        file.delete()
+-                        android.util.Log.i("Ladybird", "DEBUG-EVAL: выполняю ${source.length} байт")
+-                        viewImpl.runJavaScript(source)
+-                    }
+-                } catch (error: Throwable) {
+-                    android.util.Log.w("Ladybird", "DEBUG-EVAL: ошибка $error")
+-                } finally {
+-                    handler.postDelayed(this, 1000)
+-                }
+-            }
+-        }
+-        debugEvalWatcher = runnable
+-        handler.postDelayed(runnable, 1000)
+-    }
+-
+     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+         super.onSizeChanged(w, h, oldw, oldh)
+         android.util.Log.i("LadybirdGeo", "onSizeChanged ${oldw}x${oldh} -> ${w}x${h}")
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 19b090fcd6..b4b432c210 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -85,13 +85,6 @@ class WebViewImplementation(private val view: WebView) {
+         nativeSetScreenRect(nativeInstance, width, height, availableWidth, availableHeight)
+     }
+ 
+-    /** Выполнить JS в странице (отладка). */
+-    fun runJavaScript(source: String) {
+-        if (nativeInstance == 0L)
+-            return
+-        nativeRunJavaScript(nativeInstance, source)
+-    }
+-
+     fun setViewportGeometry(w: Int, h: Int) {
+         if (nativeInstance == 0L)
+             return
+@@ -514,7 +507,6 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeSetFrameTarget(instance: Long, bitmap: Bitmap)
+ 
+     private external fun nativeDrawIntoBitmap(instance: Long, bitmap: Bitmap)
+-    private external fun nativeRunJavaScript(instance: Long, source: String)
+     private external fun nativeSetScreenRect(instance: Long, width: Int, height: Int, availableWidth: Int, availableHeight: Int)
+     private external fun nativeSetViewportGeometry(instance: Long, w: Int, h: Int)
+     private external fun nativeSetDevicePixelRatio(instance: Long, ratio: Float)

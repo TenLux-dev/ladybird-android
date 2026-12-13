@@ -1,0 +1,894 @@
+From e2c61fa0fb909c40f15351d545b5fb99530ebc0f Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 15:48:02 +1000
+Subject: [PATCH 14/79] =?UTF-8?q?0.2.0:=20=D0=A1=D0=91=D0=9E=D0=A0=D0=9A?=
+ =?UTF-8?q?=D0=90=20APK=20=D0=9D=D0=90=20=D0=A2=D0=95=D0=93=D0=95=202026.5?=
+ =?UTF-8?q?0.1=20=D0=92=D0=9F=D0=95=D0=A0=D0=92=D0=AB=D0=95=20=D0=A3=D0=A1?=
+ =?UTF-8?q?=D0=9F=D0=95=D0=A8=D0=9D=D0=90?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+compile-loop3 (GigaChat): добавлены Android-версии платформенных файлов —
+SystemFFmpegAndroid, SystemFFmpegDecodersAndroid, PlatformAuthenticatorBackendAndroid,
+BluetoothAdvertScannerAndroid, AndroidCaptureAuthorizer, SandboxAndroidStubs,
+MediaServer/SandboxAndroid; ConnectionFromClient/WebViewImplementationNative приведены
+к API тега; UI/Android/CMakeLists обновлён.
+
+Итог: assembleStandardRelease → BUILD SUCCESSFUL, APK 186 МБ.
+Скопирован в E:\Workspace\_work\ladybird-020-first.apk.
+---
+ Libraries/LibMedia/CMakeLists.txt             |  5 ++
+ .../FFmpeg/SystemFFmpegDecodersAndroid.cpp    | 34 ++++++++++++
+ Libraries/LibMediaCodecs/CMakeLists.txt       | 19 +++----
+ .../FFmpeg/SystemFFmpegAndroid.cpp            | 18 +++++++
+ .../MediaCodec/MediaCodecAudioDecoder.h       |  2 +-
+ .../MediaCodec/MediaCodecVideoDecoder.cpp     |  2 +-
+ .../MediaCodec/MediaCodecVideoDecoder.h       |  2 +-
+ Libraries/LibSandbox/CMakeLists.txt           |  5 ++
+ Libraries/LibSandbox/SandboxAndroidStubs.cpp  | 25 +++++++++
+ .../BluetoothAdvertScannerAndroid.cpp         | 24 +++++++++
+ Libraries/LibWebView/CMakeLists.txt           | 13 +++++
+ .../PlatformAuthenticatorBackendAndroid.cpp   | 19 +++++++
+ Services/AudioServer/SandboxAndroid.cpp       |  3 +-
+ Services/CameraServer/CMakeLists.txt          |  5 ++
+ Services/CameraServer/SandboxAndroid.cpp      | 18 +++++++
+ Services/ImageDecoder/CMakeLists.txt          |  5 ++
+ Services/ImageDecoder/SandboxAndroid.cpp      | 18 +++++++
+ Services/MediaServer/CMakeLists.txt           |  3 ++
+ Services/MediaServer/SandboxAndroid.cpp       | 18 +++++++
+ Services/RendererSandboxAndroid.cpp           | 18 +++++++
+ Services/RequestServer/CMakeLists.txt         |  6 +++
+ .../VideoDecoderServer/SandboxAndroid.cpp     |  9 ++--
+ Services/WebContent/CMakeLists.txt            |  4 ++
+ Services/WebContent/ConnectionFromClient.cpp  |  6 +++
+ Services/WebContent/ConnectionFromClient.h    |  3 ++
+ Services/WebRTCClient/CMakeLists.txt          |  5 ++
+ UI/Android/CMakeLists.txt                     |  1 +
+ .../src/main/cpp/AndroidCaptureAuthorizer.cpp | 53 +++++++++++++++++++
+ .../src/main/cpp/AndroidCaptureAuthorizer.h   | 34 ++++++++++++
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  | 15 ++----
+ UI/Android/src/main/cpp/WebContentService.cpp |  8 ++-
+ .../main/cpp/WebViewImplementationNative.cpp  | 18 ++++---
+ .../main/cpp/WebViewImplementationNative.h    |  3 ++
+ 33 files changed, 386 insertions(+), 35 deletions(-)
+ create mode 100644 Libraries/LibMedia/FFmpeg/SystemFFmpegDecodersAndroid.cpp
+ create mode 100644 Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+ create mode 100644 Libraries/LibSandbox/SandboxAndroidStubs.cpp
+ create mode 100644 Libraries/LibWebView/BluetoothAdvertScannerAndroid.cpp
+ create mode 100644 Libraries/LibWebView/PlatformAuthenticatorBackendAndroid.cpp
+ create mode 100644 Services/CameraServer/SandboxAndroid.cpp
+ create mode 100644 Services/ImageDecoder/SandboxAndroid.cpp
+ create mode 100644 Services/MediaServer/SandboxAndroid.cpp
+ create mode 100644 Services/RendererSandboxAndroid.cpp
+ create mode 100644 UI/Android/src/main/cpp/AndroidCaptureAuthorizer.cpp
+ create mode 100644 UI/Android/src/main/cpp/AndroidCaptureAuthorizer.h
+
+diff --git a/Libraries/LibMedia/CMakeLists.txt b/Libraries/LibMedia/CMakeLists.txt
+index eff52d1b68..a2f225de69 100644
+--- a/Libraries/LibMedia/CMakeLists.txt
++++ b/Libraries/LibMedia/CMakeLists.txt
+@@ -131,4 +131,9 @@ if (LINUX)
+         FFmpeg/SystemFFmpegDecoders.cpp
+     )
+     target_link_libraries(LibMedia PRIVATE ${CMAKE_DL_LIBS})
++elseif (ANDROID)
++    # Android: заглушки системного FFmpeg (см. FFmpeg/SystemFFmpegDecodersAndroid.cpp). // Android:
++    target_sources(LibMedia PRIVATE
++        FFmpeg/SystemFFmpegDecodersAndroid.cpp
++    )
+ endif()
+diff --git a/Libraries/LibMedia/FFmpeg/SystemFFmpegDecodersAndroid.cpp b/Libraries/LibMedia/FFmpeg/SystemFFmpegDecodersAndroid.cpp
+new file mode 100644
+index 0000000000..65973a5510
+--- /dev/null
++++ b/Libraries/LibMedia/FFmpeg/SystemFFmpegDecodersAndroid.cpp
+@@ -0,0 +1,34 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: системного FFmpeg (dlopen «ffmpeg из системы») на Android нет — движок идёт через
++// bundled-декодеры. Определения-заглушки, чтобы линковка не падала. Ничего не удалено. // Android:
++
++#include <LibMedia/FFmpeg/SystemFFmpegDecoders.h>
++
++namespace Media::FFmpeg {
++
++Optional<DecoderCapabilities> system_ffmpeg_video_decoder_capabilities(ParsedCodec const&)
++{
++    return {};
++}
++
++Optional<DecoderCapabilities> system_ffmpeg_audio_decoder_capabilities(ParsedCodec const&)
++{
++    return {};
++}
++
++DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_system_ffmpeg_video_decoder(CodecID, ReadonlyBytes)
++{
++    return DecoderError::not_implemented();
++}
++
++DecoderErrorOr<NonnullOwnPtr<AudioDecoder>> create_system_ffmpeg_audio_decoder(CodecID, Audio::SampleSpecification const&, ReadonlyBytes)
++{
++    return DecoderError::not_implemented();
++}
++
++}
+diff --git a/Libraries/LibMediaCodecs/CMakeLists.txt b/Libraries/LibMediaCodecs/CMakeLists.txt
+index 2aa99420f5..6cdeca315d 100644
+--- a/Libraries/LibMediaCodecs/CMakeLists.txt
++++ b/Libraries/LibMediaCodecs/CMakeLists.txt
+@@ -8,6 +8,7 @@ set(SOURCES
+     Codecs/H264.cpp
+     Codecs/H265.cpp
+     Codecs/HDR10Plus.cpp
++    Codecs/HighDynamicRangeMetadataTracker.cpp
+     Codecs/MPEG4Audio.cpp
+     Codecs/RawYUV.cpp
+     Codecs/StreamFormatTracker.cpp
+@@ -56,15 +57,13 @@ if (WIN32)
+     )
+ endif()
+ 
+-# FIXME(0.2.0): аппаратные MediaCodec-декодеры временно отключены — наши файлы ещё не
+-# адаптированы к новому API тега (HighDynamicRangeMetadataTracker, новые чистые виртуалы).
+-# Мягкое декодирование через FFmpeg работает как раньше.
+-# if (ANDROID)
+-#     list(APPEND SOURCES
+-#         MediaCodec/MediaCodecAudioDecoder.cpp
+-#         MediaCodec/MediaCodecVideoDecoder.cpp
+-#     )
+-# endif()
++# Android: аппаратные MediaCodec-декодеры включены обратно (name() заглушка адаптирована под тег). // Android:
++if (ANDROID)
++    list(APPEND SOURCES
++        MediaCodec/MediaCodecAudioDecoder.cpp
++        MediaCodec/MediaCodecVideoDecoder.cpp
++    )
++endif()
+ 
+ if (USE_VULKAN_DMABUF_IMAGES)
+     list(APPEND SOURCES
+@@ -131,6 +130,8 @@ if (ANDROID)
+     target_include_directories(LibMediaCodecs PRIVATE ${FFMPEG_INCLUDE_DIRS})
+     target_link_directories(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARY_DIRS})
+     target_link_libraries(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARIES} mediandk)
++    # Android: заглушка SystemFFmpeg::load() (см. FFmpeg/SystemFFmpegAndroid.cpp). // Android:
++    target_sources(LibMediaCodecs PRIVATE FFmpeg/SystemFFmpegAndroid.cpp)
+ endif()
+ 
+ if (LINUX)
+diff --git a/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp b/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+new file mode 100644
+index 0000000000..92f58e0abe
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+@@ -0,0 +1,18 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: системный FFmpeg (dlopen «ffmpeg из системы») на Android не загружается —
++// заглушка: load() no-op (::the() останется null, кодеки это переживают). Ничего не удалено. // Android:
++
++#include <LibMediaCodecs/FFmpeg/SystemFFmpeg.h>
++
++namespace Media::FFmpeg {
++
++void SystemFFmpeg::load()
++{
++}
++
++}
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
+index b9947a0060..df8419e122 100644
+--- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
+@@ -46,7 +46,7 @@ public:
+ 
+     virtual void flush() override;
+ 
+-    virtual String name() const override { return String("MediaCodec (Android)"); }
++    virtual String name() const override { return MUST(String::formatted("MediaCodec (Android)")); }
+ 
+ private:
+     explicit MediaCodecAudioDecoder(Audio::SampleSpecification const&);
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+index 5973171665..d8afb65608 100644
+--- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
+@@ -741,7 +741,7 @@ DecoderErrorOr<NonnullRefPtr<VideoFrame>> MediaCodecVideoDecoder::copy_into_fram
+ 
+     auto color_metadata = container_color_metadata;
+     color_metadata.adopt_specified_values(output.color_metadata);
+-    return DECODER_TRY_ALLOC(try_make_ref_counted<VideoFrame>(output.timestamp, output.duration, output.size, 8, subsampling, move(color_metadata), acquired_slot->storage));
++    return DECODER_TRY_ALLOC(try_make_ref_counted<VideoFrame>(output.timestamp, output.duration, output.size, 8, subsampling, move(color_metadata), acquired_slot->storage, Optional<Gfx::AlphaType> {}));
+ }
+ 
+ MediaCodecVideoDecoder::SubmittedFrame MediaCodecVideoDecoder::take_submitted_frame_matching(i64 presentation_time_us)
+diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
+index d7b76c8f5a..970b5de3bd 100644
+--- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
++++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
+@@ -46,7 +46,7 @@ public:
+ 
+     virtual ~MediaCodecVideoDecoder() override;
+ 
+-    virtual String name() const override { return String("MediaCodec (Android)"); }
++    virtual String name() const override { return MUST(String::formatted("MediaCodec (Android)")); }
+ 
+     virtual void set_storage_freed_callback(Function<void()> callback) override { m_frame_pool->set_slot_freed_callback(move(callback)); }
+     // Every picture the codec produces is finished by the time take_next_output() hands it out, so a decode never
+diff --git a/Libraries/LibSandbox/CMakeLists.txt b/Libraries/LibSandbox/CMakeLists.txt
+index 94a2756ab9..91d957b3d0 100644
+--- a/Libraries/LibSandbox/CMakeLists.txt
++++ b/Libraries/LibSandbox/CMakeLists.txt
+@@ -21,6 +21,11 @@ endif()
+ 
+ ladybird_lib(LibSandbox sandbox)
+ 
++if (ANDROID)
++    # Android: заглушка file broker (см. SandboxAndroidStubs.cpp). // Android:
++    target_sources(LibSandbox PRIVATE SandboxAndroidStubs.cpp)
++endif()
++
+ target_link_libraries(LibSandbox PRIVATE LibCore)
+ 
+ if (WIN32)
+diff --git a/Libraries/LibSandbox/SandboxAndroidStubs.cpp b/Libraries/LibSandbox/SandboxAndroidStubs.cpp
+new file mode 100644
+index 0000000000..b76dbdc579
+--- /dev/null
++++ b/Libraries/LibSandbox/SandboxAndroidStubs.cpp
+@@ -0,0 +1,25 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: file broker песочницы на Android не запускается (нет отдельного процесса-брокера).
++// Ничего не удалено — заглушка для отсутствующего в сборке FileBroker.cpp. // Android:
++
++#include <LibSandbox/FileBroker.h>
++#include <LibSandbox/ConnectBroker.h>
++
++namespace Sandbox {
++
++ErrorOr<void> start_file_broker(ReadonlySpan<PathRule>)
++{
++    return {};
++}
++
++// Android: брокер не запускается — fd принять некому. Ничего не удалено. // Android:
++void set_connect_broker_fd(int)
++{
++}
++
++}
+diff --git a/Libraries/LibWebView/BluetoothAdvertScannerAndroid.cpp b/Libraries/LibWebView/BluetoothAdvertScannerAndroid.cpp
+new file mode 100644
+index 0000000000..6bee27b435
+--- /dev/null
++++ b/Libraries/LibWebView/BluetoothAdvertScannerAndroid.cpp
+@@ -0,0 +1,24 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: BLE-сканирование для WebAuthn hybrid на Android не реализовано (BlueZ/dbus нет).
++// Ничего не удалено — файл-заглушка. // Android:
++
++#include <LibWebView/BluetoothAdvertScanner.h>
++
++namespace WebView {
++
++bool BluetoothAdvertScanner::is_supported()
++{
++    return false;
++}
++
++OwnPtr<BluetoothAdvertScanner> BluetoothAdvertScanner::create()
++{
++    return {};
++}
++
++}
+diff --git a/Libraries/LibWebView/CMakeLists.txt b/Libraries/LibWebView/CMakeLists.txt
+index ab6d3af277..ead1db331e 100644
+--- a/Libraries/LibWebView/CMakeLists.txt
++++ b/Libraries/LibWebView/CMakeLists.txt
+@@ -140,6 +140,19 @@ elseif (LINUX)
+     list(APPEND SOURCES AudioDaemonSocket.cpp BluetoothAdvertScannerLinux.cpp CameraDaemonSocket.cpp CrashReportPOSIX.cpp FidoHIDDeviceLinux.cpp PlatformAuthenticatorBackendLinux.cpp)
+ endif()
+ 
++if (ANDROID)
++    # Android: эти определения нужны только shared-цели liblagom-webview (на Linux их даёт
++    # ветка LINUX), а dbus-зависимые заменены заглушками. Ничего не удалено. // Android:
++    list(APPEND SOURCES
++        CrashReportPOSIX.cpp
++        AudioDaemonSocket.cpp
++        CameraDaemonSocket.cpp
++        FidoHIDDeviceLinux.cpp
++        PlatformAuthenticatorBackendAndroid.cpp
++        BluetoothAdvertScannerAndroid.cpp
++    )
++endif()
++
+ if (NOT WIN32)
+     list(APPEND SOURCES TerminalInputParser.cpp TerminalWebView.cpp)
+ else()
+diff --git a/Libraries/LibWebView/PlatformAuthenticatorBackendAndroid.cpp b/Libraries/LibWebView/PlatformAuthenticatorBackendAndroid.cpp
+new file mode 100644
+index 0000000000..030e611b2d
+--- /dev/null
++++ b/Libraries/LibWebView/PlatformAuthenticatorBackendAndroid.cpp
+@@ -0,0 +1,19 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: WebAuthn/пасс-ключи на Android не реализованы (keyring и dbus недоступны),
++// платформа сообщает «никакого backend». Ничего не удалено — файл-заглушка. // Android:
++
++#include <LibWebView/PlatformAuthenticatorBackend.h>
++
++namespace WebView {
++
++OwnPtr<PlatformAuthenticatorBackend> PlatformAuthenticatorBackend::create()
++{
++    return {};
++}
++
++}
+diff --git a/Services/AudioServer/SandboxAndroid.cpp b/Services/AudioServer/SandboxAndroid.cpp
+index 2d5074fc53..72a9eadd41 100644
+--- a/Services/AudioServer/SandboxAndroid.cpp
++++ b/Services/AudioServer/SandboxAndroid.cpp
+@@ -4,9 +4,10 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
++
+ #include <AudioServer/Sandbox.h>
+ 
+-// Android: песочница процессов недоступна внутри APK-процесса — no-op (// Android:).
+ namespace AudioServer {
+ 
+ ErrorOr<void> apply_sandbox(StringView)
+diff --git a/Services/CameraServer/CMakeLists.txt b/Services/CameraServer/CMakeLists.txt
+index e78c608856..29dd4b30ed 100644
+--- a/Services/CameraServer/CMakeLists.txt
++++ b/Services/CameraServer/CMakeLists.txt
+@@ -16,6 +16,11 @@ if (LINUX)
+ elseif (APPLE)
+     target_sources(CameraServer PRIVATE SandboxMacOS.cpp)
+ endif()
++if (ANDROID)
++    # Android: песочница процесса не применяется (no-op, см. SandboxAndroid.cpp). // Android:
++    target_sources(CameraServer PRIVATE SandboxAndroid.cpp)
++endif()
++
+ 
+ add_dependencies(cameraserverservice
+     generate_CameraServerControlClientEndpoint.h
+diff --git a/Services/CameraServer/SandboxAndroid.cpp b/Services/CameraServer/SandboxAndroid.cpp
+new file mode 100644
+index 0000000000..e875d8dc43
+--- /dev/null
++++ b/Services/CameraServer/SandboxAndroid.cpp
+@@ -0,0 +1,18 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
++
++#include <CameraServer/Sandbox.h>
++
++namespace CameraServer {
++
++ErrorOr<void> apply_sandbox(StringView)
++{
++    return {};
++}
++
++}
+diff --git a/Services/ImageDecoder/CMakeLists.txt b/Services/ImageDecoder/CMakeLists.txt
+index 54e999c309..58c293cc87 100644
+--- a/Services/ImageDecoder/CMakeLists.txt
++++ b/Services/ImageDecoder/CMakeLists.txt
+@@ -27,6 +27,11 @@ if (LINUX)
+ elseif (APPLE)
+     target_sources(ImageDecoder PRIVATE SandboxMacOS.cpp)
+ endif()
++if (ANDROID)
++    # Android: песочница процесса не применяется (no-op, см. SandboxAndroid.cpp). // Android:
++    target_sources(ImageDecoder PRIVATE SandboxAndroid.cpp)
++endif()
++
+ 
+ target_include_directories(imagedecoderservice PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/../..)
+ target_include_directories(imagedecoderservice PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+diff --git a/Services/ImageDecoder/SandboxAndroid.cpp b/Services/ImageDecoder/SandboxAndroid.cpp
+new file mode 100644
+index 0000000000..86af76bb38
+--- /dev/null
++++ b/Services/ImageDecoder/SandboxAndroid.cpp
+@@ -0,0 +1,18 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
++
++#include <ImageDecoder/Sandbox.h>
++
++namespace ImageDecoder {
++
++ErrorOr<void> apply_sandbox(StringView)
++{
++    return {};
++}
++
++}
+diff --git a/Services/MediaServer/CMakeLists.txt b/Services/MediaServer/CMakeLists.txt
+index 4b6a8da027..a6501ad4ac 100644
+--- a/Services/MediaServer/CMakeLists.txt
++++ b/Services/MediaServer/CMakeLists.txt
+@@ -21,6 +21,9 @@ if (LINUX)
+     target_sources(MediaServer PRIVATE SandboxLinux.cpp)
+ elseif (APPLE)
+     target_sources(MediaServer PRIVATE SandboxMacOS.cpp)
++elseif (ANDROID)
++    # Android: песочница процесса не применяется (no-op, см. SandboxAndroid.cpp). // Android:
++    target_sources(MediaServer PRIVATE SandboxAndroid.cpp)
+ endif()
+ 
+ add_dependencies(mediaserverservice
+diff --git a/Services/MediaServer/SandboxAndroid.cpp b/Services/MediaServer/SandboxAndroid.cpp
+new file mode 100644
+index 0000000000..fa7a8eb244
+--- /dev/null
++++ b/Services/MediaServer/SandboxAndroid.cpp
+@@ -0,0 +1,18 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
++
++#include <MediaServer/Sandbox.h>
++
++namespace MediaServer {
++
++ErrorOr<void> apply_sandbox(StringView)
++{
++    return {};
++}
++
++}
+diff --git a/Services/RendererSandboxAndroid.cpp b/Services/RendererSandboxAndroid.cpp
+new file mode 100644
+index 0000000000..8dd60d3ced
+--- /dev/null
++++ b/Services/RendererSandboxAndroid.cpp
+@@ -0,0 +1,18 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
++
++#include <RendererSandbox.h>
++
++namespace RendererSandbox {
++
++ErrorOr<void> apply_sandbox(StringView)
++{
++    return {};
++}
++
++}
+diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
+index 3b57af5fca..8182917686 100644
+--- a/Services/RequestServer/CMakeLists.txt
++++ b/Services/RequestServer/CMakeLists.txt
+@@ -55,6 +55,12 @@ if (LINUX)
+     target_sources(RequestServer PRIVATE CertificateBundleLinux.cpp SandboxLinux.cpp)
+ elseif (APPLE)
+     target_sources(RequestServer PRIVATE SandboxMacOS.cpp)
++elseif (ANDROID)
++    # Android: песочные заглушки и сертификат-заглушка (см. журнал loop3). // Android:
++    target_sources(RequestServer PRIVATE
++        ${LADYBIRD_SOURCE_DIR}/Services/RequestServer/SandboxAndroid.cpp
++        ${LADYBIRD_SOURCE_DIR}/Services/RequestServer/CertificateBundleAndroid.cpp
++    )
+ endif()
+ target_include_directories(RequestServer PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+ 
+diff --git a/Services/VideoDecoderServer/SandboxAndroid.cpp b/Services/VideoDecoderServer/SandboxAndroid.cpp
+index eecfa80456..2a40cc2e9e 100644
+--- a/Services/VideoDecoderServer/SandboxAndroid.cpp
++++ b/Services/VideoDecoderServer/SandboxAndroid.cpp
+@@ -1,15 +1,16 @@
+ /*
+- * Copyright (c) 2026, TenLux <hello@tenlux.dev>
++ * Copyright (c) 2026-present, the Ladybird developers.
+  *
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-#include <Services/VideoDecoderServer/Sandbox.h>
++// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
++
++#include <VideoDecoderServer/Sandbox.h>
+ 
+-// Android: сервисы запускаются внутри APK-процесса через JNI, песочница процессов
+-// (seccomp/landlock на Linux, sandbox_init на macOS) недоступна и не нужна.
+ namespace VideoDecoderServer {
+ 
++// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
+ ErrorOr<void> restrict_filesystem(bool)
+ {
+     return {};
+diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
+index 80ae5b64ae..19793acb5a 100644
+--- a/Services/WebContent/CMakeLists.txt
++++ b/Services/WebContent/CMakeLists.txt
+@@ -37,6 +37,7 @@ if (ANDROID)
+ else()
+     add_library(webcontentservice STATIC ${SOURCES})
+     set_target_properties(webcontentservice PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
++
+ endif()
+ 
+ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/../..>)
+@@ -55,6 +56,9 @@ elseif (APPLE)
+     target_sources(WebContent PRIVATE ../RendererSandboxMacOS.cpp)
+ elseif (WIN32)
+     target_sources(WebContent PRIVATE ../RendererSandboxWindows.cpp)
++elseif (ANDROID)
++    # Android: песочница renderer-а no-op (см. RendererSandboxAndroid.cpp). // Android:
++    target_sources(WebContent PRIVATE ../RendererSandboxAndroid.cpp)
+ endif()
+ 
+ target_link_libraries(WebContent PRIVATE webcontentservice LibSandbox LibURL)
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 74b5e4d6a8..e7db7e2eca 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -294,6 +294,12 @@ void ConnectionFromClient::set_hosted_root_viewport(Web::PageId page_id, Web::HT
+         page->set_hosted_root_viewport(navigable_id, size, viewport_intersection, device_pixel_ratio);
+ }
+ 
++// Android: IPC set_desktop_mode приходит из UI (в теге серверная сторона поведение не реализовано).
++// Ничего не удалено — заглушка. // Android:
++void ConnectionFromClient::set_desktop_mode(Web::PageId, bool)
++{
++}
++
+ void ConnectionFromClient::set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen)
+ {
+     if (auto page = this->page(page_id); page.has_value())
+diff --git a/Services/WebContent/ConnectionFromClient.h b/Services/WebContent/ConnectionFromClient.h
+index de1bd1ff3e..08244671d4 100644
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -176,6 +176,9 @@ private:
+     virtual void complete_history_operation(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HistoryOperationOutcome outcome, Optional<i32> target_entry_step, u64 session_history_entry_count) override;
+     virtual void set_viewport(Web::PageId page_id, Web::DevicePixelSize, double device_pixel_ratio, Web::ViewportIsFullscreen is_fullscreen) override;
+     virtual void set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen) override;
++    // Android: тэг не имеет серверного применения desktop mode (UA у нас зовётся иначе);
++    // заглушка, чтобы удовлетворить сгенерированный интерфейс. Ничего не удалено. // Android:
++    virtual void set_desktop_mode(Web::PageId page_id, bool enabled) override;
+     virtual void deny_fullscreen_window(Web::PageId page_id) override;
+     virtual void answer_pointer_lock_request(Web::PageId page_id, Web::PointerLockResponse response) override;
+     virtual void take_pointer_lock(Web::PageId page_id) override;
+diff --git a/Services/WebRTCClient/CMakeLists.txt b/Services/WebRTCClient/CMakeLists.txt
+index a8652e3e38..31979dd132 100644
+--- a/Services/WebRTCClient/CMakeLists.txt
++++ b/Services/WebRTCClient/CMakeLists.txt
+@@ -8,6 +8,11 @@ add_dependencies(webrtcclient_service-build LibWebRTCClient)
+ 
+ add_executable(WebRTCClient main.cpp)
+ 
++if (ANDROID)
++    # Android: песочница процесса no-op (см. SandboxAndroid.cpp). // Android:
++    target_sources(WebRTCClient PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/WebRTCClient/SandboxAndroid.cpp)
++endif()
++
+ if (LINUX)
+     target_sources(WebRTCClient PRIVATE SandboxLinux.cpp)
+ elseif (APPLE)
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index 604ba179e5..7fc04e2a43 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -7,6 +7,7 @@ add_library(ladybird SHARED
+     src/main/cpp/CameraAuthorizerAndroid.cpp
+     src/main/cpp/MicrophoneAuthorizerAndroid.cpp
+     src/main/cpp/MediaSessionBackendAndroid.cpp
++    src/main/cpp/AndroidCaptureAuthorizer.cpp
+     src/main/cpp/WebViewImplementationNativeJNI.cpp
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+diff --git a/UI/Android/src/main/cpp/AndroidCaptureAuthorizer.cpp b/UI/Android/src/main/cpp/AndroidCaptureAuthorizer.cpp
+new file mode 100644
+index 0000000000..4d6db3d1df
+--- /dev/null
++++ b/UI/Android/src/main/cpp/AndroidCaptureAuthorizer.cpp
+@@ -0,0 +1,53 @@
++/*
++ * Ladybird Android: единый авторизатор захвата (микрофон+камера).
++ * // Android: старые per-device классы сохранены без изменений; здесь — прокси.
++ */
++
++#include "AndroidCaptureAuthorizer.h"
++
++namespace Ladybird {
++
++AndroidCaptureAuthorizer::AndroidCaptureAuthorizer() = default;
++
++WebView::CaptureAuthorization AndroidCaptureAuthorizer::authorization(WebView::CaptureDevice device) const
++{
++    switch (device) {
++    case WebView::CaptureDevice::Microphone:
++        return static_cast<WebView::CaptureAuthorization>(static_cast<u8>(m_microphone.authorization()));
++    case WebView::CaptureDevice::Camera:
++        return static_cast<WebView::CaptureAuthorization>(static_cast<u8>(m_camera.authorization()));
++    }
++    VERIFY_NOT_REACHED();
++}
++
++void AndroidCaptureAuthorizer::request_authorization(WebView::CaptureDevice device, Function<void(WebView::CaptureAuthorization)> on_complete)
++{
++    switch (device) {
++    case WebView::CaptureDevice::Microphone:
++        m_microphone.request_authorization([on_complete = move(on_complete)](WebView::MicrophoneAuthorization value) mutable {
++            on_complete(static_cast<WebView::CaptureAuthorization>(static_cast<u8>(value)));
++        });
++        return;
++    case WebView::CaptureDevice::Camera:
++        m_camera.request_authorization([on_complete = move(on_complete)](WebView::CameraAuthorization value) mutable {
++            on_complete(static_cast<WebView::CaptureAuthorization>(static_cast<u8>(value)));
++        });
++        return;
++    }
++    VERIFY_NOT_REACHED();
++}
++
++void AndroidCaptureAuthorizer::open_system_settings(WebView::CaptureDevice device)
++{
++    switch (device) {
++    case WebView::CaptureDevice::Microphone:
++        m_microphone.open_system_settings();
++        return;
++    case WebView::CaptureDevice::Camera:
++        m_camera.open_system_settings();
++        return;
++    }
++    VERIFY_NOT_REACHED();
++}
++
++}
+diff --git a/UI/Android/src/main/cpp/AndroidCaptureAuthorizer.h b/UI/Android/src/main/cpp/AndroidCaptureAuthorizer.h
+new file mode 100644
+index 0000000000..d33925404a
+--- /dev/null
++++ b/UI/Android/src/main/cpp/AndroidCaptureAuthorizer.h
+@@ -0,0 +1,34 @@
++/*
++ * Ladybird Android: единый авторизатор захвата (микрофон+камера) поверх старых
++ * per-device классов (тег знает только WebView::CaptureAuthorizer).
++ */
++
++#pragma once
++
++#include <AK/Function.h>
++#include <AK/HashMap.h>
++#include <AK/kmalloc.h>
++#include <LibWebView/CaptureAuthorizer.h>
++#include "CameraAuthorizerAndroid.h"
++#include "MicrophoneAuthorizerAndroid.h"
++
++namespace Ladybird {
++
++// Передаёт запросы движка в старые Android-классы по устройству.
++class AndroidCaptureAuthorizer final : public WebView::CaptureAuthorizer {
++public:
++    AK_ALLOC_WITH_KMALLOC;
++
++    AndroidCaptureAuthorizer();
++    virtual ~AndroidCaptureAuthorizer() override = default;
++
++    virtual WebView::CaptureAuthorization authorization(WebView::CaptureDevice device) const override;
++    virtual void request_authorization(WebView::CaptureDevice device, Function<void(WebView::CaptureAuthorization)> on_complete) override;
++    virtual void open_system_settings(WebView::CaptureDevice device) override;
++
++private:
++    AndroidMicrophoneAuthorizer m_microphone;
++    AndroidCameraAuthorizer m_camera;
++};
++
++}
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 69f176db07..e4e23c9ba0 100644
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -29,6 +29,7 @@
+ #include "CameraAuthorizerAndroid.h"
+ #include "MicrophoneAuthorizerAndroid.h"
+ #include "MediaSessionBackendAndroid.h"
++#include "AndroidCaptureAuthorizer.h"
+ #include <LibWebView/NotificationManager.h>
+ #include <LibWebView/Utilities.h>
+ 
+@@ -190,17 +191,11 @@ private:
+         return WebView::Application::default_path_for_downloaded_file(file);
+     }
+ 
+-    // Микрофон: системное разрешение Android спрашиваем через наш authorizer,
+-    // иначе движок использует NoOp и считает, что система уже всё разрешила.
+-    virtual NonnullOwnPtr<WebView::MicrophoneAuthorizer> create_microphone_authorizer() override
++    // Захват устройств (микрофон/камера): системное разрешение Android спрашиваем через наш
++    // combined authorizer, иначе движок использует NoOp и считает, что система уже всё разрешила.
++    virtual NonnullOwnPtr<WebView::CaptureAuthorizer> create_capture_authorizer() override
+     {
+-        return make<Ladybird::AndroidMicrophoneAuthorizer>();
+-    }
+-
+-    // Камера: системное разрешение Android спрашиваем через свой authorizer.
+-    virtual NonnullOwnPtr<WebView::CameraAuthorizer> create_camera_authorizer() override
+-    {
+-        return make<Ladybird::AndroidCameraAuthorizer>();
++        return make<Ladybird::AndroidCaptureAuthorizer>();
+     }
+ 
+     // Медиа-сессия: показываем уведомление с управлением воспроизведением.
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index cc1224a762..11ea278362 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -27,8 +27,9 @@
+ #include <LibWeb/Bindings/MainThreadVM.h>
+ #include <LibFetch/Fetch/Fetching/FetchEngine.h>
+ #include <LibWeb/HTML/Scripting/Agent.h>
++#include <LibWeb/Fetch/Fetching/Fetching.h>
+ #include <LibWeb/HTML/Window.h>
+-#include <LibWeb/Loader/GeneratedPagesLoader.h>
++#include <LibFetch/Loader/GeneratedPagesLoader.h>
+ #include <LibWeb/Loader/ResourceLoader.h>
+ #include <LibWeb/Platform/EventLoopPlugin.h>
+ #include <LibAudio/ClientConnection.h>
+@@ -87,6 +88,7 @@ public:
+ 
+     virtual NonnullRefPtr<Core::Promise<Web::Platform::DecodedImage>> decode_image(
+         ReadonlyBytes bytes,
++        Optional<Gfx::IntSize> ideal_size,
+         ESCAPING Function<ErrorOr<void>(Web::Platform::DecodedImage&)> on_resolved,
+         ESCAPING Function<void(Error&)> on_rejected) override
+     {
+@@ -96,6 +98,7 @@ public:
+         if (on_rejected)
+             promise->on_rejection = move(on_rejected);
+ 
++        (void)ideal_size;
+         auto decoded = decode(bytes);
+         if (decoded.is_error()) {
+             promise->reject(decoded.release_error());
+@@ -105,8 +108,9 @@ public:
+         return promise;
+     }
+ 
+-    virtual ErrorOr<Web::Platform::DecodedFirstFrame> decode_first_frame_synchronously(ReadonlyBytes bytes) override
++    virtual ErrorOr<Web::Platform::DecodedFirstFrame> decode_first_frame_synchronously(ReadonlyBytes bytes, Optional<Gfx::IntSize> ideal_size) override
+     {
++        (void)ideal_size;
+         auto decoder = TRY(Gfx::ImageDecoder::try_create_for_raw_bytes(bytes));
+         if (!decoder)
+             return Error::from_string_literal("неизвестный формат картинки");
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index efbf03d8e3..969b9723ad 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -25,6 +25,7 @@
+ #include <LibWebCommon/WebView/ConsoleOutput.h>
+ #include <LibWebView/PageBackingStores.h>
+ #include <LibWebView/ViewImplementation.h>
++#include <LibURL/URL.h>
+ #include <android/bitmap.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
+@@ -35,7 +36,7 @@ namespace Ladybird {
+ NonnullOwnPtr<WebViewImplementationNative> WebViewImplementationNative::create(jobject thiz, Core::AnonymousBuffer theme, Web::DevicePixelSize viewport_size)
+ {
+     auto view = adopt_own(*new WebViewImplementationNative(thiz, move(theme), viewport_size));
+-    view->initialize_tab(Web::HTML::VisibilityState::Visible);
++    MUST(view->initialize_tab(Web::HTML::VisibilityState::Visible));
+     view->finish_setup();
+     return view;
+ }
+@@ -52,7 +53,7 @@ void WebViewImplementationNative::attach_traversable(WebView::CanonicalTraversab
+ {
+     // Страницу для всплывающего окна уже создал процесс страницы, поэтому не зовём
+     // open_page_for_new_tab, а просто показываем существующую traversable.
+-    initialize_tab(Web::HTML::VisibilityState::Visible, traversable);
++    MUST(initialize_tab(Web::HTML::VisibilityState::Visible, traversable));
+ }
+ 
+ // «Версия для ПК»: Android-сборка по умолчанию притворяется мобильным браузером, поэтому
+@@ -72,7 +73,12 @@ void WebViewImplementationNative::set_preferred_color_scheme(int scheme)
+ void WebViewImplementationNative::set_desktop_mode(bool desktop)
+ {
+     // UA живёт в процессе WebContent, поэтому режим уходит туда IPC-сообщением.
+-    WebView::ViewImplementation::set_desktop_mode(desktop);
++    // В теге у ViewImplementation нет set_desktop_mode: держим состояние в самой вкладке
++    // и шлём его странице. // Android:
++    if (m_desktop_mode == desktop)
++        return;
++    m_desktop_mode = desktop;
++    page().async_set_desktop_mode(desktop);
+ }
+ 
+ void WebViewImplementationNative::finish_setup()
+@@ -85,7 +91,7 @@ void WebViewImplementationNative::finish_setup()
+     set_presents_from_cpu_memory(true);
+ 
+     // Результат touchmove из страницы: UI должен узнать, забирает ли страница жест.
+-    on_finish_handling_touch_event = [this](Web::MouseEvent const& event, Web::EventResult result) {
++    on_finish_handling_mouse_event = [this](Web::MouseEvent const& event, Web::EventResult result) {
+         if (event.type != Web::MouseEvent::Type::MouseMove)
+             return;
+         Ladybird::JavaEnvironment env(global_vm);
+@@ -384,7 +390,7 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
+ 
+     // Фавиконка: движок уже скачал и декодировал иконку, нам остаётся отдать её
+     // в Kotlin как PNG (Android-сторона хранит её по хосту для плиток).
+-    on_favicon_change = [this](Optional<Gfx::Bitmap const&> favicon) {
++    on_favicon_change = [this](Optional<Gfx::Bitmap const&> favicon, [[maybe_unused]] Optional<URL::URL const&> icon_url) {
+         JavaEnvironment env(global_vm);
+         auto* jni_env = env.get();
+         if (!favicon.has_value()) {
+@@ -907,7 +913,7 @@ void WebViewImplementationNative::copy_selected_text()
+ 
+ void WebViewImplementationNative::find_in_page(String const& query)
+ {
+-    ViewImplementation::find_in_page(Utf16String::from_utf8(query.bytes_as_string_view()), AK::CaseSensitivity::CaseInsensitive, true);
++    ViewImplementation::find_in_page(Utf16String::from_utf8(query.bytes_as_string_view()), AK::CaseSensitivity::CaseInsensitive);
+ }
+ 
+ void WebViewImplementationNative::find_in_page_next_match()
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 3df4a24eb9..b618753995 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -151,6 +151,9 @@ private:
+     // Ожидающие ответа запросы разрешений от сайтов: id → колбэк движка.
+     HashMap<i32, Function<void(Web::Permissions::PromptOutcome)>> m_permission_prompt_callbacks;
+     i32 m_next_permission_prompt_id { 1 };
++    // «Версия для ПК»: сохранённое состояние (в теге его нет в базе).
++    bool m_desktop_mode { false };
++
+     // Счётчики сетевых запросов текущей загрузки для полосы прогресса.
+     int m_active_requests { 0 };
+     int m_finished_requests { 0 };

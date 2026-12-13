@@ -1,0 +1,38 @@
+From a80ec44aac22251e3de2b7bf2458d448c06bf196 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 05:54:09 +1000
+Subject: [PATCH 44/79] =?UTF-8?q?0.2.0:=20=D0=BC=D1=8F=D0=B3=D1=87=D0=B5?=
+ =?UTF-8?q?=20=D0=B8=D0=BD=D0=B5=D1=80=D1=86=D0=B8=D1=8F=20=D1=81=D0=BA?=
+ =?UTF-8?q?=D1=80=D0=BE=D0=BB=D0=BB=D0=B0=20(=D0=B7=D0=B0=D1=82=D1=83?=
+ =?UTF-8?q?=D1=85=D0=B0=D0=BD=D0=B8=D0=B5=200.975,=20=D0=BF=D0=BE=D1=80?=
+ =?UTF-8?q?=D0=BE=D0=B3=20=D0=BE=D1=81=D1=82=D0=B0=D0=BD=D0=BE=D0=B2=D0=BA?=
+ =?UTF-8?q?=D0=B8=2025=20px/s)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Владелец: скролл стал резким, без плавной остановки. Увеличил время затухания
+fling-анимации и уменьшил порог остановки — хвост инерции длиннее и мягче.
+---
+ UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index f485ad7b51..c07ce2109a 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -488,10 +488,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 viewImpl.wheelEvent(centerX, centerY, -dx / cssPixelDensity, -dy / cssPixelDensity, 2)
+                 onScrollDirection(if (flingVelocityY < 0f) -1 else 1)
+                 onScrollDelta(-dy * cssPixelDensity)
+-                val decay = Math.pow(0.96, dtSeconds * 60.0).toFloat()
++                // Затухание инерции: 0.975 за кадр 60 Гц даёт длинный плавный хвост
++                // (около 2.5–3 с до остановки) вместо резкого торможения.
++                val decay = Math.pow(0.975, dtSeconds * 60.0).toFloat()
+                 flingVelocityX *= decay
+                 flingVelocityY *= decay
+-                if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 40f) {
++                if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 25f) {
+                     flingCallback = null
+                     return
+                 }

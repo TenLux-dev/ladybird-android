@@ -1,0 +1,44 @@
+From 7eb6cc7ea07d4075822cca36254c5179fd6e847c Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 04:09:53 +1000
+Subject: [PATCH 40/79] =?UTF-8?q?0.2.0:=20=D1=81=D1=82=D1=80=D0=B0=D1=85?=
+ =?UTF-8?q?=D0=BE=D0=B2=D0=BA=D0=B0=20=D0=B4=D0=BB=D1=8F=20=D0=BE=D1=82?=
+ =?UTF-8?q?=D0=BB=D0=BE=D0=B6=D0=B5=D0=BD=D0=BD=D0=BE=D0=B9=20=D0=BD=D0=B0?=
+ =?UTF-8?q?=D0=B2=D0=B8=D0=B3=D0=B0=D1=86=D0=B8=D0=B8=20(=D0=BF=D0=B5?=
+ =?UTF-8?q?=D1=80=D0=B5=D1=85=D0=BE=D0=B4=20=D0=BF=D0=BE=20=D1=82=D0=B0?=
+ =?UTF-8?q?=D0=B9=D0=BC=D0=B0=D1=83=D1=82=D1=83)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Если страница надолго держит isLoading (тяжёлые сайты с долгими запросами), навигация
+из другого приложения откладывалась и могла не сработать вовсе. Теперь через 1.5 с
+делаем принудительный переход, если ожидание актуально.
+---
+ .../java/tech/tenlux/ladybird/LadybirdActivity.kt   | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index d9600b0ff7..519d9bae91 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1498,6 +1498,19 @@ class LadybirdActivity : AppCompatActivity() {
+         if (tab.isLoading) {
+             tab.pendingNavigationUrl = url
+             android.util.Log.i("LadybirdNav", "страница грузится — переход отложен")
++            // Страховка: тяжёлые страницы могут держать isLoading часами (долгие запросы),
++            // и тогда отложенный переход не срабатывает никогда. Через полторы секунды
++            // пробуем перейти принудительно, если ожидание всё ещё актуально.
++            val pendingView = tab.webView
++            pendingView.postDelayed({
++                if (tab.pendingNavigationUrl == url) {
++                    tab.pendingNavigationUrl = null
++                    if (tab.lastCommittedUrl != url) {
++                        android.util.Log.i("LadybirdNav", "отложенный переход по таймауту: $url")
++                        doNavigate(tab, url)
++                    }
++                }
++            }, 1500)
+             return
+         }
+         doNavigate(tab, url)

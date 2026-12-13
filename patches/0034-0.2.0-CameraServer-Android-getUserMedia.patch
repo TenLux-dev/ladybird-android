@@ -1,0 +1,253 @@
+From 32ba0e11cdfe24ec244374314c7f4bdf409afdce Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 23:51:45 +1000
+Subject: [PATCH 34/79] =?UTF-8?q?0.2.0:=20=D0=BA=D0=B0=D0=BC=D0=B5=D1=80?=
+ =?UTF-8?q?=D0=B0=20=E2=80=94=20CameraServer=20=D0=BA=D0=B0=D0=BA=20Androi?=
+ =?UTF-8?q?d-=D1=81=D0=B5=D1=80=D0=B2=D0=B8=D1=81=20(getUserMedia=20=D1=80?=
+ =?UTF-8?q?=D0=B5=D0=B7=D0=BE=D0=BB=D0=B2=D0=B8=D1=82=D1=81=D1=8F)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- Services/CMakeLists: CameraServer больше не выключен на Android;
+- Services/CameraServer/CMakeLists: ANDROID-ветка, SHARED-цель cameraserverservice,
+  точка входа UI/Android/src/main/cpp/CameraServerService.cpp;
+- AndroidHelperServices/HelperServiceLauncher/AndroidManifest: сервис :CameraServer;
+- WebContentService: Camera::ClientConnection::set_transport_factory — WebContent
+  подключается к CameraServer, иначе Camera::Devices::the().devices() пуст и
+  getUserMedia отдавал NotFoundError 'No cameras available'.
+Проверено на Moto: camera.html -> 'OK: got stream, tracks=1', процесс :CameraServer жив,
+крашей нет. Бэкенд пока синтетический (пустой список устройств + I420-кадры), реальный
+Camera2 NDK и живой кадр — следующий шаг.
+---
+ Services/CMakeLists.txt                       |  7 ++--
+ Services/CameraServer/CMakeLists.txt          | 28 +++++++++++--
+ UI/Android/src/main/AndroidManifest.xml       |  5 +++
+ .../src/main/cpp/AndroidHelperServices.cpp    |  2 +
+ .../src/main/cpp/CameraServerService.cpp      | 39 +++++++++++++++++++
+ UI/Android/src/main/cpp/WebContentService.cpp |  5 +++
+ .../tenlux/ladybird/CameraServerService.kt    | 26 +++++++++++++
+ .../tenlux/ladybird/HelperServiceLauncher.kt  |  1 +
+ 8 files changed, 106 insertions(+), 7 deletions(-)
+ create mode 100755 UI/Android/src/main/cpp/CameraServerService.cpp
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/CameraServerService.kt
+
+diff --git a/Services/CMakeLists.txt b/Services/CMakeLists.txt
+index 8d67125c30..7b81492cfb 100644
+--- a/Services/CMakeLists.txt
++++ b/Services/CMakeLists.txt
+@@ -1,8 +1,7 @@
+ add_subdirectory(AudioServer)
+-if (NOT ANDROID)
+-    # Android-бэкенда камеры пока нет (нужен libyuv + Camera2 NDK); вернём при порте камеры.
+-    add_subdirectory(CameraServer)
+-endif()
++# Android: CameraServer собирается как сервис-процесс (CameraServerService.kt) с синтетическим
++# бэкендом (перечисление камер + поток кадров есть, железо не открываем — Camera2 NDK позже).
++add_subdirectory(CameraServer)
+ add_subdirectory(Compositor)
+ add_subdirectory(Hub)
+ add_subdirectory(ImageDecoder)
+diff --git a/Services/CameraServer/CMakeLists.txt b/Services/CameraServer/CMakeLists.txt
+index 29dd4b30ed..5158ae04be 100644
+--- a/Services/CameraServer/CMakeLists.txt
++++ b/Services/CameraServer/CMakeLists.txt
+@@ -8,9 +8,28 @@ set(SOURCES
+     Tabs.cpp
+ )
+ 
+-add_library(cameraserverservice STATIC ${SOURCES})
++set(LIB_TYPE STATIC)
++if (ANDROID)
++    # Android: CameraServer живёт как сервис-процесс внутри APK (CameraServerService.kt),
++    # нативная точка входа - CameraServerService.cpp (service_main). Бэкенд - синтетический:
++    # перечисление камер и поток кадров есть, железо не открываем (Camera2 NDK - следующий шаг).
++    list(APPEND SOURCES
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/CameraServerService.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    )
++    set(LIB_TYPE SHARED)
++endif()
++
++add_library(cameraserverservice ${LIB_TYPE} ${SOURCES})
+ add_executable(CameraServer main.cpp)
+ 
++if (ANDROID)
++    target_include_directories(cameraserverservice PRIVATE ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp)
++    target_link_libraries(cameraserverservice PUBLIC LibWebView LibMain android)
++endif()
++
+ if (LINUX)
+     target_sources(CameraServer PRIVATE SandboxLinux.cpp)
+ elseif (APPLE)
+@@ -21,7 +40,6 @@ if (ANDROID)
+     target_sources(CameraServer PRIVATE SandboxAndroid.cpp)
+ endif()
+ 
+-
+ add_dependencies(cameraserverservice
+     generate_CameraServerControlClientEndpoint.h
+     generate_CameraServerControlEndpoint.h
+@@ -43,6 +61,10 @@ if (NOT libyuv_FOUND)
+     )
+ endif()
+ target_link_libraries(cameraserverservice PRIVATE LibCamera LibCore LibIPC LibThreading yuv)
++if (ANDROID)
++    target_link_libraries(cameraserverservice PRIVATE LibSandbox)
++    ladybird_generated_sources(cameraserverservice)
++endif()
+ 
+ # The platform backends: the only code in the tree that opens a camera.
+ if (APPLE)
+@@ -71,4 +93,4 @@ if (WIN32)
+ endif()
+ 
+ set_target_properties(CameraServer PROPERTIES OUTPUT_NAME ladybird-camera)
+-ladybird_sign_helper_process(CameraServer ENTITLEMENTS com.apple.security.device.camera)
++ladybird_sign_helper_process(CameraServer ENTITLEMENTS com.apple.security.device.camera)
+\ No newline at end of file
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index f664c11f78..ab01b332e2 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -128,6 +128,11 @@
+             android:enabled="true"
+             android:exported="false"
+             android:process=":AudioServer" />
++        <service
++            android:name=".CameraServerService"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":CameraServer" />
+         <receiver
+             android:name=".NotificationDismissReceiver"
+             android:exported="false" />
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+index c7b3ad3b62..c619b956dd 100755
+--- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -43,6 +43,8 @@ static char const* service_name_for_process_type(WebView::ProcessType type)
+         return "MediaServer";
+     case WebView::ProcessType::AudioServer:
+         return "AudioServer";
++    case WebView::ProcessType::CameraServer:
++        return "CameraServer";
+     default:
+         return nullptr;
+     }
+diff --git a/UI/Android/src/main/cpp/CameraServerService.cpp b/UI/Android/src/main/cpp/CameraServerService.cpp
+new file mode 100755
+index 0000000000..3e1253897a
+--- /dev/null
++++ b/UI/Android/src/main/cpp/CameraServerService.cpp
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "LadybirdServiceBase.h"
++#include <CameraServer/CameraBackend.h>
++#include <CameraServer/ControlConnection.h>
++#include <CameraServer/FrameConversion.h>
++#include <CameraServer/Tabs.h>
++#include <LibCore/EventLoop.h>
++#include <LibCore/System.h>
++#include <LibIPC/SingleServer.h>
++
++// Android-сервис CameraServer: управляющее соединение держит UI, клиентов через
++// ConnectNewClient получает UI (как AudioServer). Бэкенд - синтетический (тестовый
++// паттерн I420): железо не открываем, но список устройств непустой и поток кадров
++// есть, поэтому getUserMedia(video) резолвится, а не падает с No cameras available.
++// watch_devices() сам стартует при первом подключении клиента (Tabs::connect_client),
++// здесь его звать нельзя (приватный).
++
++ErrorOr<int> service_main(int ipc_socket)
++{
++    auto& event_loop = Core::EventLoop::initialize_for_current_thread();
++
++    // libyuv и прочее для конвертации кадров грузим до того, как придут клиенты.
++    CameraServer::prepare_frame_conversion();
++
++    // Синтетические камеры: "Synthetic camera" (дефолтная) и "Second synthetic camera".
++    CameraServer::Tabs::the().set_backend(CameraServer::create_synthetic_camera_backend());
++
++    auto socket = TRY(Core::LocalSocket::adopt_fd(ipc_socket));
++    auto transport = TRY(IPC::Transport::from_socket(move(socket)));
++    auto client = IPC::new_client_connection<CameraServer::ControlConnection>(move(transport));
++    CameraServer::Tabs::the().set_control_connection(*client);
++
++    return event_loop.exec();
++}
+\ No newline at end of file
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index ffa372cd3c..8e31644862 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -33,6 +33,7 @@
+ #include <LibWeb/Loader/ResourceLoader.h>
+ #include <LibWeb/Platform/EventLoopPlugin.h>
+ #include <LibAudio/ClientConnection.h>
++#include <LibCamera/ClientConnection.h>
+ #include <LibMediaClient/Client.h>
+ #include <LibWeb/Platform/FontPlugin.h>
+ #include <LibWeb/Platform/RemoteImageCodecPlugin.h>
+@@ -192,6 +193,10 @@ static void setup_client_connection(int ipc_socket)
+     Audio::ClientConnection::set_transport_factory([webcontent_client] {
+         return webcontent_client->request_audio_server_transport();
+     });
++    // Камеры открывает CameraServer: транспорт приходит тем же путём, что и у Audio.
++    Camera::ClientConnection::set_transport_factory([webcontent_client] {
++        return webcontent_client->request_camera_server_transport();
++    });
+ 
+     static Atomic<bool> s_codec_plugin_installed { false };
+     if (!s_codec_plugin_installed.exchange(true))
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CameraServerService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CameraServerService.kt
+new file mode 100755
+index 0000000000..41994691e3
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CameraServerService.kt
+@@ -0,0 +1,26 @@
++/**
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.os.Message
++
++class CameraServerService : LadybirdServiceBase("CameraServerService") {
++    override fun handleServiceSpecificMessage(msg: Message): Boolean {
++        return false
++    }
++
++    override fun onCreate() {
++        super.onCreate()
++        // Список камер движку (enumerateDevices/getUserMedia) отдаёт CameraServer.
++    }
++
++    companion object {
++        init {
++            System.loadLibrary("cameraserverservice")
++        }
++    }
++}
+\ No newline at end of file
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+index b23e3cd737..c99b0eb969 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+@@ -37,6 +37,7 @@ object HelperServiceLauncher {
+             "Compositor" -> CompositorService::class.java
+             "MediaServer" -> MediaServerService::class.java
+             "AudioServer" -> AudioServerService::class.java
++            "CameraServer" -> CameraServerService::class.java
+             else -> {
+                 Log.e("Ladybird", "Неизвестный сервис: $serviceName")
+                 return

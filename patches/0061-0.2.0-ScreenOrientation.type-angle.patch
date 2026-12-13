@@ -1,0 +1,132 @@
+From 7eb59c6fca2ae235fe55100a1eaa991366e5b32c Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 14:23:32 +1000
+Subject: [PATCH 61/79] =?UTF-8?q?0.2.0:=20ScreenOrientation.type/angle=20?=
+ =?UTF-8?q?=D0=BF=D0=BE=20=D1=80=D0=B5=D0=B0=D0=BB=D1=8C=D0=BD=D0=BE=D0=B9?=
+ =?UTF-8?q?=20=D0=BE=D1=80=D0=B8=D0=B5=D0=BD=D1=82=D0=B0=D1=86=D0=B8=D0=B8?=
+ =?UTF-8?q?=20=D0=BE=D0=BA=D0=BD=D0=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+В теге это были заглушки: type() всегда landscape-primary, angle() 0 — из-за этого
+мобильный YouTube в полноэкранном режиме строил ландшафтную вёрстку в портрете
+(раздутые субтитры и «растянутое» видео). Теперь ориентация вычисляется из
+web-exposed screen area через C++-хелпер, а Rust-биндинг отдаёт корректные
+portrait/landscape тип и угол.
+---
+ .../LibWeb/Bindings/Rust/src/css/screen.rs    |  2 +-
+ .../Rust/src/css/screen_orientation.rs        | 29 +++++++++++++++----
+ Libraries/LibWeb/CSS/Screen.cpp               | 12 ++++++++
+ 3 files changed, 37 insertions(+), 6 deletions(-)
+
+diff --git a/Libraries/LibWeb/Bindings/Rust/src/css/screen.rs b/Libraries/LibWeb/Bindings/Rust/src/css/screen.rs
+index 53b963737d..e495bf282e 100644
+--- a/Libraries/LibWeb/Bindings/Rust/src/css/screen.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/css/screen.rs
+@@ -146,7 +146,7 @@ impl Screen {
+         if let Some(orientation) = *self.orientation.borrow() {
+             return Ok(orientation);
+         }
+-        let orientation = ScreenOrientation::create(cx.vm(), self.realm);
++        let orientation = ScreenOrientation::create(cx.vm(), self.realm, self.window.clone());
+         *self.orientation.borrow_mut(cx.vm()) = Some(orientation);
+         Ok(orientation)
+     }
+diff --git a/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs b/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs
+index 24d7330202..a5a5ab411c 100644
+--- a/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs
+@@ -13,6 +13,7 @@ use core::ptr::NonNull;
+ use ak::Utf16String;
+ use libjs_rust::api::{Gc, Realm, Trace, Vm};
+ 
++use crate::bindings::cpp_cell::CppCell;
+ use crate::bindings::event_target::{CppEventTarget, GetTheParent};
+ use crate::bindings::interface::{Ref, Wrappable, allocate};
+ use crate::bindings::promise::WebIdlPromise;
+@@ -46,6 +47,11 @@ pub(crate) enum OrientationLockType {
+ pub(crate) struct ScreenOrientation {
+     event_target: CppEventTarget,
+     realm: Gc<Realm>,
++    window: CppCell,
++}
++
++unsafe extern "C" {
++    fn web_css_screen_orientation(window: *mut c_void) -> u8;
+ }
+ 
+ impl Wrappable for ScreenOrientation {
+@@ -65,10 +71,11 @@ impl GetTheParent for ScreenOrientation {
+ }
+ 
+ impl ScreenOrientation {
+-    pub(crate) fn create(vm: &Vm, realm: Gc<Realm>) -> Ref<Self> {
++    pub(crate) fn create(vm: &Vm, realm: Gc<Realm>, window: CppCell) -> Ref<Self> {
+         let object = allocate(vm, |_| ScreenOrientation {
+             event_target: CppEventTarget::new(),
+             realm,
++            window,
+         });
+         object.event_target.set_owner(object);
+         object
+@@ -90,13 +97,25 @@ impl ScreenOrientation {
+ 
+     // https://w3c.github.io/screen-orientation/#type-attribute
+     pub(crate) fn r#type(&self, _: &mut CallContext) -> WebIdlResult<OrientationType> {
+-        // FIXME: Implement this.
+-        Ok(OrientationType::LandscapePrimary)
++        // SAFETY: The window is live, and the helper only reads the page's screen area.
++        let orientation = unsafe { web_css_screen_orientation(self.window.as_ptr()) };
++        Ok(match orientation {
++            1 => OrientationType::PortraitSecondary,
++            2 => OrientationType::LandscapePrimary,
++            3 => OrientationType::LandscapeSecondary,
++            _ => OrientationType::PortraitPrimary,
++        })
+     }
+ 
+     // https://w3c.github.io/screen-orientation/#angle-attribute
+     pub(crate) fn angle(&self, _: &mut CallContext) -> WebIdlResult<u16> {
+-        // FIXME: Implement this.
+-        Ok(0)
++        // SAFETY: The window is live, and the helper only reads the page's screen area.
++        let orientation = unsafe { web_css_screen_orientation(self.window.as_ptr()) };
++        Ok(match orientation {
++            1 => 180,
++            2 => 90,
++            3 => 270,
++            _ => 0,
++        })
+     }
+ }
+diff --git a/Libraries/LibWeb/CSS/Screen.cpp b/Libraries/LibWeb/CSS/Screen.cpp
+index 7d88e1d03a..94b503e107 100644
+--- a/Libraries/LibWeb/CSS/Screen.cpp
++++ b/Libraries/LibWeb/CSS/Screen.cpp
+@@ -22,6 +22,7 @@ void* web_screen_create(void* realm, void* window);
+ // Declared in Bindings/Rust/src/css/screen.rs.
+ void web_css_screen_area(void* window, bool available, i32* x, i32* y, i32* width, i32* height);
+ bool web_css_screen_is_extended(void* window);
++u8 web_css_screen_orientation(void* window);
+ }
+ 
+ static HTML::Window& window_from_abi(void* window)
+@@ -39,6 +40,17 @@ void web_css_screen_area(void* window, bool available, i32* x, i32* y, i32* widt
+     *height = area.height().to_int();
+ }
+ 
++// Используется Rust-биндингом ScreenOrientation (Bindings/Rust/src/css/screen_orientation.rs):
++// 0 = portrait-primary, 1 = portrait-secondary, 2 = landscape-primary, 3 = landscape-secondary.
++u8 web_css_screen_orientation(void* window)
++{
++    auto& page = window_from_abi(window).page();
++    auto area = page.web_exposed_screen_area();
++    if (area.width() >= area.height())
++        return 2;
++    return 0;
++}
++
+ // https://w3c.github.io/window-management/#dom-screen-isextended
+ bool web_css_screen_is_extended(void* window_pointer)
+ {

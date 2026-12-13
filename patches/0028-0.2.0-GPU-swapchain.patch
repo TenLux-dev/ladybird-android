@@ -1,0 +1,114 @@
+From 42a9b147315382d249383aa6aecd3bd1c3a6a69a Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sat, 12 Dec 2026 20:35:45 +1000
+Subject: [PATCH 28/79] =?UTF-8?q?0.2.0:=20GPU-=D0=BF=D1=80=D0=B5=D0=B7?=
+ =?UTF-8?q?=D0=B5=D0=BD=D1=82=D0=B0=D1=86=D0=B8=D1=8F=20=D1=87=D0=B5=D1=80?=
+ =?UTF-8?q?=D0=B5=D0=B7=20swapchain=20=D0=BD=D0=B0=20=D0=BD=D0=BE=D0=B2?=
+ =?UTF-8?q?=D0=BE=D0=B9=20=D0=BA=D0=BE=D0=BC=D0=BF=D0=BE=D0=B7=D0=B8=D1=82?=
+ =?UTF-8?q?=D0=BE=D1=80=D0=BD=D0=BE=D0=B9=20=D0=B0=D1=80=D1=85=D0=B8=D1=82?=
+ =?UTF-8?q?=D0=B5=D0=BA=D1=82=D1=83=D1=80=D0=B5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Причина чёрного экрана: в теге из PaintingSurface.cpp выпал Android-блок, и кадры
+приходили в UI (DidPresentFrame + CPU-битмап), но в SurfaceView-свопчейн никто не
+презентовал; при этом UI по маркеру gpu-compositor-active.flag скрывал CPU-битмап —
+получался чёрный экран.
+
+Сделано (GigaChat-агент, задание gpu-presentation):
+- PaintingSurface::flush(): на Android при наличии общей swapchain-поверхности кадр
+  презентуется в неё (begin_frame -> snapshot -> drawImage -> flush_and_present),
+  без readback в CPU-битмап; при отсутствии — прежний CPU-путь;
+- gpu-compositor-on.flag теперь включает GPU-презентацию и перебивает аварийный
+  gpu-compositor-off.flag (в Kotlin и в SkiaVulkanTest.cpp);
+- отчёт: _work/gch/out/gpu-presentation-plan.md.
+
+Проверено на Moto: страница рендерится через SurfaceView, SWAPCHAIN-PRESENT каждый
+флаш, маркер active есть, скролл работает, крашей нет. CPU-время в метриках упало:
+wiki 34.1 -> 23.8 с, habr 36.4 -> 27.0 с. Raster пока CPU (upload в swapchain) —
+настоящий zero-copy (AHB-стор + Skia GPU raster) следующим шагом.
+---
+ Services/Compositor/PaintingSurface.cpp       | 24 +++++++++++++++++++
+ Services/Compositor/SkiaVulkanTest.cpp        |  5 +++-
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  7 ++++--
+ 3 files changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
+index 6346ece1ec..aa26663793 100644
+--- a/Services/Compositor/PaintingSurface.cpp
++++ b/Services/Compositor/PaintingSurface.cpp
+@@ -8,6 +8,10 @@
+ #include <Compositor/FontSkia.h>
+ #include <Compositor/PaintingSurface.h>
+ #include <Compositor/SkiaUtils.h>
++
++#ifdef AK_OS_ANDROID
++#    include <Compositor/AndroidHardwareBufferSurface.h>
++#endif
+ #include <LibGfx/Bitmap.h>
+ #include <LibGfx/SharedImageBuffer.h>
+ 
+@@ -407,6 +411,26 @@ void PaintingSurface::set_on_flush(Function<void(PaintingSurface&)> on_flush)
+ 
+ void PaintingSurface::flush()
+ {
++#ifdef AK_OS_ANDROID
++    // Swapchain zero-copy path: if the UI handed the compositor a Surface (a shared swapchain
++    // surface exists), present the freshly flushed frame straight into it (GPU->GPU) and skip
++    // the on_flush readback. Without this hook the SurfaceView stays black whenever external
++    // presentation is active. The default CPU path is unchanged when no swapchain surface exists.
++    if (AndroidVulkan::shared_swapchain_surface() || impl().on_flush) {
++        if (AndroidVulkan::with_shared_swapchain_surface([this](AndroidVulkan::SwapchainSurface& shared) {
++                if (!shared.begin_frame())
++                    return false;
++                auto image = impl().surface->makeImageSnapshot();
++                if (!image)
++                    return false;
++                shared.canvas().drawImage(image, 0, 0);
++                shared.flush_and_present();
++                warnln("SWAPCHAIN-PRESENT: frame presented into swapchain from flush");
++                return true;
++            }))
++            return;
++    }
++#endif
+     if (impl().on_flush)
+         impl().on_flush(*this);
+ }
+diff --git a/Services/Compositor/SkiaVulkanTest.cpp b/Services/Compositor/SkiaVulkanTest.cpp
+index 79676055bd..a3134c1896 100644
+--- a/Services/Compositor/SkiaVulkanTest.cpp
++++ b/Services/Compositor/SkiaVulkanTest.cpp
+@@ -209,7 +209,10 @@ RefPtr<Gfx::SkiaBackendContext> create_backend_context()
+     // Аварийные выключатели: gpu-compositor-off.flag (принудительный CPU) и отсутствие
+     // Vulkan-устройства — тогда автоматически CPU.
+     auto const files_dir = "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files"sv;
+-    if (FileSystem::exists(ByteString::formatted("{}/gpu-compositor-off.flag", files_dir))) {
++    // Явный включатель сильнее аварийного выключателя: нужен для тестов порта GPU-презентации,
++    // когда на устройстве уже лежит gpu-compositor-off.flag.
++    auto const on_flag = FileSystem::exists(ByteString::formatted("{}/gpu-compositor-on.flag", files_dir));
++    if (!on_flag && FileSystem::exists(ByteString::formatted("{}/gpu-compositor-off.flag", files_dir))) {
+         warnln("GPU-COMPOSITOR: стоит аварийный флаг, работаем на CPU");
+         return nullptr;
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 60cb7c4c3c..3b39256899 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -2749,10 +2749,13 @@ class LadybirdActivity : AppCompatActivity() {
+         // Zero-copy презентация включена по умолчанию: без неё GPU-кадр пришлось бы
+         // вытаскивать обратно в CPU. Выключатель — файл swapchain-present-off.flag.
+         val offFlag = java.io.File(getExternalFilesDir(null), "swapchain-present-off.flag")
+-        if (offFlag.exists()) return
++        // Явное включение: gpu-compositor-on.flag включает zero-copy презентацию даже при
++        // аварийном выключателе (используется для теста порта GPU-презентации).
++        val onFlag = java.io.File(getExternalFilesDir(null), "gpu-compositor-on.flag")
++        if (offFlag.exists() && !onFlag.exists()) return
+         // GPU-композитор выключен аварийным флагом: рисуем как раньше, через CPU-битмап.
+         val gpuOffFlag = java.io.File(getExternalFilesDir(null), "gpu-compositor-off.flag")
+-        if (gpuOffFlag.exists()) {
++        if (gpuOffFlag.exists() && !onFlag.exists()) {
+             android.util.Log.i("Ladybird", "SWAPCHAIN: GPU-композитор выключен флагом, остаёмся на CPU-отрисовке")
+             return
+         }

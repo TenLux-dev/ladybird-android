@@ -1,0 +1,45 @@
+From 943ae49585718baee91f2edd4188af07598309d6 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Sun, 13 Dec 2026 01:20:43 +1000
+Subject: [PATCH 36/79] =?UTF-8?q?0.2.0:=20=D1=87=D0=B8=D1=81=D1=82=D0=B8?=
+ =?UTF-8?q?=D1=82=D1=8C=20=D0=BC=D0=B0=D1=80=D0=BA=D0=B5=D1=80=20GPU-?=
+ =?UTF-8?q?=D0=BF=D1=80=D0=B5=D0=B7=D0=B5=D0=BD=D1=82=D0=B0=D1=86=D0=B8?=
+ =?UTF-8?q?=D0=B8=20=D0=B4=D0=BE=20=D1=81=D1=82=D0=B0=D1=80=D1=82=D0=B0=20?=
+ =?UTF-8?q?=D1=81=D0=B5=D1=80=D0=B2=D0=B8=D1=81=D0=BE=D0=B2?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Удаление маркера внутри maybeOfferPresentSurface() гонялось с записью маркера
+композитором: UI стирал уже созданный маркер и уходил в CPU-отрисовку (SurfaceView
+уничтожался). Теперь маркер удаляется в начале onCreate, до биндинга сервисов.
+---
+ .../main/java/tech/tenlux/ladybird/LadybirdActivity.kt    | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 196044b132..d9600b0ff7 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -169,6 +169,10 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+     override fun onCreate(savedInstanceState: Bundle?) {
+         super.onCreate(savedInstanceState)
++        // Маркер GPU-презентации от прошлого запуска убираем ДО старта сервисов: композитор
++        // заново отметит его, только если GPU-бэкенд поднялся. Если удалять позже (когда
++        // композитор уже пишет маркер), UI не увидит его и уйдёт в CPU-отрисовку.
++        java.io.File(getExternalFilesDir(null), "gpu-compositor-active.flag").delete()
+         ThemeHelper.applySystemBars(this)
+ 
+         // Пикер файлов: одиночный и множественный выбор. Регистрировать нужно до STARTED.
+@@ -2751,10 +2755,6 @@ class LadybirdActivity : AppCompatActivity() {
+     private var lastPresentSurfaceHeight = 0
+ 
+     private fun maybeOfferPresentSurface() {
+-        // Маркер от прошлого запуска не должен включать внешнюю презентацию: композитор заново
+-        // отметит её этим файлом, только если GPU-бэкенд реально поднялся. Иначе UI скроет
+-        // CPU-битмап и останется чёрный экран при выключенном GPU.
+-        java.io.File(getExternalFilesDir(null), "gpu-compositor-active.flag").delete()
+         // Отдельный флаг: swapchain-презентация ещё в разработке (падает на teardown),
+         // поэтому не включаем её вместе с рабочим GPU-режимом.
+         // Zero-copy презентация включена по умолчанию: без неё GPU-кадр пришлось бы
