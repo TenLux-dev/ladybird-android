@@ -1,7 +1,7 @@
 From 227f67994c76836e5e8a73ff297a049da0353d83 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 82/98] LibCompositing+LibWeb: order sticky planes above
+Subject: [PATCH 082/103] LibCompositing+LibWeb: order sticky planes above
  viewport-anchored planes, z-index to raster spaces
 
 Propagate the effective z-index from LibWeb through SpatialNode to

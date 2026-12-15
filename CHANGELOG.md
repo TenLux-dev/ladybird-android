@@ -4,6 +4,33 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.7 — 2026-12-15
+
+Русская версия: [docs/release-notes-0.2.7-ru.md](release-notes-0.2.7-ru.md).
+
+Site isolation, first step: per-origin WebContent processes. Process isolation (separate OS processes,
+same Android UID), not the full sandbox yet — isolatedProcess and seccomp are planned for 0.3.
+
+- **Per-origin WebContent processes.** A tab whose document moves to another origin is moved by the
+  engine's process swap into a separate OS process (`:WebContent`, `:WebContent1` … `:WebContent7`, a
+  pool of 8 slots, first free slot is used); new tabs of another origin get their own process too.
+  Verified on Moto G60s: `127.0.0.1 → localhost` opens in `:WebContent1`, Back returns to the original
+  page; three tabs with three origins run in three WebContent processes; closing a tab ends its process
+  and frees the slot; repeated swaps reuse slots and never leave extra processes; no crashes.
+- **Process lifecycle.** When a WebContent helper exits (the engine closes the old one during a swap),
+  the exit is reported to the engine (`ProcessManager::report_process_exit`), so the old client is
+  removed cleanly and no "WEBCONTENT STOPPED UNEXPECTEDLY" sheet appears for an expected swap. A real
+  WebContent crash goes through the engine's crash callback (`on_web_content_crashed`) to the crash sheet.
+- **Service binding fix.** `bindService`/`unbindService`/`stopService` now all use the same application
+  context, so Android no longer restarts old WebContent services after an expected exit (before this,
+  two spare WebContent processes ~85 MB each could stay in memory).
+- **Known limits.** Process isolation only — all processes share the app UID and have no seccomp filter
+  yet (sandbox = 0.3); if more than 8 origins are live at once, further pages fall back to the old
+  single-process behaviour; a real WebContent crash was not reproduced on the device (the crash path is
+  wired but not exercised).
+- Under the hood: the public patch series is 103 patches on upstream 2026.50.2 (base d43b0f6e43);
+  git am verified in CI.
+
 ## 0.2.6 — 2026-12-15
 
 Русская версия: [docs/release-notes-0.2.6-ru.md](release-notes-0.2.6-ru.md) (отдельный файл; здесь — английская основа).

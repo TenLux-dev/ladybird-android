@@ -13,10 +13,11 @@ git checkout d43b0f6e43
 git am /path/to/ladybird-android/patches/*.patch
 ```
 
-Проверено: серия из **98 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
+Проверено: серия из **103 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
 успешно), после чего дерево собирается под Android. Дерево после `git am` совпадает с деревом
-релиза 0.2.6 (ветка `release-026`, коммит `711b3a2c08`, дерево `b8a85b98cf…`; 0.2.5 — `a4d5917a0c`,
-`e1b9fc2bc5…`; 0.2.4 — `bd6824e955`, `74b2c703…`; 0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
+релиза 0.2.7 (ветка `release-027`, коммит `57c9164cfe`, дерево `9805ce4223…`; 0.2.6 — `711b3a2c08`,
+`b8a85b98cf…`; 0.2.5 — `a4d5917a0c`, `e1b9fc2bc5…`; 0.2.4 — `bd6824e955`, `74b2c703…`;
+0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
 
 Структура серии:
 * `0001`–`0079` — разработка порта от 0.1.x до 0.2.2-VP9 (Android-сборка, сервисы, UI, медиа,
@@ -53,6 +54,21 @@ git am /path/to/ladybird-android/patches/*.patch
 * `0097` — 0.2.6: download guards — неблокирующие подтверждения (downloadPathFor вызывается на главном
   потоке) и маршрут пути загрузки через Kotlin `downloadPathFor` из `default_path_for_downloaded_file`.
 * `0098` — 0.2.6: бамп версии 0.2.6 (versionCode 18 / izzy 1018).
+* `0099` — 0.2.7: изоляция-1 (прототип) — per-origin WebContent в отдельных OS-процессах:
+  `WebContentServiceAlt1/Alt2` (`:WebContent1/:WebContent2`) в манифесте, `HelperServiceLauncher`
+  мапит WebContent1/2 на Alt-классы, `AndroidHelperServices` ротирует имя сервиса WebContent,
+  `Application::tab_processes` на Android включает настройку (PerOrigin) вместо
+  `PerTabWithoutSiteIsolation`.
+* `0100` — 0.2.7: отчёт о выходе Android-хелперов движку (`ProcessManager::report_process_exit`,
+  `set_android_helper_pid_observer`, `notify_helper_service_exited`), JNI `nativeNotifyHelperExited`;
+  краш-колбэк движка `on_web_content_crashed` → JNI `onProcessDied` → `handlePageProcessDied`;
+  для WebContent убрана ложная Kotlin-шторка service_died; `HelperServiceLauncher` stopService.
+* `0101` — 0.2.7: фикс bind/unbind context — `bindService`/`unbindService`/`stopService` через один
+  applicationContext (HelperServiceLauncher, WebContentService.bindRequestServer/bindImageDecoder,
+  WebViewImplementation.bindWebContentService): Android больше не перезапускает старые WebContent.
+* `0102` — 0.2.7: пул из 8 WebContent-слотов (Alt3..Alt7, `:WebContent3..:WebContent7`) с выдачей
+  свободного слота и освобождением в `notify_helper_service_exited`.
+* `0103` — 0.2.7: бамп версии 0.2.7 (versionCode 19 / izzy 1019).
 
 ## Что в серии
 
