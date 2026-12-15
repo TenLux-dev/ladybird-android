@@ -1,0 +1,40 @@
+From e589c7260a7218fd28dbd585f6b19330fa1abf78 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Tue, 15 Dec 2026 19:09:43 +1000
+Subject: [PATCH 88/88] =?UTF-8?q?0.2.4:=20=D0=B2=D0=B5=D1=80=D1=81=D0=B8?=
+ =?UTF-8?q?=D1=8F=200.2.4=20(versionCode=2016=20/=20izzy=201016)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 54544ea5ab..1648f0ad58 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 15
+-        versionName = "0.2.3"
++        versionCode = 16
++        versionName = "0.2.4"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+@@ -70,7 +70,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1015
++            versionCode = 1016
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }
+-- 
+2.53.0
+
