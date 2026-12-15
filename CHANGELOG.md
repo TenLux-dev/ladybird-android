@@ -4,6 +4,35 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.6 — 2026-12-15
+
+Русская версия: [docs/release-notes-0.2.6-ru.md](release-notes-0.2.6-ru.md) (отдельный файл; здесь — английская основа).
+
+Stability and privacy update.
+
+- **Fixed a crash on downloads.** Downloading a file used to kill the browser (SIGTRAP while the download
+  finished, reproducible on 0.2.3–0.2.5): the ALooper notifier callback now keeps a reference to the
+  `Core::Notifier` for the duration of the dispatch, so its `on_activation` function is not destroyed from
+  within itself. Files download normally, are published to system Downloads, and the Downloaded sheet offers
+  Open/Share.
+- **Download guards.** A page's second and later downloads show a "Download another file?" sheet (Cancel
+  removes the file once it finishes); files that can install an app (`.apk/.apks/.xapk/.apkm/.obb`) show an
+  "Install app" warning before opening, once per session, and Cancel removes the file. `downloadPathFor` is now
+  called on the real download path (`default_path_for_downloaded_file` override); the guards are non-blocking
+  because the engine calls it on the main thread.
+- **Harder-to-break WebGL.** The compositor verifies `eglMakeCurrent` after creating the context and destroys a
+  context it cannot make current; a CPU fallback loop handles an unallocatable drawing buffer; a kill switch
+  (`files/webgl-off.flag` or `LADYBIRD_DISABLE_WEBGL=1`) disables WebGL without a crash. Verified on Moto G60s:
+  WebGL 1.0/2.0, get.webgl.org and /webgl2, three.js, animated shaders (537 frames in 9 s), 2D-canvas texture
+  upload, multi-canvas/resize stress (503 frames, 14 resizes).
+- **Developer mode.** Tap Version 5 times in Settings → WebGL on/off, GPU compositor on/off, Reset GPU flags;
+  changes apply after the browser restarts.
+- **Private tabs.** `FLAG_SECURE` while a private tab is active: screenshots/recording are blocked and the
+  recent-apps preview is hidden; cleared when leaving private mode.
+- **Site permission prompts.** The Allow button ignores taps for the first 500 ms; Block works immediately.
+- **Under the hood.** Public patch series: 98 patches on upstream 2026.50.2 (base `d43b0f6e43`), `git am`
+  verified in CI.
+
 ## 0.2.5 — 2026-12-15
 
 Русская версия: [docs/release-notes-0.2.5-ru.md](release-notes-0.2.5-ru.md) (отдельный файл; здесь — английская основа).

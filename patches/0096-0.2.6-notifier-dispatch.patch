@@ -1,0 +1,46 @@
+From 8a9fd78fea77f8c501d6a47c14b7d3665aea5a72 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Tue, 15 Dec 2026 21:58:22 +1000
+Subject: [PATCH 96/98] =?UTF-8?q?0.2.6:=20=D1=84=D0=B8=D0=BA=D1=81=20?=
+ =?UTF-8?q?=D0=BF=D0=B0=D0=B4=D0=B5=D0=BD=D0=B8=D1=8F=20=D0=B1=D1=80=D0=B0?=
+ =?UTF-8?q?=D1=83=D0=B7=D0=B5=D1=80=D0=B0=20=D0=BF=D1=80=D0=B8=20=D1=81?=
+ =?UTF-8?q?=D0=BA=D0=B0=D1=87=D0=B8=D0=B2=D0=B0=D0=BD=D0=B8=D0=B8=20?=
+ =?UTF-8?q?=E2=80=94=20notifier=20=D0=B4=D0=B5=D1=80=D0=B6=D0=B8=D1=82?=
+ =?UTF-8?q?=D1=81=D1=8F=20=D0=B6=D0=B8=D0=B2=D1=8B=D0=BC=20=D0=B2=D0=BE=20?=
+ =?UTF-8?q?=D0=B2=D1=80=D0=B5=D0=BC=D1=8F=20dispatch?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+ALooperEventLoopImplementation::notifier_callback: NonnullRefPtr keep_alive на Core::Notifier на время
+notifier.dispatch_event(). При завершении загрузки Request::on_finish обнуляет read_notifier/read_stream;
+ReadStream::~ReadStream() закрывает notifier, тот умирает внутри собственного on_activation-вызова, и
+AK::Function::clear() ловит VERIFY(may_defer || !called_from_inside_function) → SIGTRAP в UI-процессе
+(краш при любом скачивании, воспроизводился и на 0.2.3/0.2.5). Теперь notifier жив до конца dispatch,
+Function разрушается уже после возврата из вызова.
+Проверено на Moto (dl-test.html): скачивание test1.txt — приложение живо, файл 15 Б в Downloads,
+шторка «DOWNLOADED | Open file | Share file», MediaStore опубликован, крашей нет. Ветка release-026.
+---
+ UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+index b349306d47..a598c78b7e 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+@@ -245,6 +245,12 @@ static int notifier_callback(int fd, int events, void* data)
+ {
+     auto& notifier = *static_cast<Core::Notifier*>(data);
+ 
++    // NB: держим notifier живым на время dispatch. on_activation может уронить последний RefPtr
++    // (например, Request::on_finish обнуляет read_notifier/read_stream при завершении загрузки);
++    // без этого Function on_activation уничтожается внутри собственного вызова и ловит
++    // VERIFY(may_defer || !called_from_inside_function) в AK::Function::clear → SIGTRAP.
++    NonnullRefPtr<Core::Notifier> keep_alive { notifier };
++
+     VERIFY(fd == notifier.fd());
+ 
+     Core::NotificationType type = Core::NotificationType::None;
+-- 
+2.53.0
+

@@ -1,20 +1,26 @@
 {
-  "version": "0.2.5",
-  "versionCode": 17,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.5/ladybird-0.2.5-arm64.apk",
-  "sha256": "a51bd7a170c1bbc9755cc91f4be92ca4198c25f8b0065d8e4fcfac082d82a5d8",
-  "notes": "0.2.5: WebGL/WebGL2 на Android (CPU-путь через ANGLE), tuple origins для file://, подтверждение intent://-fallback, ядро 2026.50.2 (22 фикса); 91 патч на 2026.50.2.",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.5/changelog.json",
+  "version": "0.2.6",
+  "versionCode": 18,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.6/ladybird-0.2.6-arm64.apk",
+  "sha256": "80ec4b35d34980daad28ff15968be35856bacc4a6ef62569768b07943a5abc13",
+  "notes": "0.2.6: WebGL-обвязка (kill-switch, eglMakeCurrent, fallback), дев-режим (5 тапов по версии — WebGL/GPU), приватные вкладки FLAG_SECURE, подтверждения загрузок; ядро 2026.50.2.",
+  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.6/changelog.json",
   "changelog": {
     "ru": [
-      "WebGL включён: сайты с WebGL и WebGL2 теперь рисуют (3D-графика, карты, игры). Пока это программный путь через ANGLE на CPU — работает, но медленнее, чем на GPU; GPU-WebGL — в следующих версиях.",
-      "Безопасность: каждый file:// теперь получает отдельный origin (tuple origins), а запасной адрес из intent:// больше не открывается молча — спрашиваем подтверждение с именем хоста.",
-      "Под капотом: проверили гипотезы по стабильности GPU-композитора (синхронный submit, layout swapchain, дебаунс AHB-стора) — замеры показали, что первые два только снижают FPS, а дебаунс не нужен; оставили проверенную схему без изменений."
+      "Исправлено падение браузера при скачивании: загрузка файла роняла приложение (SIGTRAP при завершении; было в 0.2.3–0.2.5). Теперь файл качается, публикуется в системных «Загрузках», шторка «Открыть/Поделиться».",
+      "Подтверждения загрузок: вторая загрузка → «Скачать ещё один файл?» (Cancel удаляет файл); установщики (.apk/.apks/.xapk/.apkm/.obb) → предупреждение «может установить приложение» перед открытием (Cancel удаляет).",
+      "WebGL надёжнее: проверка eglMakeCurrent, CPU-fallback и аварийный выключатель (webgl-off.flag или LADYBIRD_DISABLE_WEBGL=1) — сайт просто остаётся без WebGL, без краша.",
+      "Дев-режим: 5 тапов по «Версия» в настройках → тумблеры WebGL и GPU-композитора, сброс GPU-флагов.",
+      "Приватные вкладки: FLAG_SECURE — скриншоты, запись экрана и превью в «недавних» больше не показывают приватную вкладку.",
+      "Запросы разрешений сайта: кнопка Allow игнорирует нажатия первые 500 мс."
     ],
     "en": [
-      "WebGL is enabled: pages with WebGL and WebGL2 now render (3D graphics, maps, games). It is a software path through ANGLE on the CPU for now — it works, but is slower than the GPU; GPU WebGL is coming in later versions.",
-      "Security: each file:// URL now gets its own origin (tuple origins), and the fallback address of an intent:// link is no longer opened silently — we ask for confirmation showing the host name.",
-      "Under the hood: we tested the GPU compositor stability hypotheses (synchronous submit, swapchain layout, AHB store debounce). The first two only lower FPS and the debounce turned out unnecessary, so the proven scheme stays unchanged."
+      "Fixed a browser crash on downloads: downloading a file used to kill the app (SIGTRAP at download completion; reproducible on 0.2.3–0.2.5). Files now download, are published to system Downloads, and the Downloaded sheet offers Open/Share.",
+      "Download guards: a second download shows 'Download another file?' (Cancel deletes the file); installers (.apk/.apks/.xapk/.apkm/.obb) show an 'Install app' warning before opening (Cancel deletes the file).",
+      "Harder-to-break WebGL: eglMakeCurrent check, CPU fallback and a kill switch (webgl-off.flag or LADYBIRD_DISABLE_WEBGL=1) — the page simply gets no WebGL instead of crashing.",
+      "Developer mode: tap Version 5 times in Settings → WebGL and GPU compositor toggles, GPU flags reset.",
+      "Private tabs: FLAG_SECURE — screenshots, screen recording and the recent-apps preview no longer show a private tab.",
+      "Site permission prompts: the Allow button ignores taps for the first 500 ms."
     ]
   }
 }
