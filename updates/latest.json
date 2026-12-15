@@ -1,8 +1,20 @@
 {
-  "version": "0.2.4",
-  "versionCode": 16,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.4/ladybird-0.2.4-arm64.apk",
-  "sha256": "7f088593bd3d035c02ba9745b0ab4fee64d9a186edf09fe17b911edaa1df0094",
-  "notes": "0.2.4: ядро на апстриме 2026.50.2 (безопасность строк/JIT/CSP, пароли), WebGL premultipliedAlpha, исправления навигации; 88 патчей на 2026.50.2.",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.4/changelog.json"
+  "version": "0.2.5",
+  "versionCode": 17,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.5/ladybird-0.2.5-arm64.apk",
+  "sha256": "a51bd7a170c1bbc9755cc91f4be92ca4198c25f8b0065d8e4fcfac082d82a5d8",
+  "notes": "0.2.5: WebGL/WebGL2 на Android (CPU-путь через ANGLE), tuple origins для file://, подтверждение intent://-fallback, ядро 2026.50.2 (22 фикса); 91 патч на 2026.50.2.",
+  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.5/changelog.json",
+  "changelog": {
+    "ru": [
+      "WebGL включён: сайты с WebGL и WebGL2 теперь рисуют (3D-графика, карты, игры). Пока это программный путь через ANGLE на CPU — работает, но медленнее, чем на GPU; GPU-WebGL — в следующих версиях.",
+      "Безопасность: каждый file:// теперь получает отдельный origin (tuple origins), а запасной адрес из intent:// больше не открывается молча — спрашиваем подтверждение с именем хоста.",
+      "Под капотом: проверили гипотезы по стабильности GPU-композитора (синхронный submit, layout swapchain, дебаунс AHB-стора) — замеры показали, что первые два только снижают FPS, а дебаунс не нужен; оставили проверенную схему без изменений."
+    ],
+    "en": [
+      "WebGL is enabled: pages with WebGL and WebGL2 now render (3D graphics, maps, games). It is a software path through ANGLE on the CPU for now — it works, but is slower than the GPU; GPU WebGL is coming in later versions.",
+      "Security: each file:// URL now gets its own origin (tuple origins), and the fallback address of an intent:// link is no longer opened silently — we ask for confirmation showing the host name.",
+      "Under the hood: we tested the GPU compositor stability hypotheses (synchronous submit, swapchain layout, AHB store debounce). The first two only lower FPS and the debounce turned out unnecessary, so the proven scheme stays unchanged."
+    ]
+  }
 }

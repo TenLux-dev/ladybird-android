@@ -4,7 +4,33 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
-## 0.2.4 — 2026-12-15
+## 0.2.5 — 2026-12-15
+
+Русская версия: [docs/release-notes-0.2.5-ru.md](release-notes-0.2.5-ru.md) (отдельный файл; здесь — английская основа).
+
+Feature and security update; includes everything prepared in the 0.2.4 GitHub-only prerelease.
+
+- **WebGL is enabled.** Pages with WebGL and WebGL2 now render (3D graphics, maps, games). Verified on
+  Moto G60s: WebGL 1.0/2.0 contexts, a transparent canvas with `premultipliedAlpha=false`, and
+  get.webgl.org's spinning cube. It runs through ANGLE on the CPU for now (system EGL/GLES, readback), so it
+  works but is slower than the GPU; GPU WebGL is planned for 0.3. If a context cannot be created, the page gets
+  no WebGL instead of crashing.
+- **Security.** `file://` URLs now have tuple origins (each file is its own origin, not one shared across the
+  app's files), and the `browser_fallback_url` of an `intent://` link is no longer navigated silently — a
+  confirmation with the host name is shown, Cancel stays on the page. From upstream 2026.50.2: string length
+  limits (2^30), JIT typed-array lifetime checks, CSP restrictions for `blob:`/fetch, copies of shared buffers
+  when decoding, safer password handling, several panic fixes.
+- **Engine and navigation.** Upstream 2026.50.2 (22 commits on top of 2026.50.1): queued history traversals no
+  longer consume a pending reload; the displayed document stays in sync with its history entry;
+  `offsetTop`/`offsetLeft` update layout once; the upstream WebGL `premultipliedAlpha=false` fix is included.
+- **Under the hood.** We tested three GPU-compositor stability hypotheses (synchronous submit in
+  `flush_and_present`, swapchain image layout `PRESENT_SRC_KHR` after acquire, AHB store debounce): the first
+  two lowered animation FPS on Moto (divs 17.7→9–11 and 17.7→14.0) with no crash observed to justify them, and
+  AHB stores are allocated only on page load (8 per page, not per frame), so all three were dropped. The public
+  patch series is 91 patches on upstream 2026.50.2 (base `d43b0f6e43`): 88 from 0.2.4 plus WebGL, security and
+  the version bump; `git am` verified in CI.
+
+## 0.2.4 — 2026-12-15 (GitHub prerelease)
 
 Русская версия: [docs/release-notes-0.2.4-ru.md](release-notes-0.2.4-ru.md) (отдельный файл; здесь — английская основа).
 

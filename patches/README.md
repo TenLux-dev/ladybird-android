@@ -13,9 +13,10 @@ git checkout d43b0f6e43
 git am /path/to/ladybird-android/patches/*.patch
 ```
 
-Проверено: серия из **88 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
+Проверено: серия из **91 патча** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
 успешно), после чего дерево собирается под Android. Дерево после `git am` совпадает с деревом
-релиза 0.2.4 (ветка `release-024`, коммит `bd6824e955`, дерево `74b2c703…`; 0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
+релиза 0.2.5 (ветка `release-025`, коммит `a4d5917a0c`, дерево `e1b9fc2bc5…`; 0.2.4 — `bd6824e955`,
+`74b2c703…`; 0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
 
 Структура серии:
 * `0001`–`0079` — разработка порта от 0.1.x до 0.2.2-VP9 (Android-сборка, сервисы, UI, медиа,
@@ -31,6 +32,12 @@ git am /path/to/ladybird-android/patches/*.patch
   с нашим AHB-стором/PiP в `PaintingSurface` (разрешение конфликтов, дерево = merge-результат
   `release-024`).
 * `0088` — 0.2.4: бамп версии 0.2.4 (versionCode 16 / izzy 1016).
+* `0089` — 0.2.5: WebGL на Android — `ENABLE_WEBGL` для Android, CPU-путь (`use_cpu_painting_surface=true`),
+  ANGLE-дисплей OpenGL ES + EGL device type через системный EGL, `--exclude-libs` для ANGLE-архивов
+  в compositorservice (иначе символы ANGLE подменяют системные libEGL/libGLESv2, которые тянет Skia).
+* `0090` — 0.2.5: безопасность — tuple origins для `file://` на Android по умолчанию и подтверждение
+  перехода на `browser_fallback_url` из `intent://` (диалог с хостом, «Отмена» остаётся на странице).
+* `0091` — 0.2.5: бамп версии 0.2.5 (versionCode 17 / izzy 1017).
 
 ## Что в серии
 

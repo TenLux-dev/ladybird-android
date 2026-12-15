@@ -1,7 +1,7 @@
 From 8133b82dd7fd85b1828b369a63c336c244b2de60 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 83/88] Audio: treat hardware PCM as 16-bit when the codec
+Subject: [PATCH 83/91] Audio: treat hardware PCM as 16-bit when the codec
  reports no encoding
 
 MediaTek's AAC decoder ignores the float request and outputs 16-bit PCM
