@@ -114,18 +114,21 @@ read from /proc. Memory is `dumpsys meminfo <package>` (TOTAL PSS) after loading
 Frames per second, from a test page with 600 elements moved by CSS transforms and 1500 circles drawn on a
 canvas (average of three runs; the screen runs at 60 Hz):
 
-| Scenario | Ladybird 0.2.2 | Chrome |
-|---|---|---|
-| 600 elements, CSS transform | about 38-40 FPS | about 58-59 FPS |
-| 1500 circles on canvas | about 22 FPS | 60 FPS |
+| Scenario | Ladybird 0.2.2 | Chrome | Firefox |
+|---|---|---|---|
+| 600 CSS-transform elements (Moto / TECNO) | 15.5 / 21.0 FPS | 60 / 59.6 FPS | 56.1 / 58.6 FPS |
+| 1500 canvas circles (Moto / TECNO) | 23.0 / 26.0 FPS | 60 / 58.6 FPS | 60 / 59.8 FPS |
 
-These are a first look, not a benchmark suite: one run, one device, ad-heavy pages make CPU noisy,
-and Chrome runs background services the port does not. Battery was not measured at all - the device
-was on USB power.
+The wide sample of 11 browsers (FPS on both phones, battery drain on the TECNO, method and caveats) is
+in [`tests/bench/`](tests/bench/README.md). To be blunt: with many DOM elements moved by transforms the
+port is 2-3x slower than Chromium/Gecko; on canvas it is closer to the others. One run per browser,
+not a benchmark suite. **Correction:** earlier revisions said ~38-40 FPS for the 600 transform
+elements; that was a mistake (the real value is 15-21 FPS), the canvas figure (~22) was confirmed.
+Battery on the TECNO (unplugged, animated page): 310 mA idle, 700-840 mA in the browsers.
 
 ## Repository layout
 
-* `tests/` — device smoke test and the GPU glitch regression kit (`tests/glitch-regress/`).
+* `tests/` — device smoke test, the GPU glitch regression kit (`tests/glitch-regress/`) and the browser benchmark page (`tests/bench/`).
 * `patches/` — the port as a series of `git am`-able patches on top of a specific Ladybird commit
   (see `patches/README.md`); this is the canonical source form of the port.
 * `docs/` — architecture notes, limitations, and how updates are published.
