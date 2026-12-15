@@ -6,6 +6,8 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## 0.2.2 — 2026-12-15
 
+Русская версия: [docs/release-notes-0.2.2-ru.md](release-notes-0.2.2-ru.md) (отдельный файл; здесь — английская основа).
+
 - **Hardware H.264 on MediaTek works.** The decoder rejects an access unit with several NAL units
   in one buffer and expects codec-specific data in the input queue before the first frame. We send
   the CSD as `CODEC_CONFIG` right after `start()` and split each frame into NAL units, with

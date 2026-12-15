@@ -8,6 +8,7 @@ an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Product page and APK: <https://tenlux.tech/ladybird/en/>
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md); the 0.2.2 notes in Russian are a separate file: [docs/release-notes-0.2.2-ru.md](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
 ## CI
