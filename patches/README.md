@@ -13,11 +13,12 @@ git checkout d43b0f6e43
 git am /path/to/ladybird-android/patches/*.patch
 ```
 
-Проверено: серия из **107 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
+Проверено: серия из **109 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
 успешно), после чего дерево собирается под Android. Дерево после `git am` совпадает с деревом
-релиза 0.2.8 (ветка `release-028`, коммит `afc21aac72`, дерево `b9889ed797…`; 0.2.7 — `57c9164cfe`,
-`9805ce4223…`; 0.2.6 — `711b3a2c08`, `b8a85b98cf…`; 0.2.5 — `a4d5917a0c`, `e1b9fc2bc5…`;
-0.2.4 — `bd6824e955`, `74b2c703…`; 0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
+релиза 0.2.9 (ветка `release-029`, коммит `0b5adbd6f7`, дерево `d0171b7af9…`; 0.2.8 — `afc21aac72`,
+`b9889ed797…`; 0.2.7 — `57c9164cfe`, `9805ce4223…`; 0.2.6 — `711b3a2c08`, `b8a85b98cf…`;
+0.2.5 — `a4d5917a0c`, `e1b9fc2bc5…`; 0.2.4 — `bd6824e955`, `74b2c703…`; 0.2.3 — `a50d0197b0`,
+0.2.2 — `8cddf762a5`).
 
 Структура серии:
 * `0001`–`0079` — разработка порта от 0.1.x до 0.2.2-VP9 (Android-сборка, сервисы, UI, медиа,
@@ -76,6 +77,9 @@ git am /path/to/ladybird-android/patches/*.patch
 * `0106` — 0.2.8: фикс SIGSYS-краша WebContent после загрузки (на Android tgkill/tkill/rt_sigprocmask
   разрешаются напрямую; `keeps_sigsys_unblocked=false`) + `sandbox-debug.flag`.
 * `0107` — 0.2.8: бамп версии 0.2.8 (versionCode 20 / izzy 1020).
+* `0108` — 0.2.9: seccomp для WebContent включён по умолчанию (`WebContentService.cpp` применяет
+  `RendererSandboxAndroid`, если нет `sandbox-webcontent-off.flag`; дев-тумблер пишет off-флаг).
+* `0109` — 0.2.9: бамп версии 0.2.9 (versionCode 21 / izzy 1021).
 
 ## Что в серии
 

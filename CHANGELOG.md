@@ -4,6 +4,31 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.9 — 2026-12-16
+
+Русская версия: [docs/release-notes-0.2.9-ru.md](release-notes-0.2.9-ru.md).
+
+WebContent now runs under a seccomp filter by default.
+
+- **Seccomp is on by default for WebContent.** The renderer process can no longer create network sockets, fork/exec,
+  ptrace or mount; network goes through RequestServer and files are still read by path. Process isolation from 0.2.7
+  stays; the filter is just always applied.
+- **Turning it off.** Settings → tap "Version" 5 times → "WebContent sandbox (seccomp): off" writes
+  `files/sandbox-webcontent-off.flag`; the next start runs without the filter. Default is on.
+- **If a site needs a disallowed syscall** the renderer exits and the tab shows the PAGE CRASHED sheet; this is rare
+  for normal pages — tested flows work.
+- Verified on Moto G60s with the default filter on: `127.0.0.1 → localhost` process swap (`:WebContent1`), rutube.ru
+  home page, gltest (WebGL 1.0/2.0), Wikipedia, example.com, fps page, popup tabs, first and second download (guard),
+  20+ s stable — no SIGSYS, no crashes; the off flag disables the filter as expected.
+- Under the hood: `WebContentService.cpp` applies `RendererSandboxAndroid` unless the off flag exists; the developer
+  toggle writes the off flag; `sandbox-debug.flag` still enables refusal logging. Includes the 0.2.8 SIGSYS-after-download
+  fix (on Android `tgkill`/`tkill`/`rt_sigprocmask` are allowed directly instead of being emulated with a trap).
+- **Known limits.** Seccomp only, not a full sandbox: no Landlock, no `isolatedProcess`, processes still share the app
+  UID and read files by path; a refused syscall kills the renderer (tab shows PAGE CRASHED); a shutdown ioctl from an old
+  WebContent process during force-stop can be refused. Resource-as-fd + `isolatedProcess` + filesystem restriction and
+  GPU WebGL are planned for 0.3.
+- Under the hood: the public patch series is 109 patches on upstream 2026.50.2 (base d43b0f6e43); git am verified in CI.
+
 ## 0.2.8 — 2026-12-16
 
 Русская версия: [docs/release-notes-0.2.8-ru.md](release-notes-0.2.8-ru.md).
