@@ -4,6 +4,23 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.3 — 2026-12-15
+
+Русская версия: [docs/release-notes-0.2.3-ru.md](release-notes-0.2.3-ru.md) (отдельный файл; здесь — английская основа).
+
+Theme polish on top of 0.2.2; same engine (upstream tag 2026.50.1).
+
+- **HEX accent input.** The "Custom colour…" picker has a HEX field (#RRGGBB) next to the R/G/B sliders; typing
+  a code updates the sliders and the preview live, and the picker moves above the keyboard while the field is
+  focused. On focus the field is cleared, so typing replaces the old code.
+- **Accent swatches.** Every row in the accent sheet shows a colour circle (Auto, Cyan, Blue, Violet, Green,
+  Amber, Rose, Coral and the custom colour).
+- **Sailor start page.** Sailor Dark and Sailor Paper show a serif "Ladybird" wordmark above the search field,
+  with serif section titles.
+
+Also alongside this release (not in the APK): the public patch series covers 0.2.3 (`patches/`), the GPU glitch
+regression kit and the browser benchmark live in `tests/`.
+
 ## 0.2.2 — 2026-12-15
 
 Русская версия: [docs/release-notes-0.2.2-ru.md](release-notes-0.2.2-ru.md) (отдельный файл; здесь — английская основа).

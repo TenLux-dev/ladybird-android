@@ -1,7 +1,7 @@
 From 7216b7090e70b03908655860e281d10dbdf129d4 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 80/84] Android: Picture-in-Picture API, platform window and
+Subject: [PATCH 80/86] Android: Picture-in-Picture API, platform window and
  MediaSession
 
 Picture-in-Picture API for pages: requestPictureInPicture, a proper

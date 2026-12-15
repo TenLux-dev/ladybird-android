@@ -8,7 +8,7 @@ an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Product page and APK: <https://tenlux.tech/ladybird/en/>
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md); the 0.2.2 notes in Russian are a separate file: [docs/release-notes-0.2.2-ru.md](docs/release-notes-0.2.2-ru.md)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
 ## CI
@@ -28,7 +28,9 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 * Picture-in-Picture for video pages: the PiP window shows only the video (letterboxed, page layout
   frozen so playback does not pause), with play/pause in the PiP window and the notification shade.
 * Themes: AMOLED (true black), Sailor Dark and Sailor Paper, plus a global accent colour (presets,
-  coral or a custom RGB colour); the UI reloads with the new colours when the theme changes.
+  coral, a custom RGB colour or a HEX code; the picker has colour swatches and moves above the keyboard);
+  the UI reloads with the new colours when the theme changes. In Sailor themes the start page has a serif
+  "Ladybird" wordmark.
 * Fullscreen video (Back exits), tabs with session restore, find in page, drag selection, context
   menu, downloads, pinch zoom, color emoji.
 * Dark Lucent UI, English and Russian localization with an in-app language switch.
@@ -114,7 +116,7 @@ read from /proc. Memory is `dumpsys meminfo <package>` (TOTAL PSS) after loading
 Frames per second, from a test page with 600 elements moved by CSS transforms and 1500 circles drawn on a
 canvas (average of three runs; the screen runs at 60 Hz):
 
-| Scenario | Ladybird 0.2.2 | Chrome | Firefox |
+| Scenario | Ladybird 0.2.2 (same engine in 0.2.3) | Chrome | Firefox |
 |---|---|---|---|
 | 600 CSS-transform elements (Moto / TECNO) | 15.5 / 21.0 FPS | 60 / 59.6 FPS | 56.1 / 58.6 FPS |
 | 1500 canvas circles (Moto / TECNO) | 23.0 / 26.0 FPS | 60 / 58.6 FPS | 60 / 59.8 FPS |

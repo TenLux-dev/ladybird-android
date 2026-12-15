@@ -1,8 +1,8 @@
 {
-  "version": "0.2.2",
-  "versionCode": 14,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.2/ladybird-0.2.2-arm64.apk",
-  "sha256": "e5c7ad8509e374ccf1415ffe193220bd7954a7673e85b049d885184f414a240f",
-  "notes": "0.2.2: аппаратное видео H.264/VP9 на MediaTek, PiP показывает только видео (без паузы), AAC без шума, темы AMOLED/Sailor Dark/Sailor Paper с общим акцентом, фикс порядка sticky/fixed и анимированных iframe/canvas-баннеров в GPU-композиторе; аппаратный декодер по умолчанию, FFmpeg-фолбэк.",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.2/changelog.json"
+  "version": "0.2.3",
+  "versionCode": 15,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.3/ladybird-0.2.3-arm64.apk",
+  "sha256": "36d02d5d4c58a7310530c56648976e1bdbef03a29bb59c9b57ee01afb9811fbb",
+  "notes": "0.2.3: HEX-код в «Свой цвет», цветные свотчи в шторке акцента, серифный бренд Ladybird на стартовой Sailor; ядро то же, что в 0.2.2.",
+  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.3/changelog.json"
 }

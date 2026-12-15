@@ -1,7 +1,7 @@
 From 528b21435010694cec31e752a3644e9b1ee64649 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 81/84] Compositor: video-only PiP and non-presenting flush of
+Subject: [PATCH 81/86] Compositor: video-only PiP and non-presenting flush of
  canvas/nested surfaces
 
 PiP variant A: while the page layout is frozen for PiP, draw the active
