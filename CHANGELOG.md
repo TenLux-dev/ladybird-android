@@ -14,10 +14,10 @@ Security and web-compatibility update; the port moved to upstream tag 2026.50.2 
   JIT typed-array lifetime checks, CSP restrictions for `blob:` and fetch, copies of shared buffers when
   decoding internal page info and images, safer password handling (grapheme clusters, word selection), and
   several panic/abort fixes.
-- **WebGL.** Contexts created with `premultipliedAlpha=false` are now drawn correctly: drawing-buffer snapshots
-  are premultiplied as required, so transparent canvases no longer paint an opaque rectangle over the page.
 - **Navigation.** Queued history traversals no longer consume a pending reload; the displayed document stays in
   sync with its history entry; `offsetTop`/`offsetLeft` update layout once instead of several times.
+- **Under the hood.** The upstream WebGL `premultipliedAlpha=false` fix is merged into the compositor. WebGL contexts
+  themselves are still not enabled on Android (`getContext` returns null) — that is a separate next-release task.
 
 ## 0.2.3 — 2026-12-15
 
