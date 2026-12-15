@@ -1,7 +1,7 @@
-From 7216b7090e70b03908655860e281d10dbdf129d4 Mon Sep 17 00:00:00 2001
+From e0ee189fa581ed2ae9d0ef940ad09dffa3ed6fc1 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 80/86] Android: Picture-in-Picture API, platform window and
+Subject: [PATCH 80/87] Android: Picture-in-Picture API, platform window and
  MediaSession
 
 Picture-in-Picture API for pages: requestPictureInPicture, a proper
@@ -959,7 +959,7 @@ index 7a727abe2a..2c98fb9558
 diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
 old mode 100644
 new mode 100755
-index e4ca957ddb..c3d47b07e8
+index 16a04b20c6..6bd3430c1a
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
 @@ -1755,9 +1755,20 @@ void WebContentPage::did_release_pointer_lock(bool released_by_document)
@@ -984,7 +984,7 @@ index e4ca957ddb..c3d47b07e8
  
  void WebContentPage::did_change_picture_in_picture_video_size(Gfx::IntSize video_size)
 diff --git a/Libraries/LibWebView/WebContentPage.h b/Libraries/LibWebView/WebContentPage.h
-index 924a2e16f9..f5c966fbb6 100644
+index d0c1d05381..cc3296862d 100644
 --- a/Libraries/LibWebView/WebContentPage.h
 +++ b/Libraries/LibWebView/WebContentPage.h
 @@ -338,6 +338,7 @@ private:
@@ -1060,10 +1060,10 @@ index 426bb5098a..2a577b4aff 100644
      virtual void page_did_change_picture_in_picture_player_controls_visibility(bool shown) override;
      virtual void page_did_enter_tooltip_area(ByteString const&) override;
 diff --git a/Services/WebContent/WebContentClient.ipc b/Services/WebContent/WebContentClient.ipc
-index 7b312d8038..aaafdd3d14 100644
+index e2d0367474..ccfb73c9d3 100644
 --- a/Services/WebContent/WebContentClient.ipc
 +++ b/Services/WebContent/WebContentClient.ipc
-@@ -250,6 +250,7 @@ endpoint WebContentClient routed by Web::PageId page_id
+@@ -251,6 +251,7 @@ endpoint WebContentClient routed by Web::PageId page_id
      did_request_pointer_lock(Web::PageId page_id, Web::HTML::CrossProcessId document_id, bool has_transient_activation) =|
      did_release_pointer_lock(Web::PageId page_id, bool released_by_document) =|
      did_exit_picture_in_picture(Web::PageId page_id) =|

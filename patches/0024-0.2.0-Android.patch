@@ -1,7 +1,7 @@
-From eeb50aeec2594cde51e517ea4d7b980b7085ea3e Mon Sep 17 00:00:00 2001
+From 469f95e7bbc3c1ed0cd136ad34a3d45c2f18dfce Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 18:17:31 +1000
-Subject: [PATCH 24/86] =?UTF-8?q?0.2.0:=20Android=20=E2=80=94=20=D0=BA?=
+Subject: [PATCH 24/87] =?UTF-8?q?0.2.0:=20Android=20=E2=80=94=20=D0=BA?=
  =?UTF-8?q?=D0=BE=D0=BB=D1=91=D1=81=D0=BD=D1=8B=D0=B5=20=D1=81=D0=BE=D0=B1?=
  =?UTF-8?q?=D1=8B=D1=82=D0=B8=D1=8F=20=D1=81=D1=80=D0=B0=D0=B7=D1=83=20?=
  =?UTF-8?q?=D0=B2=20=D1=81=D1=82=D1=80=D0=B0=D0=BD=D0=B8=D1=86=D1=83,=20?=
@@ -20,7 +20,7 @@ handle_and_dispatch_mouse_event_in_compositor на Android возвращает 
  1 file changed, 8 insertions(+)
 
 diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
-index 132f7a68f8..33ad3b8d6f 100644
+index 026c966e40..a8e4f62358 100644
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
 @@ -579,10 +579,18 @@ bool WebContentPage::handle_and_dispatch_pinch_event_in_compositor(Web::PinchEve

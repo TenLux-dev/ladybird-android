@@ -1,7 +1,7 @@
-From b9e2620873ed1382fc0d4db4f264d27a589ad4c9 Mon Sep 17 00:00:00 2001
+From c01a5895eb097f05627e9f9a193bf80c5aaa1793 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 15:39:25 +1000
-Subject: [PATCH 67/86] =?UTF-8?q?0.2.0:=20fix=20=D1=81=D0=B1=D0=BE=D1=80?=
+Subject: [PATCH 67/87] =?UTF-8?q?0.2.0:=20fix=20=D1=81=D0=B1=D0=BE=D1=80?=
  =?UTF-8?q?=D0=BA=D0=B8=20JNI-=D0=BE=D0=B1=D1=8A=D1=8F=D0=B2=D0=BB=D0=B5?=
  =?UTF-8?q?=D0=BD=D0=B8=D1=8F=20nativeSetViewportGeometry?=
 MIME-Version: 1.0

@@ -8,7 +8,7 @@ an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Product page and APK: <https://tenlux.tech/ladybird/en/>
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.4](docs/release-notes-0.2.4-ru.md), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
 ## CI
@@ -149,7 +149,7 @@ under `Build/vcpkg-release`).
 ```bash
 git clone https://github.com/LadybirdBrowser/ladybird.git
 cd ladybird
-git checkout 9cda49ded7          # base commit of the patch series (upstream tag 2026.50.1)
+git checkout d43b0f6e43          # base commit of the patch series (upstream tag 2026.50.2)
 git am /path/to/ladybird-android/patches/*.patch
 
 export ANDROID_HOME=$HOME/android-sdk

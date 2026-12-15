@@ -4,6 +4,21 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.4 — 2026-12-15
+
+Русская версия: [docs/release-notes-0.2.4-ru.md](release-notes-0.2.4-ru.md) (отдельный файл; здесь — английская основа).
+
+Security and web-compatibility update; the port moved to upstream tag 2026.50.2 (22 upstream commits on top of 2026.50.1).
+
+- **Upstream 2026.50.2 security fixes.** String length limits (2^30 code units) across LibJS/LibWeb/AK/LibIPC,
+  JIT typed-array lifetime checks, CSP restrictions for `blob:` and fetch, copies of shared buffers when
+  decoding internal page info and images, safer password handling (grapheme clusters, word selection), and
+  several panic/abort fixes.
+- **WebGL.** Contexts created with `premultipliedAlpha=false` are now drawn correctly: drawing-buffer snapshots
+  are premultiplied as required, so transparent canvases no longer paint an opaque rectangle over the page.
+- **Navigation.** Queued history traversals no longer consume a pending reload; the displayed document stays in
+  sync with its history entry; `offsetTop`/`offsetLeft` update layout once instead of several times.
+
 ## 0.2.3 — 2026-12-15
 
 Русская версия: [docs/release-notes-0.2.3-ru.md](release-notes-0.2.3-ru.md) (отдельный файл; здесь — английская основа).

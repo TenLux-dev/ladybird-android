@@ -4,18 +4,18 @@
 
 ## База
 
-**`9cda49ded7`**, тег Ladybird **2026.50.1**.
+**`d43b0f6e43`**, тег Ladybird **2026.50.2**.
 
 ```bash
 git clone https://github.com/LadybirdBrowser/ladybird.git
 cd ladybird
-git checkout 9cda49ded7
+git checkout d43b0f6e43
 git am /path/to/ladybird-android/patches/*.patch
 ```
 
-Проверено: серия из **86 патчей** применяется на `9cda49ded7` без конфликтов (`git am` завершается
+Проверено: серия из **87 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
 успешно), после чего дерево собирается под Android. Дерево после `git am` совпадает с деревом
-релиза 0.2.3 (коммит `a50d0197b0`, standard sha256 `36d02d5d…1fbb`; 0.2.2 — `8cddf762a5`).
+релиза 0.2.4 (ветка `release-024`, дерево `c0dcf06e…`; 0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
 
 Структура серии:
 * `0001`–`0079` — разработка порта от 0.1.x до 0.2.2-VP9 (Android-сборка, сервисы, UI, медиа,
@@ -27,6 +27,9 @@ git am /path/to/ladybird-android/patches/*.patch
   акцент, окно изменений и UI-интеграция PiP/MediaSession.
 * `0085`–`0086` — 0.2.3: HEX-поле в «Свой цвет», цветные свотчи в шторке акцента и серифный бренд
   «Ladybird» на стартовой Sailor; бамп версии 0.2.3 (versionCode 15 / izzy 1015).
+* `0087` — 0.2.4: rebase на апстрим 2026.50.2 — совмещение апстрим-фикса WebGL `premultipliedAlpha`
+  с нашим AHB-стором/PiP в `PaintingSurface` (разрешение конфликтов, дерево = merge-результат
+  `release-024`).
 
 ## Что в серии
 

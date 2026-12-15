@@ -8,7 +8,7 @@ on:
 
 env:
   # Pinned upstream Ladybird commit the port's patch series applies to.
-  LADYBIRD_BASE: 9cda49ded7e7a5f6608670e077c1b66bade04508
+  LADYBIRD_BASE: d43b0f6e43e4be440db2fd6a34e4b9d38c64eaf4
 
 jobs:
   apply:

@@ -1,7 +1,7 @@
-From 528b21435010694cec31e752a3644e9b1ee64649 Mon Sep 17 00:00:00 2001
+From 545a68d00aa579869839176e7d0dea1eba0e2881 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 81/86] Compositor: video-only PiP and non-presenting flush of
+Subject: [PATCH 81/87] Compositor: video-only PiP and non-presenting flush of
  canvas/nested surfaces
 
 PiP variant A: while the page layout is frozen for PiP, draw the active
@@ -62,7 +62,7 @@ index dc44932100..68a887cce9 100644
      [RustReceiver] set_scrollbar_track_press_jumps(bool jumps) =|
      [RustReceiver] set_scrollbars_always_shown(bool always_shown) =|
 diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
-index 1fa754dd94..6f87667c41 100644
+index 048b0f052d..9c1503c5b9 100644
 --- a/Services/Compositor/CompositorState.cpp
 +++ b/Services/Compositor/CompositorState.cpp
 @@ -40,6 +40,17 @@
@@ -315,7 +315,7 @@ index 3925d877f4..d11e90bd6f 100644
      static void flush(Gfx::PaintingSurface&);
      static void flush_async(Gfx::PaintingSurface&, Function<void()>&&);
 diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
-index c1b725b346..a789c35dbc 100644
+index fdb82f515d..d133d2b532 100644
 --- a/Services/Compositor/PaintingSurface.cpp
 +++ b/Services/Compositor/PaintingSurface.cpp
 @@ -7,6 +7,7 @@
@@ -326,7 +326,7 @@ index c1b725b346..a789c35dbc 100644
  #include <Compositor/SkiaUtils.h>
  
  #ifdef AK_OS_ANDROID
-@@ -45,6 +46,14 @@
+@@ -46,6 +47,14 @@
  
  namespace Gfx {
  
@@ -341,7 +341,7 @@ index c1b725b346..a789c35dbc 100644
  struct PaintingSurface::Impl {
      AK_ALLOC_WITH_KMALLOC;
  
-@@ -381,7 +390,7 @@ void PaintingSurface::write_from_bitmap(Bitmap const& bitmap, IntPoint destinati
+@@ -425,7 +434,7 @@ sk_sp<SkImage> PaintingSurface::sk_image_snapshot() const;
  
  void PaintingSurface::copy_from_surface(PaintingSurface& source)
  {
@@ -350,7 +350,7 @@ index c1b725b346..a789c35dbc 100644
  
      // OPTIMIZATION: Pixels in memory are written straight into this surface, which for a surface on the GPU is one
      //               upload. A snapshot of them would copy them first, and the GPU would upload the copy into a texture
-@@ -463,14 +472,38 @@ void PaintingSurface::flush()
+@@ -523,14 +532,38 @@ void PaintingSurface::flush()
          if (AndroidVulkan::with_shared_swapchain_surface([this, is_ahb_store](AndroidVulkan::SwapchainSurface& shared) {
                  if (!shared.begin_frame())
                      return false;
@@ -397,7 +397,7 @@ index c1b725b346..a789c35dbc 100644
                  shared.flush_and_present();
                  static bool s_zero_copy_announced = false;
                  if (is_ahb_store && !s_zero_copy_announced) {
-@@ -485,6 +518,11 @@ void PaintingSurface::flush()
+@@ -545,6 +578,11 @@ void PaintingSurface::flush()
      if (impl().on_flush)
          impl().on_flush(*this);
  }
@@ -410,10 +410,10 @@ index c1b725b346..a789c35dbc 100644
  void PaintingSurface::ref() const
  {
 diff --git a/Services/Compositor/PaintingSurface.h b/Services/Compositor/PaintingSurface.h
-index dda11fbd36..08d5413c31 100644
+index 68c848c7c4..2890b41c74 100644
 --- a/Services/Compositor/PaintingSurface.h
 +++ b/Services/Compositor/PaintingSurface.h
-@@ -129,6 +129,9 @@ public:
+@@ -133,6 +133,9 @@ public:
      // Runs after every flush.
      void set_on_flush(Function<void(PaintingSurface&)>);
      void flush();
