@@ -124,6 +124,7 @@ was on USB power.
 
 ## Repository layout
 
+* `tests/` — device smoke test and the GPU glitch regression kit (`tests/glitch-regress/`).
 * `patches/` — the port as a series of `git am`-able patches on top of a specific Ladybird commit
   (see `patches/README.md`); this is the canonical source form of the port.
 * `docs/` — architecture notes, limitations, and how updates are published.
