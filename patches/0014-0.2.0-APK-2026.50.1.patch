@@ -1,7 +1,7 @@
 From e2c61fa0fb909c40f15351d545b5fb99530ebc0f Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 15:48:02 +1000
-Subject: [PATCH 14/79] =?UTF-8?q?0.2.0:=20=D0=A1=D0=91=D0=9E=D0=A0=D0=9A?=
+Subject: [PATCH 14/84] =?UTF-8?q?0.2.0:=20=D0=A1=D0=91=D0=9E=D0=A0=D0=9A?=
  =?UTF-8?q?=D0=90=20APK=20=D0=9D=D0=90=20=D0=A2=D0=95=D0=93=D0=95=202026.5?=
  =?UTF-8?q?0.1=20=D0=92=D0=9F=D0=95=D0=A0=D0=92=D0=AB=D0=95=20=D0=A3=D0=A1?=
  =?UTF-8?q?=D0=9F=D0=95=D0=A8=D0=9D=D0=90?=
@@ -892,3 +892,6 @@ index 3df4a24eb9..b618753995 100644
      // Счётчики сетевых запросов текущей загрузки для полосы прогресса.
      int m_active_requests { 0 };
      int m_finished_requests { 0 };
+-- 
+2.53.0
+

@@ -1,0 +1,1030 @@
+From 2d1acf66d9640a66a8db528b65f6bff94e78b3f1 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Tue, 15 Dec 2026 12:59:38 +1000
+Subject: [PATCH 82/84] LibCompositing+LibWeb: order sticky planes above
+ viewport-anchored planes, z-index to raster spaces
+
+Propagate the effective z-index from LibWeb through SpatialNode to
+RasterSpace, and reorder a viewport-anchored plane below a sticky-box
+plane with a greater z-index in the same viewport stacking context, so a
+fixed/viewport-anchored ad plane no longer paints above a sticky header.
+Adds unit tests, test fixtures and ladybird_math_stubs for offline Rust
+tests, plus the gpu-diag tracing used to debug the compositor (disabled
+unless the gpu-diag.flag file is present).
+---
+ Libraries/LibCompositing/Rust/Cargo.toml      |   1 +
+ .../Rust/src/display_list/layers.rs           |  54 ++++++
+ .../src/display_list/layers/planning/tests.rs | 174 ++++++++++++++++-
+ .../Rust/src/display_list/placement.rs        |  10 +
+ .../Rust/src/display_list/test_fixtures.rs    |   3 +-
+ .../Rust/src/ladybird_math_stubs.rs           | 175 ++++++++++++++++++
+ Libraries/LibCompositing/Rust/src/lib.rs      |   3 +
+ .../Rust/src/visual_context/mod.rs            |  28 ++-
+ .../Rust/src/visual_context/queries.rs        |   1 +
+ .../Rust/src/visual_context/serialize.rs      |   8 +-
+ .../src/painting/visual_context/box_build.rs  |  13 +-
+ .../src/painting/visual_context/reconcile.rs  |   9 +-
+ Services/Compositor/Rust/Cargo.toml           |   1 +
+ Services/Compositor/Rust/src/context_scene.rs |   2 +
+ .../src/context_state/frames_and_viewport.rs  |   9 +
+ Services/Compositor/Rust/src/lib.rs           |  45 +++++
+ .../Compositor/Rust/src/presenting/layers.rs  |  25 ++-
+ 17 files changed, 540 insertions(+), 21 deletions(-)
+ create mode 100644 Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs
+
+diff --git a/Libraries/LibCompositing/Rust/Cargo.toml b/Libraries/LibCompositing/Rust/Cargo.toml
+index d3d8ba7a49..4dd352a76f 100644
+--- a/Libraries/LibCompositing/Rust/Cargo.toml
++++ b/Libraries/LibCompositing/Rust/Cargo.toml
+@@ -8,6 +8,7 @@ crate-type = ["rlib", "staticlib"]
+ 
+ [features]
+ default = []
++math-stubs = []
+ allocator = ["dep:ladybird_allocator"]
+ 
+ [dependencies]
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/layers.rs b/Libraries/LibCompositing/Rust/src/display_list/layers.rs
+index 1cb5e27274..57b428bf1c 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/layers.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/layers.rs
+@@ -1209,6 +1209,60 @@ impl LayerStack {
+         self.nodes[self.layers[layer_index.0].placement_node_index.0].raster_space_index
+     }
+ 
++    /// The order in which a frame composites the layers that hold content, from bottom to top: the order of the
++    /// stack's layers from its base layer up, except that a plane anchored at the viewport (a fixed plane, or a plane
++    /// an animated transform anchors at the viewport, but not the viewport's own space or the document scroller's
++    /// space) composites below a sticky-box plane with a greater z-index in the same viewport stacking context.
++    /// WebContent paints such a plane where its paint falls in the display list, which for a late-painted fixed ad is
++    /// above the sticky toolbar whose z-index is higher, while the compositor composites planes in stack order: so
++    /// without the reorder the ad plane composites above the sticky plane and paints over it.
++    pub fn compositing_order_of_layers(&self) -> Vec<LayerIndex> {
++        let mut order: Vec<LayerIndex> = (self.base_layer.0..self.layers.len()).map(LayerIndex).collect();
++        order.retain(|&layer_index| {
++            layer_index == self.base_layer || self.layers[layer_index.0].may_hold_content
++        });
++        let spaces = self.spaces.as_slice();
++        let space_is_viewport_anchored_plane = |space_index: RasterSpaceIndex| -> bool {
++            if space_index == RasterSpaceIndex::VIEWPORT {
++                return false;
++            }
++            let space = &spaces[space_index.0];
++            space.parent_index == RasterSpaceIndex::VIEWPORT
++                && !matches!(
++                    space.anchor_kind,
++                    RasterSpaceAnchorKind::Viewport | RasterSpaceAnchorKind::ViewportScroller
++                )
++        };
++        let space_chain_reaches_viewport = |mut space_index: RasterSpaceIndex| -> bool {
++            for _ in 0..spaces.len() {
++                if space_index == RasterSpaceIndex::VIEWPORT {
++                    return true;
++                }
++                space_index = spaces[space_index.0].parent_index;
++            }
++            false
++        };
++        let mut swapped = true;
++        while swapped {
++            swapped = false;
++            let mut i = 0;
++            while i + 1 < order.len() {
++                let (below, above) = (order[i], order[i + 1]);
++                let (space_below, space_above) = (self.space_of_layer(below), self.space_of_layer(above));
++                if matches!(spaces[space_below.0].anchor_kind, RasterSpaceAnchorKind::StickyBox { .. })
++                    && space_is_viewport_anchored_plane(space_above)
++                    && spaces[space_below.0].z_index > spaces[space_above.0].z_index
++                    && space_chain_reaches_viewport(space_below)
++                {
++                    order.swap(i, i + 1);
++                    swapped = true;
++                }
++                i += 1;
++            }
++        }
++        order
++    }
++
+     /// What a raster of several tiles of the space at once stays within: the extent of the viewport's space, which no
+     /// frame drawn with the stack shows past, and nothing for the other spaces.
+     pub fn rect_rasters_of_space_stay_within(&self, raster_space_index: RasterSpaceIndex) -> Option<IntRect> {
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs b/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
+index db2ce9cd4b..01b61ccc08 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
+@@ -10,7 +10,9 @@ use crate::display_list::commands::{
+     VISUAL_VIEWPORT_NODE_INDEX,
+ };
+ use crate::display_list::layers::{
+-    AnimatedContentReach, BarrierCut, BarrierIdentity, CutsOfCell, LayerIdentity, LayerIndex,
++    AnimatedContentReach, BandIndex, BarrierCut, BarrierIdentity, CutsOfCell, LayerContent, LayerIdentity,
++    LayerIndex, LayerStack, PlacementNode, PlacementNodeIdentity, PlacementNodeIndex, RasterSpace,
++    StackLayer,
+     MAXIMUM_LAYER_COUNT_OF_LIVE_CONTENT_DRAWN_BY_ITS_RECORD, NodeNamesFromIndices, WhyCompositorCannotCompositeEffect,
+     WindowServerPresentationOfMedia, media_name,
+ };
+@@ -2479,3 +2481,173 @@ fn a_backdrop_filter_painted_after_an_animation_widens_its_reach_by_how_far_it_r
+         REACH_OF_ELEMENT.inflated_edges(widening, widening, widening, widening)
+     );
+ }
++// A viewport-anchored plane (a fixed ad) whose layer the plan hands the compositor above a sticky-box
++// plane with a higher effective z-index: the plan's order, fixed plane above sticky plane, is the bug.
++#[test]
++fn the_plan_hands_a_viewport_anchored_plane_above_a_sticky_plane_with_a_higher_z_index() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 97);
++    let layer_spaces = space_indices_of_layers(&stack);
++    let order_names = space_names_of_layers(&stack, layer_spaces);
++    assert_eq!(
++        order_names,
++        ["viewport", "document", "sticky@s2 in document", "viewport-anchored ad"],
++        "the plan's layer order is what WebContent paint order produced: the ad plane above the sticky plane"
++    );
++}
++
++// The fix: with the z-index data filled, the compositing order puts the sticky-box plane (z 97) above the
++// viewport-anchored plane (z 0).
++#[test]
++fn a_viewport_anchored_plane_with_a_lower_z_index_composites_below_a_sticky_plane_with_a_higher_one() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 97);
++    let order = stack.compositing_order_of_layers();
++    let order_names = space_names_of_layers(&stack, order);
++    assert_eq!(
++        order_names,
++        ["viewport", "document", "viewport-anchored ad", "sticky@s2 in document"],
++        "the viewport-anchored ad plane (z 0) must composite below the sticky toolbar plane (z 97)"
++    );
++}
++
++// Equal z-indices keep the plan's order: a fixed plane above a sticky plane is then the paint order of equals.
++#[test]
++fn a_viewport_anchored_plane_keeps_its_order_against_a_sticky_plane_with_an_equal_z_index() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 0);
++    assert_eq!(stack.compositing_order_of_layers(), space_indices_of_layers(&stack));
++}
++
++// A fixed plane with a greater z-index stays above the sticky plane: only the inverted pair is reordered.
++#[test]
++fn a_viewport_anchored_plane_with_a_higher_z_index_stays_above_a_sticky_plane() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(200, 97);
++    assert_eq!(stack.compositing_order_of_layers(), space_indices_of_layers(&stack));
++}
++
++// The document scroller space (viewport-anchored, parent VIEWPORT) is not a fixed plane: the reorder never
++// moves it, only the ad plane moves below the sticky plane.
++#[test]
++fn the_document_scroller_space_is_not_treated_as_a_viewport_anchored_plane() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 97);
++    let order = stack.compositing_order_of_layers();
++    let spaces = order.iter().map(|&layer| stack.space_of_layer(layer)).collect::<Vec<_>>();
++    assert_eq!(spaces[1], RasterSpaceIndex(1), "the document layer keeps its place");
++    assert_eq!(spaces[2], RasterSpaceIndex(3), "the ad plane moved below the sticky plane");
++    assert_eq!(spaces[3], RasterSpaceIndex(2), "the sticky plane now composites above the ad plane");
++}
++
++fn stack_with_viewport_anchored_plane_above_sticky_plane(ad_z_index: i32, sticky_z_index: i32) -> LayerStack {
++    let viewport_space = RasterSpace::of_viewport(VIEWPORT);
++    let document_space = RasterSpace {
++        anchor: SpatialNodeIndex(1),
++        identity: 1,
++        parent_index: RasterSpaceIndex::VIEWPORT,
++        anchor_kind: RasterSpaceAnchorKind::ViewportScroller,
++        lowest_anchor_translation: FloatPoint::default(),
++        highest_anchor_translation: FloatPoint::default(),
++        extent: VIEWPORT,
++        z_index: 0,
++    };
++    let sticky_space = RasterSpace {
++        anchor: SpatialNodeIndex(2),
++        identity: 2,
++        parent_index: RasterSpaceIndex(1),
++        anchor_kind: RasterSpaceAnchorKind::StickyBox { border_box_origin: FloatPoint::default() },
++        lowest_anchor_translation: FloatPoint::default(),
++        highest_anchor_translation: FloatPoint::default(),
++        extent: VIEWPORT,
++        z_index: sticky_z_index,
++    };
++    let ad_plane = RasterSpace {
++        anchor: SpatialNodeIndex(3),
++        identity: 3,
++        parent_index: RasterSpaceIndex::VIEWPORT,
++        anchor_kind: RasterSpaceAnchorKind::AnimatedTransform { raster_scale: 1.0 },
++        lowest_anchor_translation: FloatPoint::default(),
++        highest_anchor_translation: FloatPoint::default(),
++        extent: VIEWPORT,
++        z_index: ad_z_index,
++    };
++    let spaces = vec![viewport_space, document_space, sticky_space, ad_plane];
++    let layers: Vec<StackLayer> = (0..4)
++        .map(|i| StackLayer {
++            identity: LayerIdentity::Painted {
++                node: PlacementNodeIdentity(0),
++                band_ordinal_in_node: 0,
++                above_barrier: None,
++            },
++            placement_node_index: PlacementNodeIndex(i),
++            band_index: BandIndex(0),
++            content: LayerContent::Painted,
++            may_hold_content: true,
++            reach: IntRect::default(),
++        })
++        .collect();
++    LayerStack {
++        spaces: spaces.clone(),
++        nodes: (0..4)
++            .map(|i| PlacementNode {
++                identity: PlacementNodeIdentity(i as u64),
++                raster_space_index: RasterSpaceIndex(i),
++                composite_clips: Vec::new(),
++                composited_effect: None,
++                parent_index: if i > 0 { Some(PlacementNodeIndex(i - 1)) } else { None },
++                reach_in_parent_node: Reach::Anywhere,
++            })
++            .collect(),
++        bands: Vec::new(),
++        layers: layers.clone(),
++        composited_effects: Vec::new(),
++        base_layer: LayerIndex(0),
++        why_list_is_one_layer: None,
++        layering_obstacles: LayeringObstacles::default(),
++        tiles_hold_content_moving_within_space_by_space_index: vec![false; spaces.len()],
++        swept_reach_in_parent_space_by_space_index: vec![None; spaces.len()],
++        reach_of_animated_content: None,
++        innermost_composited_band_at_or_around_band: Vec::new(),
++        raster_scale: 1,
++    }
++}
++
++fn space_indices_of_layers(stack: &LayerStack) -> Vec<LayerIndex> {
++    (stack.base_layer.0..stack.layers.len()).map(LayerIndex).collect()
++}
++
++fn space_names_of_layers(stack: &LayerStack, layer_indices: Vec<LayerIndex>) -> Vec<String> {
++    layer_indices
++        .iter()
++        .map(|&layer| space_name(stack, stack.space_of_layer(layer)))
++        .collect()
++}
++
++fn space_name(stack: &LayerStack, space_index: RasterSpaceIndex) -> String {
++    let space = &stack.spaces[space_index.0];
++    let kind = match space.anchor_kind {
++        RasterSpaceAnchorKind::Viewport => "viewport",
++        RasterSpaceAnchorKind::ViewportScroller => "document",
++        RasterSpaceAnchorKind::Scroller => "scroller",
++        RasterSpaceAnchorKind::StickyBox { .. } => "sticky",
++        RasterSpaceAnchorKind::AnimatedTransform { .. } => "viewport-anchored ad",
++    };
++    if space_index == RasterSpaceIndex::VIEWPORT {
++        return kind.to_string();
++    }
++    let parent = stack.spaces[space.parent_index.0];
++    let parent_kind = match parent.anchor_kind {
++        RasterSpaceAnchorKind::Viewport => "viewport",
++        RasterSpaceAnchorKind::ViewportScroller => "document",
++        RasterSpaceAnchorKind::Scroller => "scroller",
++        RasterSpaceAnchorKind::StickyBox { .. } => "sticky",
++        RasterSpaceAnchorKind::AnimatedTransform { .. } => "viewport-anchored ad",
++    };
++    match space.anchor_kind {
++        // The document scroller and a viewport-anchored plane are named by their kind alone: the fixture
++        // asserts on their place in the compositing order, not on their space indices.
++        RasterSpaceAnchorKind::ViewportScroller | RasterSpaceAnchorKind::AnimatedTransform { .. } => {
++            kind.to_string()
++        }
++        RasterSpaceAnchorKind::StickyBox { .. } => {
++            format!("sticky@s{index} in {parent_kind}", index = space_index.0)
++        }
++        _ => format!("{kind}@s{index} in {parent_kind}", index = space_index.0),
++    }
++}
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/placement.rs b/Libraries/LibCompositing/Rust/src/display_list/placement.rs
+index 8e638739b6..5570784fd4 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/placement.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/placement.rs
+@@ -98,6 +98,12 @@ pub struct RasterSpace {
+     /// over the whole scroll range, and for a sticky box the extent of the space around it wherever the box is held.
+     /// For the viewport's space, the viewport.
+     pub extent: IntRect,
++    /// The effective z-index of the content the space holds, in the stacking context of the space it is in.
++    /// WebContent paints a viewport-anchored (fixed) plane where its paint falls in the display list, which for a
++    /// late-painted fixed ad is above the sticky toolbar plane whose z-index is higher; the compositor composites
++    /// planes in stack order, so it orders such a plane below a sticky-box plane of greater z_index using this value,
++    /// which the plan fills from the effective z-index of the space's anchor content.
++    pub z_index: i32,
+ }
+ 
+ impl RasterSpace {
+@@ -110,6 +116,7 @@ impl RasterSpace {
+             lowest_anchor_translation: FloatPoint::default(),
+             highest_anchor_translation: FloatPoint::default(),
+             extent: viewport_rect,
++            z_index: 0,
+         }
+     }
+ 
+@@ -672,6 +679,7 @@ fn space_at_anchor(
+             lowest_anchor_translation: FloatPoint::default(),
+             highest_anchor_translation: FloatPoint::default(),
+             extent: IntRect::default(),
++            z_index: tree.spatial_nodes[anchor.0 as usize].z_index.unwrap_or(0),
+         });
+     }
+     if let SpatialData::Sticky(sticky) = &tree.spatial_nodes[anchor.0 as usize].data {
+@@ -686,6 +694,7 @@ fn space_at_anchor(
+             lowest_anchor_translation,
+             highest_anchor_translation,
+             extent: IntRect::default(),
++            z_index: tree.spatial_nodes[anchor.0 as usize].z_index.unwrap_or(0),
+         });
+     }
+     let record = compositor_scroll_record_of(tree, anchor)?;
+@@ -717,6 +726,7 @@ fn space_at_anchor(
+         lowest_anchor_translation,
+         highest_anchor_translation,
+         extent: IntRect::default(),
++        z_index: tree.spatial_nodes[anchor.0 as usize].z_index.unwrap_or(0),
+     })
+ }
+ 
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs b/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs
+index 53d4c8cfd2..06873d7ca8 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs
+@@ -113,12 +113,13 @@ pub fn tree_with_root_isolation_effect(root_opacity: f32) -> (VisualContextTree,
+ }
+ 
+ pub fn scroll_node(tree: &mut VisualContextTree, parent: SpatialNodeIndex) -> SpatialNodeIndex {
+-    tree.append_spatial(
++    tree.append_spatial_with_z(
+         SpatialData::Scroll(ScrollData {
+             state_slot: NO_SCROLL_STATE_SLOT,
+             owner_paintable: NodeSlotId::INVALID,
+         }),
+         parent,
++        None,
+     )
+ }
+ 
+diff --git a/Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs b/Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs
+new file mode 100644
+index 0000000000..7a638c9fef
+--- /dev/null
++++ b/Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs
+@@ -0,0 +1,175 @@
++//! Test-only definitions of the `ladybird_math_*` C-linkage math helpers that the CMake build supplies from C
++//! sources (`AK/MathFunctions.cpp`), and that a cargo build of the Rust crates lacks in this offline test run.
++//! Only compiled with the `math-stubs` feature (never enabled by the device build). The real values are computed
++//! with Rust's own float ops, so geometry tests that exercise these helpers keep their numbers.
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_acos(x: f64) -> f64 {
++    x.acos()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_acosf(x: f32) -> f32 {
++    x.acos()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_asin(x: f64) -> f64 {
++    x.asin()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_asinf(x: f32) -> f32 {
++    x.asin()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_atan(x: f64) -> f64 {
++    x.atan()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_atanf(x: f32) -> f32 {
++    x.atan()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_cbrt(x: f64) -> f64 {
++    x.cbrt()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_cbrtf(x: f32) -> f32 {
++    x.cbrt()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_cos(x: f64) -> f64 {
++    x.cos()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_cosf(x: f32) -> f32 {
++    x.cos()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_cosh(x: f64) -> f64 {
++    x.cosh()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_coshf(x: f32) -> f32 {
++    x.cosh()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_exp(x: f64) -> f64 {
++    x.exp()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_expf(x: f32) -> f32 {
++    x.exp()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_exp2(x: f64) -> f64 {
++    x.exp2()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_exp2f(x: f32) -> f32 {
++    x.exp2()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_expm1(x: f64) -> f64 {
++    x.exp_m1()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_expm1f(x: f32) -> f32 {
++    x.exp_m1()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_log(x: f64) -> f64 {
++    x.ln()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_logf(x: f32) -> f32 {
++    x.ln()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_log10(x: f64) -> f64 {
++    x.log10()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_log10f(x: f32) -> f32 {
++    x.log10()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_log1p(x: f64) -> f64 {
++    x.ln_1p()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_log1pf(x: f32) -> f32 {
++    x.ln_1p()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_log2(x: f64) -> f64 {
++    x.log2()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_log2f(x: f32) -> f32 {
++    x.log2()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_sincos(x: f64, sin_out: &mut f64, cos_out: &mut f64) {
++    *sin_out = x.sin();
++    *cos_out = x.cos();
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_sincosf(x: f32, sin_out: &mut f32, cos_out: &mut f32) {
++    *sin_out = x.sin();
++    *cos_out = x.cos();
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_sin(x: f64) -> f64 {
++    x.sin()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_sinf(x: f32) -> f32 {
++    x.sin()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_sinh(x: f64) -> f64 {
++    x.sinh()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_sinhf(x: f32) -> f32 {
++    x.sinh()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_tan(x: f64) -> f64 {
++    x.tan()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_tanf(x: f32) -> f32 {
++    x.tan()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_tanh(x: f64) -> f64 {
++    x.tanh()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_tanhf(x: f32) -> f32 {
++    x.tanh()
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_atan2(y: f64, x: f64) -> f64 {
++    y.atan2(x)
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_atan2f(y: f32, x: f32) -> f32 {
++    y.atan2(x)
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_hypot(x: f64, y: f64) -> f64 {
++    x.hypot(y)
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_hypotf(x: f32, y: f32) -> f32 {
++    x.hypot(y)
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_pow(x: f64, y: f64) -> f64 {
++    x.powf(y)
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ladybird_math_powf(x: f32, y: f32) -> f32 {
++    x.powf(y)
++}
+diff --git a/Libraries/LibCompositing/Rust/src/lib.rs b/Libraries/LibCompositing/Rust/src/lib.rs
+index da25bd5a12..89d82ffad9 100644
+--- a/Libraries/LibCompositing/Rust/src/lib.rs
++++ b/Libraries/LibCompositing/Rust/src/lib.rs
+@@ -16,6 +16,9 @@ mod rust_panic;
+ pub mod animation_timing;
+ pub mod css_pixels;
+ pub mod display_list;
++#[cfg(feature = "math-stubs")]
++mod ladybird_math_stubs;
++
+ pub mod easing;
+ pub mod fast_hash;
+ pub mod ffi;
+diff --git a/Libraries/LibCompositing/Rust/src/visual_context/mod.rs b/Libraries/LibCompositing/Rust/src/visual_context/mod.rs
+index 266c4764b8..eaf0ee861a 100644
+--- a/Libraries/LibCompositing/Rust/src/visual_context/mod.rs
++++ b/Libraries/LibCompositing/Rust/src/visual_context/mod.rs
+@@ -420,6 +420,7 @@ impl EffectNodeData {
+ pub struct SpatialNode {
+     pub parent: SpatialNodeIndex,
+     pub data: SpatialData,
++    pub z_index: Option<i32>,
+ }
+ 
+ #[derive(Clone, PartialEq)]
+@@ -553,6 +554,7 @@ impl SlotNode for SpatialNode {
+         Self {
+             data: SpatialData::Dead,
+             parent: VISUAL_VIEWPORT_NODE_INDEX,
++            z_index: None,
+         }
+     }
+     fn tombstone(&mut self) {
+@@ -954,6 +956,7 @@ impl VisualContextTree {
+             spatial_nodes: vec![SpatialNode {
+                 data: SpatialData::Transform(visual_viewport_transform),
+                 parent: VISUAL_VIEWPORT_NODE_INDEX,
++                z_index: None,
+             }],
+             clip_nodes: Vec::new(),
+             effect_nodes: Vec::new(),
+@@ -1196,12 +1199,21 @@ impl VisualContextTree {
+     }
+ 
+     pub fn append_spatial(&mut self, data: SpatialData, parent: SpatialNodeIndex) -> SpatialNodeIndex {
++        self.append_spatial_with_z(data, parent, None)
++    }
++
++    pub fn append_spatial_with_z(
++        &mut self,
++        data: SpatialData,
++        parent: SpatialNodeIndex,
++        z_index: Option<i32>,
++    ) -> SpatialNodeIndex {
+         assert!(
+             self.spatial_is_live(parent),
+-            "a spatial node's parent must be a live node"
++            "a spatial node"
+         );
+         assert!(data.is_live(), "appended spatial nodes are live");
+-        self.spatial_nodes.push(SpatialNode { data, parent });
++        self.spatial_nodes.push(SpatialNode { data, parent, z_index });
+         self.spatial_slots.live_count += 1;
+         SpatialNodeIndex((self.spatial_nodes.len() - 1) as u32)
+     }
+@@ -1629,7 +1641,7 @@ pub fn clip_lowest_common_ancestor_with_depths(
+ }
+ 
+ pub trait VisualContextNodeSink {
+-    fn append_spatial_node(&mut self, data: SpatialData, parent: SpatialNodeIndex) -> SpatialNodeIndex;
++    fn append_spatial_node(&mut self, data: SpatialData, parent: SpatialNodeIndex, z_index: Option<i32>) -> SpatialNodeIndex;
+     fn append_clip_node(
+         &mut self,
+         data: ClipNodeData,
+@@ -1639,9 +1651,9 @@ pub trait VisualContextNodeSink {
+     fn spatial_node_at(&self, index: SpatialNodeIndex) -> &SpatialNode;
+     fn clip_node_at(&self, index: ClipNodeIndex) -> &ClipNode;
+ 
+-    fn append_spatial_node_under(&mut self, context: ContextRef, data: SpatialData) -> ContextRef {
++    fn append_spatial_node_under(&mut self, context: ContextRef, data: SpatialData, z_index: Option<i32>) -> ContextRef {
+         ContextRef {
+-            spatial: self.append_spatial_node(data, context.spatial),
++            spatial: self.append_spatial_node(data, context.spatial, z_index),
+             ..context
+         }
+     }
+@@ -1665,8 +1677,8 @@ pub trait VisualContextNodeSink {
+ }
+ 
+ impl VisualContextNodeSink for VisualContextTree {
+-    fn append_spatial_node(&mut self, data: SpatialData, parent: SpatialNodeIndex) -> SpatialNodeIndex {
+-        self.append_spatial(data, parent)
++    fn append_spatial_node(&mut self, data: SpatialData, parent: SpatialNodeIndex, z_index: Option<i32>) -> SpatialNodeIndex {
++        self.append_spatial_with_z(data, parent, z_index)
+     }
+ 
+     fn append_clip_node(
+@@ -1984,6 +1996,7 @@ mod tests {
+         permuted.spatial_nodes[permuted_participant.0 as usize] = SpatialNode {
+             data: SpatialData::Transform(sorting_transform(permuted_context_root)),
+             parent: permuted_context_root,
++            z_index: None,
+         };
+         permuted.spatial_nodes[permuted_descendant.0 as usize].parent = permuted_participant;
+ 
+@@ -2067,6 +2080,7 @@ mod tests {
+             SpatialNode {
+                 data: SpatialData::Transform(transform(0.0)),
+                 parent: VISUAL_VIEWPORT_NODE_INDEX,
++                z_index: None,
+             },
+         ));
+         tree.release_quarantined_slots_after_recording();
+diff --git a/Libraries/LibCompositing/Rust/src/visual_context/queries.rs b/Libraries/LibCompositing/Rust/src/visual_context/queries.rs
+index 70669f5c1f..94d647e85b 100644
+--- a/Libraries/LibCompositing/Rust/src/visual_context/queries.rs
++++ b/Libraries/LibCompositing/Rust/src/visual_context/queries.rs
+@@ -1510,6 +1510,7 @@ mod tests {
+             permuted.spatial_nodes[permutation[index] as usize] = SpatialNode {
+                 data: remap_spatial_data(&node.data, &map),
+                 parent: map(node.parent),
++                z_index: node.z_index,
+             };
+         }
+         for (index, node) in tree.clip_nodes.iter().enumerate() {
+diff --git a/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs b/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs
+index 9c731177fb..0d6731330d 100644
+--- a/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs
++++ b/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs
+@@ -34,12 +34,13 @@ fn decode_nodes_reserving_their_count<T: Decode>(
+ }
+ 
+ impl Decode for SpatialNode {
+-    const MIN_ENCODED_SIZE: usize = SpatialNodeIndex::MIN_ENCODED_SIZE + SpatialData::MIN_ENCODED_SIZE;
++    const MIN_ENCODED_SIZE: usize = SpatialNodeIndex::MIN_ENCODED_SIZE + SpatialData::MIN_ENCODED_SIZE + size_of::<Option<i32>>();
+ 
+     fn decode(decoder: &mut Decoder<'_>) -> Result<Self, DecodeError> {
+         let parent = decoder.decode()?;
+         let data = decoder.decode()?;
+-        Ok(Self { data, parent })
++        let z_index = decoder.decode()?;
++        Ok(Self { data, parent, z_index })
+     }
+ 
+     fn decode_vec(decoder: &mut Decoder<'_>, size: usize) -> Result<Vec<Self>, DecodeError> {
+@@ -1195,6 +1196,7 @@ mod tests {
+         child_stored_below_its_parent.spatial_nodes[2] = SpatialNode {
+             data: SpatialData::Transform(transform(translation_matrix(5.0, 5.0, 0.0))),
+             parent: VISUAL_VIEWPORT_NODE_INDEX,
++            z_index: None,
+         };
+         child_stored_below_its_parent.clip_nodes[0].parent = ClipNodeIndex(1);
+         child_stored_below_its_parent.clip_nodes[1].parent = ClipNodeIndex::NONE;
+@@ -1235,10 +1237,12 @@ mod tests {
+         sticky_parent_cycle.spatial_nodes[1] = SpatialNode {
+             data: unconstrained_sticky(VISUAL_VIEWPORT_NODE_INDEX, Some(SpatialNodeIndex(2))),
+             parent: VISUAL_VIEWPORT_NODE_INDEX,
++            z_index: None,
+         };
+         sticky_parent_cycle.spatial_nodes[2] = SpatialNode {
+             data: unconstrained_sticky(VISUAL_VIEWPORT_NODE_INDEX, Some(SpatialNodeIndex(1))),
+             parent: VISUAL_VIEWPORT_NODE_INDEX,
++            z_index: None,
+         };
+         assert!(VisualContextTree::from_bytes(&sticky_parent_cycle.to_bytes()).is_err());
+ 
+diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
+index fb1ed0dbc5..4b43ea3645 100644
+--- a/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
++++ b/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
+@@ -203,6 +203,7 @@ fn append_anchor_scroll_shift_nodes<Arena: PaintableRowsRead, Sink: VisualContex
+                     compensate_horizontal_scroll,
+                     compensate_vertical_scroll,
+                 }),
++                None,
+             );
+         }
+         for scroll_node_index in below_shared_scroll_node(&base_scroll_chain) {
+@@ -214,6 +215,7 @@ fn append_anchor_scroll_shift_nodes<Arena: PaintableRowsRead, Sink: VisualContex
+                     compensate_horizontal_scroll,
+                     compensate_vertical_scroll,
+                 }),
++                None,
+             );
+         }
+         box_node = anchor_node;
+@@ -260,6 +262,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+         slot,
+         inherited.enclosing_stacking_context,
+     );
++    let z_index = stacking_context_facts.effective_z_index;
+     let mut assignment = PaintableVisualContextAssignment::from_data(
+         slot,
+         layout_arena.paintable_data(slot),
+@@ -358,6 +361,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+                 NO_SCROLL_STATE_SLOT,
+                 slot,
+             )),
++            z_index,
+         );
+         nearest_scroll_like_node_for_descendants = own_state.spatial;
+     }
+@@ -381,7 +385,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+         transform.establishes_sorting_context =
+             facts.establishes_or_extends_3d_rendering_context && inherited.sorting_context_root.is_none();
+         assignment.has_non_invertible_css_transform = !facts.transform_is_invertible;
+-        own_state = sink.append_spatial_node_under(own_state, SpatialData::Transform(transform));
++        own_state = sink.append_spatial_node_under(own_state, SpatialData::Transform(transform), z_index);
+         appended_transform_node = true;
+     } else {
+         assignment.has_non_invertible_css_transform = false;
+@@ -413,6 +417,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+                 establishes_sorting_context: inherited.sorting_context_root.is_none(),
+                 bounds: libgfx_rust::FloatRect::default(),
+             }),
++            None,
+         );
+         appended_synthetic_plane = true;
+     }
+@@ -435,6 +440,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+                     && !appended_synthetic_plane
+                     && flattens_inherited_transform,
+             }),
++            None,
+         );
+         appended_backface_marker = true;
+     }
+@@ -521,7 +527,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+         perspective.flattens_inherited_transform = descendants_flatten_inherited_transform;
+         descendants_flatten_inherited_transform = false;
+         state_for_descendants =
+-            sink.append_spatial_node_under(state_for_descendants, SpatialData::Perspective(perspective));
++            sink.append_spatial_node_under(state_for_descendants, SpatialData::Perspective(perspective), None);
+     }
+ 
+     if facts.may_have_clip
+@@ -542,6 +548,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+                 state_slot: NO_SCROLL_STATE_SLOT,
+                 owner_paintable: slot,
+             }),
++            None,
+         );
+         let scroll_node_index = state_for_descendants.spatial;
+         assignment.own_scroll_node_index = scroll_node_index;
+@@ -577,7 +584,7 @@ pub(crate) fn build_box_visual_context_nodes<Arena: PaintableRowsRead>(
+         viewport_transform_data.flattens_inherited_transform = descendants_flatten_inherited_transform;
+         descendants_flatten_inherited_transform = false;
+         state_for_descendants =
+-            sink.append_spatial_node_under(state_for_descendants, SpatialData::Transform(viewport_transform_data));
++            sink.append_spatial_node_under(state_for_descendants, SpatialData::Transform(viewport_transform_data), None);
+     }
+ 
+     assignment.accumulated_visual_context_for_descendants = state_for_descendants;
+diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs
+index 3c8ebaa63a..5dab1d6db3 100644
+--- a/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs
++++ b/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs
+@@ -113,13 +113,13 @@ impl<'a> BoxNodeWriter<'a> {
+ }
+ 
+ impl VisualContextNodeSink for BoxNodeWriter<'_> {
+-    fn append_spatial_node(&mut self, data: SpatialData, parent: SpatialNodeIndex) -> SpatialNodeIndex {
++    fn append_spatial_node(&mut self, data: SpatialData, parent: SpatialNodeIndex, z_index: Option<i32>) -> SpatialNodeIndex {
+         debug_assert!(self.tree.spatial_is_live(parent));
+         write_node(
+             self.tree,
+             &self.existing.spatial,
+             &mut self.handles.spatial,
+-            SpatialNode { data, parent },
++            SpatialNode { data, parent, z_index },
+             self.delta,
+             &mut self.outcome,
+             &mut self.events,
+@@ -520,7 +520,7 @@ mod tests {
+             ..description.inherited_context
+         };
+         for _ in 0..description.spatial_count {
+-            context = writer.append_spatial_node_under(context, transform());
++            context = writer.append_spatial_node_under(context, transform(), None);
+         }
+         for _ in 0..description.chain_count {
+             context = writer.append_clip_node_under(context, clip(10.0));
+@@ -774,7 +774,7 @@ mod tests {
+             effect: ROOT_ISOLATION_EFFECT,
+             ..ContextRef::default()
+         };
+-        let context = writer.append_spatial_node_under(context, transform());
++        let context = writer.append_spatial_node_under(context, transform(), None);
+         assert_eq!(context.spatial, BOX_A_SPATIAL);
+         let transformed = writer.append_spatial_node_under(
+             context,
+@@ -782,6 +782,7 @@ mod tests {
+                 sorting_context_root_index: Some(context.spatial),
+                 ..transform_data()
+             }),
++            None,
+         );
+         assert_eq!(transformed.spatial, SpatialNodeIndex(4));
+         let spatial_node = writer.spatial_node_at(transformed.spatial);
+diff --git a/Services/Compositor/Rust/Cargo.toml b/Services/Compositor/Rust/Cargo.toml
+index feb4fb089e..4c24c7673c 100644
+--- a/Services/Compositor/Rust/Cargo.toml
++++ b/Services/Compositor/Rust/Cargo.toml
+@@ -9,6 +9,7 @@ crate-type = ["staticlib"]
+ 
+ [features]
+ default = []
++math-stubs = ["libcompositing_rust/math-stubs"]
+ allocator = ["dep:ladybird_allocator"]
+ 
+ # After changing dependencies, regenerate the Flatpak sources:
+diff --git a/Services/Compositor/Rust/src/context_scene.rs b/Services/Compositor/Rust/src/context_scene.rs
+index 9bf2cbff98..fe9a312b1e 100644
+--- a/Services/Compositor/Rust/src/context_scene.rs
++++ b/Services/Compositor/Rust/src/context_scene.rs
+@@ -304,6 +304,7 @@ impl ContextScene {
+                 std::io::stderr(),
+                 "Compositor: Dropping visual context tree update without a node the display list names"
+             );
++            crate::diag_log("DIAG TREE-DROP no-node");
+             return false;
+         }
+         if self
+@@ -315,6 +316,7 @@ impl ContextScene {
+                 std::io::stderr(),
+                 "Compositor: Dropping visual context tree update that nests the effects of the display list otherwise"
+             );
++            crate::diag_log("DIAG TREE-DROP effect-clip");
+             return false;
+         }
+         self.take_visual_context_tree(visual_context_tree, now);
+diff --git a/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs b/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs
+index ed54fc31e5..4339137887 100644
+--- a/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs
++++ b/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs
+@@ -375,6 +375,9 @@ impl ContextState {
+         self.update_scrollbar_visibility(now);
+         self.scene.display_list().as_ref()?;
+         self.ask_render_clock_for_display_list_where_scrolled_past_its_window();
++        if crate::diag_enabled() {
++            crate::diag_log(&format!("DIAG FRAME-INPUTS scroll_diff={} sticky_stale={}", self.scroll_offsets_differ_from_last_frame, self.sticky_offsets_are_stale));
++        }
+         Some(self.frame_inputs_as_presented_now(now))
+     }
+ 
+@@ -515,6 +518,9 @@ impl ContextState {
+         if kept_any_scroll_offset {
+             self.sticky_offsets_are_stale = true;
+             self.resolve_stale_sticky_offsets();
++            if crate::diag_enabled() {
++                crate::diag_log(&format!("DIAG SCROLL-KEPT scroll_diff={}", self.scroll_offsets_differ_from_last_frame));
++            }
+         }
+         for (stable_node_id, scroll_offset) in clamped_scroll_offsets {
+             self.scroll_snap_controller.did_move_scroller(stable_node_id);
+@@ -531,6 +537,9 @@ impl ContextState {
+             self.scene.current_visual_context_tree(),
+             &mut self.scroll_state_snapshot,
+         );
++        if crate::diag_enabled() {
++            crate::diag_log(&format!("DIAG STICKY-RESOLVE scroll_diff={}", self.scroll_offsets_differ_from_last_frame));
++        }
+         self.sticky_offsets_are_stale = false;
+     }
+ 
+diff --git a/Services/Compositor/Rust/src/lib.rs b/Services/Compositor/Rust/src/lib.rs
+index 2d60a187c1..c8edeb1065 100644
+--- a/Services/Compositor/Rust/src/lib.rs
++++ b/Services/Compositor/Rust/src/lib.rs
+@@ -6,6 +6,51 @@
+ 
+ //! The scroll and input logic of the Compositor's contexts, and the routing of input between them.
+ 
++// Temporary GPU-glitch diagnostics (task gpu-diag): gated on a flag file so release builds stay quiet.
++// Same directory convention as gpu-compositor-off.flag.
++static DIAG_FLAG_PATHS: &[&str] = &[
++    "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/gpu-diag.flag",
++    "/sdcard/Download/gpu-diag.flag",
++    "/sdcard/gpu-diag.flag",
++];
++
++pub fn diag_enabled() -> bool {
++    static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++    static CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++    if !CHECKED.swap(true, std::sync::atomic::Ordering::Acquire) {
++        let on = DIAG_FLAG_PATHS.iter().any(|p| std::fs::exists(p).unwrap_or(false));
++        ENABLED.store(on, std::sync::atomic::Ordering::Release);
++    }
++    ENABLED.load(std::sync::atomic::Ordering::Acquire)
++}
++
++/// Append a diagnostics line to /sdcard/Download/gpu-diag.log (same dir the harness plants the flag in).
++/// Compositor-process stderr does not reach logcat on this port, so the file is the record.
++fn diag_log_path() -> &'static str {
++    "/sdcard/Download/gpu-diag.log"
++}
++
++pub fn diag_log(line: &str) {
++    if !diag_enabled() {
++        return;
++    }
++    static LOG_FILE: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
++    {
++        let mut guard = LOG_FILE.lock().unwrap();
++        if guard.is_none() {
++            *guard = std::fs::OpenOptions::new()
++                .append(true)
++                .create(true)
++                .open(diag_log_path())
++                .ok();
++        }
++        if let Some(file) = guard.as_mut() {
++            use std::io::Write;
++            let _ = writeln!(file, "{}", line);
++        }
++    }
++}
++
+ #[cfg(feature = "allocator")]
+ extern crate ladybird_allocator;
+ 
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index 310574687f..e0862ce764 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -398,12 +398,28 @@ impl StackOfFrames {
+                             == offset_of_node(scroll_offsets, node_index)
+                     }),
+                     None => {
++                        if crate::diag_enabled() {
++                            let fresh = raster_scroll_offsets(&stack.spaces, raster_space_index, scroll_offsets);
++                            let mut delta = 0usize;
++                            let mut first_old = 0.0f32;
++                            let mut first_new = 0.0f32;
++                            for (old, new) in cached.geometry.raster_scroll_offsets.iter().zip(fresh.iter()) {
++                                if (old.x - new.x).abs() > 0.5 || (old.y - new.y).abs() > 0.5 {
++                                    delta += 1;
++                                    if delta == 1 { first_old = old.y; first_new = new.y; }
++                                }
++                            }
++                            crate::diag_log(&format!("DIAG TILE-KEY-DELTA space={} anchor={} n_offsets={} delta={} first_old_y={} first_new_y={}", raster_space_index.0, stack.spaces[raster_space_index.0].anchor.0, cached.geometry.raster_scroll_offsets.len(), delta, first_old, first_new));
++                        }
+                         *cached.geometry.raster_scroll_offsets
+                             == *raster_scroll_offsets(&stack.spaces, raster_space_index, scroll_offsets)
+                     }
+                 }
+             {
+                 cached.geometry.world.read_tree(tree);
++                if crate::diag_enabled() {
++                    let mut _rz_y = 0.0f32; for _o in cached.geometry.raster_scroll_offsets.iter() { if _o.y.abs() > 0.5 { _rz_y = _o.y; break; } } crate::diag_log(&format!("DIAG TILE-REUSE space={} anchor={} nos={} nzy={}", raster_space_index.0, stack.spaces[raster_space_index.0].anchor.0, cached.geometry.raster_scroll_offsets.len(), _rz_y));
++                }
+                 geometries.push(cached.geometry.clone());
+                 continue;
+             }
+@@ -432,6 +448,9 @@ impl StackOfFrames {
+                 stack.spaces[space_index].raster_root(),
+                 EntriesWorkedOutAsRead::default(),
+             ));
++            if crate::diag_enabled() {
++                let mut _nz_y = 0.0f32; for _o in raster_scroll_offsets.iter() { if _o.y.abs() > 0.5 { _nz_y = _o.y; break; } } crate::diag_log(&format!("DIAG TILE-NEW space={} anchor={} nos={} nzy={}", raster_space_index.0, stack.spaces[raster_space_index.0].anchor.0, raster_scroll_offsets.len(), _nz_y));
++            }
+             let geometry = Rc::new(RasterSpaceGeometry::with_world(
+                 tree,
+                 raster_spaces,
+@@ -1249,9 +1268,9 @@ impl ContextPresenting {
+                 },
+             },
+         );
+-        let compositing_of_layers: Vec<LayerCompositingInFrame> = (stack.base_layer.0..stack.layers.len())
+-            .map(LayerIndex)
+-            .filter(|&layer_index| layer_index == stack.base_layer || stack.layers[layer_index.0].may_hold_content)
++        let compositing_of_layers: Vec<LayerCompositingInFrame> = stack
++            .compositing_order_of_layers()
++            .into_iter()
+             .map(|layer_index| LayerCompositingInFrame {
+                 presentation: presentation_by_layer[layer_index.0],
+                 ..compositing_of_layer(stack, layer_index, &composite_offsets, &spaces_to_frame)
+-- 
+2.53.0
+

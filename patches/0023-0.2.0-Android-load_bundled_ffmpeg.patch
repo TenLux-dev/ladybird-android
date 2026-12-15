@@ -1,7 +1,7 @@
 From f8dc40a8938c8c3e5a3f7467cc250548ed365aed Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 18:06:29 +1000
-Subject: [PATCH 23/79] =?UTF-8?q?0.2.0:=20Android-=D1=81=D0=B5=D1=80=D0=B2?=
+Subject: [PATCH 23/84] =?UTF-8?q?0.2.0:=20Android-=D1=81=D0=B5=D1=80=D0=B2?=
  =?UTF-8?q?=D0=B8=D1=81=D1=8B=20=D0=B2=D1=8B=D0=B7=D1=8B=D0=B2=D0=B0=D1=8E?=
  =?UTF-8?q?=D1=82=20load=5Fbundled=5Fffmpeg()?=
 MIME-Version: 1.0
@@ -60,3 +60,6 @@ index 11ea278362..ffa372cd3c 100644
 +    TRY(Media::FFmpeg::load_bundled_ffmpeg());
      return run_web_content_process(ipc_socket);
  }
+-- 
+2.53.0
+

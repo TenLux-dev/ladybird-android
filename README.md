@@ -21,11 +21,20 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 * Modern websites: GitHub, Wikipedia, Habr, Ozon, Avito, Kinopoisk, and most others we tried.
 * Bookmarks, a private tab mode (no history, favicons or session), and ad/tracker blocking with EasyList.
 * A diagnostics screen with the last crash reports, and stuck-tab recovery.
-* Video H.264/H.265 on the platform's hardware MediaCodec decoders (hardware-first, FFmpeg fallback); AAC/MP3 audio through AAudio.
+* Video H.264/H.265/VP9 on the platform's hardware MediaCodec decoders (hardware-first, FFmpeg
+  fallback); AAC/MP3 audio through AAudio, with 16-bit PCM from MediaTek decoders read correctly.
 * YouTube — video and audio — without Google Play Services.
+* Picture-in-Picture for video pages: the PiP window shows only the video (letterboxed, page layout
+  frozen so playback does not pause), with play/pause in the PiP window and the notification shade.
+* Themes: AMOLED (true black), Sailor Dark and Sailor Paper, plus a global accent colour (presets,
+  coral or a custom RGB colour); the UI reloads with the new colours when the theme changes.
 * Fullscreen video (Back exits), tabs with session restore, find in page, drag selection, context
   menu, downloads, pinch zoom, color emoji.
 * Dark Lucent UI, English and Russian localization with an in-app language switch.
+* A changelog window: the app reads `changelog.json` from the release before installing and shows a
+  one-time "what's new" window after an update.
+* GPU compositor fixes: sticky headers stay above fixed/viewport-anchored banners, and animated ad
+  iframes/canvas creatives no longer jump over the header or stick while scrolling.
 * Desktop site mode: switches the page process user agent and viewport to get the full site.
 * In-app updates from the project's own site (no store listing): a `latest.json` manifest plus a
   SHA-256-checked APK, installed through the system installer.
@@ -37,7 +46,7 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   are presented zero-copy through a swapchain; if Vulkan is unavailable the browser falls back to
   the CPU path. A `gpu-compositor-off.flag` file in the app's files directory forces the CPU path
   if a device misbehaves.
-* **Large APK (~189 MB).** Every Android service statically links the engine. Shared libraries
+* **Large APK (~222 MB).** Every Android service statically links the engine. Shared libraries
   would shrink it a lot; that work is pending.
 * No Play Store listing — the app updates itself from the project site.
 
@@ -133,7 +142,7 @@ under `Build/vcpkg-release`).
 ```bash
 git clone https://github.com/LadybirdBrowser/ladybird.git
 cd ladybird
-git checkout 58932c0cbf          # base commit of the patch series
+git checkout 9cda49ded7          # base commit of the patch series (upstream tag 2026.50.1)
 git am /path/to/ladybird-android/patches/*.patch
 
 export ANDROID_HOME=$HOME/android-sdk
@@ -145,7 +154,9 @@ cd UI/Android
 ./gradlew assembleRelease
 ```
 
-The APK lands in `UI/Android/build/outputs/apk/release/Ladybird-release.apk`.
+The APK lands in `UI/Android/build/outputs/apk/release/` (build `:assembleStandardRelease` for the
+standard flavor or `:assembleIzzyRelease` for the F-Droid flavor; the standard APK is
+`Ladybird-standard-release.apk`).
 
 Signing is optional: set `LB_KEYSTORE`, `LB_KEYSTORE_PASSWORD`, `LB_KEY_ALIAS`, `LB_KEY_PASSWORD`
 to sign a release with your own key; without them the build is signed with the debug key.

@@ -1,0 +1,1609 @@
+From 7216b7090e70b03908655860e281d10dbdf129d4 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Tue, 15 Dec 2026 12:59:38 +1000
+Subject: [PATCH 80/84] Android: Picture-in-Picture API, platform window and
+ MediaSession
+
+Picture-in-Picture API for pages: requestPictureInPicture, a proper
+PictureInPictureWindow, enter/leave PictureInPictureEvent, two-phase
+enter/exit through WebContent so promises resolve outside the exec
+context, Android platform PiP window (AndroidPictureInPictureWindow),
+and a MediaSession bridge for play/pause in the notification shade and
+on the lock screen.
+---
+ .../LibWeb/Bindings/Rust/src/dom/document.rs  |   8 +
+ .../Rust/src/html/html_video_element.rs       |  10 +
+ Libraries/LibWeb/DOM/Document.cpp             |  16 ++
+ Libraries/LibWeb/DOM/Document.h               |   1 +
+ Libraries/LibWeb/HTML/HTMLVideoElement.cpp    |  28 +++
+ Libraries/LibWeb/HTML/HTMLVideoElement.idl    |   1 +
+ Libraries/LibWeb/Page/Page.h                  |   1 +
+ .../PictureInPictureController.cpp            | 216 +++++++++++++++++-
+ .../PictureInPictureController.h              |  52 +++++
+ .../PictureInPictureDocumentExtensions.idl    |   1 +
+ .../PictureInPictureWindow.cpp                |  17 +-
+ .../PictureInPicture/PictureInPictureWindow.h |  19 +-
+ Libraries/LibWebView/Application.cpp          |  14 ++
+ Libraries/LibWebView/Application.h            |   6 +
+ .../LibWebView/CompositorPresentationClient.h |   2 +
+ .../LibWebView/PictureInPictureManager.cpp    |  69 ++++++
+ .../LibWebView/PictureInPictureManager.h      |  26 +++
+ Libraries/LibWebView/WebContentPage.cpp       |  11 +
+ Libraries/LibWebView/WebContentPage.h         |   1 +
+ Services/WebContent/ConnectionFromClient.cpp  |  12 +
+ Services/WebContent/ConnectionFromClient.h    |   2 +
+ Services/WebContent/PageClient.cpp            |   5 +
+ Services/WebContent/PageClient.h              |   1 +
+ Services/WebContent/WebContentClient.ipc      |   1 +
+ Services/WebContent/WebContentServer.ipc      |   2 +
+ UI/Android/CMakeLists.txt                     |   1 +
+ .../cpp/AndroidPictureInPictureWindow.cpp     |  20 ++
+ .../main/cpp/AndroidPictureInPictureWindow.h  |  24 ++
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  | 123 ++++++++++
+ .../main/cpp/WebViewImplementationNative.cpp  |  36 +++
+ .../tenlux/ladybird/MediaSessionBridge.kt     | 150 +++++++++---
+ 31 files changed, 841 insertions(+), 35 deletions(-)
+ mode change 100644 => 100755 Libraries/LibWeb/HTML/HTMLVideoElement.cpp
+ mode change 100644 => 100755 Libraries/LibWeb/PictureInPicture/PictureInPictureController.cpp
+ mode change 100644 => 100755 Libraries/LibWeb/PictureInPicture/PictureInPictureController.h
+ mode change 100644 => 100755 Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.cpp
+ mode change 100644 => 100755 Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.h
+ mode change 100644 => 100755 Libraries/LibWebView/Application.h
+ mode change 100644 => 100755 Libraries/LibWebView/PictureInPictureManager.cpp
+ mode change 100644 => 100755 Libraries/LibWebView/PictureInPictureManager.h
+ mode change 100644 => 100755 Libraries/LibWebView/WebContentPage.cpp
+ create mode 100755 UI/Android/src/main/cpp/AndroidPictureInPictureWindow.cpp
+ create mode 100755 UI/Android/src/main/cpp/AndroidPictureInPictureWindow.h
+ mode change 100644 => 100755 UI/Android/src/main/cpp/LadybirdActivity.cpp
+
+diff --git a/Libraries/LibWeb/Bindings/Rust/src/dom/document.rs b/Libraries/LibWeb/Bindings/Rust/src/dom/document.rs
+index a59239e669..6a64beae15 100644
+--- a/Libraries/LibWeb/Bindings/Rust/src/dom/document.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/dom/document.rs
+@@ -847,6 +847,7 @@ unsafe extern "C" {
+     fn web_dom_document_run(document: *mut c_void, steps: DocumentSteps);
+     fn web_dom_document_exit_fullscreen(document: *mut c_void, promise: *mut c_void);
+     fn web_dom_document_exit_picture_in_picture(document: *mut c_void, promise: *mut c_void);
++    fn web_dom_document_picture_in_picture_window(document: *mut c_void) -> *mut c_void;
+ }
+ 
+ /// The string of the document, which C++ keeps.
+@@ -1120,6 +1121,13 @@ pub(crate) fn picture_in_picture_enabled(this: &DomNode, _: &mut CallContext) ->
+     document_boolean(this, DocumentBoolean::PictureInPictureEnabled)
+ }
+ 
++/// https://w3c.github.io/picture-in-picture/#dom-document-pictureinpicturewindow
++pub(crate) fn picture_in_picture_window(this: &DomNode, cx: &mut CallContext) -> WebIdlResult<Option<CppInterface>> {
++    // SAFETY: The node is a live document, which keeps its Picture-in-Picture window alive, or returns null. The
++    // window is a C++ wrappable (an EventTarget), exposed to script through its wrapper, not a WindowProxy.
++    Ok(unsafe { wrapped_cpp_object(cx, web_dom_document_picture_in_picture_window(this.as_ptr())) })
++}
++
+ /// https://svgwg.org/svg2-draft/struct.html#__svg__SVGDocument__rootElement
+ pub(crate) fn root_element(this: &DomNode, _: &mut CallContext) -> WebIdlResult<Option<DomNode>> {
+     document_element_of(this, DocumentElement::RootElement)
+diff --git a/Libraries/LibWeb/Bindings/Rust/src/html/html_video_element.rs b/Libraries/LibWeb/Bindings/Rust/src/html/html_video_element.rs
+index 661c2070ac..14cd4e870f 100644
+--- a/Libraries/LibWeb/Bindings/Rust/src/html/html_video_element.rs
++++ b/Libraries/LibWeb/Bindings/Rust/src/html/html_video_element.rs
+@@ -14,6 +14,8 @@ use libjs_rust::api::{Gc, MarkedVec, PropertyKey, Realm, Value, Vm};
+ 
+ use crate::bindings::callback::CallbackFunction;
+ use crate::bindings::cpp_cell::{LentCppCell, cpp_class};
++use crate::bindings::conversions::CppInterface;
++use crate::bindings::dom_node::wrapped_cpp_object;
+ use crate::bindings::dom_node::DomNode;
+ use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
+ use crate::bindings::interface::{Ref, create_dictionary_object, report_an_exception};
+@@ -43,6 +45,7 @@ pub struct VideoFrameCallbackMetadata {
+ 
+ unsafe extern "C" {
+     fn web_html_video_element_playback_quality_values(video: *mut c_void) -> PlaybackQualityValues;
++    fn web_html_video_element_picture_in_picture_window(video: *mut c_void) -> *mut c_void;
+     fn web_html_video_element_running_video_frame_request_callback(
+         video: *mut c_void,
+         index: usize,
+@@ -50,6 +53,13 @@ unsafe extern "C" {
+     ) -> bool;
+ }
+ 
++/// https://w3c.github.io/picture-in-picture/#dom-htmlvideoelement-pictureinpicturewindow
++pub(crate) fn picture_in_picture_window(this: &DomNode, cx: &mut CallContext) -> WebIdlResult<Option<CppInterface>> {
++    // SAFETY: The video is a live element, which keeps its Picture-in-Picture window alive, or returns null. The
++    // window is a C++ wrappable (an EventTarget), exposed to script through its wrapper, not a WindowProxy.
++    Ok(unsafe { wrapped_cpp_object(cx, web_html_video_element_picture_in_picture_window(this.as_ptr())) })
++}
++
+ /// https://w3c.github.io/media-playback-quality/#dom-htmlvideoelement-getvideoplaybackquality
+ pub(crate) fn get_video_playback_quality(
+     this: &DomNode,
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index 2ebeb18289..45656f9d56 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -9961,6 +9961,14 @@ GC::Ref<GC::HeapVector<GC::Ref<Document>>> Document::collect_documents_to_unfull
+     return docs;
+ }
+ 
++GC::Ptr<PictureInPicture::PictureInPictureWindow> Document::picture_in_picture_window() const
++{
++    GC::Ptr<Element> element = picture_in_picture_element();
++    if (!element || !is<HTML::HTMLVideoElement>(*element))
++        return nullptr;
++    return as<HTML::HTMLVideoElement>(*element).picture_in_picture_window();
++}
++
+ void Document::set_picture_in_picture_element(GC::Ptr<Element> element)
+ {
+     if (m_picture_in_picture_element == element)
+@@ -11776,6 +11784,14 @@ Document* web_dom_document_create_for_constructor(HTML::Window* window)
+ {
+     return Document::create_for_constructor(*window).ptr();
+ }
++
++// Called by the Rust bindings of Document, see Bindings/Rust/src/dom/document.rs.
++WEB_API void* web_dom_document_picture_in_picture_window(DOM::Document const& document);
++
++WEB_API void* web_dom_document_picture_in_picture_window(DOM::Document const& document)
++{
++    return static_cast<void*>(const_cast<PictureInPicture::PictureInPictureWindow*>(document.picture_in_picture_window().ptr()));
++}
+ }
+ 
+ }
+diff --git a/Libraries/LibWeb/DOM/Document.h b/Libraries/LibWeb/DOM/Document.h
+index 7f860ad980..d9b4a499a8 100644
+--- a/Libraries/LibWeb/DOM/Document.h
++++ b/Libraries/LibWeb/DOM/Document.h
+@@ -1845,6 +1845,7 @@ public:
+     GC::Ptr<Element> retargeted_picture_in_picture_element() const;
+     bool picture_in_picture_enabled() const;
+     void exit_picture_in_picture(GC::Ref<WebIDL::Promise>);
++    GC::Ptr<PictureInPicture::PictureInPictureWindow> picture_in_picture_window() const;
+ 
+     auto& script_blocking_style_sheet_set() { return m_script_blocking_style_sheet_set; }
+     auto const& script_blocking_style_sheet_set() const { return m_script_blocking_style_sheet_set; }
+diff --git a/Libraries/LibWeb/HTML/HTMLVideoElement.cpp b/Libraries/LibWeb/HTML/HTMLVideoElement.cpp
+old mode 100644
+new mode 100755
+index 168f6aa306..40f20d51b1
+--- a/Libraries/LibWeb/HTML/HTMLVideoElement.cpp
++++ b/Libraries/LibWeb/HTML/HTMLVideoElement.cpp
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include <AK/ScopeGuard.h>
++#include <LibCore/EventLoop.h>
+ #include <LibFetch/Fetch/Infrastructure/HTTP/Requests.h>
+ #include <LibGC/Heap.h>
+ #include <LibGfx/Bitmap.h>
+@@ -31,6 +32,7 @@
+ #include <LibWeb/HTML/VideoTrackList.h>
+ #include <LibWeb/HTML/Window.h>
+ #include <LibWeb/HighResolutionTime/TimeOrigin.h>
++#include <LibWeb/PictureInPicture/PictureInPictureEvent.h>
+ #include <LibWeb/Layout/Box.h>
+ #include <LibWeb/Page/Page.h>
+ #include <LibWeb/PaintTiming/PaintTiming.h>
+@@ -62,6 +64,8 @@ extern "C" {
+ void web_html_run_video_frame_request_callbacks(HTMLVideoElement&, EnvironmentSettingsObject&, double now, VideoFrameCallbackMetadata const&);
+ // Called by Bindings/Rust/src/html/html_video_element.rs.
+ bool web_html_video_element_running_video_frame_request_callback(HTMLVideoElement&, size_t index, WebIDL::CallbackType** callback);
++// Called by the Rust bindings of HTMLVideoElement, see Bindings/Rust/src/html/html_video_element.rs.
++void* web_html_video_element_picture_in_picture_window(HTML::HTMLVideoElement&);
+ }
+ 
+ bool web_html_video_element_running_video_frame_request_callback(HTMLVideoElement& video, size_t index, WebIDL::CallbackType** callback)
+@@ -73,6 +77,12 @@ bool web_html_video_element_running_video_frame_request_callback(HTMLVideoElemen
+     return true;
+ }
+ 
++// Called by the Rust bindings of HTMLVideoElement, see Bindings/Rust/src/html/html_video_element.rs.
++void* web_html_video_element_picture_in_picture_window(HTML::HTMLVideoElement& video)
++{
++    return static_cast<void*>(const_cast<PictureInPicture::PictureInPictureWindow*>(video.picture_in_picture_window().ptr()));
++}
++
+ // NB: The video element is not to grow.
+ #if defined(AK_OS_LINUX)
+ static_assert(sizeof(HTMLVideoElement) == 944);
+@@ -515,6 +525,22 @@ void HTMLVideoElement::request_picture_in_picture(GC::Ref<WebIDL::Promise> promi
+         return;
+     }
+ 
++#if defined(AK_OS_ANDROID)
++    // Android (вариант A): в системный PiP входит сама Activity асинхронно (page_did_request_picture_in_picture ->
++    // enterPictureInPictureModeForEngine -> onPictureInPictureModeChanged(true)). Движок НЕ создаёт окно, НЕ ставит
++    // элемент, НЕ диспатчит enterpictureinpicture и НЕ резолвит промис синхронно: иначе реакция промиса (native
++    // function) исполняется внутри exec-контекста клика -> SIGABRT "a native function is called from a running
++    // execution context" (queue_global_task/deferred_invoke на Android не дают отдельного wake). Запоминаем
++    // video+промис в контроллере (промис остаётся pending) и просим UI войти; создание окна/событие/резолв
++    // приходят отдельным UI->engine IPC picture_in_picture_enter_completed -> platform_enter_completed.
++    if (controller.has_pending_platform_enter()) {
++        WebIDL::reject_promise(promise, WebIDL::InvalidStateError::create("A Picture-in-Picture request is already in progress"_utf16));
++        return;
++    }
++    m_pending_picture_in_picture_promises.append(promise);
++    controller.enqueue_platform_enter(*this, promise);
++    return;
++#else
+     // 9. Let global be this's relevant global object.
+     // NB: The controller takes the global from this when it queues its tasks.
+ 
+@@ -523,6 +549,8 @@ void HTMLVideoElement::request_picture_in_picture(GC::Ref<WebIDL::Promise> promi
+ 
+     // 11. Return p, and enqueue the following steps to doc's picture-in-picture parallel queue:
+     controller.enqueue_request(*this, promise);
++#endif
++
+ }
+ 
+ // NB: These are the checks of requestPictureInPicture() that come before the one for user activation.
+diff --git a/Libraries/LibWeb/HTML/HTMLVideoElement.idl b/Libraries/LibWeb/HTML/HTMLVideoElement.idl
+index e31b63e2d3..b349078533 100644
+--- a/Libraries/LibWeb/HTML/HTMLVideoElement.idl
++++ b/Libraries/LibWeb/HTML/HTMLVideoElement.idl
+@@ -8,6 +8,7 @@ interface HTMLVideoElement : HTMLMediaElement {
+     [CEReactions, Reflect] attribute unsigned long height;
+     readonly attribute unsigned long videoWidth;
+     readonly attribute unsigned long videoHeight;
++    [ImplementedIn=Rust] readonly attribute PictureInPictureWindow? pictureInPictureWindow;
+     [CEReactions, Reflect, URL] attribute USVString poster;
+     [CEReactions, Reflect=playsinline] attribute boolean playsInline;
+ 
+diff --git a/Libraries/LibWeb/Page/Page.h b/Libraries/LibWeb/Page/Page.h
+index 7b29123363..e2acb18b0b 100644
+--- a/Libraries/LibWeb/Page/Page.h
++++ b/Libraries/LibWeb/Page/Page.h
+@@ -970,6 +970,7 @@ public:
+     virtual void page_did_request_screen_orientation_unlock() { }
+     virtual void page_did_request_exit_fullscreen() { }
+     virtual void page_did_exit_picture_in_picture() { }
++    virtual void page_did_request_picture_in_picture(Gfx::IntSize) { }
+     virtual void page_did_change_picture_in_picture_video_size(Gfx::IntSize) { }
+     virtual void page_did_request_pointer_lock([[maybe_unused]] HTML::CrossProcessId document_id, [[maybe_unused]] bool has_transient_activation) { }
+     virtual void page_did_release_pointer_lock([[maybe_unused]] bool released_by_document) { }
+diff --git a/Libraries/LibWeb/PictureInPicture/PictureInPictureController.cpp b/Libraries/LibWeb/PictureInPicture/PictureInPictureController.cpp
+old mode 100644
+new mode 100755
+index 2e461aa068..4555018251
+--- a/Libraries/LibWeb/PictureInPicture/PictureInPictureController.cpp
++++ b/Libraries/LibWeb/PictureInPicture/PictureInPictureController.cpp
+@@ -9,6 +9,7 @@
+ #include <LibWeb/Bindings/WrapperWorld.h>
+ #include <LibWeb/DOM/Document.h>
+ #include <LibWeb/HTML/EventLoop/EventLoop.h>
++#include <LibCore/EventLoop.h>
+ #include <LibWeb/HTML/EventNames.h>
+ #include <LibWeb/HTML/HTMLVideoElement.h>
+ #include <LibWeb/HTML/LocalTraversableNavigable.h>
+@@ -38,6 +39,8 @@ void PictureInPictureController::visit_edges(Cell::Visitor& visitor)
+     visitor.visit(m_page);
+     visitor.visit(m_pending_operations);
+     visitor.visit(m_window_awaiting_open);
++    visitor.visit(m_pending_platform_enter);
++    visitor.visit(m_pending_platform_exit);
+     visitor.visit(m_open_window);
+ }
+ 
+@@ -120,6 +123,18 @@ void PictureInPictureController::process_pending_operations()
+                     return;
+                 }
+ 
++                // Вариант A (Android): выход по запросу страницы делаем двухфазным, как вход. Движок НЕ исполняет
++                // leave/сброс/резолв синхронно (exec-контекст клика -> SIGABRT "a native function is called from a
++                // running execution context"; queue_global_task/deferred_invoke на Android сливаются в тот же wake).
++                // Запоминаем document+промис в m_pending_platform_exit и просим UI выйти из системного PiP
++                // (page_did_exit_picture_in_picture). leave, сброс pictureInPictureElement/document.pictureInPictureWindow,
++                // резолв exit-промиса и закрытие окна приходят отдельным UI->engine IPC
++                // (picture_in_picture_exit_completed -> platform_exit_completed) вне exec-контекста.
++                if (has_picture_in_picture_support()) {
++                    enqueue_platform_exit(*exit.document, exit.promise);
++                    return;
++                }
++
+                 // 2. Run the exit Picture-in-Picture algorithm given this and p.
+                 run_exit_steps(exit.document, exit.promise, WindowIsOpenInUserInterface::Yes);
+             },
+@@ -288,6 +303,189 @@ void PictureInPictureController::did_open_window(Gfx::IntSize window_size)
+     process_pending_operations();
+ }
+ 
++// Вариант A (Android): системный PiP открывает сама Activity, отдельного окна-страницы нет; движок создал
++// JS-объект окна (document.pictureInPictureWindow). Регистрируем его как открытое: exit-путь
++// (run_exit_steps -> close_window) разыменовывает m_open_window и не должен падать на nullptr.
++void PictureInPictureController::platform_window_did_open(GC::Ref<PictureInPictureWindow> window, DOM::Document& document)
++{
++    if (m_open_window) {
++        auto& previous_video = m_open_window->video();
++        auto& previous_document = previous_video.document();
++
++        // AD-HOC: у каждой страницы своё окно. Когда другое окно теряет PiP, прогоняем exit для его документа.
++        if (&previous_document != &document && previous_video.is_picture_in_picture_element())
++            run_exit_steps(previous_document, nullptr, WindowIsOpenInUserInterface::No);
++        else
++            close_window(*m_open_window, WindowIsOpenInUserInterface::No);
++    }
++
++    m_open_window = window;
++}
++
++// Вариант A (Android): UI отдельным IPC (picture_in_picture_enter_completed) подтвердил, что Activity вошла
++// в системный PiP после запроса движка (page_did_request_picture_in_picture). Всё ниже выполняется в задаче от
++// этого IPC — вне exec-контекста клика, поэтому реакция промиса (native function) не исполняет abort
++// "a native function is called from a running execution context" (на Android queue_global_task/deferred_invoke
++// внутри клика не дают отдельного wake).
++void PictureInPictureController::platform_enter_completed()
++{
++    if (!m_pending_platform_enter.has_value())
++        return;
++
++    auto [video, promise] = m_pending_platform_enter.release_value();
++    auto& document = video->document();
++    auto& global_settings_object = HTML::relevant_settings_object(*video);
++
++    // 4. Let pipWindow be a new instance of PictureInPictureWindow that represents this's associated
++    //    Picture-in-Picture window.
++    auto picture_in_picture_window = PictureInPictureWindow::create_for_platform(*video, Gfx::IntSize(video->video_width(), video->video_height()));
++    video->set_picture_in_picture_window(picture_in_picture_window);
++    platform_window_did_open(picture_in_picture_window, document);
++
++    // NB: A document that stopped being fully active while the UI entered Picture-in-Picture, such as by
++    // unloading, never runs the task below, so the window would stay open without entering Picture-in-Picture.
++    // It is closed again instead.
++    if (!document.is_fully_active()) {
++        close_window(picture_in_picture_window, WindowIsOpenInUserInterface::Yes);
++        process_pending_operations();
++        return;
++    }
++
++    // 6. Queue a global task on the media element event task source given global, to perform the following steps:
++    HTML::queue_global_task(video->media_element_event_task_source(), global_settings_object, GC::create_function(GC::Heap::the(), GC::captures(*this, video, promise, picture_in_picture_window), [](auto& self, auto& video, auto& promise, auto& picture_in_picture_window) {
++        auto& document = video->document();
++
++        // NB: When the disable Picture-in-Picture steps rejected p while the window opened, it is closed again
++        //     rather than entered.
++        if (!video->take_pending_picture_in_picture_promise(promise)) {
++            self.close_window(picture_in_picture_window, WindowIsOpenInUserInterface::Yes);
++            return;
++        }
++
++        // 1. Set doc's Picture-in-Picture element to this.
++        document.set_picture_in_picture_element(video);
++
++        // 2. Append relevant settings object's origin to initiators of active Picture-in-Picture sessions.
++        // NB: Nothing reads this list, and https://github.com/w3c/picture-in-picture/issues/263 proposes its removal.
++
++        // 3. If this is fullscreenElement, then exit fullscreen.
++        // NB: The spec links "exit fullscreen" to the fully exit fullscreen algorithm. The fullscreen element is
++        //     compared before it is retargeted, so that a video in a shadow tree leaves fullscreen as well.
++        if (document.fullscreen_element().ptr() == video.ptr())
++            document.fully_exit_fullscreen();
++
++        // 4. Fire an event named enterpictureinpicture using PictureInPictureEvent at this with its bubbles attribute
++        //    initialized to true and its pictureInPictureWindow attribute initialized to Picture-in-Picture window.
++        fire_picture_in_picture_event(video, HTML::EventNames::enterpictureinpicture, picture_in_picture_window);
++
++        // 5. Resolve p with pipWindow.
++        resolve_promise(promise, picture_in_picture_window);
++    }));
++}
++
++// Вариант A (Android): в системный PiP входит сама Activity (page_did_request_picture_in_picture ->
++// platform_enter_picture_in_picture), отдельное окно-страница движок не создаёт. Движок НЕ создаёт окно и НЕ
++// резолвит промис синхронно: только запоминаем video+промис (он остаётся pending) и просим UI войти. Создание
++// окна (create_for_platform), set element, platform_window_did_open, диспатч enterpictureinpicture и резолв
++// приходят из UI отдельным IPC (picture_in_picture_enter_completed -> platform_enter_completed) — вне
++// exec-контекста клика. Двойной запрос при ещё не подтверждённом входе отклоняется (иначе перезаписали бы
++// ожидающий промис и первый навсегда остался бы pending).
++void PictureInPictureController::enqueue_platform_enter(HTML::HTMLVideoElement& video, WebIDL::Promise& promise)
++{
++    if (m_pending_platform_enter.has_value()) {
++        reject_promise_with_invalid_state_error(promise, "A Picture-in-Picture request is already in progress"_utf16);
++        return;
++    }
++
++    m_pending_platform_enter = PlatformEnter { video, promise };
++    m_page->client().page_did_request_picture_in_picture(Gfx::IntSize(video.video_width(), video.video_height()));
++}
++
++// Вариант A (Android): выход по запросу страницы (document.exitPictureInPicture). Движок НЕ исполняет leave/сброс/резолв
++// синхронно (exec-контекст клика -> SIGABRT). Запоминаем document+промис (промис остаётся pending) и просим UI выйти из
++// системного PiP. leave, сброс элемента/окна и резолв приходят отдельным UI->engine IPC
++// (picture_in_picture_exit_completed -> platform_exit_completed) вне exec-контекста. Повторный exit при ещё не
++// подтверждённом выходе отклоняется (иначе перезаписали бы ожидающий промис и первый навсегда остался бы pending).
++void PictureInPictureController::enqueue_platform_exit(DOM::Document& document, GC::Ptr<WebIDL::Promise> promise)
++{
++    if (m_pending_platform_exit.has_value()) {
++        if (promise) {
++            auto& settings_object = HTML::relevant_settings_object(document);
++            HTML::TemporaryExecutionContext execution_context { settings_object, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
++            reject_promise_with_invalid_state_error(*promise, "A Picture-in-Picture exit is already in progress"_utf16);
++        }
++        return;
++    }
++
++    if (!document.picture_in_picture_element() || !m_open_window) {
++        // Нет ни элемента, ни открытого окна (например, системный PiP уже закрылся, или документ выгружен):
++        // резолвим/отклоняем промис сразу. Это вне exec-контекста JS-вызова только для служебных путей; для
++        // JS-вызова элемент и окно есть, и мы уходим в двухфазный путь выше.
++        if (promise) {
++            auto& settings_object = HTML::relevant_settings_object(document);
++            HTML::TemporaryExecutionContext execution_context { settings_object, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
++            if (document.picture_in_picture_element())
++                WebIDL::resolve_promise(*promise);
++            else
++                reject_promise_with_invalid_state_error(*promise, "There is no Picture-in-Picture element to exit"_utf16);
++        }
++        return;
++    }
++
++    m_pending_platform_exit = PlatformExit { document, promise };
++    m_page->client().page_did_exit_picture_in_picture();
++}
++
++// Вариант A (Android): UI отдельным IPC (picture_in_picture_exit_completed) подтвердил, что Activity вышла из системного
++// PiP (после запроса движка page_did_exit_picture_in_picture или системного закрытия X/свайп/Back). Здесь — вне
++// exec-контекста — прогоняем exit-шаги: close_window (WindowIsOpenInUserInterface::No: UI уже вышла, повторно не зовём),
++// диспатч leavepictureinpicture (PictureInPictureEvent с окном), сброс pictureInPictureElement и document.pictureInPictureWindow
++// в null, резолв exit-промиса. Для системного выхода (промиса нет) — то же самое с nullptr-промисом.
++void PictureInPictureController::platform_exit_completed()
++{
++    // Вход ещё не был подтверждён (picture_in_picture_enter_completed не пришёл), а PiP уже закрылся: отклоняем
++    // ожидающий промис входа, чтобы requestPictureInPicture() не завис навсегда (зеркало window_did_close).
++    if (m_pending_platform_enter.has_value()) {
++        auto [video, promise] = m_pending_platform_enter.release_value();
++        reject_promise_with_invalid_state_error(promise, "The Picture-in-Picture window was closed before entering"_utf16);
++        video->take_pending_picture_in_picture_promise(promise);
++        return;
++    }
++
++    // Выход по запросу страницы: прогоняем exit-шаги в задаче от IPC (вне exec-контекста клика).
++    if (m_pending_platform_exit.has_value()) {
++        auto [document, promise] = m_pending_platform_exit.release_value();
++        if (document->picture_in_picture_element() && m_open_window) {
++            run_exit_steps(*document, promise, WindowIsOpenInUserInterface::No);
++        } else {
++            // Элемент/окно уже ушли (система закрыла раньше): закрываем окно, если осталось, и рассчитываемся с промисом.
++            if (m_open_window)
++                close_window(*m_open_window, WindowIsOpenInUserInterface::No);
++            if (promise) {
++                auto& settings_object = HTML::relevant_settings_object(*document);
++                HTML::TemporaryExecutionContext execution_context { settings_object, HTML::TemporaryExecutionContext::CallbacksEnabled::Yes };
++                if (document->picture_in_picture_element())
++                    WebIDL::resolve_promise(*promise);
++                else
++                    reject_promise_with_invalid_state_error(*promise, "There is no Picture-in-Picture element to exit"_utf16);
++            }
++        }
++        return;
++    }
++
++    // Системный выход (пользователь закрыл PiP, свайп/Back/X) без запроса движка: тот же путь, промиса нет,
++    // leave-событие доходит, элемент и окно сбрасываются.
++    if (m_open_window) {
++        auto& video = m_open_window->video();
++        auto& document = video.document();
++        if (document.picture_in_picture_element() && video.is_picture_in_picture_element())
++            run_exit_steps(document, nullptr, WindowIsOpenInUserInterface::No);
++        else
++            close_window(*m_open_window, WindowIsOpenInUserInterface::No);
++        return;
++    }
++}
++
+ // https://w3c.github.io/picture-in-picture/#exit-picture-in-picture-algorithm
+ // AD-HOC: This follows the overhaul proposed in https://github.com/w3c/picture-in-picture/pull/260. The current text
+ //         fires leavepictureinpicture from a separately queued task, and does not say which document to exit. See
+@@ -306,6 +504,9 @@ void PictureInPictureController::run_exit_steps(DOM::Document& document, GC::Ptr
+     close_window(*video.picture_in_picture_window(), window_is_open_in_user_interface);
+ 
+     // 4. Queue a global task on the media element event task source given global, to perform the following steps:
++    // NB: leave-событие и резолв промиса исполняются в этой задаче. На Android она приходит из UI->engine IPC
++    // (platform_exit_completed / window_did_close), т.е. вне exec-контекста клика, поэтому реакция промиса
++    // (native function) не abort'ит "a native function is called from a running execution context".
+     HTML::queue_global_task(video.media_element_event_task_source(), global_settings_object, GC::create_function(GC::Heap::the(), GC::captures(GC::Ref { document }, promise), [](auto& document, auto& promise) {
+         // 1. If doc is not fully active or doc's Picture-in-Picture element is null:
+         if (!document->is_fully_active() || !document->picture_in_picture_element()) {
+@@ -345,7 +546,10 @@ void PictureInPictureController::close_window(PictureInPictureWindow& window, Wi
+     if (window.is_open()) {
+         window.close();
+         window.video().clear_visual_clones();
+-        window.traversable().close_top_level_traversable(HTML::LocalTraversableNavigable::PromptToUnload::No);
++        // Вариант A (Android): у platform-окна траверсабл — вкладка самой страницы (отдельного окна нет),
++        // close_top_level_traversable звать нельзя (закрыл бы страницу целиком). Чистка состояния ниже.
++        if (!window.is_platform_owned() && window.has_traversable())
++            window.traversable().close_top_level_traversable(HTML::LocalTraversableNavigable::PromptToUnload::No);
+     }
+ 
+     if (m_open_window.ptr() != &window)
+@@ -382,6 +586,16 @@ void PictureInPictureController::video_size_did_change(HTML::HTMLVideoElement& v
+ 
+ void PictureInPictureController::window_did_close(bool pause_video)
+ {
++    // Вариант A (Android): UI мог закрыть окно (системный PiP / выход) до того, как пришёл
++    // picture_in_picture_enter_completed. Тогда m_open_window ещё nullptr, но у нас завис ожидающий
++    // промис входа — отклоняем его, чтобы requestPictureInPicture() не остался pending навсегда.
++    if (m_pending_platform_enter.has_value()) {
++        auto [video, promise] = m_pending_platform_enter.release_value();
++        reject_promise_with_invalid_state_error(promise, "The Picture-in-Picture window was closed before entering"_utf16);
++        video->take_pending_picture_in_picture_promise(promise);
++        return;
++    }
++
+     if (!m_open_window)
+         return;
+     // The user closed the window to stop watching its video, rather than to go back to its tab and watch it there.
+diff --git a/Libraries/LibWeb/PictureInPicture/PictureInPictureController.h b/Libraries/LibWeb/PictureInPicture/PictureInPictureController.h
+old mode 100644
+new mode 100755
+index 93779745ee..5c486e2683
+--- a/Libraries/LibWeb/PictureInPicture/PictureInPictureController.h
++++ b/Libraries/LibWeb/PictureInPicture/PictureInPictureController.h
+@@ -37,6 +37,31 @@ public:
+     void video_size_did_change(HTML::HTMLVideoElement&, Gfx::IntSize);
+     void window_did_close(bool pause_video);
+ 
++    // Вариант A (Android): системный PiP открывает сама Activity, окна-страницы нет, но движок создаёт
++    // JS-объект окна (document.pictureInPictureWindow) — регистрируем его как открытое (без player-DOM).
++    void platform_window_did_open(GC::Ref<PictureInPictureWindow>, DOM::Document&);
++
++    // Вариант A (Android): UI подтвердил отдельным IPC (picture_in_picture_enter_completed), что Activity
++    // вошла в системный PiP после запроса движка (page_did_request_picture_in_picture). Здесь — вне
++    // exec-контекста клика — создаём platform-окно, ставим элемент, platform_window_did_open, диспатчим
++    // enterpictureinpicture и резолвим промис (всё в задаче от этого IPC).
++    void platform_enter_completed();
++    // Вариант A (Android): запоминаем video+промис и просим UI войти в системный PiP. Окно/событие/резолв —
++    // только из platform_enter_completed. Промис добавляется в pending-список видео (disable-шаги могут его отклонить).
++    void enqueue_platform_enter(HTML::HTMLVideoElement&, WebIDL::Promise&);
++    bool has_pending_platform_enter() const { return m_pending_platform_enter.has_value(); }
++
++    // Вариант A (Android): выход по запросу страницы (document.exitPictureInPicture). Движок НЕ исполняет
++    // leave/сброс/резолв синхронно (это exec-контекст клика -> SIGABRT): запоминаем document+промис и просим
++    // UI выйти из системного PiP. leave, сброс элемента/окна и резолв промиса приходят из platform_exit_completed (задача от IPC).
++    void enqueue_platform_exit(DOM::Document&, GC::Ptr<WebIDL::Promise>);
++    bool has_pending_platform_exit() const { return m_pending_platform_exit.has_value(); }
++    // Вариант A (Android): UI отдельным IPC (picture_in_picture_exit_completed) подтвердил, что Activity вышла
++    // из системного PiP (после запроса движка page_did_exit_picture_in_picture или системного закрытия).
++    // Здесь — вне exec-контекста — диспатчим leavepictureinpicture (PictureInPictureEvent с окном),
++    // сбрасываем элемент и document.pictureInPictureWindow в null, резолвим exit-промис, закрываем окно.
++    void platform_exit_completed();
++
+     bool is_waiting_for_window_to_open() const { return m_window_awaiting_open.has_value(); }
+     bool has_open_window() const { return m_open_window != nullptr; }
+     GC::Ptr<PictureInPictureWindow> open_window() const { return m_open_window; }
+@@ -80,6 +105,31 @@ private:
+         void visit_edges(GC::Cell::Visitor& visitor) { visitor.visit(window); }
+     };
+ 
++    // Вариант A (Android): вход в системный PiP запрошен, но UI ещё не подтвердил (отдельный IPC).
++    struct PlatformEnter {
++        GC::Ref<HTML::HTMLVideoElement> video;
++        GC::Ref<WebIDL::Promise> promise;
++
++        void visit_edges(GC::Cell::Visitor& visitor)
++        {
++            visitor.visit(video);
++            visitor.visit(promise);
++        }
++    };
++
++    // Вариант A (Android): выход по запросу страницы запрошен, но UI ещё не подтвердил выход из системного PiP
++    // (отдельный IPC picture_in_picture_exit_completed). document+промис ждут, пока UI развернёт Activity.
++    struct PlatformExit {
++        GC::Ref<DOM::Document> document;
++        GC::Ptr<WebIDL::Promise> promise;
++
++        void visit_edges(GC::Cell::Visitor& visitor)
++        {
++            visitor.visit(document);
++            visitor.visit(promise);
++        }
++    };
++
+     using Operation = Variant<Request, Exit, CloseWindow, UserInterfaceClosedWindow>;
+ 
+     struct WindowAwaitingOpen {
+@@ -106,6 +156,8 @@ private:
+ 
+     Vector<Operation> m_pending_operations;
+     Optional<WindowAwaitingOpen> m_window_awaiting_open;
++    Optional<PlatformEnter> m_pending_platform_enter;
++    Optional<PlatformExit> m_pending_platform_exit;
+ 
+     GC::Ptr<PictureInPictureWindow> m_open_window;
+ };
+diff --git a/Libraries/LibWeb/PictureInPicture/PictureInPictureDocumentExtensions.idl b/Libraries/LibWeb/PictureInPicture/PictureInPictureDocumentExtensions.idl
+index a6caea4baf..138911b699 100644
+--- a/Libraries/LibWeb/PictureInPicture/PictureInPictureDocumentExtensions.idl
++++ b/Libraries/LibWeb/PictureInPicture/PictureInPictureDocumentExtensions.idl
+@@ -1,6 +1,7 @@
+ // https://w3c.github.io/picture-in-picture/#document-extensions
+ partial interface Document {
+     [ImplementedIn=Rust] readonly attribute boolean pictureInPictureEnabled;
++    [ImplementedIn=Rust] readonly attribute PictureInPictureWindow? pictureInPictureWindow;
+ 
+     [CreatesPromise, ImplementedIn=Rust, NewObject] Promise<undefined> exitPictureInPicture();
+ };
+diff --git a/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.cpp b/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.cpp
+old mode 100644
+new mode 100755
+index bf0fdd1c70..521345547b
+--- a/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.cpp
++++ b/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.cpp
+@@ -21,6 +21,12 @@ GC::Ref<PictureInPictureWindow> PictureInPictureWindow::create(HTML::HTMLVideoEl
+     return GC::Heap::the().allocate<PictureInPictureWindow>(video, size, traversable);
+ }
+ 
++// Вариант A (Android): системный PiP — сама Activity, отдельного траверсабла у окна нет; JS-объект окна нужен.
++GC::Ref<PictureInPictureWindow> PictureInPictureWindow::create_for_platform(HTML::HTMLVideoElement& video, Gfx::IntSize size)
++{
++    return GC::Heap::the().allocate<PictureInPictureWindow>(video, size, true);
++}
++
+ // When instantiated, an instance of PictureInPictureWindow has its state set to opened.
+ PictureInPictureWindow::PictureInPictureWindow(HTML::HTMLVideoElement& video, Gfx::IntSize size, HTML::LocalTraversableNavigable& traversable)
+     : m_video(video)
+@@ -29,13 +35,22 @@ PictureInPictureWindow::PictureInPictureWindow(HTML::HTMLVideoElement& video, Gf
+ {
+ }
+ 
++// Вариант A: окно без собственного траверсабла (traversable пуст), lifecycle закрывается только в контроллере.
++PictureInPictureWindow::PictureInPictureWindow(HTML::HTMLVideoElement& video, Gfx::IntSize size, bool platform_owned)
++    : m_video(video)
++    , m_size(size)
++    , m_platform_owned(platform_owned)
++{
++}
++
+ PictureInPictureWindow::~PictureInPictureWindow() = default;
+ 
+ void PictureInPictureWindow::visit_edges(Cell::Visitor& visitor)
+ {
+     Base::visit_edges(visitor);
+     visitor.visit(m_video);
+-    visitor.visit(m_traversable);
++    if (m_traversable.has_value())
++        visitor.visit(*m_traversable);
+ }
+ 
+ GC::Ptr<Bindings::Wrappable> PictureInPictureWindow::relevant_global_impl() const
+diff --git a/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.h b/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.h
+old mode 100644
+new mode 100755
+index 23b8a9e96f..fa7ea84b65
+--- a/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.h
++++ b/Libraries/LibWeb/PictureInPicture/PictureInPictureWindow.h
+@@ -6,6 +6,7 @@
+ 
+ #pragma once
+ 
++#include <AK/Optional.h>
+ #include <LibGfx/Size.h>
+ #include <LibWeb/DOM/EventTarget.h>
+ #include <LibWeb/Forward.h>
+@@ -14,25 +15,33 @@
+ namespace Web::PictureInPicture {
+ 
+ // https://w3c.github.io/picture-in-picture/#interface-picture-in-picture-window
+-class PictureInPictureWindow final : public DOM::EventTarget {
++class WEB_API PictureInPictureWindow final : public DOM::EventTarget {
+     WEB_WRAPPABLE(PictureInPictureWindow, DOM::EventTarget);
+     GC_DECLARE_ALLOCATOR(PictureInPictureWindow);
+ 
+ public:
+     [[nodiscard]] static GC::Ref<PictureInPictureWindow> create(HTML::HTMLVideoElement&, Gfx::IntSize, HTML::LocalTraversableNavigable&);
++    // Вариант A (Android): отдельное окно-страница движок не создаёт (в системный PiP уходит сама Activity),
++    // но JS-объект окна движку нужен (document.pictureInPictureWindow, exit-путь разыменовывает окно).
++    [[nodiscard]] static GC::Ref<PictureInPictureWindow> create_for_platform(HTML::HTMLVideoElement&, Gfx::IntSize);
+ 
+     virtual ~PictureInPictureWindow() override;
+ 
+     HTML::HTMLVideoElement& video() const { return m_video; }
+-    HTML::LocalTraversableNavigable& traversable() const { return m_traversable; }
++    bool has_traversable() const { return m_traversable.has_value(); }
++    HTML::LocalTraversableNavigable& traversable() const { return *m_traversable; }
+ 
+     bool is_open() const { return m_state == State::Opened; }
++    bool is_platform_owned() const { return m_platform_owned; }
+     Gfx::IntSize size() const { return m_size; }
+     void set_size(Gfx::IntSize size) { m_size = size; }
+     void close();
+ 
+ private:
+-    PictureInPictureWindow(HTML::HTMLVideoElement&, Gfx::IntSize, HTML::LocalTraversableNavigable&);
++    // Для пути с отдельным окном (upstream): окно показывает траверсабл своей страницы.
++    explicit PictureInPictureWindow(HTML::HTMLVideoElement&, Gfx::IntSize, HTML::LocalTraversableNavigable&);
++    // Вариант A (Android): без собственного траверсабла (в системный PiP уходит Activity страницы).
++    explicit PictureInPictureWindow(HTML::HTMLVideoElement&, Gfx::IntSize, bool platform_owned);
+ 
+     virtual void visit_edges(Cell::Visitor&) override;
+     virtual GC::Ptr<Bindings::Wrappable> relevant_global_impl() const override;
+@@ -43,9 +52,11 @@ private:
+     };
+ 
+     GC::Ref<HTML::HTMLVideoElement> m_video;
+-    GC::Ref<HTML::LocalTraversableNavigable> m_traversable;
++    Optional<GC::Ref<HTML::LocalTraversableNavigable>> m_traversable;
+     Gfx::IntSize m_size;
+     State m_state { State::Opened };
++    // true у platform-окна (Android): close_window не закрывает траверсабл — это вкладка самой страницы, не отдельное окно.
++    bool m_platform_owned { false };
+ };
+ 
+ }
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index 4dfebda725..6fbc5a789d 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -228,6 +228,13 @@ Application::Application(Optional<ByteString> ladybird_binary_path)
+ 
+ void Application::set_media_session_platform_backend(OwnPtr<MediaSessionPlatformBackend> backend)
+ {
++    if (backend) {
++        // Кнопки уведомления/локскрина/гарнитуры приходят в MediaSessionBackendAndroid через JNI;
++        // дальше их нужно отдать активной медиа-сессии страницы.
++        backend->on_action = [this](Web::Bindings::MediaSessionAction action, Optional<double> seek_offset, Optional<double> seek_time, Optional<bool> fast_seek) {
++            m_media_session_coordinator.handle_action(action, seek_offset, seek_time, fast_seek);
++        };
++    }
+     m_media_session_coordinator.set_platform_backend(move(backend));
+ }
+ 
+@@ -2326,6 +2333,7 @@ ErrorOr<void> Application::launch_compositor_process()
+     auto presentation = presentation_or_error.release_value();
+     auto transport = TRY(presentation.take_handle().create_transport());
+     m_compositor_presentation_client = adopt_ref(*new CompositorPresentationClient(move(transport)));
++
+     m_compositor_presentation_id = presentation.presentation_id();
+     m_compositor_presentation_client->async_set_scrollbar_track_press_jumps(platform_scrollbar_track_press_jumps());
+     platform_scrollbar_visibility_changed();
+@@ -2343,6 +2351,12 @@ ErrorOr<void> Application::launch_compositor_process()
+     return {};
+ }
+ 
++void Application::set_compositor_video_only_mode(bool enabled)
++{
++    if (m_compositor_presentation_client)
++        m_compositor_presentation_client->set_video_only_mode(enabled);
++}
++
+ void Application::compositor_reported_gpu_device(CompositorGpuDevice device)
+ {
+     auto previous_device = exchange(m_compositor_gpu_device, device);
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+old mode 100644
+new mode 100755
+index 81a5a1caa9..8cfd55d121
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -175,6 +175,11 @@ public:
+     virtual Vector<u64> platform_presentation_drm_format_modifiers() const { return {}; }
+ 
+     virtual OwnPtr<PictureInPictureWindow> create_picture_in_picture_window(WebContentPage& requesting_page, CanonicalTraversable&, Gfx::IntSize video_size);
++    // Платформы без собственного окна PiP (Android: в PiP уходит сама Activity) сообщают системе войти/выйти.
++    virtual void platform_enter_picture_in_picture(Gfx::IntSize) { }
++    virtual void platform_exit_picture_in_picture() { }
++    // Вариант A (Android): заглушка окна для движка БЕЗ системного входа (вход — только platform_enter).
++    virtual OwnPtr<PictureInPictureWindow> create_platform_picture_in_picture_window(Gfx::IntSize) { return {}; }
+ 
+     // The platform's notification support; the NotificationManager asks once, the first time a page shows one.
+     virtual NonnullOwnPtr<NotificationBackend> create_notification_backend();
+@@ -265,6 +270,7 @@ public:
+     MediaSessionCoordinator& media_session_coordinator() { return m_media_session_coordinator; }
+     virtual OwnPtr<MediaSessionPlatformBackend> create_media_session_platform_backend();
+     void set_media_session_platform_backend(OwnPtr<MediaSessionPlatformBackend>);
++    void set_compositor_video_only_mode(bool enabled);
+ 
+     Web::PageId allocate_page_id();
+     Web::HTML::CrossProcessIdAllocator allocate_cross_process_id_allocator();
+diff --git a/Libraries/LibWebView/CompositorPresentationClient.h b/Libraries/LibWebView/CompositorPresentationClient.h
+index 93374bc390..4ed41f078c 100644
+--- a/Libraries/LibWebView/CompositorPresentationClient.h
++++ b/Libraries/LibWebView/CompositorPresentationClient.h
+@@ -34,6 +34,8 @@ public:
+     // The frame the context shows, scaled down to fit within the size given. None if it has no frame, or if the
+     // Compositor goes away first.
+     void take_frame_snapshot(Web::CompositorContextId, FrameSnapshotCallback);
++    // PiP variant A: ask the compositor to draw only the active video frame (letterboxed) for the presented context.
++    void set_video_only_mode(bool enabled) { async_set_video_only_mode(enabled); }
+     void fail_pending_frame_snapshots();
+ 
+ private:
+diff --git a/Libraries/LibWebView/PictureInPictureManager.cpp b/Libraries/LibWebView/PictureInPictureManager.cpp
+old mode 100644
+new mode 100755
+index 5c78589ca6..29996d82fd
+--- a/Libraries/LibWebView/PictureInPictureManager.cpp
++++ b/Libraries/LibWebView/PictureInPictureManager.cpp
+@@ -60,6 +60,61 @@ String PictureInPictureManager::open_window(WebContentPage& requesting_page, Can
+     return opened_window.handle();
+ }
+ 
++// Вариант A (Android): системный PiP открывает Activity, отдельного окна-страницы нет; движок создал
++// JS-окно. Регистрируем заглушку за страницей, чтобы close_all_windows/close_window доходили до движка
++// (async_picture_in_picture_window_did_close). Запись одна на страницу; повторный request заменяет заглушку.
++void PictureInPictureManager::register_platform_window(WebContentPage& page, NonnullOwnPtr<PictureInPictureWindow> window)
++{
++    if (auto index = index_of_window_for(page); index.has_value()) {
++        m_windows[*index].window = move(window);
++        m_windows[*index].platform_owned = true;
++        return;
++    }
++    m_windows.append({ page, {}, {}, move(window), true });
++    m_active_platform_page = page;
++}
++
++// Вариант A (Android): onPictureInPictureModeChanged(false) — Activity вышла из системного PiP (после запроса
++// движка page_did_exit_picture_in_picture или системного закрытия X/свайп/Back). Сообщаем движку отдельным IPC
++// (picture_in_picture_exit_completed) — вне exec-контекста клика он диспатчит leavepictureinpicture, сбросит
++// pictureInPictureElement/document.pictureInPictureWindow и резолвит exit-промис. Здесь же убираем платформенную
++// заглушку окна на стороне UI. close_all_windows() выше не звать: он шлёт window_did_close и в /open_window
++// движка и в UI-заглушке спутает двухфазный выход (двойной leave/сброс).
++void PictureInPictureManager::platform_exit_completed()
++{
++    static bool completing = false;
++    if (completing)
++        return;
++    completing = true;
++    // Страница могла быть уже убрана из m_windows (did_exit_picture_in_picture -> close_window ретайрит
++    // заглушку до того, как система дошлёт onPictureInPictureModeChanged(false)), поэтому шлём IPC по
++    // сохранённой на время PiP-сессии странице.
++    auto page = m_active_platform_page;
++    m_active_platform_page = nullptr;
++    for (size_t index = m_windows.size(); index-- > 0;) {
++        if (m_windows[index].platform_owned) {
++            retire_window(index);
++        }
++    }
++    // Защита: страница могла закрыться до того, как система дошла до onPictureInPictureModeChanged(false).
++    if (page && page->is_open())
++        page->async_picture_in_picture_exit_completed();
++    completing = false;
++}
++
++void PictureInPictureManager::platform_enter_completed()
++{
++    // Android: onPictureInPictureModeChanged(true) — Activity действительно вошла в системный PiP после запроса
++    // движка. Сообщаем движку отдельным IPC (вне exec-контекста клика): он создаёт platform-окно, ставит элемент,
++    // диспатчит enterpictureinpicture и резолвит промис. Платформенную заглушку регистрирует did_request_picture_in_picture.
++    for (auto const& entry : m_windows) {
++        if (entry.platform_owned && entry.page->is_open()) {
++            entry.page->async_picture_in_picture_enter_completed();
++            return;
++        }
++    }
++}
++
+ void PictureInPictureManager::close_window(WebContentPage& page)
+ {
+     if (auto index = index_of_window_for(page); index.has_value())
+@@ -77,6 +132,20 @@ void PictureInPictureManager::close_window_and_its_page(WebContentPage& page)
+     retire_window(*index);
+ }
+ 
++void PictureInPictureManager::close_all_windows()
++{
++    m_active_platform_page = nullptr;
++    // The system closed PiP (user tapped X or Activity.exitPictureInPictureMode): tell the engine each open
++    // window is gone (window_did_close -> fire leavepictureinpicture and clear the picture-in-picture element).
++    // Windows live in m_windows one per page, so close them one by one (window_did_close removes it from the list).
++    while (!m_windows.is_empty()) {
++        auto& window = m_windows.last().window;
++        window_did_close(*window, PictureInPictureWindow::VideoKeepsPlaying::No);
++        if (m_windows.is_empty() || m_windows.last().window.ptr() == window.ptr())
++            break;
++    }
++}
++
+ void PictureInPictureManager::video_size_did_change(WebContentPage& page, Gfx::IntSize video_size)
+ {
+     if (auto index = index_of_window_for(page); index.has_value())
+diff --git a/Libraries/LibWebView/PictureInPictureManager.h b/Libraries/LibWebView/PictureInPictureManager.h
+old mode 100644
+new mode 100755
+index 7a727abe2a..2c98fb9558
+--- a/Libraries/LibWebView/PictureInPictureManager.h
++++ b/Libraries/LibWebView/PictureInPictureManager.h
+@@ -32,10 +32,30 @@ public:
+ 
+     // Returns the window's handle, or an empty string when no window could be opened.
+     String open_window(WebContentPage& requesting_page, CanonicalNavigable& requesting_navigable, CanonicalTraversable&, Gfx::IntSize video_size);
++    // Вариант A (Android): системный PiP открывает Activity; отдельного окна-страницы нет, но движок
++    // создал JS-окно и ждёт маршрутизации выхода. Регистрируем заглушку-окно за страницей, чтобы
++    // close_all_windows / close_window реально передавали window_did_close в движок.
++    void register_platform_window(WebContentPage&, NonnullOwnPtr<PictureInPictureWindow>);
+     void close_window(WebContentPage&);
+     void close_window_and_its_page(WebContentPage&);
+     void video_size_did_change(WebContentPage&, Gfx::IntSize);
+ 
++    // Android: система сообщила (onPictureInPictureModeChanged(true)), что Activity вошла в системный PiP после
++    // запроса движка (page_did_request_picture_in_picture). Сообщаем движку отдельным IPC
++    // (picture_in_picture_enter_completed) — он создаёт JS-окно, диспатчит enterpictureinpicture и резолвит промис.
++    void platform_enter_completed();
++
++    // Android: система сообщила (onPictureInPictureModeChanged(false)), что Activity вышла из системного PiP
++    // (после запроса движка page_did_exit_picture_in_picture или системного закрытия X/свайп/Back). Сообщаем
++    // движку отдельным IPC (picture_in_picture_exit_completed) — вне exec-контекста клика он диспатчит
++    // leavepictureinpicture, сбросит pictureInPictureElement/document.pictureInPictureWindow и резолвит
++    // exit-промис — и убираем платформенную заглушку окна на стороне UI.
++    void platform_exit_completed();
++
++    // Системный PiP закрылся (пользователь нажал «Закрыть», Activity вышла из PiP): сообщаем движку,
++    // что окна больше нет (fire leavepictureinpicture, сброс элемента).
++    void close_all_windows();
++
+     // Windows need the application to be destroyed, and this manager outlives it, so the application ends them first.
+     void destroy_all_windows();
+ 
+@@ -50,6 +70,8 @@ private:
+         NonnullOwnPtr<PictureInPictureWindow> window;
+ 
+         bool document_is_active() const;
++        // Вариант A (Android): заглушка системного PiP-окна.
++        bool platform_owned { false };
+     };
+ 
+     Optional<size_t> index_of_window_for(WebContentPage const&) const;
+@@ -61,6 +83,10 @@ private:
+     Vector<Window> m_windows;
+     Vector<NonnullOwnPtr<PictureInPictureWindow>> m_retired_windows;
+     Vector<NonnullOwnPtr<PictureInPictureWindow>> m_closed_windows;
++
++    // Android: страница, у которой открыт системный PiP (запомнена на время жизни PiP-сессии,
++    // чтобы подтверждение выхода дошло до движка и после того, как заглушка окна убрана из m_windows).
++    RefPtr<WebContentPage> m_active_platform_page;
+ };
+ 
+ }
+diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
+old mode 100644
+new mode 100755
+index e4ca957ddb..c3d47b07e8
+--- a/Libraries/LibWebView/WebContentPage.cpp
++++ b/Libraries/LibWebView/WebContentPage.cpp
+@@ -1755,9 +1755,20 @@ void WebContentPage::did_release_pointer_lock(bool released_by_document)
+         view->release_pointer_lock({}, *this, released_by_document);
+ }
+ 
++void WebContentPage::did_request_picture_in_picture(Gfx::IntSize video_size)
++{
++    // Android: движок просит войти в системный PiP (requestPictureInPicture() страницы). Отдельного окна не создаём.
++    WebView::Application::the().platform_enter_picture_in_picture(video_size);
++    // Вариант A: движок создал JS-окно; регистрируем заглушку в менеджере, чтобы выход (UI close_all_windows
++    // или engine->UI did_exit_picture_in_picture) доходил до движка (window_did_close -> exit-шаги).
++    if (auto window = WebView::Application::the().create_platform_picture_in_picture_window(video_size))
++        PictureInPictureManager::the().register_platform_window(*this, window.release_nonnull());
++}
++
+ void WebContentPage::did_exit_picture_in_picture()
+ {
+     PictureInPictureManager::the().close_window(*this);
++    WebView::Application::the().platform_exit_picture_in_picture();
+ }
+ 
+ void WebContentPage::did_change_picture_in_picture_video_size(Gfx::IntSize video_size)
+diff --git a/Libraries/LibWebView/WebContentPage.h b/Libraries/LibWebView/WebContentPage.h
+index 924a2e16f9..f5c966fbb6 100644
+--- a/Libraries/LibWebView/WebContentPage.h
++++ b/Libraries/LibWebView/WebContentPage.h
+@@ -338,6 +338,7 @@ private:
+     virtual void did_request_pointer_lock(Web::HTML::CrossProcessId document_id, bool has_transient_activation) override;
+     virtual void did_release_pointer_lock(bool released_by_document) override;
+     virtual void did_exit_picture_in_picture() override;
++    virtual void did_request_picture_in_picture(Gfx::IntSize video_size) override;
+     virtual void did_change_picture_in_picture_video_size(Gfx::IntSize video_size) override;
+     virtual void did_change_picture_in_picture_player_controls_visibility(bool shown) override;
+     virtual void did_request_file(ByteString path, i32 request_id) override;
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 78903d903a..683833d176 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -4161,6 +4161,18 @@ void ConnectionFromClient::did_open_picture_in_picture_window(Web::PageId page_i
+         page->page().picture_in_picture_controller().did_open_window(window_size);
+ }
+ 
++void ConnectionFromClient::picture_in_picture_enter_completed(Web::PageId page_id)
++{
++    if (auto page = this->page(page_id); page.has_value())
++        page->page().picture_in_picture_controller().platform_enter_completed();
++}
++
++void ConnectionFromClient::picture_in_picture_exit_completed(Web::PageId page_id)
++{
++    if (auto page = this->page(page_id); page.has_value())
++        page->page().picture_in_picture_controller().platform_exit_completed();
++}
++
+ void ConnectionFromClient::picture_in_picture_window_did_resize(Web::PageId page_id, Gfx::IntSize window_size)
+ {
+     if (auto page = this->page(page_id); page.has_value())
+diff --git a/Services/WebContent/ConnectionFromClient.h b/Services/WebContent/ConnectionFromClient.h
+index 08244671d4..d0dc38dbf7 100644
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -398,6 +398,8 @@ private:
+     virtual void set_has_picture_in_picture_support(Web::PageId page_id, bool has_support) override;
+     virtual void set_offers_to_trust_certificates(Web::PageId page_id, bool self_signed, bool invalid) override;
+     virtual void did_open_picture_in_picture_window(Web::PageId page_id, Gfx::IntSize window_size) override;
++    virtual void picture_in_picture_enter_completed(Web::PageId page_id) override;
++    virtual void picture_in_picture_exit_completed(Web::PageId page_id) override;
+     virtual void picture_in_picture_window_did_resize(Web::PageId page_id, Gfx::IntSize window_size) override;
+     virtual void picture_in_picture_window_did_close(Web::PageId page_id, bool pause_video) override;
+     virtual void set_picture_in_picture_window_controls_in_use(Web::PageId page_id, bool in_use) override;
+diff --git a/Services/WebContent/PageClient.cpp b/Services/WebContent/PageClient.cpp
+index 8a2d51c0ce..c8b1752c6b 100644
+--- a/Services/WebContent/PageClient.cpp
++++ b/Services/WebContent/PageClient.cpp
+@@ -1143,6 +1143,11 @@ void PageClient::page_did_exit_picture_in_picture()
+     client().async_did_exit_picture_in_picture(m_id);
+ }
+ 
++void PageClient::page_did_request_picture_in_picture(Gfx::IntSize video_size)
++{
++    client().async_did_request_picture_in_picture(m_id, video_size);
++}
++
+ void PageClient::page_did_change_picture_in_picture_video_size(Gfx::IntSize video_size)
+ {
+     client().async_did_change_picture_in_picture_video_size(m_id, video_size);
+diff --git a/Services/WebContent/PageClient.h b/Services/WebContent/PageClient.h
+index 426bb5098a..2a577b4aff 100644
+--- a/Services/WebContent/PageClient.h
++++ b/Services/WebContent/PageClient.h
+@@ -281,6 +281,7 @@ private:
+     virtual void page_did_request_pointer_lock(Web::HTML::CrossProcessId document_id, bool has_transient_activation) override;
+     virtual void page_did_release_pointer_lock(bool released_by_document) override;
+     virtual void page_did_exit_picture_in_picture() override;
++    virtual void page_did_request_picture_in_picture(Gfx::IntSize) override;
+     virtual void page_did_change_picture_in_picture_video_size(Gfx::IntSize) override;
+     virtual void page_did_change_picture_in_picture_player_controls_visibility(bool shown) override;
+     virtual void page_did_enter_tooltip_area(ByteString const&) override;
+diff --git a/Services/WebContent/WebContentClient.ipc b/Services/WebContent/WebContentClient.ipc
+index 7b312d8038..aaafdd3d14 100644
+--- a/Services/WebContent/WebContentClient.ipc
++++ b/Services/WebContent/WebContentClient.ipc
+@@ -250,6 +250,7 @@ endpoint WebContentClient routed by Web::PageId page_id
+     did_request_pointer_lock(Web::PageId page_id, Web::HTML::CrossProcessId document_id, bool has_transient_activation) =|
+     did_release_pointer_lock(Web::PageId page_id, bool released_by_document) =|
+     did_exit_picture_in_picture(Web::PageId page_id) =|
++    did_request_picture_in_picture(Web::PageId page_id, Gfx::IntSize video_size) =|
+     did_change_picture_in_picture_video_size(Web::PageId page_id, Gfx::IntSize video_size) =|
+     did_change_picture_in_picture_player_controls_visibility(Web::PageId page_id, bool shown) =|
+     did_request_file(Web::PageId page_id, ByteString path, i32 request_id) =|
+diff --git a/Services/WebContent/WebContentServer.ipc b/Services/WebContent/WebContentServer.ipc
+index 9027842026..792abfea4d 100644
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -372,6 +372,8 @@ endpoint WebContentServer routed by Web::PageId page_id
+     set_has_picture_in_picture_support(Web::PageId page_id, bool has_support) =|
+     set_offers_to_trust_certificates(Web::PageId page_id, bool self_signed, bool invalid) =|
+     did_open_picture_in_picture_window(Web::PageId page_id, Gfx::IntSize window_size) =|
++    picture_in_picture_enter_completed(Web::PageId page_id) =|
++    picture_in_picture_exit_completed(Web::PageId page_id) =|
+     picture_in_picture_window_did_resize(Web::PageId page_id, Gfx::IntSize window_size) =|
+     picture_in_picture_window_did_close(Web::PageId page_id, bool pause_video) =|
+     set_picture_in_picture_window_controls_in_use(Web::PageId page_id, bool in_use) =|
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index 7fc04e2a43..092131b37a 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -1,4 +1,5 @@
+ add_library(ladybird SHARED
++    src/main/cpp/AndroidPictureInPictureWindow.cpp
+     src/main/cpp/LadybirdActivity.cpp
+     src/main/cpp/WebViewImplementationNative.cpp
+     src/main/cpp/GeolocationProviderAndroid.cpp
+diff --git a/UI/Android/src/main/cpp/AndroidPictureInPictureWindow.cpp b/UI/Android/src/main/cpp/AndroidPictureInPictureWindow.cpp
+new file mode 100755
+index 0000000000..a7841262fa
+--- /dev/null
++++ b/UI/Android/src/main/cpp/AndroidPictureInPictureWindow.cpp
+@@ -0,0 +1,20 @@
++#include "AndroidPictureInPictureWindow.h"
++
++// JNI-доводка aspect ratio системного PiP Activity (file scope; определение в LadybirdActivity.cpp).
++void update_picture_in_picture_params_for_engine(Gfx::IntSize);
++
++namespace Ladybird {
++
++AndroidPictureInPictureWindow::AndroidPictureInPictureWindow(Gfx::IntSize video_size)
++    : m_size(move(video_size))
++{
++}
++
++void AndroidPictureInPictureWindow::set_video_size(Gfx::IntSize video_size)
++{
++    m_size = move(video_size);
++    // Системный PiP уже открыт: доводим aspect ratio (video_size_did_change страницы).
++    update_picture_in_picture_params_for_engine(m_size);
++}
++
++}
+diff --git a/UI/Android/src/main/cpp/AndroidPictureInPictureWindow.h b/UI/Android/src/main/cpp/AndroidPictureInPictureWindow.h
+new file mode 100755
+index 0000000000..a220cc7099
+--- /dev/null
++++ b/UI/Android/src/main/cpp/AndroidPictureInPictureWindow.h
+@@ -0,0 +1,24 @@
++#pragma once
++
++#include <LibWebView/PictureInPictureWindow.h>
++
++namespace Ladybird {
++
++// Android-сторона Picture-in-Picture: реального отдельного окна нет (в PiP уходит сама Activity),
++// поэтому это заглушка, которая держит движок в уверенности, что окно открыто: размер и handle
++// уходят в engine через PictureInPictureManager::open_window -> async_did_open_picture_in_picture_window,
++// а в системный PiP Activity входит через JNI (enter/exit делает LadybirdActivity).
++class AndroidPictureInPictureWindow final : public WebView::PictureInPictureWindow {
++public:
++    explicit AndroidPictureInPictureWindow(Gfx::IntSize video_size);
++
++    virtual Gfx::IntSize size() const override { return m_size; }
++    virtual String handle() const override { return "android-pip"_string; }
++    virtual void hide() override { }
++    virtual void set_video_size(Gfx::IntSize video_size) override;
++
++private:
++    Gfx::IntSize m_size;
++};
++
++}
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+old mode 100644
+new mode 100755
+index e4e23c9ba0..cc4540e0ad
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -22,7 +22,9 @@
+ #include <LibCore/System.h>
+ #include <LibCore/Timer.h>
+ #include <LibFileSystem/FileSystem.h>
++#include "AndroidPictureInPictureWindow.h"
+ #include <LibWebView/Application.h>
++#include <LibWebView/PictureInPictureManager.h>
+ #include <LibCore/GeolocationProvider.h>
+ #include "GeolocationProviderAndroid.h"
+ #include "NotificationBackendAndroid.h"
+@@ -48,6 +50,11 @@ static RefPtr<Core::WeakEventLoopReference> s_main_event_loop;
+ // заново ставить EventLoopManager (иначе VERIFY(did_install) и падение).
+ static bool s_initialized { false };
+ static jobject s_java_instance;
++static jmethodID s_enter_picture_in_picture_mode_method;
++static jmethodID s_exit_picture_in_picture_mode_method;
++static jmethodID s_update_picture_in_picture_params_method;
++
++void exit_picture_in_picture_for_engine();
+ static jmethodID s_schedule_event_loop_method;
+ // Внешние ссылки (tel:, mailto:, market:, tg:, intent://) открываем через Android Intent.
+ static jmethodID s_open_external_url_method;
+@@ -117,6 +124,19 @@ public:
+     }
+ };
+ 
++void exit_picture_in_picture_for_engine()
++{
++    if (!s_java_instance || !s_exit_picture_in_picture_mode_method)
++        return;
++    Ladybird::JavaEnvironment env(global_vm);
++    env.get()->CallVoidMethod(s_java_instance, s_exit_picture_in_picture_mode_method);
++    if (env.get()->ExceptionCheck())
++        env.get()->ExceptionClear();
++}
++
++void enter_picture_in_picture_for_engine(Gfx::IntSize video_size);
++void update_picture_in_picture_params_for_engine(Gfx::IntSize video_size);
++
+ class Application : public WebView::Application {
+     WEB_VIEW_APPLICATION(Application);
+ 
+@@ -130,6 +150,37 @@ public:
+ private:
+     virtual bool should_coordinate_browser_process() const override { return false; }
+ 
++    // Системный Picture-in-Picture у Activity включён в манифесте (android:supportsPictureInPicture),
++    // значит страница может просить PiP: Document.pictureInPictureEnabled == true, а запрос
++    // requestPictureInPicture() доводим до Activity.enterPictureInPictureMode (см. create_picture_in_picture_window).
++    virtual bool supports_picture_in_picture() const override { return true; }
++
++    // Запрос страницы PiP -> системный PiP Activity (движок не создаёт отдельного окна на Android).
++    virtual void platform_enter_picture_in_picture(Gfx::IntSize video_size) override
++    {
++        enter_picture_in_picture_for_engine(video_size);
++    }
++
++    // Выход по запросу страницы (document.exitPictureInPicture) -> закрываем системное PiP-окно.
++    virtual void platform_exit_picture_in_picture() override
++    {
++        exit_picture_in_picture_for_engine();
++    }
++
++    // Вариант A: движку нужна заглушка окна (document.pictureInPictureWindow, маршрутизация выхода),
++    // системный вход выполняет ТОЛЬКО platform_enter_picture_in_picture (ниже двойного входа нет).
++    virtual OwnPtr<WebView::PictureInPictureWindow> create_platform_picture_in_picture_window(Gfx::IntSize video_size) override
++    {
++        return make<Ladybird::AndroidPictureInPictureWindow>(video_size);
++    }
++
++    // Upstream-путь (did_request_new_web_view с PiP-хинтами) на Android не используется (Android-ветка в
++    // HTMLVideoElement::request_picture_in_picture его не зовёт): возвращаем заглушку без системного входа.
++    virtual OwnPtr<WebView::PictureInPictureWindow> create_picture_in_picture_window(WebView::WebContentPage&, WebView::CanonicalTraversable&, Gfx::IntSize video_size) override
++    {
++        return make<Ladybird::AndroidPictureInPictureWindow>(video_size);
++    }
++
+     // Android присылает прокрутку шагами жеста, но momentum-событий не шлёт:
+     // пусть инерцию после конца жеста синтезирует композитор.
+     virtual bool platform_reports_scroll_momentum() const override { return false; }
+@@ -223,6 +274,8 @@ Application::~Application()
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv*, jobject, jstring, jstring, jobject, jstring);
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LadybirdActivity_nativeOnPictureInPictureModeChanged(JNIEnv*, jobject, jboolean);
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject thiz, jstring resource_dir, jstring tag_name, jobject timer_service, jstring user_dir)
+@@ -296,6 +349,15 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     s_java_instance = env->NewGlobalRef(thiz);
+     jclass clazz = env->GetObjectClass(s_java_instance);
+     VERIFY(clazz);
++    s_enter_picture_in_picture_mode_method = env->GetMethodID(clazz, "enterPictureInPictureModeForEngine", "(II)V");
++    s_exit_picture_in_picture_mode_method = env->GetMethodID(clazz, "exitPictureInPictureModeForEngine", "()V");
++    s_update_picture_in_picture_params_method = env->GetMethodID(clazz, "updatePictureInPictureParamsForEngine", "(II)V");
++    if (!s_update_picture_in_picture_params_method)
++        env->ExceptionClear();
++    if (!s_exit_picture_in_picture_mode_method)
++        env->ExceptionClear();
++    if (!s_enter_picture_in_picture_mode_method)
++        env->ExceptionClear();
+     s_schedule_event_loop_method = env->GetMethodID(clazz, "scheduleEventLoop", "()V");
+     VERIFY(s_schedule_event_loop_method);
+ 
+@@ -396,6 +458,67 @@ Java_tech_tenlux_ladybird_LadybirdActivity_disposeNativeCode(JNIEnv*, jobject /*
+ }
+ 
+ 
++void enter_picture_in_picture_for_engine(Gfx::IntSize video_size)
++{
++    if (!s_java_instance)
++        return;
++    Ladybird::JavaEnvironment env(global_vm);
++    if (!s_enter_picture_in_picture_mode_method) {
++        env.get()->ExceptionClear();
++        return;
++    }
++    env.get()->CallVoidMethod(s_java_instance, s_enter_picture_in_picture_mode_method, video_size.width(), video_size.height());
++    if (env.get()->ExceptionCheck())
++        env.get()->ExceptionClear();
++}
++
++void update_picture_in_picture_params_for_engine(Gfx::IntSize video_size)
++{
++    if (!s_java_instance || !s_update_picture_in_picture_params_method)
++        return;
++    Ladybird::JavaEnvironment env(global_vm);
++    env.get()->CallVoidMethod(s_java_instance, s_update_picture_in_picture_params_method, video_size.width(), video_size.height());
++    if (env.get()->ExceptionCheck())
++        env.get()->ExceptionClear();
++}
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_LadybirdActivity_nativeOnPictureInPictureModeChanged(JNIEnv*, jobject, jboolean in_picture_in_picture)
++{
++    if (in_picture_in_picture) {
++        // PiP variant A: on entering PiP draw only the active video frame (letterboxed) into the presented window;
++        // on exit return to normal page compositing. No-op until the compositor presentation client is connected.
++        if (s_application) {
++            static_cast<WebView::Application&>(*s_application).set_compositor_video_only_mode(true);
++        }
++        // The system reports the Activity entered PiP after the engine requested it (requestPictureInPicture ->
++        // page_did_request_picture_in_picture -> enterPictureInPictureModeForEngine). Notify the engine via a
++        // separate IPC so it creates the JS window (document.pictureInPictureWindow), dispatches
++        // enterpictureinpicture and resolves the promise outside the click exec-context (otherwise the Android
++        // event-loop coalesces the tasks and the engine aborts "a native function is called from a running
++        // execution context").
++        WebView::PictureInPictureManager::the().platform_enter_completed();
++        return;
++    }
++    // The system left PiP (engine request document.exitPictureInPicture -> page_did_exit_picture_in_picture ->
++    // exitPictureInPictureModeForEngine -> startActivity restore, or the user closed X/swiped/Back). Notify the
++    // engine via the separate IPC (picture_in_picture_exit_completed, symmetric to enter-completed): outside the
++    // click exec-context the engine dispatches leavepictureinpicture (PictureInPictureEvent with window), resets
++    // pictureInPictureElement/document.pictureInPictureWindow to null, resolves the exit promise and closes the
++    // window. Do not call close_all_windows() here: it sends window_did_close both to the engine /open_window and
++    // the UI stub and would confuse the two-phase exit (double leave/reset). The platform stub window on the UI
++    // side is removed by platform_exit_completed(). Guard against re-entering.
++    static bool completing_exit = false;
++    if (completing_exit)
++        return;
++    completing_exit = true;
++    WebView::PictureInPictureManager::the().platform_exit_completed();
++    completing_exit = false;
++    // PiP variant A: leaving PiP returns to normal page compositing.
++    if (s_application) {
++        static_cast<WebView::Application&>(*s_application).set_compositor_video_only_mode(false);
++    }
++}
++
+ extern "C" JNIEXPORT jboolean JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_nativeVulkanSwapchainTest(JNIEnv* env, jobject, jobject surface);
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index a15883c2f0..26ae2fdfbb 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -26,6 +26,9 @@
+ #include <LibWebCommon/WebView/ConsoleOutput.h>
+ #include <LibWebView/PageBackingStores.h>
+ #include <LibWebView/ViewImplementation.h>
++#include <LibWebView/Application.h>
++#include <LibWebView/MediaSessionCoordinator.h>
++#include <LibWebCommon/Bindings/MediaSession.h>
+ #include <LibURL/URL.h>
+ #include <android/bitmap.h>
+ #include <sys/mman.h>
+@@ -824,6 +827,31 @@ static Web::UIEvents::KeyCode key_code_from_android(int android_key_code)
+     }
+ }
+ 
++static Optional<Web::Bindings::MediaSessionAction> media_session_action_from_android_key(int android_key_code)
++{
++    // Значения KEYCODE_MEDIA_* из <android/keycodes.h>:
++    switch (android_key_code) {
++    case 126: // KEYCODE_MEDIA_PLAY
++        return Web::Bindings::MediaSessionAction::Play;
++    case 127: // KEYCODE_MEDIA_PAUSE
++        return Web::Bindings::MediaSessionAction::Pause;
++    case 85: // KEYCODE_MEDIA_PLAY_PAUSE
++        return Web::Bindings::MediaSessionAction::Pause;
++    case 86: // KEYCODE_MEDIA_STOP
++        return Web::Bindings::MediaSessionAction::Stop;
++    case 87: // KEYCODE_MEDIA_NEXT
++        return Web::Bindings::MediaSessionAction::Nexttrack;
++    case 88: // KEYCODE_MEDIA_PREVIOUS
++        return Web::Bindings::MediaSessionAction::Previoustrack;
++    case 89: // KEYCODE_MEDIA_REWIND
++        return Web::Bindings::MediaSessionAction::Seekbackward;
++    case 90: // KEYCODE_MEDIA_FAST_FORWARD
++        return Web::Bindings::MediaSessionAction::Seekforward;
++    default:
++        return {};
++    }
++}
++
+ void WebViewImplementationNative::key_event(int android_key_code, u32 code_point, u32 modifier_state, bool pressed)
+ {
+     Web::KeyEvent event {};
+@@ -852,6 +880,14 @@ void WebViewImplementationNative::key_event(int android_key_code, u32 code_point
+     if (modifiers & android_meta_mask)
+         web_modifiers = static_cast<Web::UIEvents::KeyModifier>(web_modifiers | Web::UIEvents::Mod_Super);
+     event.modifiers = web_modifiers;
++    auto media_action = media_session_action_from_android_key(android_key_code);
++    if (media_action.has_value()) {
++        // Медиа-кнопки (гарнитура, PiP-окно, локскрин, adb) уходят в системную медиа-сессию
++        // страницы, а не в поле ввода/сайтовый key handler.
++        if (pressed)
++            WebView::Application::the().media_session_coordinator().handle_action(media_action.release_value());
++        return;
++    }
+     enqueue_input_event(move(event));
+ }
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
+index 6331732b5d..c07912872b 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
+@@ -7,15 +7,24 @@ import android.app.PendingIntent
+ import android.content.Context
+ import android.content.Intent
+ import android.graphics.Bitmap
++import android.media.AudioManager
+ import android.media.MediaMetadata
+ import android.media.session.MediaSession
+ import android.media.session.PlaybackState
+ import android.os.Build
++import android.os.Handler
++import android.os.Looper
+ 
+ /**
+  * Медиа-сессия Android: пока на странице играет видео/аудио, в шторке и на локскрине
+  * показываем уведомление с названием и кнопками, а нажатия возвращаем в движок.
+  *
++ * Два источника состояния:
++ *  1. Движок (MediaSession API страницы): MediaSessionBackendAndroid -> update(title, artist, album, playing, hasState).
++ *  2. Аудиофолбэк: если AudioManager.isMusicActive() == true, а движок сессию не объявил
++ *     (обычное видео/аудио без MediaSession API), сами поднимаем сессию и уведомление,
++ *     чтобы управление работало на локскрине и dumpsys media_session видел наш пакет.
++ *
+  * Значения action совпадают с порядком MediaSessionAction в движке:
+  * 0 play, 1 pause, 2 seekbackward, 3 seekforward, 4 previoustrack, 5 nexttrack, 7 stop.
+  */
+@@ -26,6 +35,12 @@ object MediaSessionBridge {
+     private var appContext: Context? = null
+     private var session: MediaSession? = null
+     private var manager: NotificationManager? = null
++    private val mainHandler = Handler(Looper.getMainLooper())
++
++    /** true, пока движок сам держит состояние (MediaSession API страницы). */
++    private var engineActive = false
++    /** true, пока мы сами показываем сессию по isMusicActive(). */
++    private var fallbackActive = false
+ 
+     fun attach(context: Context) {
+         appContext = context.applicationContext
+@@ -48,6 +63,7 @@ object MediaSessionBridge {
+         manager?.createNotificationChannel(channel)
+     }
+ 
++    @Suppress("DEPRECATION")
+     private fun ensureSession(context: Context): MediaSession {
+         session?.let { return it }
+         val created = MediaSession(context, "LadybirdPage")
+@@ -58,51 +74,108 @@ object MediaSessionBridge {
+             override fun onSkipToNext() = nativeMediaAction(5)
+             override fun onSkipToPrevious() = nativeMediaAction(4)
+         })
++        // Media-кнопки (в т.ч. KEYCODE_MEDIA_PAUSE из adb и кнопки гарнитуры) должны приходить
++        // в сессию даже когда окно не в фокусе (PiP/локскрин).
++        try {
++            created.setMediaButtonReceiver(pendingFor(context, -1, 0))
++        } catch (_: Throwable) {
++        }
+         session = created
+         created.isActive = true
+         return created
+     }
+ 
++    private fun runOnMain(block: () -> Unit) {
++        if (Looper.myLooper() == Looper.getMainLooper()) {
++            block()
++        } else {
++            mainHandler.post(block)
++        }
++    }
++
+     /**
+-     * Обновляет уведомление. hasState=false — воспроизведение закончилось, уведомление убираем.
++     * Обновляет уведомление. hasState=false - воспроизведение закончилось, уведомление убираем.
+      */
+     fun update(title: String, artist: String, album: String, playing: Boolean, hasState: Boolean) {
+-        val context = appContext ?: return
+-        val systemManager = manager ?: return
++        runOnMain {
++            engineActive = hasState
++            if (hasState)
++                fallbackActive = false
++            val context = appContext ?: return@runOnMain
++            val systemManager = manager ?: return@runOnMain
+ 
+-        if (!hasState) {
+-            session?.isActive = false
+-            systemManager.cancel(NOTIFICATION_ID)
+-            return
++            if (!hasState) {
++                session?.isActive = false
++                systemManager.cancel(NOTIFICATION_ID)
++                return@runOnMain
++            }
++
++            val mediaSession = ensureSession(context)
++            val metadata = MediaMetadata.Builder()
++                .putString(MediaMetadata.METADATA_KEY_TITLE, title)
++                .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
++                .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
++                .build()
++            mediaSession.setMetadata(metadata)
++
++            val stateBuilder = PlaybackState.Builder()
++                .setActions(
++                    PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
++                        PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
++                        PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
++                )
++                .setState(
++                    if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
++                    PlaybackState.PLAYBACK_POSITION_UNKNOWN,
++                    if (playing) 1f else 0f,
++                )
++            mediaSession.setPlaybackState(stateBuilder.build())
++            showNotification(mediaSession, title.ifEmpty { context.getString(R.string.app_name) }, artist, album, playing, playing)
+         }
++    }
+ 
+-        val mediaSession = ensureSession(context)
+-        val metadata = MediaMetadata.Builder()
+-            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
+-            .putString(MediaMetadata.METADATA_KEY_ARTIST, artist)
+-            .putString(MediaMetadata.METADATA_KEY_ALBUM, album)
+-            .build()
+-        mediaSession.setMetadata(metadata)
+-
+-        val stateBuilder = PlaybackState.Builder()
+-            .setActions(
+-                PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+-                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
+-                    PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS,
+-            )
+-            .setState(
+-                if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+-                PlaybackState.PLAYBACK_POSITION_UNKNOWN,
+-                if (playing) 1f else 0f,
+-            )
+-        mediaSession.setPlaybackState(stateBuilder.build())
++    /** Синтезируем сессию по активности аудиопотока, когда движок молчит. */
++    fun syncFromAudio(audioManager: AudioManager?) {
++        runOnMain {
++            if (engineActive)
++                return@runOnMain
++            val context = appContext ?: return@runOnMain
++            val active = audioManager?.isMusicActive == true
++            android.util.Log.i("LadybirdMedia", "syncFromAudio: isMusicActive=$active, engineActive=false, fallbackActive=$fallbackActive")
++            if (active == fallbackActive)
++                return@runOnMain
++            fallbackActive = active
++            val systemManager = manager ?: return@runOnMain
++            if (!active) {
++                session?.isActive = false
++                systemManager.cancel(NOTIFICATION_ID)
++                return@runOnMain
++            }
++            val mediaSession = ensureSession(context)
++            val metadata = MediaMetadata.Builder()
++                .putString(MediaMetadata.METADATA_KEY_TITLE, "Ladybird")
++                .putString(MediaMetadata.METADATA_KEY_ARTIST, context.getString(R.string.app_name))
++                .build()
++            mediaSession.setMetadata(metadata)
++            val state = PlaybackState.Builder()
++                .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP)
++                .setState(PlaybackState.STATE_PLAYING, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
++                .build()
++            mediaSession.setPlaybackState(state)
++            showNotification(mediaSession, context.getString(R.string.app_name), context.getString(R.string.app_name), "", true, true)
++        }
++    }
++
++    private fun showNotification(mediaSession: MediaSession, title: String, artist: String, album: String, playing: Boolean, ongoing: Boolean) {
++        val context = appContext ?: return
++        val systemManager = manager ?: return
+ 
+         val builder = Notification.Builder(context, CHANNEL_ID)
+             .setSmallIcon(R.drawable.ic_lock)
+-            .setContentTitle(title.ifEmpty { context.getString(R.string.app_name) })
++            .setContentTitle(title)
+             .setContentText(artist)
+             .setContentIntent(contentIntent(context))
+-            .setOngoing(playing)
++            .setOngoing(ongoing)
+             .setVisibility(Notification.VISIBILITY_PUBLIC)
+             .setStyle(
+                 Notification.MediaStyle()
+@@ -154,6 +227,25 @@ object MediaSessionBridge {
+         // Заглушка на будущее, чтобы не менять JNI-контракт.
+     }
+ 
++    fun hasEngineSession(): Boolean = engineActive
++
++    /** Аппаратные медиа-кнопки (KEYCODE_MEDIA_*) из Activity.dispatchKeyEvent. */
++    fun dispatchMediaKey(keyCode: Int) {
++        val audioManager = appContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
++        val action = when (keyCode) {
++            android.view.KeyEvent.KEYCODE_MEDIA_PLAY -> 0
++            android.view.KeyEvent.KEYCODE_MEDIA_PAUSE -> 1
++            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> if (audioManager?.isMusicActive == true) 1 else 0
++            android.view.KeyEvent.KEYCODE_MEDIA_STOP -> 7
++            android.view.KeyEvent.KEYCODE_MEDIA_NEXT -> 5
++            android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS -> 4
++            android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> 2
++            android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> 3
++            else -> -1
++        }
++        if (action >= 0)
++            dispatchAction(action)
++    }
+ 
+     /** Кнопки из уведомления (через MediaActionReceiver). */
+     fun dispatchAction(action: Int) {
+-- 
+2.53.0
+

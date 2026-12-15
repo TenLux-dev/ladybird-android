@@ -1,7 +1,7 @@
 From b0344bd99d82cc37b3fe4cba7d51caac9519e575 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 14:43:27 +1000
-Subject: [PATCH 13/79] =?UTF-8?q?0.2.0=20WIP:=20=D0=BA=D0=BE=D0=BC=D0=BF?=
+Subject: [PATCH 13/84] =?UTF-8?q?0.2.0=20WIP:=20=D0=BA=D0=BE=D0=BC=D0=BF?=
  =?UTF-8?q?=D0=B8=D0=BB=D1=8F=D1=86=D0=B8=D1=8F=20=D0=B4=D0=BE=D1=88=D0=BB?=
  =?UTF-8?q?=D0=B0=20=D0=B4=D0=BE=20=D0=BB=D0=B8=D0=BD=D0=BA=D0=BE=D0=B2?=
  =?UTF-8?q?=D0=BA=D0=B8=20libladybird.so?=
@@ -28718,3 +28718,6 @@ index 412087428f..9bc7f4f874 100644
  }
  
  extern "C" JNIEXPORT void JNICALL
+-- 
+2.53.0
+

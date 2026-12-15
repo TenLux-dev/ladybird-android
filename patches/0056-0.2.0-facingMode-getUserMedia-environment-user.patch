@@ -1,7 +1,7 @@
 From 5385998d403c4c4b05ff27d072d700e5df885123 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 08:23:37 +1000
-Subject: [PATCH 56/79] =?UTF-8?q?0.2.0:=20=D0=B2=D1=8B=D0=B1=D0=BE=D1=80?=
+Subject: [PATCH 56/84] =?UTF-8?q?0.2.0:=20=D0=B2=D1=8B=D0=B1=D0=BE=D1=80?=
  =?UTF-8?q?=20=D0=BA=D0=B0=D0=BC=D0=B5=D1=80=D1=8B=20=D0=BF=D0=BE=20facing?=
  =?UTF-8?q?Mode=20(getUserMedia=20environment/user)?=
 MIME-Version: 1.0
@@ -264,3 +264,6 @@ index 70e949daf7..d4e6b1f526 100755
          }
          return devices;
      }
+-- 
+2.53.0
+

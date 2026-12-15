@@ -1,7 +1,7 @@
 From e9c4b40612c37e540b9f9ab955ec134233e84b15 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 11:33:26 +1000
-Subject: [PATCH 07/79] =?UTF-8?q?0.2.0:=20Android-=D0=BC=D0=B0=D0=BD=D0=B8?=
+Subject: [PATCH 07/84] =?UTF-8?q?0.2.0:=20Android-=D0=BC=D0=B0=D0=BD=D0=B8?=
  =?UTF-8?q?=D1=84=D0=B5=D1=81=D1=82=20vcpkg=20=E2=80=94=20=D0=B2=D0=BA?=
  =?UTF-8?q?=D0=BB=D1=8E=D1=87=D0=B8=D1=82=D1=8C=20freetype/fontconfig/harf?=
  =?UTF-8?q?buzz/icu=20=D0=B4=D0=BB=D1=8F=20skia?=
@@ -33,3 +33,6 @@ index a9d63ceb28..e6a28ca9a0 100644
        ]
      },
      "sqlite3",
+-- 
+2.53.0
+

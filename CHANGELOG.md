@@ -4,6 +4,53 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.2 — 2026-12-15
+
+- **Hardware H.264 on MediaTek works.** The decoder rejects an access unit with several NAL units
+  in one buffer and expects codec-specific data in the input queue before the first frame. We send
+  the CSD as `CODEC_CONFIG` right after `start()` and split each frame into NAL units, with
+  `KEY_FRAME` on the first one. Verified on a Moto: H.264 plays on `c2.mtk.avc.decoder` without
+  blacklisting or fallback.
+- **Hardware VP9 works.** VP9 in WebM has no codec-specific data with the picture size, so the codec
+  is created lazily on the first frame with the size read from its header (superframes included).
+  YouTube VP9 decodes on `c2.mtk.vp9.decoder`, with FFmpeg as the fallback.
+- **Hardware decoders are preferred by default** (FFmpeg stays as the fallback; `ffmpeg-first.flag`
+  restores the previous order).
+- **AAC through the hardware decoder no longer hisses.** MediaTek ignores the float request and
+  outputs 16-bit PCM without `pcm-encoding`; when the codec reports no encoding, PCM is now treated
+  as 16-bit.
+- **Picture-in-Picture shows only the video.** While the page layout is frozen for PiP, the active
+  video frame is letterboxed into the PiP window on black; playback does not pause on resize or Home,
+  and expanding returns the page and the bars. PiP API (`requestPictureInPicture`,
+  `PictureInPictureWindow`, enter/leave events) and MediaSession play/pause in the shade.
+- **Themes.** AMOLED (true black), Sailor Dark (warm black, coral, dots) and Sailor Paper (warm
+  paper, coral, grain), plus a global accent colour: Auto, six presets, Coral and a custom RGB
+  picker. The system theme follows the actual Android night mode; changing the theme reloads the UI
+  and no longer shows a false "WebContent stopped unexpectedly" sheet.
+- **GPU compositor: sticky headers above fixed banners.** The effective z-index is propagated from
+  LibWeb to the compositor's raster spaces and used when ordering planes, so a viewport-anchored ad
+  plane no longer paints above a sticky header with a higher z-index.
+- **Animated ads no longer cover the header or stick while scrolling.** `PaintingSurface::flush()`
+  on Android is the zero-copy presentation into the shared swapchain, and canvas commits/readbacks
+  and a nested context's surface went through it. Canvas/readback/nested flushes now submit GPU work
+  only (`flush_gpu_work()`); only the presented store is presented.
+- **Changelog window.** The app reads `changelog.json` from the release before installing and shows a
+  one-time "what's new" window after an update.
+
+## 0.2.1 — 2026-12-14
+
+- Hardware MediaCodec decoders that fail are blacklisted and the stream is recreated on FFmpeg, even
+  mid-playback (hardware decoding is opt-in with `mediacodec-first.flag` in this release).
+- Fullscreen: the navigation bar is hidden in landscape and content goes edge-to-edge; exiting
+  restores the bars, orientation and panel.
+
+## 0.2.0 — 2026-12-13
+
+- Engine rebased onto upstream tag 2026.50.1 (new compositor, Rust RequestServer, permission model).
+- YouTube mobile, media and sound; camera `getUserMedia` via Camera2 NDK; GPU zero-copy presentation
+  on by default (`gpu-compositor-off.flag` forces the CPU path); smoother fling; emoji font fallback;
+  fullscreen and orientation fixes.
+
 ## 0.1.10 — 2026-12-12
 
 - **GPU acceleration is on by default.** Skia now rasterizes on the GPU (Vulkan) and the frame is
