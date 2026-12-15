@@ -13,11 +13,11 @@ git checkout d43b0f6e43
 git am /path/to/ladybird-android/patches/*.patch
 ```
 
-Проверено: серия из **103 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
+Проверено: серия из **107 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
 успешно), после чего дерево собирается под Android. Дерево после `git am` совпадает с деревом
-релиза 0.2.7 (ветка `release-027`, коммит `57c9164cfe`, дерево `9805ce4223…`; 0.2.6 — `711b3a2c08`,
-`b8a85b98cf…`; 0.2.5 — `a4d5917a0c`, `e1b9fc2bc5…`; 0.2.4 — `bd6824e955`, `74b2c703…`;
-0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
+релиза 0.2.8 (ветка `release-028`, коммит `afc21aac72`, дерево `b9889ed797…`; 0.2.7 — `57c9164cfe`,
+`9805ce4223…`; 0.2.6 — `711b3a2c08`, `b8a85b98cf…`; 0.2.5 — `a4d5917a0c`, `e1b9fc2bc5…`;
+0.2.4 — `bd6824e955`, `74b2c703…`; 0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
 
 Структура серии:
 * `0001`–`0079` — разработка порта от 0.1.x до 0.2.2-VP9 (Android-сборка, сервисы, UI, медиа,
@@ -69,6 +69,13 @@ git am /path/to/ladybird-android/patches/*.patch
 * `0102` — 0.2.7: пул из 8 WebContent-слотов (Alt3..Alt7, `:WebContent3..:WebContent7`) с выдачей
   свободного слота и освобождением в `notify_helper_service_exited`.
 * `0103` — 0.2.7: бамп версии 0.2.7 (versionCode 19 / izzy 1019).
+* `0104` — 0.2.8: seccomp-фильтр для WebContent под флагом `files/sandbox-webcontent.flag`
+  (`Seccomp.cpp` компилируется на Android, `SandboxAndroidSeccompStubs.cpp`, `RendererSandboxAndroid.cpp`,
+  `webcontentservice` += RendererSandboxAndroid.cpp + LibSandbox, `WebContentService.cpp`).
+* `0105` — 0.2.8: дев-тумблер «WebContent sandbox (seccomp)» в настройках (SettingsActivity, strings en/ru).
+* `0106` — 0.2.8: фикс SIGSYS-краша WebContent после загрузки (на Android tgkill/tkill/rt_sigprocmask
+  разрешаются напрямую; `keeps_sigsys_unblocked=false`) + `sandbox-debug.flag`.
+* `0107` — 0.2.8: бамп версии 0.2.8 (versionCode 20 / izzy 1020).
 
 ## Что в серии
 

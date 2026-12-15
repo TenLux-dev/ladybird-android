@@ -8,7 +8,7 @@ an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Product page and APK: <https://tenlux.tech/ladybird/en/>
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
 ## CI

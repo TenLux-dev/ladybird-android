@@ -4,6 +4,27 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.8 — 2026-12-16
+
+Русская версия: [docs/release-notes-0.2.8-ru.md](release-notes-0.2.8-ru.md).
+
+Sandbox groundwork: a seccomp filter for the WebContent renderer, enabled from the developer options for now.
+
+- **WebContent under seccomp (developer mode).** Settings → tap "Version" 5 times → "WebContent sandbox (seccomp): on".
+  The renderer process can no longer create network sockets, fork/exec, ptrace or mount; network goes through
+  RequestServer and files are still read by path. Off by default — the default behaviour is the same as 0.2.7.
+- **Debug aid.** `files/sandbox-debug.flag` turns on refusal logging (`SANDBOX VIOLATION` in logcat) and traps
+  refusals instead of returning an error. On a refused syscall the renderer exits and the tab shows PAGE CRASHED.
+- Verified on Moto G60s with the filter on: `127.0.0.1 → localhost` process swap (`:WebContent1`), gltest
+  (WebGL 1.0/2.0 via ANGLE/system EGL), Wikipedia, example.com, fps (divs/canvas), popup tabs, first and second
+  download (including the "Download another file?" guard) — no SIGSYS, no crashes.
+- Fixed a SIGSYS crash after downloads: on Android `tgkill`/`tkill`/`rt_sigprocmask` are allowed directly
+  instead of being emulated with a trap, because some threads have SIGSYS blocked and a trap would kill the process.
+- **Known limits.** This is seccomp only, not a full sandbox: no Landlock, no `isolatedProcess`, processes still
+  share the app UID and read files by path. Resource-as-fd + `isolatedProcess` + seccomp by default are planned for
+  0.3, together with GPU WebGL. A shutdown ioctl from an old WebContent process during force-stop can be refused.
+- Under the hood: the public patch series is 107 patches on upstream 2026.50.2 (base d43b0f6e43); git am verified in CI.
+
 ## 0.2.7 — 2026-12-15
 
 Русская версия: [docs/release-notes-0.2.7-ru.md](release-notes-0.2.7-ru.md).

@@ -1,0 +1,84 @@
+From 1e0c3edde8be81c95ce0829244a1158c6866d661 Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Wed, 16 Dec 2026 01:10:01 +1000
+Subject: [PATCH 105/107] =?UTF-8?q?0.3=20WIP:=20=D0=B4=D0=B5=D0=B2-=D1=82?=
+ =?UTF-8?q?=D1=83=D0=BC=D0=B1=D0=BB=D0=B5=D1=80=20=C2=ABWebContent=20sandb?=
+ =?UTF-8?q?ox=20(seccomp)=C2=BB=20=D0=B2=20=D0=BD=D0=B0=D1=81=D1=82=D1=80?=
+ =?UTF-8?q?=D0=BE=D0=B9=D0=BA=D0=B0=D1=85=20(release-028)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- SettingsActivity: в дев-листе (5 тапов по «Версия») новый пункт «WebContent sandbox (seccomp): вкл/выкл»;
+  пишет/удаляет files/sandbox-webcontent.flag; «Reset GPU flags» и «Close» сдвинуты на 3/4.
+- strings: settings_dev_sandbox_{on,off} (en/ru).
+Проверено на Moto: лист показывает «on», тап → «off» (файл удалён), тап → «on» (файл создан);
+после перезапуска с флагом — «SANDBOX: seccomp installed», cross.html открывается, крашей нет.
+---
+ .../main/java/tech/tenlux/ladybird/SettingsActivity.kt   | 9 +++++++++
+ UI/Android/src/main/res/values-ru/strings.xml            | 2 ++
+ UI/Android/src/main/res/values/strings.xml               | 2 ++
+ 3 files changed, 13 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 67d47ca752..6ccc8a2b13 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -205,12 +205,15 @@ class SettingsActivity : Activity() {
+         val dir = devFlagsDir()
+         val webglOff = java.io.File(dir, "webgl-off.flag").exists()
+         val gpuOff = java.io.File(dir, "gpu-compositor-off.flag").exists()
++        // 0.3: seccomp-фильтр WebContent (по умолчанию выкл; см. WebContentService.cpp → sandbox-webcontent.flag).
++        val sandboxOn = java.io.File(dir, "sandbox-webcontent.flag").exists()
+         LucentDialogs.sheet(
+             this,
+             getString(R.string.settings_dev_title),
+             listOf(
+                 LucentDialogs.Item(getString(if (webglOff) R.string.settings_dev_webgl_off else R.string.settings_dev_webgl_on)),
+                 LucentDialogs.Item(getString(if (gpuOff) R.string.settings_dev_gpu_off else R.string.settings_dev_gpu_on)),
++                LucentDialogs.Item(getString(if (sandboxOn) R.string.settings_dev_sandbox_on else R.string.settings_dev_sandbox_off)),
+                 LucentDialogs.Item(getString(R.string.settings_dev_gpu_reset)),
+                 LucentDialogs.Item(getString(R.string.settings_dev_close)),
+             ),
+@@ -234,6 +237,12 @@ class SettingsActivity : Activity() {
+                     showDeveloperSheet()
+                 }
+                 2 -> {
++                    val f = java.io.File(dir, "sandbox-webcontent.flag")
++                    if (f.exists()) f.delete() else f.createNewFile()
++                    toastRestartHint()
++                    showDeveloperSheet()
++                }
++                3 -> {
+                     java.io.File(dir, "gpu-compositor-off.flag").delete()
+                     java.io.File(dir, "gpu-compositor-failed.flag").delete()
+                     java.io.File(dir, "gpu-compositor-on.flag").delete()
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 08ab1e1942..238960777d 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -138,6 +138,8 @@
+     <string name="settings_dev_gpu_on">GPU-композитор: вкл</string>
+     <string name="settings_dev_gpu_off">GPU-композитор: выкл</string>
+     <string name="settings_dev_gpu_reset">Сбросить GPU-флаги</string>
++    <string name="settings_dev_sandbox_on">Песочница WebContent (seccomp): вкл</string>
++    <string name="settings_dev_sandbox_off">Песочница WebContent (seccomp): выкл</string>
+     <string name="settings_dev_restart_hint">Применится после перезапуска браузера</string>
+     <string name="settings_dev_close">Закрыть</string>
+     <string name="settings_version">Версия</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 700fbd7a41..6cd777517f 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -154,6 +154,8 @@
+     <string name="settings_dev_gpu_on">GPU compositor: on</string>
+     <string name="settings_dev_gpu_off">GPU compositor: off</string>
+     <string name="settings_dev_gpu_reset">Reset GPU flags</string>
++    <string name="settings_dev_sandbox_on">WebContent sandbox (seccomp): on</string>
++    <string name="settings_dev_sandbox_off">WebContent sandbox (seccomp): off</string>
+     <string name="settings_dev_restart_hint">Applies after restarting the browser</string>
+     <string name="settings_dev_close">Close</string>
+     <string name="settings_version">Version</string>
+-- 
+2.53.0
+

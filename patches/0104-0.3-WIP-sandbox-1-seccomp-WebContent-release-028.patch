@@ -1,0 +1,191 @@
+From f50254b509a3fad2aed584ff02d70ab0e3dafbcb Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Wed, 16 Dec 2026 01:03:37 +1000
+Subject: [PATCH 104/107] =?UTF-8?q?0.3=20WIP=20(sandbox,=20=D1=88=D0=B0?=
+ =?UTF-8?q?=D0=B3=201):=20seccomp-=D1=84=D0=B8=D0=BB=D1=8C=D1=82=D1=80=20?=
+ =?UTF-8?q?=D0=B4=D0=BB=D1=8F=20WebContent=20=D0=BF=D0=BE=D0=B4=20=D1=84?=
+ =?UTF-8?q?=D0=BB=D0=B0=D0=B3=D0=BE=D0=BC=20(release-028)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+- LibSandbox: Seccomp.cpp компилируется и для Android; SandboxAndroidSeccompStubs.cpp — заглушки
+  file broker (file_broker_is_active=false, file_broker_socket=-1) и handle_sandbox_violation
+  (логирует "SANDBOX VIOLATION" и выходит с 159).
+- Services/RendererSandboxAndroid.cpp: реальная seccomp-политика (без Landlock/file broker:
+  readonly-opens, metadata, writes, fd-ops, ipc, socketpairs, epoll, common runtime, threads,
+  signals, clocks, prctl, process metadata, memory protection keys, executable mappings).
+- webcontentservice: RendererSandboxAndroid.cpp + LibSandbox в Android-таргете.
+- WebContentService.cpp: apply_sandbox() по флагу files/sandbox-webcontent.flag (по умолчанию
+  выключено — поведение 0.2.7 не меняется); лог "SANDBOX: seccomp installed".
+Проверено на Moto (флаг включён): cross.html, swap 127.0.0.1→localhost (:WebContent1), wiki,
+example.com, gltest (WebGL 1.0/2.0 OK), fps divs x600 14.0 / canvas x1500 23.6, попап-вкладка
+(2 WebContent-процесса) — без SIGSYS-нарушений и крашей; в логе "SANDBOX: seccomp installed".
+Это seccomp-only (не песочница целиком): рендерер не может сетевые сокеты/fork/ptrace и т.п.,
+но файлы ещё читает по путям; следующие шаги — resource-dir через fd, isolatedProcess, Landlock.
+---
+ Libraries/LibSandbox/CMakeLists.txt           |  3 +-
+ .../LibSandbox/SandboxAndroidSeccompStubs.cpp | 42 +++++++++++++++++++
+ Services/RendererSandboxAndroid.cpp           | 30 ++++++++++++-
+ Services/WebContent/CMakeLists.txt            |  3 ++
+ UI/Android/src/main/cpp/WebContentService.cpp | 10 +++++
+ 5 files changed, 85 insertions(+), 3 deletions(-)
+ create mode 100644 Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp
+
+diff --git a/Libraries/LibSandbox/CMakeLists.txt b/Libraries/LibSandbox/CMakeLists.txt
+index 91d957b3d0..904c27b59a 100644
+--- a/Libraries/LibSandbox/CMakeLists.txt
++++ b/Libraries/LibSandbox/CMakeLists.txt
+@@ -23,7 +23,8 @@ ladybird_lib(LibSandbox sandbox)
+ 
+ if (ANDROID)
+     # Android: заглушка file broker (см. SandboxAndroidStubs.cpp). // Android:
+-    target_sources(LibSandbox PRIVATE SandboxAndroidStubs.cpp)
++    # 0.3: seccomp-фильтр (Seccomp.cpp) компилируем и для Android.
++    target_sources(LibSandbox PRIVATE SandboxAndroidStubs.cpp SandboxAndroidSeccompStubs.cpp Seccomp.cpp)
+ endif()
+ 
+ target_link_libraries(LibSandbox PRIVATE LibCore)
+diff --git a/Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp b/Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp
+new file mode 100644
+index 0000000000..910b5c7015
+--- /dev/null
++++ b/Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp
+@@ -0,0 +1,42 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: 0.3 seccomp-шаг. File broker на Android не запускается (см. SandboxAndroidStubs.cpp),
++// поэтому Seccomp.cpp нужны заглушки его символов; SIGSYS-обработчик логирует нарушение и выходит.
++
++#include <AK/Format.h>
++#include <LibCore/CrashHandler.h>
++#include <LibSandbox/FileBroker.h>
++#include <signal.h>
++#include <unistd.h>
++
++namespace Sandbox {
++
++bool file_broker_is_active()
++{
++    return false;
++}
++
++namespace Detail {
++
++int file_broker_socket()
++{
++    return -1;
++}
++
++}
++
++}
++
++namespace Core {
++
++[[noreturn]] void CrashHandler::handle_sandbox_violation(siginfo_t*, void*, char const* description)
++{
++    warnln("SANDBOX VIOLATION: {}", description);
++    _exit(159);
++}
++
++}
+diff --git a/Services/RendererSandboxAndroid.cpp b/Services/RendererSandboxAndroid.cpp
+index 8dd60d3ced..3638154550 100644
+--- a/Services/RendererSandboxAndroid.cpp
++++ b/Services/RendererSandboxAndroid.cpp
+@@ -4,14 +4,40 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-// Android: песочница процесса внутри APK не применяется — no-op (см. журнал loop3). Ничего не удалено. // Android:
++// Android: 0.3 sandbox, первый шаг — seccomp-фильтр для WebContent-процесса (без Landlock/file broker:
++// Android-процессы пока читают ресурсы по путям). Устанавливается по флагу
++// files/sandbox-webcontent.flag (см. WebContentService.cpp), по умолчанию выключено.
++// Политика — консервативное подмножество десктопной RendererSandboxLinux: сеть не нужна
++// (RequestServer-транспорт приходит по IPC), GPU-драйверов пока нет.
+ 
+-#include <RendererSandbox.h>
++#include <LibSandbox/Sandbox.h>
++#include <LibSandbox/Seccomp.h>
++#include <Services/RendererSandbox.h>
+ 
+ namespace RendererSandbox {
+ 
+ ErrorOr<void> apply_sandbox(StringView)
+ {
++    TRY(Sandbox::install_no_new_privileges());
++
++    Sandbox::SeccompPolicy policy;
++    policy.allow_readonly_file_opens();
++    policy.allow_filesystem_metadata_queries();
++    policy.allow_filesystem_writes();
++    policy.allow_file_descriptor_operations();
++    policy.allow_ipc();
++    policy.allow_socket_pairs();
++    policy.allow_epoll();
++    policy.allow_common_runtime();
++    policy.allow_threads();
++    policy.allow_signals();
++    policy.allow_clocks();
++    policy.allow_prctl();
++    policy.allow_process_metadata();
++    policy.allow_memory_protection_keys();
++    policy.allow_executable_memory_mappings();
++    TRY(policy.install());
++
+     return {};
+ }
+ 
+diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
+index 19793acb5a..445b9135ec 100644
+--- a/Services/WebContent/CMakeLists.txt
++++ b/Services/WebContent/CMakeLists.txt
+@@ -28,9 +28,12 @@ if (ANDROID)
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/JNIHelpers.cpp
++        ${LADYBIRD_SOURCE_DIR}/Services/RendererSandboxAndroid.cpp
+         ${SOURCES}
+     )
+     target_link_libraries(webcontentservice PRIVATE android LibWebView)
++    # 0.3: seccomp-фильтр renderer-а для Android (RendererSandboxAndroid.cpp + LibSandbox/Seccomp.cpp).
++    target_link_libraries(webcontentservice PRIVATE LibSandbox)
+     # Android: картинки декодируются в самом процессе страницы (см. WebContentService.cpp),
+     # поэтому сервису нужны декодеры LibGfx. Это отклонение от апстрима живёт только здесь.
+     target_link_libraries(webcontentservice PRIVATE LibImageDecoders)
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 8e31644862..863af993cd 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -39,6 +39,7 @@
+ #include <LibWeb/Platform/RemoteImageCodecPlugin.h>
+ #include <LibWebView/HelperProcess.h>
+ #include <LibWebView/Utilities.h>
++#include <Services/RendererSandbox.h>
+ #include <WebContent/ConnectionFromClient.h>
+ #include <WebContent/PageHost.h>
+ #include <LibMediaCodecs/FFmpeg/BundledFFmpeg.h>
+@@ -286,6 +287,15 @@ int run_web_content_process(int ipc_socket)
+     }
+ 
+ *s_loop_weak = Core::EventLoop::current_weak();
++
++    // 0.3 (sandbox, шаг 1): seccomp-фильтр для WebContent-процесса — только по флагу
++    // files/sandbox-webcontent.flag; по умолчанию выключено (поведение 0.2.7 не меняется).
++    if (FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/sandbox-webcontent.flag"sv)) {
++        if (auto result = RendererSandbox::apply_sandbox(""sv); result.is_error())
++            warnln("SANDBOX: apply_sandbox failed: {}", result.error());
++        else
++            warnln("SANDBOX: seccomp installed");
++    }
+     setup_client_connection(ipc_socket);
+ 
+     Web::Platform::FontPlugin::install(*new Web::Platform::FontPlugin(false));
+-- 
+2.53.0
+

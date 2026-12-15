@@ -1,24 +1,24 @@
 {
-  "version": "0.2.7",
-  "versionCode": 19,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.7/ladybird-0.2.7-arm64.apk",
-  "sha256": "a709409e9bc3e30371dc45ab4e0019df6a8f30048544813025be5ad1d820bbd3",
-  "notes": "0.2.7: изоляция сайтов — per-origin WebContent в отдельных OS-процессах (пул :WebContent…:WebContent7), корректный выход старого процесса, фикс bind/unbind; ядро 2026.50.2.",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.7/changelog.json",
+  "version": "0.2.8",
+  "versionCode": 20,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.8/ladybird-0.2.8-arm64.apk",
+  "sha256": "5462fd9d06b845ebd776d1d0c3db17aee6f38a9a2db6f62630370011cd89cfc8",
+  "notes": "0.2.8: фундамент песочницы — seccomp-фильтр WebContent в дев-режиме (по умолчанию выкл); починен SIGSYS-краш после загрузки; ядро 2026.50.2.",
+  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.8/changelog.json",
   "changelog": {
     "ru": [
-      "Изоляция сайтов (первый шаг): per-origin WebContent в отдельных OS-процессах — пул :WebContent/:WebContent1…7, переключение origin'ов и новые вкладки идут через процессный swap движка.",
-      "Проверено: 127.0.0.1→localhost — новый процесс; Back возвращает; три вкладки с разными origin'ами — три процесса; закрытие вкладки освобождает процесс; повторные swap'ы переиспользуют слоты; лишних процессов и крашей нет.",
-      "Выход старого процесса при swap сообщается движку — ложной шторки «WEBCONTENT STOPPED» нет; реальный краш идёт через краш-колбэк движка.",
-      "Исправлен bind/unbind сервисов (один application context) — Android больше не перезапускает старые WebContent-процессы.",
-      "Ограничения: процессная изоляция (один UID, без seccomp — песочница в 0.3); пул 8, при превышении — старое однопроцессное поведение; реальный краш WebContent на устройстве не проверяли."
+      "Фундамент песочницы: seccomp-фильтр для WebContent (включается в «Для разработчиков»: 5 тапов по «Версия» → «WebContent sandbox (seccomp)»; по умолчанию выкл, поведение как в 0.2.7).",
+      "Под фильтром рендерер не может создавать сетевые сокеты, fork/exec, ptrace, монтировать; сеть — через RequestServer; файлы пока читаются по путям.",
+      "Проверено на Moto с фильтром: swap 127.0.0.1→localhost, WebGL 1.0/2.0, Википедия, example.com, fps (divs/canvas), попап-вкладки, 1-я и 2-я загрузка (guard) — без SIGSYS и крашей.",
+      "Починен SIGSYS-краш после скачивания: на Android tgkill/tkill/rt_sigprocmask разрешаются напрямую, а не через TRAP-эмуляцию.",
+      "Отладка: files/sandbox-debug.flag (лог отказов SANDBOX VIOLATION). Ограничения: seccomp-only, без Landlock/isolatedProcess, один UID; полная песочница и seccomp по умолчанию — в 0.3."
     ],
     "en": [
-      "Site isolation (first step): per-origin WebContent in separate OS processes — a pool of :WebContent/:WebContent1…7; origin switches and new tabs go through the engine's process swap.",
-      "Verified: 127.0.0.1→localhost opens in a new process; Back returns; three tabs with three origins run in three processes; closing a tab frees its process; repeated swaps reuse slots; no spare processes, no crashes.",
-      "Exits of old processes during a swap are reported to the engine, so no false 'WEBCONTENT STOPPED' sheet appears; a real crash goes through the engine's crash callback.",
-      "Service bind/unbind fixed (same application context) — Android no longer restarts old WebContent services.",
-      "Limits: process isolation only (same UID, no seccomp — sandbox in 0.3); pool of 8, beyond that the old single-process behavior; a real WebContent crash was not reproduced on device."
+      "Sandbox groundwork: a seccomp filter for WebContent (developer options: tap Version 5 times → 'WebContent sandbox (seccomp)'; off by default, behaviour as in 0.2.7).",
+      "Under the filter the renderer cannot create network sockets, fork/exec, ptrace or mount; network goes through RequestServer; files are still read by path.",
+      "Verified on Moto with the filter: 127.0.0.1→localhost swap, WebGL 1.0/2.0, Wikipedia, example.com, fps (divs/canvas), popup tabs, first and second download (guard) — no SIGSYS, no crashes.",
+      "Fixed a SIGSYS crash after downloads: on Android tgkill/tkill/rt_sigprocmask are allowed directly instead of being emulated with a trap.",
+      "Debug: files/sandbox-debug.flag (SANDBOX VIOLATION logging). Limits: seccomp only, no Landlock/isolatedProcess, same UID; full sandbox and seccomp by default are planned for 0.3."
     ]
   }
 }

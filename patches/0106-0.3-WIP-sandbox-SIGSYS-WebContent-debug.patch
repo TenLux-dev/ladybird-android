@@ -1,0 +1,91 @@
+From 3ae2953b91905a359e52222fcefc37e0f55bb4bd Mon Sep 17 00:00:00 2001
+From: Andrey <cj.darklord@gmail.com>
+Date: Wed, 16 Dec 2026 01:24:53 +1000
+Subject: [PATCH 106/107] =?UTF-8?q?0.3=20WIP=20(sandbox):=20=D1=84=D0=B8?=
+ =?UTF-8?q?=D0=BA=D1=81=20SIGSYS-=D0=BA=D1=80=D0=B0=D1=88=D0=B0=20WebConte?=
+ =?UTF-8?q?nt=20=D0=BF=D0=BE=D1=81=D0=BB=D0=B5=20=D1=81=D0=BA=D0=B0=D1=87?=
+ =?UTF-8?q?=D0=B8=D0=B2=D0=B0=D0=BD=D0=B8=D1=8F=20+=20debug-=D1=84=D0=BB?=
+ =?UTF-8?q?=D0=B0=D0=B3?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Проблема: под seccomp WebContent падал с SIGSYS (signal 31, Bad system call) через ~13 с после
+скачивания (и при force-stop): в части потоков SIGSYS заблокирован, а TRAP-эмуляция tkill /
+rt_sigprocmask / отказов убивает процесс сигналом 31 (обработчик не успевает залогировать).
+- Seccomp.cpp: на Android allow_signals() разрешает tgkill/tkill/rt_sigprocmask напрямую (без TRAP-
+  эмуляции), keeps_sigsys_unblocked=false; отказы по-прежнему TRAP→обработчик (SANDBOX VIOLATION).
+- WebContentService.cpp: sandbox-debug.flag включает LADYBIRD_SANDBOX_DEBUG (лог отказов).
+Проверено на Moto (seccomp ON): скачивание (1-й файл и 2-й через guard «Download another file?»)
+стабильно, 20+ с без краша; cross/swap в :WebContent1, gltest (WebGL 1/2), wiki, canvas/divs — ок,
+SIGSYS/крашей нет. Остаётся: ioctl при force-stop старого WebContent (fd 5, 0xc0306c48) → exit 159
+(на работу не влияет; добавить ioctl/разобрать в 0.3).
+---
+ Libraries/LibSandbox/Seccomp.cpp              | 21 ++++++++++++++++++-
+ UI/Android/src/main/cpp/WebContentService.cpp |  4 ++++
+ 2 files changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
+index 1b5aeac6fc..ab67d1463a 100644
+--- a/Libraries/LibSandbox/Seccomp.cpp
++++ b/Libraries/LibSandbox/Seccomp.cpp
+@@ -2801,6 +2801,23 @@ void SeccompPolicy::allow_threads()
+ 
+ void SeccompPolicy::allow_signals()
+ {
++#if defined(AK_OS_ANDROID)
++    // Android (bionic): не используем TRAP-эмуляцию tkill/rt_sigprocmask — в части потоков SIGSYS
++    // заблокирован, и TRAP убивает процесс сигналом 31. Разрешаем эти вызовы напрямую.
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, rt_sigaction);
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, rt_sigprocmask);
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, rt_sigreturn);
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, sigaltstack);
++#ifdef __NR_tgkill
++    SECCOMP_APPEND_ALLOW_SYSCALL(*this, tgkill);
++#endif
++#ifdef __NR_tkill
++    SECCOMP_APPEND_ALLOW_SYSCALL(*this, tkill);
++#endif
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, getpid);
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, gettid);
++    return;
++#endif
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, rt_sigaction);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, rt_sigprocmask);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, rt_sigreturn);
+@@ -3073,7 +3090,9 @@ ErrorOr<void> SeccompPolicy::install()
+     // in glibc's pthread_create(). The file broker's filter keeps SIGSYS out of every mask, so without the broker this
+     // policy has to, ahead of any group that allows rt_sigprocmask. Outside glibc, the tkill() that the signal policy
+     // traps arrives with every signal blocked, from musl's raise(), abort(), and pthread_kill().
+-#if defined(AK_LIBC_GLIBC)
++#if defined(AK_OS_ANDROID)
++    bool const keeps_sigsys_unblocked = false;
++#elif defined(AK_LIBC_GLIBC)
+     bool const keeps_sigsys_unblocked = sandbox_debugging_is_enabled();
+ #else
+     bool const keeps_sigsys_unblocked = sandbox_debugging_is_enabled() || m_emulates_tkill;
+diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
+index 863af993cd..396de36f8e 100644
+--- a/UI/Android/src/main/cpp/WebContentService.cpp
++++ b/UI/Android/src/main/cpp/WebContentService.cpp
+@@ -40,6 +40,7 @@
+ #include <LibWebView/HelperProcess.h>
+ #include <LibWebView/Utilities.h>
+ #include <Services/RendererSandbox.h>
++#include <stdlib.h>
+ #include <WebContent/ConnectionFromClient.h>
+ #include <WebContent/PageHost.h>
+ #include <LibMediaCodecs/FFmpeg/BundledFFmpeg.h>
+@@ -291,6 +292,9 @@ int run_web_content_process(int ipc_socket)
+     // 0.3 (sandbox, шаг 1): seccomp-фильтр для WebContent-процесса — только по флагу
+     // files/sandbox-webcontent.flag; по умолчанию выключено (поведение 0.2.7 не меняется).
+     if (FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/sandbox-webcontent.flag"sv)) {
++        // Отладка: sandbox-debug.flag включает логирование отказов (LADYBIRD_SANDBOX_DEBUG) и TRAP+лог вместо kill.
++        if (FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/sandbox-debug.flag"sv))
++            setenv("LADYBIRD_SANDBOX_DEBUG", "1", 1);
+         if (auto result = RendererSandbox::apply_sandbox(""sv); result.is_error())
+             warnln("SANDBOX: apply_sandbox failed: {}", result.error());
+         else
+-- 
+2.53.0
+
