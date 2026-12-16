@@ -4,6 +4,32 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.10 — 2026-12-16
+
+Русская версия: [docs/release-notes-0.2.10-ru.md](release-notes-0.2.10-ru.md).
+
+Faster 2D animations; the engine stays on upstream 2026.50.2.
+
+- **Opacity-only layers no longer open an offscreen saveLayer.** When a layer is a single rectangle or rounded-rectangle
+  fill and only its opacity changes (the common CSS animation/transition case), the alpha is folded into the paint
+  colour. 600 animated boxes on Moto G60s: 57–60 FPS instead of 22–24; a parent-opacity or no-opacity page stays at ~58–60.
+- **Less WebContent main-thread work.** When only `transform`/`opacity` of existing elements change (rAF animations,
+  `will-change`), the display-list recording is reused: WebContent CPU −33% (204%→137%), rAF animations 15→19–20 FPS.
+- **Unchanged:** 2D canvas (~23 FPS), light 3D WebGL (~51 FPS at 150 cubes vs Chrome 59), video/audio, per-origin site
+  isolation (0.2.7), default-on seccomp for WebContent (0.2.9).
+- **Honest:** groundwork for 0.3. Compositor retained-raster is not in this release (did not compile reliably and showed no
+  effect on the rAF case); GPU canvas, GPU WebGL zero-copy, composited layers and the full sandbox (isolatedProcess +
+  Landlock) are still ahead.
+- Under the hood: `DisplayListPlayerSkia::push_layer` skips saveLayer for a "simple" opacity layer — the Rust replay
+  marks a single rectangle fill (`run_records_are_single_rect_fill`) and passes alpha through `push_direct_alpha`;
+  `fill_rect`/`fill_rect_with_rounded_corners` multiply it into the colour and `pop()` restores it per canvas level.
+  Complex cases (multiple commands, text, clip, blend, filter, backdrop, mask, background group, canvas/video) keep the
+  old saveLayer path. Plus `RowPaintChange::VISUAL_CONTEXT_VALUES`: value-only transform/opacity changes do not wake the
+  display-list recording.
+- Verified on Moto G60s (signed 0.2.10): cssanim 600 — 57–60 FPS, cssop — 60, rAF divs — 19.7, canvas — 22.6; mixed
+  transform+opacity+text page, opacity+text saveLayer fallback, cross-origin swap, Wikipedia, example.com; no crashes.
+- Public patch series: 112 patches on upstream 2026.50.2 (base d43b0f6e43); git am verified in CI.
+
 ## 0.2.9 — 2026-12-16
 
 Русская версия: [docs/release-notes-0.2.9-ru.md](release-notes-0.2.9-ru.md).

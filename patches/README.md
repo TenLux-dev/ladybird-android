@@ -13,12 +13,12 @@ git checkout d43b0f6e43
 git am /path/to/ladybird-android/patches/*.patch
 ```
 
-Проверено: серия из **109 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
+Проверено: серия из **112 патчей** применяется на `d43b0f6e43` без конфликтов (`git am` завершается
 успешно), после чего дерево собирается под Android. Дерево после `git am` совпадает с деревом
-релиза 0.2.9 (ветка `release-029`, коммит `0b5adbd6f7`, дерево `d0171b7af9…`; 0.2.8 — `afc21aac72`,
-`b9889ed797…`; 0.2.7 — `57c9164cfe`, `9805ce4223…`; 0.2.6 — `711b3a2c08`, `b8a85b98cf…`;
-0.2.5 — `a4d5917a0c`, `e1b9fc2bc5…`; 0.2.4 — `bd6824e955`, `74b2c703…`; 0.2.3 — `a50d0197b0`,
-0.2.2 — `8cddf762a5`).
+релиза 0.2.10 (ветка `release-030`, коммит `2bef4efb27`, дерево `3e71858616…`; 0.2.9 — `0b5adbd6f7`,
+`d0171b7af9…`; 0.2.8 — `afc21aac72`, `b9889ed797…`; 0.2.7 — `57c9164cfe`, `9805ce4223…`;
+0.2.6 — `711b3a2c08`, `b8a85b98cf…`; 0.2.5 — `a4d5917a0c`, `e1b9fc2bc5…`; 0.2.4 — `bd6824e955`,
+`74b2c703…`; 0.2.3 — `a50d0197b0`, 0.2.2 — `8cddf762a5`).
 
 Структура серии:
 * `0001`–`0079` — разработка порта от 0.1.x до 0.2.2-VP9 (Android-сборка, сервисы, UI, медиа,
@@ -80,6 +80,11 @@ git am /path/to/ladybird-android/patches/*.patch
 * `0108` — 0.2.9: seccomp для WebContent включён по умолчанию (`WebContentService.cpp` применяет
   `RendererSandboxAndroid`, если нет `sandbox-webcontent-off.flag`; дев-тумблер пишет off-флаг).
 * `0109` — 0.2.9: бамп версии 0.2.9 (versionCode 21 / izzy 1021).
+* `0110` — 0.2.10: переиспользование display-list при transform/opacity-only изменениях
+  (`RowPaintChange::VISUAL_CONTEXT_VALUES`; value-only изменения не будят запись; WebContent CPU −33%).
+* `0111` — 0.2.10: direct-alpha fast path для opacity-only слоёв (`run_records_are_single_rect_fill`,
+  `push_direct_alpha`, alpha в `fill_rect`/`fill_rect_with_rounded_corners`; CSS-анимации 23→57–60 FPS).
+* `0112` — 0.2.10: бамп версии 0.2.10 (versionCode 22 / izzy 1022).
 
 ## Что в серии
 
