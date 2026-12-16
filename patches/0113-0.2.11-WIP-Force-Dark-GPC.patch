@@ -1,0 +1,190 @@
+From 70c2e6142cf34af9c3de1846a641200420068d7d Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 16 Dec 2026 08:15:33 +1000
+Subject: [PATCH 113/114] =?UTF-8?q?0.2.11=20WIP:=20=D1=85=D0=B0=D0=B9?=
+ =?UTF-8?q?=D0=BF-=D0=BF=D0=B0=D0=BA=D0=B5=D1=82=20=E2=80=94=20=D1=82?=
+ =?UTF-8?q?=D1=91=D0=BC=D0=BD=D0=B0=D1=8F=20=D1=82=D0=B5=D0=BC=D0=B0=20?=
+ =?UTF-8?q?=D0=B4=D0=BB=D1=8F=20=D1=81=D0=B0=D0=B9=D1=82=D0=BE=D0=B2=20(Fo?=
+ =?UTF-8?q?rce=20Dark),=20GPC,=20=D0=B0=D0=B2=D1=82=D0=BE=D0=B7=D0=B0?=
+ =?UTF-8?q?=D0=BF=D1=83=D1=81=D0=BA=20=D0=B2=D0=B8=D0=B4=D0=B5=D0=BE=20?=
+ =?UTF-8?q?=D0=B8=20=D0=B7=D0=B2=D1=83=D0=BA=D0=B0?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../tech/tenlux/ladybird/EngineSettings.kt    | 76 +++++++++++++++++++
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 29 +++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  9 +++
+ UI/Android/src/main/res/values/strings.xml    |  9 +++
+ 4 files changed, 123 insertions(+)
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
+new file mode 100644
+index 0000000000..5e3caef17c
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
+@@ -0,0 +1,76 @@
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.util.Log
++import org.json.JSONObject
++import java.io.File
++
++/**
++ * Настройки движка, у которых пока нет своего UI: пишем прямо в config/Ladybird/Settings.json,
++ * который читает LibWebView::Settings (те же ключи, что у десктопных настроек Ladybird).
++ * Применяются после перезапуска браузера: Settings читаются один раз при старте приложения.
++ */
++object EngineSettings {
++    private const val TAG = "LadybirdFeatures"
++    private const val KEY_CONTENT = "content"
++    private const val KEY_FORCE_DARK = "enableForceDark"
++    const val AUTOPLAY_BLOCK = "block-audio"
++    const val AUTOPLAY_ALLOW = "allow-audio-and-video"
++    const val AUTOPLAY_BLOCK_ALL = "block-audio-and-video"
++
++    private fun settingsFile(context: Context): File =
++        File(context.getExternalFilesDir(null)!!, "config/Ladybird/Settings.json")
++
++    private fun read(context: Context): JSONObject {
++        val file = settingsFile(context)
++        if (!file.isFile) return JSONObject()
++        return runCatching { JSONObject(file.readText()) }.getOrElse {
++            Log.w(TAG, "Settings.json is unreadable, starting a fresh object: ${it.message}")
++            JSONObject()
++        }
++    }
++
++    private fun write(context: Context, root: JSONObject) {
++        val file = settingsFile(context)
++        file.parentFile?.mkdirs()
++        file.writeText(root.toString(2))
++    }
++
++    private fun mutate(context: Context, block: (JSONObject) -> Unit) {
++        val root = read(context)
++        block(root)
++        write(context, root)
++        Log.i(TAG, "feature settings updated: $root")
++    }
++
++    /** Тёмная тема для сайтов (движковый force dark). */
++    fun isForceDarkEnabled(context: Context): Boolean =
++        read(context).optJSONObject(KEY_CONTENT)?.optBoolean(KEY_FORCE_DARK, false) == true
++
++    fun setForceDarkEnabled(context: Context, enabled: Boolean) {
++        mutate(context) { root ->
++            val content = root.optJSONObject(KEY_CONTENT) ?: JSONObject()
++            content.put(KEY_FORCE_DARK, enabled)
++            root.put(KEY_CONTENT, content)
++        }
++    }
++
++    /** Global Privacy Control: браузер шлёт Sec-GPC и navigator.globalPrivacyControl = true. */
++    fun isGpcEnabled(context: Context): Boolean = read(context).optBoolean("globalPrivacyControl", false)
++
++    fun setGpcEnabled(context: Context, enabled: Boolean) {
++        mutate(context) { root -> root.put("globalPrivacyControl", enabled) }
++    }
++
++    /** Автозапуск видео и звука: по умолчанию движок блокирует звук (block-audio). */
++    fun autoplayPolicy(context: Context): String =
++        read(context).optJSONObject("autoplay")?.optString("policy", AUTOPLAY_BLOCK) ?: AUTOPLAY_BLOCK
++
++    fun setAutoplayPolicy(context: Context, policy: String) {
++        mutate(context) { root ->
++            val autoplay = root.optJSONObject("autoplay") ?: JSONObject()
++            autoplay.put("policy", policy)
++            root.put("autoplay", autoplay)
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 404e18184b..98738f44e6 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -149,6 +149,28 @@ class SettingsActivity : Activity() {
+             ) { showAdblockSheet() },
+         )
+ 
++        body.addView(
++            row(
++                title = getString(R.string.settings_force_dark),
++                subtitle = if (EngineSettings.isForceDarkEnabled(this)) getString(R.string.settings_force_dark_on) else getString(R.string.settings_force_dark_off),
++            ) { toggleFeature { EngineSettings.setForceDarkEnabled(this, !EngineSettings.isForceDarkEnabled(this)) } },
++        )
++        body.addView(
++            row(
++                title = getString(R.string.settings_gpc),
++                subtitle = if (EngineSettings.isGpcEnabled(this)) getString(R.string.settings_gpc_on) else getString(R.string.settings_gpc_off),
++            ) { toggleFeature { EngineSettings.setGpcEnabled(this, !EngineSettings.isGpcEnabled(this)) } },
++        )
++        body.addView(
++            row(
++                title = getString(R.string.settings_autoplay),
++                subtitle = if (EngineSettings.autoplayPolicy(this) == EngineSettings.AUTOPLAY_ALLOW) getString(R.string.settings_autoplay_on) else getString(R.string.settings_autoplay_off),
++            ) { toggleFeature {
++                val allow = EngineSettings.autoplayPolicy(this) != EngineSettings.AUTOPLAY_ALLOW
++                EngineSettings.setAutoplayPolicy(this, if (allow) EngineSettings.AUTOPLAY_ALLOW else EngineSettings.AUTOPLAY_BLOCK)
++            } },
++        )
++
+         body.addView(section(getString(R.string.settings_section_data)))
+         body.addView(
+             row(
+@@ -301,6 +323,13 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
++    /** Применяет фичу, пишущую в Settings.json движка: подсказка о перезапуске + обновление подписи. */
++    private fun toggleFeature(write: () -> Unit) {
++        write()
++        android.widget.Toast.makeText(this, getString(R.string.settings_dev_restart_hint), android.widget.Toast.LENGTH_SHORT).show()
++        recreate()
++    }
++
+     /** Мегабайты для подписи списков: 2.9 МБ, 540 КБ и т. п. */
+     private fun formatMegabytes(bytes: Long): String {
+         return if (bytes >= 1_000_000L) String.format(java.util.Locale.US, "%.1f МБ", bytes / 1_000_000.0)
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 238960777d..198d84cdab 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -257,4 +257,13 @@
+     <string name="settings_theme_sailor_paper">Sailor Paper</string>
+     <string name="settings_theme_sailor_paper_sub">Тёплая бумага + коралл</string>
+     <string name="settings_accent_coral">Коралл</string>
++    <string name="settings_force_dark">Тёмная тема для сайтов</string>
++    <string name="settings_force_dark_on">Включена</string>
++    <string name="settings_force_dark_off">Выключена</string>
++    <string name="settings_gpc">Global Privacy Control (GPC)</string>
++    <string name="settings_gpc_on">Включён</string>
++    <string name="settings_gpc_off">Выключен</string>
++    <string name="settings_autoplay">Автозапуск видео и звука</string>
++    <string name="settings_autoplay_on">Разрешён</string>
++    <string name="settings_autoplay_off">Заблокирован</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 6cd777517f..d7ac9a8f0f 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -274,4 +274,13 @@
+     <string name="settings_theme_sailor_paper">Sailor Paper</string>
+     <string name="settings_theme_sailor_paper_sub">Warm paper + coral</string>
+     <string name="settings_accent_coral">Coral</string>
++    <string name="settings_force_dark">Force dark websites</string>
++    <string name="settings_force_dark_on">On</string>
++    <string name="settings_force_dark_off">Off</string>
++    <string name="settings_gpc">Global Privacy Control (GPC)</string>
++    <string name="settings_gpc_on">On</string>
++    <string name="settings_gpc_off">Off</string>
++    <string name="settings_autoplay">Autoplay video and sound</string>
++    <string name="settings_autoplay_on">Allowed</string>
++    <string name="settings_autoplay_off">Blocked</string>
+ </resources>
+-- 
+2.53.0
+

@@ -1,7 +1,7 @@
 From 734d8c404ecf29f618d5592c94fe1e888ca8d42b Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 084/112] Android: themes AMOLED/Sailor Dark/Sailor Paper +
+Subject: [PATCH 084/114] Android: themes AMOLED/Sailor Dark/Sailor Paper +
  global accent, changelog window, UI glue
 
 AMOLED (true black), Sailor Dark (warm black, coral, dot pattern) and

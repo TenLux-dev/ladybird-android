@@ -1,24 +1,24 @@
 {
-  "version": "0.2.10",
-  "versionCode": 22,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.10/ladybird-0.2.10-arm64.apk",
-  "sha256": "a160f05d1cc36548400b772fd53e9361ae43072778c024c162fb8ecf7bfdf48d",
-  "notes": "0.2.10: CSS-анимации с opacity в 2.5 раза быстрее (23→57–60 FPS), меньше работы главного потока WebContent при transform/opacity-only изменениях; ядро 2026.50.2.",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.10/changelog.json",
+  "version": "0.2.11",
+  "versionCode": 23,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.11/ladybird-0.2.11-arm64.apk",
+  "sha256": "ecf488a37ce0d0b34c20fc612f41e988250f780ffcfa9bc8750b335205410006",
+  "notes": "0.2.11: тёмная тема для сайтов (Force Dark), Global Privacy Control (GPC) и автозапуск видео и звука; плюс скорость 2D из 0.2.10; ядро 2026.50.2.",
+  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.11/changelog.json",
   "changelog": {
     "ru": [
-      "Скорость 2D-анимаций: CSS-анимации с opacity стали в 2.5 раза быстрее — 600 анимированных блоков теперь дают 57–60 FPS вместо 23 (Moto G60s): непрозрачный слой из одного прямоугольника больше не требует offscreen saveLayer, opacity вливается в цвет отрисовки.",
-      "Меньше работы главного потока WebContent: при изменении только transform/opacity у существующих элементов (rAF-анимации, will-change) запись display-list переиспользуется — CPU WebContent на тесте 600 блоков упал на ~33% (204%→137%), FPS 15→18–20.",
-      "Без изменений: 2D canvas (~23 FPS), лёгкие 3D WebGL (~51 FPS против 59 у Chrome), видео/звук, изоляция сайтов и seccomp из 0.2.7–0.2.9.",
-      "Честно: это подготовка к 0.3 — GPU-canvas, GPU-WebGL zero-copy и полная песочница (isolatedProcess/Landlock) впереди; retained-raster композитора в этот релиз не вошёл.",
-      "Проверено на Moto G60s и Tecno KL7: CSS-анимации 57–60 FPS, mixed-страницы (transform+opacity+текст), cross-origin swap, Википедия, example.com, загрузки; крашей нет."
+      "Тёмная тема для сайтов (Force Dark): движок перекрашивает светлые страницы в тёмные — Настройки → «Тёмная тема для сайтов». Работает через движковый force dark; проверено на example.com (обычно белый — теперь тёмный).",
+      "Global Privacy Control (GPC): браузер сообщает сайтам сигнал «не продавайте/не делитесь моими данными» — Настройки → «Global Privacy Control (GPC)»; сайт видит navigator.globalPrivacyControl = true, уходит заголовок Sec-GPC.",
+      "Автозапуск видео и звука: Настройки → «Автозапуск видео и звука» — по умолчанию звук заблокирован (block-audio), можно разрешить (allow-audio-and-video).",
+      "Все три настройки пишутся в Settings.json движка и применяются после перезапуска браузера (в настройках есть подсказка).",
+      "Скорость 2D из 0.2.10 входит: CSS-анимации с opacity 57–60 FPS вместо 22–24, WebContent CPU −33% на transform/opacity-only."
     ],
     "en": [
-      "Faster 2D animations: CSS animations with opacity are ~2.5x faster — 600 animated boxes now run at 57–60 FPS instead of 23 (Moto G60s): a single-rect opacity layer no longer needs an offscreen saveLayer, its opacity is folded into the draw paint.",
-      "Less WebContent main-thread work: when only transform/opacity of existing elements change (rAF animations, will-change), the display-list recording is reused — WebContent CPU on the 600-box test dropped ~33% (204%→137%), FPS 15→18–20.",
-      "Unchanged: 2D canvas (~23 FPS), light 3D WebGL (~51 FPS vs Chrome 59), video/audio, site isolation and seccomp from 0.2.7–0.2.9.",
-      "Honest: this is groundwork for 0.3 — GPU canvas, GPU WebGL zero-copy and the full sandbox (isolatedProcess/Landlock) are still ahead; the compositor retained-raster work is not in this release.",
-      "Verified on Moto G60s and Tecno KL7: CSS animations 57–60 FPS, mixed transform+opacity+text pages, cross-origin swap, Wikipedia, example.com, downloads; no crashes."
+      "Force dark websites: the engine recolours light pages dark — Settings → 'Force dark websites' (engine force dark; verified on example.com, normally white, now dark).",
+      "Global Privacy Control (GPC): the browser tells sites not to sell or share data — Settings → 'Global Privacy Control (GPC)'; the page sees navigator.globalPrivacyControl = true and a Sec-GPC header is sent.",
+      "Autoplay video and sound: Settings → 'Autoplay video and sound' — audio is blocked by default (block-audio), can be allowed (allow-audio-and-video).",
+      "All three write to the engine's Settings.json and apply after restarting the browser (a hint is shown in Settings).",
+      "Includes the 2D speed work from 0.2.10: CSS animations with opacity 57–60 FPS instead of 22–24, WebContent CPU −33% on transform/opacity-only changes."
     ]
   }
 }

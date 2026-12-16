@@ -1,0 +1,40 @@
+From 708368456017b2da2a8d6d010f5f6e2db94fa2cf Mon Sep 17 00:00:00 2001
+From: TenLux <hello@tenlux.tech>
+Date: Wed, 16 Dec 2026 10:12:36 +1000
+Subject: [PATCH 114/114] =?UTF-8?q?0.2.11:=20=D0=B2=D0=B5=D1=80=D1=81?=
+ =?UTF-8?q?=D0=B8=D1=8F=200.2.11=20(versionCode=2023=20/=20izzy=201023)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index e160ff2c18..4b9cdcbbc9 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 22
+-        versionName = "0.2.10"
++        versionCode = 23
++        versionName = "0.2.11"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+@@ -70,7 +70,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1022
++            versionCode = 1023
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }
+-- 
+2.53.0
+

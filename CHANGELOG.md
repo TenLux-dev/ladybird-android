@@ -4,6 +4,28 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.2.11 — 2026-12-16
+
+Русская версия: [docs/release-notes-0.2.11-ru.md](release-notes-0.2.11-ru.md).
+
+Hype pack: Force dark websites, Global Privacy Control, autoplay control; includes the 2D speed work from 0.2.10.
+
+- **Force dark websites.** Settings → "Force dark websites": the engine recolours light pages dark (images/video are not
+  inverted). Verified on example.com: light by default, dark after enabling. Off by default.
+- **Global Privacy Control (GPC).** Settings → "Global Privacy Control (GPC)": the site sees
+  `navigator.globalPrivacyControl = true` and gets a `Sec-GPC` header. Off by default; verified on a local page.
+- **Autoplay video and sound.** Settings → "Autoplay video and sound": audio is blocked by default (`block-audio`), can be
+  allowed (`allow-audio-and-video`).
+- All three write to the engine's `Settings.json` (`config/Ladybird/Settings.json`) and apply after restarting the browser
+  (a hint is shown in Settings).
+- **Includes the 2D speed work from 0.2.10:** CSS animations with opacity 57–60 FPS instead of 22–24, WebContent CPU −33%
+  on transform/opacity-only changes; 2D canvas ~23 FPS and heavy 3D unchanged (GPU work is planned for 0.3).
+- Verified on Moto G60s (signed 0.2.11): Force Dark off→on (example.com light → dark), GPC off→on
+  (`navigator.globalPrivacyControl` false → true), autoplay policy write, CSS animations 59 FPS, rAF divs 20 FPS; no
+  crashes. Known limits: Force Dark may look odd on colourful pages; GPC is a signal, not a guarantee; autoplay behaviour
+  of specific video players was not tested separately.
+- Public patch series: 114 patches on upstream 2026.50.2 (base d43b0f6e43); git am verified in CI.
+
 ## 0.2.10 — 2026-12-16
 
 Русская версия: [docs/release-notes-0.2.10-ru.md](release-notes-0.2.10-ru.md).
