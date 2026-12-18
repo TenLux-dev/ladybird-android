@@ -121,7 +121,7 @@ measured on the compositor surface (LBSwap frame counter; Chrome and Firefox via
 
 | Scenario | Refresh rate | Firefox | Ladybird 0.3.0 | Chrome |
 |---|---|---|---|---|
-| 600 CSS-transform elements | 120 Hz | — | 105–121 | — |
+| 600 CSS-transform elements | 120 Hz | 119.2 | 105–121 | 59.6 |
 | 1200 CSS-transform elements | 120 Hz | 94.9 | 60 | 31.2 |
 | 1200 CSS-transform elements | 90 Hz | 88.7 | 84–87 | 30.8 |
 | 1200 CSS-transform elements | 60 Hz | 59.6 | 60.0 | 30.7 |
