@@ -102,10 +102,10 @@ More details: [`docs/architecture.md`](docs/architecture.md).
 
 ## Performance
 
-Reference numbers from one Motorola G60s (Android 12, 6 GB RAM, 1080x2460) on release 0.2.2, GPU path
-on. Cold start on each page, 20 s to load, then six swipes over two minutes; five pages: Wikipedia
-(Android), BBC, GitHub, The Verge, CNN. CPU is the sum of utime+stime of every process of the app,
-read from /proc. Memory is `dumpsys meminfo <package>` (TOTAL PSS) after loading Wikipedia.
+Reference numbers from Motorola G60s (Android 12, 6 GB RAM, 1080x2460) on release 0.2.2, GPU path on, screen 60 Hz.
+Cold start on each page, 20 s to load, then six swipes over two minutes; five pages: Wikipedia (Android), BBC,
+GitHub, The Verge, CNN. CPU is the sum of utime+stime of every process of the app, read from /proc. Memory is
+`dumpsys meminfo <package>` (TOTAL PSS) after loading Wikipedia.
 
 | Metric | Ladybird 0.2.2 | Chrome on the same device |
 |---|---|---|
@@ -113,20 +113,25 @@ read from /proc. Memory is `dumpsys meminfo <package>` (TOTAL PSS) after loading
 | PSS, Wikipedia | 150.6 MB | 232.9 MB |
 | RSS, Wikipedia | 253.3 MB | 375.2 MB |
 
-Frames per second, from a test page with 600 elements moved by CSS transforms and 1500 circles drawn on a
-canvas (average of three runs; the screen runs at 60 Hz):
+### 0.3.0 — renderer v2, 120 Hz
 
-| Scenario | Ladybird 0.2.2 (same engine in 0.2.3) | Chrome | Firefox |
-|---|---|---|---|
-| 600 CSS-transform elements (Moto / TECNO) | 15.5 / 21.0 FPS | 60 / 59.6 FPS | 56.1 / 58.6 FPS |
-| 1500 canvas circles (Moto / TECNO) | 23.0 / 26.0 FPS | 60 / 58.6 FPS | 60 / 59.8 FPS |
+Frames per second on the synthetic test page, TECNO KL7 (1080x2436), CSS-transform animation,
+measured on the compositor surface (LBSwap frame counter; Chrome and Firefox via SurfaceFlinger present timestamps).
+"600" and "1200" are the number of independently animated CSS-transform elements.
 
-The wide sample of 11 browsers (FPS on both phones, battery drain on the TECNO, method and caveats) is
-in [`tests/bench/`](tests/bench/README.md). To be blunt: with many DOM elements moved by transforms the
-port is 2-3x slower than Chromium/Gecko; on canvas it is closer to the others. One run per browser,
-not a benchmark suite. **Correction:** earlier revisions said ~38-40 FPS for the 600 transform
-elements; that was a mistake (the real value is 15-21 FPS), the canvas figure (~22) was confirmed.
-Battery on the TECNO (unplugged, animated page): 310 mA idle, 700-840 mA in the browsers.
+| Scenario | Refresh rate | Firefox | Ladybird 0.3.0 | Chrome |
+|---|---|---|---|---|
+| 600 CSS-transform elements | 120 Hz | — | 105–121 | — |
+| 1200 CSS-transform elements | 120 Hz | 94.9 | 60 | 31.2 |
+| 1200 CSS-transform elements | 90 Hz | 88.7 | 84–87 | 30.8 |
+| 1200 CSS-transform elements | 60 Hz | 59.6 | 60.0 | 30.7 |
+
+For comparison, Ladybird 0.2.2 on the same kind of page at 60 Hz with 600 elements: 15.5 FPS (Moto) / 21.0 FPS (TECNO).
+0.3.0 at 120 Hz with 600 elements: 116–118 FPS (Moto G60s) / 118–121 FPS (TECNO). The old 0.2.2 engine could not run the
+doubled 1200-element page at all. FPS figures for CSS-transform pages are capped by the display refresh rate.
+
+The wide sample of 11 browsers (FPS on both phones, battery drain on the TECNO, method and caveats) is in
+[`tests/bench/`](tests/bench/README.md).
 
 ## Repository layout
 
