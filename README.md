@@ -7,7 +7,9 @@ This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Kh
 an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Product page and APK: <https://tenlux.tech/ladybird/en/>
+* Latest release: **0.3.1** (18 December 2026) — [release v0.3.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.1).
+  Standard APK: 235,400,082 bytes; the izzy/F-Droid flavour (`0.3.1-izzy`) is versionCode 1023 (235,387,794 bytes).
+* Product page and APK: <https://tenlux.tech/ladybird/> (English: <https://tenlux.tech/ladybird/en/>)
 * Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
@@ -21,6 +23,12 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 
 * Modern websites: GitHub, Wikipedia, Habr, Ozon, Avito, Kinopoisk, and most others we tried.
 * Bookmarks, a private tab mode (no history, favicons or session), and ad/tracker blocking with EasyList.
+* Secure DNS with DNS-over-TLS to Cloudflare, Google, Quad9 or a custom `host:port` server; the kill-switch is
+  on by default, falling back to the system DNS is optional, and a failed load under the kill-switch shows a
+  "Secure DNS is unavailable" screen. DNS-over-HTTPS presets for Cloudflare, Google and Quad9 are in the
+  0.3.2 candidate (see [What's new in 0.3.x](#whats-new-in-03x)).
+* Site permissions (Settings → Site permissions, Russian UI «Права сайтов»): a searchable list of sites with
+  saved decisions; camera, geolocation, microphone and notifications are set per site to Ask, Allow or Block.
 * A diagnostics screen with the last crash reports, and stuck-tab recovery.
 * Video H.264/H.265/VP9 on the platform's hardware MediaCodec decoders (hardware-first, FFmpeg
   fallback); AAC/MP3 audio through AAudio, with 16-bit PCM from MediaTek decoders read correctly.
@@ -31,8 +39,14 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   coral, a custom RGB colour or a HEX code; the picker has colour swatches and moves above the keyboard);
   the UI reloads with the new colours when the theme changes. In Sailor themes the start page has a serif
   "Ladybird" wordmark.
-* Fullscreen video (Back exits), tabs with session restore, find in page, drag selection, context
-  menu, downloads, pinch zoom, color emoji.
+* Fullscreen video (Back exits), tabs, find in page, drag selection, context menu, pinch zoom, color emoji.
+* Sessions and tab discarding: URLs, titles, the active tab and tab order are saved atomically (private tabs
+  are never written) and restored lazily; inactive tabs are discarded on memory pressure or after a timeout
+  (Off / 30 min / 2 h / 24 h) and reload from their URL when revisited.
+* Downloads with 1 / 2 / 4 / Auto download threads and progress, speed and connection count; active downloads
+  can be paused, continued, cancelled or dismissed, and paused downloads survive a restart.
+* A Home button on the bottom bar next to Reload, and pull-to-refresh at the top of the page (the 0.3.2
+  candidate fixes a pull-up-after-scrolling-down misfire).
 * Dark Lucent UI, English and Russian localization with an in-app language switch.
 * A changelog window: the app reads `changelog.json` from the release before installing and shows a
   one-time "what's new" window after an update.
@@ -42,6 +56,48 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 * In-app updates from the project's own site (no store listing): a `latest.json` manifest plus a
   SHA-256-checked APK, installed through the system installer.
 
+## What's new in 0.3.x
+
+**0.3.1** (18 December 2026, [release v0.3.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.1)):
+
+* **Secure DNS — DNS-over-TLS.** Settings → Privacy → Secure DNS offers Cloudflare (1.1.1.1), Google (dns.google),
+  Quad9 (9.9.9.9) and a custom `host:port` server (port 853 by default). The kill-switch is on by default: if the
+  secure server is unreachable, the engine does not fall back to the system DNS. An optional "Fallback to system
+  DNS if server is unreachable" toggle covers captive portals and networks that block the secure DNS port. When the
+  kill-switch is active and the main frame fails to load, a **"Secure DNS is unavailable"** screen shows the server
+  address and offers Retry, Allow system DNS and Secure DNS settings instead of a blank page.
+* **Site permissions.** Settings → Site permissions: a searchable list of sites with saved decisions and four
+  permissions per site — camera, geolocation, microphone, notifications — each Ask / Allow / Block. Choosing Allow
+  asks for the Android runtime permission first. Revoking one permission no longer resets the other permissions of
+  that site, and Reset all clears every decision.
+* **Sessions and tab discarding.** An atomic session store saves URLs, titles, the active tab and tab order;
+  private tabs are never written. Restore is lazy: the active tab loads first, the rest on demand. Inactive tabs
+  are discarded on memory pressure or after a timeout (Off / 30 min / 2 h / 24 h), least recently used first; the
+  active tab, audio playback, dialogs and permission prompts are protected. Returning to a discarded tab reloads it
+  from its URL without the "Page crashed" sheet.
+* **Downloads.** Settings → Downloads → Download threads: 1 / 2 / 4 / Auto (Auto = 4), applied without a restart.
+  The Downloads screen shows progress, speed, connection count and status, with Pause, Continue, Cancel and
+  Dismiss; paused downloads are restored after a restart.
+* **Home button.** A Home button on the bottom bar, next to Reload, returns the current tab to the start page.
+
+**Not released yet — 0.3.2 candidate.** These changes are in the development tree for the next build and are **not**
+in the 0.3.1 APK:
+
+* **Secure DNS — DNS-over-HTTPS.** The Secure DNS sheet adds Cloudflare DoH (`cloudflare-dns.com`), Google DoH
+  (`dns.google`) and Quad9 DoH (`dns.quad9.net`) on port 443 at `/dns-query`, alongside the DoT presets; the custom
+  server entry stays DoT. The kill-switch, the optional system-DNS fallback and the "Secure DNS is unavailable"
+  screen apply to DoH as well.
+* **Renderer v2 by default.** The fast rendering path is on by default, including on a clean install. Create
+  `renderer-v2-off.flag` in the app's `files` directory and fully restart the app to opt out. The 0.3.1 build
+  shipped with the fast path off by default (it had to be enabled with `renderer-v2.flag`), so a clean 0.3.1
+  install takes the old path.
+* **Pull-to-refresh fix.** Pulling up right after scrolling down could start a refresh instead of scrolling the
+  page; the scroll estimate now has the correct sign, and a pull only engages at the very top.
+* **Password manager (in progress).** A local vault encrypted with AES-256-GCM, the key held in the Android
+  Keystore and gated by biometrics (or the device credential); biometric unlock; save and fill prompts; a built-in
+  generator (18 characters, no look-alike characters, with Another / Copy / Done). Still work in progress: the full
+  manager screen, encrypted export and the remaining QA are ahead. It is not in 0.3.1 and not in the released APK.
+
 ## Known limitations
 
 * **No DRM.** Widevine needs a licensed CDM, so Netflix and subscription Kinopoisk do not play.
@@ -49,8 +105,8 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   are presented zero-copy through a swapchain; if Vulkan is unavailable the browser falls back to
   the CPU path. A `gpu-compositor-off.flag` file in the app's files directory forces the CPU path
   if a device misbehaves.
-* **Large APK (~222 MB).** Every Android service statically links the engine. Shared libraries
-  would shrink it a lot; that work is pending.
+* **Large APK (235,400,082 bytes / ~224.5 MiB for 0.3.1).** Every Android service statically links the
+  engine. Shared libraries would shrink it a lot; that work is pending.
 * No Play Store listing — the app updates itself from the project site.
 
 ## How it is built
@@ -134,6 +190,10 @@ doubled 1200-element page at all. FPS figures for CSS-transform pages are capped
 
 The wide sample of 11 browsers (FPS on both phones, battery drain on the TECNO, method and caveats) is in
 [`tests/bench/`](tests/bench/README.md).
+
+Note on the renderer v2 figures: the 0.3.0 measurements above were taken with the renderer v2 fast path
+enabled through `renderer-v2.flag`. The published 0.3.1 build has it off by default, so a clean 0.3.1 install
+takes the old path; the 0.3.2 candidate turns it on by default (opt out with `renderer-v2-off.flag`).
 
 ## Repository layout
 
