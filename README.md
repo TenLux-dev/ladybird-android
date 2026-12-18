@@ -113,6 +113,8 @@ GitHub, The Verge, CNN. CPU is the sum of utime+stime of every process of the ap
 | PSS, Wikipedia | 150.6 MB | 232.9 MB |
 | RSS, Wikipedia | 253.3 MB | 375.2 MB |
 
+Re-measured on 0.3.0 (18.12.2026): Moto G60s at **120 Hz**, same five pages except BBC (unavailable from this network) replaced with the Habr feed (habr.com/ru/articles/). Memory after loading Wikipedia: **PSS 153.4–155.3 MB, RSS 277.4–278.0 MB** (0.2.2: 150.6 / 253.3 MB). CPU for 0.3.0 was not re-measured (test automation issue) — the 0.2.2 CPU figure above is the last reliable one.
+
 ### 0.3.0 — renderer v2, 120 Hz
 
 Frames per second on the synthetic test page, TECNO KL7 (1080x2436), CSS-transform animation,
