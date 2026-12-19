@@ -1,0 +1,81 @@
+From 77b79dbb4c0ef78ff11f063712b3c9d3e8464a3f Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 02:46:45 +1000
+Subject: [PATCH 244/244] =?UTF-8?q?release:=200.3.5=20(versionCode=2029)?=
+ =?UTF-8?q?=20=E2=80=94=20adblock=20fix=20+=20own=20scriptlets,=20Reader?=
+ =?UTF-8?q?=20mode,=20Sandbox=20in=20view=20+=20violation=20counters,=20JS?=
+ =?UTF-8?q?=20timeout/loadHtml=20JNI,=20unofficial-build=20disclaimer?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts                                 | 6 +++---
+ .../src/main/java/tech/tenlux/ladybird/SettingsActivity.kt  | 2 ++
+ UI/Android/src/main/res/values-ru/strings.xml               | 2 ++
+ UI/Android/src/main/res/values/strings.xml                  | 2 ++
+ 4 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index d3354f2f35f..15990aee1b2 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 28
+-        versionName = "0.3.4"
++        versionCode = 29
++        versionName = "0.3.5"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+@@ -70,7 +70,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1024
++            versionCode = 1025
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 8b6453cc8c6..a889f538d5a 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -285,6 +285,8 @@ class SettingsActivity : Activity() {
+         })
+         body.addView(row(getString(R.string.settings_package), subtitle = packageName, iconRes = R.drawable.ic_apps))
+         body.addView(row(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value), iconRes = R.drawable.ic_memory))
++        // 0.3.5: дисклеймер — неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.
++        body.addView(row(getString(R.string.settings_unofficial_title), subtitle = getString(R.string.settings_unofficial), iconRes = R.drawable.ic_info))
+         body.addView(
+             row(
+                 title = getString(R.string.settings_default_browser),
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index c9104341b5a..edacc55020e 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -223,6 +223,8 @@
+     <string name="settings_package">Пакет</string>
+     <string name="settings_engine">Движок</string>
+     <string name="settings_engine_value">Ladybird с Android-портом</string>
++    <string name="settings_unofficial_title">Неофициальная сборка</string>
++    <string name="settings_unofficial">Неофициальная сборка на движке Ladybird. Не связана с Ladybird Browser Initiative.</string>
+     <string name="settings_updates">Обновления</string>
+     <string name="settings_updates_sub">%1$s · проверить вручную</string>
+     <string name="settings_feedback">Обратная связь</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 5a2ea90cd4b..b6f4449e167 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -237,6 +237,8 @@
+     <string name="settings_package">Package</string>
+     <string name="settings_engine">Engine</string>
+     <string name="settings_engine_value">Ladybird with an Android port</string>
++    <string name="settings_unofficial_title">Unofficial build</string>
++    <string name="settings_unofficial">Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.</string>
+     <string name="settings_updates">Updates</string>
+     <string name="settings_updates_sub">%1$s · check manually</string>
+     <string name="settings_feedback">Feedback</string>

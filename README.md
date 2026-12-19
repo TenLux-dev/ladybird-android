@@ -3,16 +3,17 @@
 An Android port of the [Ladybird](https://ladybird.org) browser engine — the independent engine
 with its own HTML/CSS (LibWeb) and JavaScript (LibJS) implementations, not Chromium and not WebKit.
 
+**Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.**
 This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Khabarovsk. It is not
-an official Ladybird project and we do not speak for the Ladybird developers.
+an official Ladybird project and we do not speak for the Ladybird developers. See [NOTICE](NOTICE).
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Latest release: **0.3.4** (19 December 2026) — [release v0.3.4](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.4).
-  Standard APK `ladybird-0.3.4-arm64.apk`: 79,688,989 bytes (76.0 MiB), versionCode 28, versionName 0.3.4, SHA-256 `ee12ed90fc9bb1126785267c113e7354f13f46c38a5d77df8e38a55d58743ee5`;
-  the izzy/F-Droid flavour (`0.3.4-izzy`) is versionCode 1024 (79,688,537 bytes / 76.0 MiB), SHA-256 `1be6c7e716e08d6b8a4d914efe9af7cff9746af72b9624bf27d8a5af770221a7`.
+* Latest release: **0.3.5** (20 December 2026) — [release v0.3.5](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.5).
+  Standard APK `ladybird-0.3.5-arm64.apk`: 79,908,588 bytes (76.2 MiB), versionCode 29, versionName 0.3.5, SHA-256 `b0bf6ffa7382006071d164d1581b41bce9030044494ad8b2cf965107c9ae4442`;
+  the izzy/F-Droid flavour (`0.3.5-izzy`) is versionCode 1025 (79,908,136 bytes / 76.2 MiB), SHA-256 `6471b02328a96f5de7ba973d79a5b2a87378434dc1f7e283ffe300f02c45ae14`.
 * Product page and APK: <https://tenlux.tech/ladybird/> (English: <https://tenlux.tech/ladybird/en/>)
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
-* License: BSD-2-Clause (same as Ladybird)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* License: BSD-2-Clause (same as Ladybird) — see [NOTICE](NOTICE) for attribution
 
 ## Feedback
 
@@ -69,6 +70,77 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   SHA-256-checked APK, installed through the system installer.
 
 ## What's new in 0.3.x
+
+**0.3.5** (20 December 2026, [release v0.3.5](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.5)):
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+* **Fixed ad blocking and more filter lists.** The RU list id collision is fixed: the Russian list now
+  lives under `ruAdListLocal` ("RU AdList (AdGuard Russian)", filters.adtidy.org), because `ruadlist.txt`
+  from adblockplus.org is unreachable from Russia. **EasyPrivacy**, **AdGuard Russian**, **AdGuard
+  Annoyances** and **AdGuard Cookie Notices** are enabled next to EasyList; existing content-blocking
+  settings are migrated on startup (if blocking was on, the built-in list set is rewritten and the new
+  lists are downloaded; if off, nothing is enabled). Settings now read "On (EasyList + EasyPrivacy +
+  AdGuard)" and "EasyList + EasyPrivacy + RU + AdGuard, …".
+* **Our own `##+js(...)` scriptlet library.** A first-party TenLux scriptlet library, written for this
+  port with no third-party scriptlet code, licensed **BSD-2-Clause**
+  (`Libraries/LibFetch/ContentBlocker/Rust/resources/own/`): **22 scriptlets and 13 aliases**
+  (`abort-current-script`, `abort-on-property-read/write`, `abort-on-stack-trace`,
+  `addEventListener-defuser`, `adjust-setInterval/setTimeout`, `json-prune`, `no-setInterval-if`,
+  `no-setTimeout-if`, `no-window-open-if`, `no-xhr-if`, `prevent-fetch`, `remove-attr`, `remove-class`,
+  `remove-cookie`, `set-attr`, `set-constant`, `set-cookie`, `set-cookie-reload`,
+  `set-local-storage-item`, `set-session-storage-item`), a shared `tl-runtime.fn` runtime and per-call
+  `try/catch`. **Coverage: 5199 of 5270 rules (98.65%)** in the enabled lists; the remaining 71 rules are
+  skipped. `own-resources.json` is passed to adblock-rust through `Engine::use_resources`; the engine
+  returns the scriptlets for a document and `ContentBlocker.cpp` hands them to `Document`, which injects
+  them into the page's main world before page scripts run.
+* **Reader mode.** A "Reader mode" item in the main menu for `http(s)` pages (not on the start page):
+  extraction with **Mozilla Readability 0.6.0** (Apache-2.0, in `res/raw` with its notice) in the main
+  world on a cloned document, tag/attribute whitelist, absolute URLs, lazy-image recovery, JSON with a
+  `rid`, 12 s evaluate timeout. The clean HTML is shown via `loadHtml` (`about:srcdoc`) in the same tab:
+  Back returns to the original page, reload stays in the reader, the URL bar and session keep the source
+  URL. The reader bar offers exit, **A− / A+**, a theme cycle (**auto / light / sepia / dark**) and
+  **share**; font size and theme persist in `BrowserPrefs`, and **Settings → Reader mode** has the same
+  text-size (15–26 px) and theme controls. Reader tabs are not discarded by the tab LRU and work in
+  private tabs.
+* **Reader mode survives a restart.** `SessionStore` gained an optional reader block (sanitized article
+  HTML + metadata + original URL) for non-private tabs, backward compatible with version 1, with
+  per-tab/total size caps and invalid/mismatched blocks dropped. After a cold start the reader is
+  restored for the active tab and lazily for the other tabs via `loadHtml`, rebuilt with the current
+  font/theme preferences, and cleared on normal navigation, tab discard or a move to the start page; Back
+  from a restored reader returns to the original URL. For `habr.com`, header metadata (`.stats`,
+  `.tm-article-labels`, …) is stripped from the clone before Readability runs.
+* **Sandbox in view.** Developer options → **"Sandbox: processes and seccomp"** shows live app processes
+  via `ActivityManager` (role/slot, real PID, PSS, uptime), seccomp/W^X status from the installed flags,
+  WebContent tab/site information from the engine `ProcessSnapshot` via the `SandboxBridge` JNI (private
+  tabs masked), and a SIGKILL demo for WebContent with confirmation (the "Page crashed" sheet is shown;
+  restart restores tabs from the session).
+* **Sandbox violation counters (off by default).** `LibSandbox/SandboxStats` maps `sandbox-stats.bin` in
+  the app's internal files directory `MAP_SHARED` in every sandboxed process before seccomp is installed:
+  **24 slots** (PID, slot label, profile, real install state, atomic `total/fatal/wx/deny` counters) and a
+  **32-entry seqlock ring** per slot; atomics and plain stores only — async-signal-safe, survives
+  `_exit(159)`. Fatal `SIGSYS` traps are recorded unconditionally; ERRNO refusals (W^X `EACCES`, deny-list
+  `EPERM`) are counted only with `files/sandbox-count.flag` (off by default; toggle in developer options):
+  `counted_refusal_trap` increments the counter and returns the same errno, default stays
+  `SECCOMP_RET_ERRNO`. The flag is honoured by WebContent, the Compositor and all helper services; the
+  Compositor also honours `sandbox-debug.flag`. The Sandbox screen shows a Violations block: totals
+  (total / fatal / W^X / deny-list), per-process breakdown with the real filter state and the last 15
+  ring records (time, role/slot, PID, syscall name and number, kind). Counters start from zero per
+  browser session (`SandboxBridge.nativeInitStats(filesDir)` before `initNativeCode`); dead slots are kept
+  for the session so a fatal exit stays visible and are recycled only when all slots are busy. One-shot
+  `sandbox-selftest.flag` / `sandbox-selftest-fatal.flag` let QA inject a W^X `mprotect` refusal, a
+  `socket(AF_INET)` deny and a fatal `ptrace` violation.
+* **JS bridge: parametrized timeout and `loadHtml` JNI.** The native guard timer of the PW-138
+  `evaluateJavascript` bridge was hard-coded to 1800 ms; the Kotlin timeout is now passed through JNI and
+  the guard is armed for **timeout + 300 ms** (defaults for `PasswordBridge` and the HUD are unchanged).
+  `nativeLoadHtml` backs `WebView::ViewImplementation::load_html`: an `about:srcdoc` document in the
+  current tab with a history entry, so Back returns to the original page.
+* **Unofficial-build disclaimer.** Settings → About gained a static, non-clickable row right below the
+  Engine row: **"Unofficial build"** — **"Unofficial build based on the Ladybird engine. Not affiliated
+  with the Ladybird Browser Initiative."** (RU: «Неофициальная сборка» — «Неофициальная сборка на движке
+  Ladybird. Не связана с Ladybird Browser Initiative.»). The same wording is in the README, on the site
+  pages and in the notes; `NOTICE` carries the attribution: "Portions © 2026 TenLux. Ladybird engine
+  © 2018-present the Ladybird developers, BSD-2-Clause." The license remains BSD-2-Clause.
 
 **0.3.4** (19 December 2026, [release v0.3.4](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.4)):
 
@@ -305,9 +377,23 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   rendering opportunities). Other pages, other devices or sustained loads may be slower — this is not
   a general 120 Hz guarantee. Automatic split-affinity needs at least two big cores with readable
   `cpu_capacity`, otherwise it pins nothing.
-* **APK size.** 0.3.4 standard is 79,688,989 bytes (76.0 MiB), izzy is 79,688,537 bytes (76.0 MiB) — down
+* **APK size.** 0.3.5 standard is 79,908,588 bytes (76.2 MiB), izzy is 79,908,136 bytes (76.2 MiB) — down
   from 236,025,537 bytes in 0.3.3 thanks to shared Lagom libraries, dropped leaf libraries, hidden
   LibWeb Rust symbols and trimmed ICU data (LTO gave no gain and is not enabled).
+* **Scriptlet coverage is 98.65%, not 100%.** 5199 of 5270 `##+js(...)` rules in the enabled lists
+  resolve to a scriptlet; the remaining 71 rules are skipped because no matching resource exists.
+* **Reader mode is heuristic.** Offered for `http(s)` pages only (not the start page); Readability may
+  mis-extract unusual layouts; the header cleanup is for `habr.com` only. Reader state is persisted for
+  non-private tabs only and is dropped when the per-tab/total session caps are exceeded; it works in
+  private tabs but is not saved there.
+* **Sandbox violation counting is off by default.** Only fatal `SIGSYS` traps are recorded
+  unconditionally; ERRNO refusals (W^X `EACCES`, deny-list `EPERM`) are counted only when
+  `files/sandbox-count.flag` is enabled (developer options toggle). Statistics are per browser session
+  and cover sandboxed processes only; the screen lives in developer options. The seccomp filters remain
+  a minimal W^X + deny-list mitigation, not a full allow-list sandbox.
+* **Ad-block lists come from their providers.** EasyList/EasyPrivacy from easylist.to, Russian,
+  Annoyances and Cookie lists from filters.adtidy.org; `ruadlist.txt` from adblockplus.org is not
+  reachable from Russia, so AdGuard Russian is used for the Russian list.
 * No Play Store listing — the app updates itself from the project site.
 
 ## How it is built
@@ -430,6 +516,9 @@ callbacks run at ~112–114/s. The 4 → 6 store step costs +29.7 MB Graphics an
 Compositor (173.5 → 201.2 MB PSS); 5 stores were tested and not shipped. See
 [CHANGELOG.md](CHANGELOG.md) and [docs/release-notes-0.3.4-ru.md](docs/release-notes-0.3.4-ru.md).
 
+0.3.5 adds no frame-rate changes: the 0.3.4 performance figures remain the reference. The release is
+about ad blocking with our own scriptlets, Reader mode, Sandbox in view and the JS bridge.
+
 ## Repository layout
 
 * `tests/` — device smoke test, the GPU glitch regression kit (`tests/glitch-regress/`) and the browser benchmark page (`tests/bench/`).
@@ -489,3 +578,8 @@ Screenshots are welcome. The port is young, so site-specific issues are the bulk
 The engine is [Ladybird](https://github.com/LadybirdBrowser/ladybird) by the Ladybird developers and
 contributors (BSD-2-Clause). The Android port adds the process/services integration, the ALooper
 event loop, the media stack, the Android UI and the update mechanism.
+
+Ladybird for Android is an unofficial build based on the Ladybird engine. Not affiliated with the
+Ladybird Browser Initiative; not an official Ladybird release. See [NOTICE](NOTICE) for the
+attribution notice: Portions © 2026 TenLux. Ladybird engine © 2018-present the Ladybird
+developers, BSD-2-Clause.

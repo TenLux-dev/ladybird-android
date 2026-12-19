@@ -4,6 +4,103 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.3.5 — 2026-12-20
+
+Русская версия: [docs/release-notes-0.3.5-ru.md](release-notes-0.3.5-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Fixed ad blocking with our own scriptlets, Reader mode that survives restarts, Sandbox in view with opt-in violation counters.
+
+- **Fixed ad blocking and more filter lists.** The RU list id collision is fixed: the list now lives under
+  `ruAdListLocal` ("RU AdList (AdGuard Russian)", filters.adtidy.org/extension/ublock/filters/1.txt;
+  `ruadlist.txt` from adblockplus.org is unreachable from Russia). **EasyPrivacy**, **AdGuard Russian**,
+  **AdGuard Annoyances** and **AdGuard Cookie Notices** are enabled next to EasyList; existing
+  content-blocking settings are migrated on startup (if blocking was on, the built-in list set is
+  rewritten and the new lists are downloaded; if off, nothing is enabled). Settings strings updated:
+  "On (EasyList + EasyPrivacy + AdGuard)" / "EasyList + EasyPrivacy + RU + AdGuard, …".
+- **Our own `##+js(...)` scriptlet library.** A first-party TenLux scriptlet library, no third-party
+  scriptlet code, **BSD-2-Clause** (`Libraries/LibFetch/ContentBlocker/Rust/resources/own/`): **22
+  scriptlets and 13 aliases** (`abort-current-script`, `abort-on-property-read/write`,
+  `abort-on-stack-trace`, `addEventListener-defuser`, `adjust-setInterval/setTimeout`, `json-prune`,
+  `no-setInterval-if`, `no-setTimeout-if`, `no-window-open-if`, `no-xhr-if`, `prevent-fetch`,
+  `remove-attr`, `remove-class`, `remove-cookie`, `set-attr`, `set-constant`, `set-cookie`,
+  `set-cookie-reload`, `set-local-storage-item`, `set-session-storage-item`), a shared `tl-runtime.fn`
+  runtime and per-call `try/catch`. **Coverage: 5199 of 5270 rules (98.65%)** in the enabled lists; the
+  remaining 71 rules are skipped. `own-resources.json` is passed to adblock-rust through
+  `Engine::use_resources`; `ContentBlocker.cpp` hands the returned scripts to `Document`, which injects
+  them into the page's main world before page scripts run. Node.js behavioural tests and Rust tests
+  cover the library.
+- **Reader mode.** "Reader mode" item in the main menu for `http(s)` pages (not the start page, when no
+  extraction is running): **Mozilla Readability 0.6.0** (Apache-2.0, in `res/raw` with its notice) in the
+  main world on a cloned document, tag/attribute whitelist, absolute URLs, lazy-image recovery, JSON with
+  `rid`, 12 s evaluate timeout. Clean HTML is shown via `loadHtml` (`about:srcdoc`) in the same tab: Back
+  returns to the original page, reload stays in the reader, the URL bar and session keep the source URL.
+  Reader bar: exit, **A− / A+**, theme cycle (**auto / light / sepia / dark**), share; font and theme are
+  stored in `BrowserPrefs`; **Settings → Reader mode** has text size 15–26 px and theme. Reader tabs are
+  not discarded by tab LRU; works in private tabs.
+- **Reader mode survives a restart.** `SessionStore` gained an optional reader block (sanitized article
+  HTML + metadata + original URL) for non-private tabs, backward compatible with version 1, per-tab/total
+  size caps, invalid/mismatched blocks dropped. After a cold start the reader is restored for the active
+  tab and lazily for the other tabs via `loadHtml`, rebuilt with the current font/theme preferences, and
+  cleared on normal navigation, discard or the start page; Back from a restored reader returns to the
+  original URL. For `habr.com`, header metadata (`.stats`, `.tm-article-labels`, …) is stripped from the
+  clone before Readability runs.
+- **Sandbox in view.** Developer options → "Sandbox: processes and seccomp": live app processes via
+  `ActivityManager` (role/slot, real PID, PSS, uptime), seccomp/W^X status from flags, WebContent
+  tab/site info from the engine `ProcessSnapshot` via the `SandboxBridge` JNI (private tabs masked) and a
+  SIGKILL demo for WebContent with confirmation (the `Page crashed` sheet is shown; restart restores tabs
+  from the session).
+- **Sandbox violation counters (off by default).** `LibSandbox/SandboxStats` maps `sandbox-stats.bin` in
+  the app's internal files directory `MAP_SHARED` in every sandboxed process before seccomp is installed:
+  **24 slots** (PID, slot label, profile, real install state, atomic `total/fatal/wx/deny` counters) and a
+  **32-entry seqlock ring** per slot; atomics and plain stores only — async-signal-safe, survives
+  `_exit(159)`. Fatal `SIGSYS` traps are recorded unconditionally; ERRNO refusals (W^X `EACCES`, deny-list
+  `EPERM`) are counted only with `files/sandbox-count.flag` (off by default, toggle in developer options):
+  `counted_refusal_trap` increments the counter and returns the same errno; by default refusals stay
+  `SECCOMP_RET_ERRNO`. The flag is honoured by WebContent, the Compositor and all helper services; the
+  Compositor also honours `sandbox-debug.flag`. The Sandbox screen renders a Violations block: totals
+  (total / fatal / W^X / deny-list), per-process breakdown with the real filter state and the last 15 ring
+  records (time, role/slot, PID, syscall name and number, kind). `SandboxBridge.nativeInitStats(filesDir)`
+  runs before `initNativeCode`; counters start from zero per browser session, dead slots stay for the
+  session and are recycled only when all slots are busy. One-shot `sandbox-selftest.flag` /
+  `sandbox-selftest-fatal.flag` inject a W^X `mprotect` refusal, a `socket(AF_INET)` deny and a fatal
+  `ptrace` violation.
+- **JS bridge: parametrized timeout and `loadHtml` JNI.** The native guard timer of the PW-138
+  `evaluateJavascript` bridge was hard-coded to 1800 ms; the Kotlin timeout is now passed through JNI and
+  the guard is armed for **timeout + 300 ms** (defaults for `PasswordBridge` and the HUD unchanged).
+  `nativeLoadHtml` backs `WebView::ViewImplementation::load_html`: an `about:srcdoc` document in the
+  current tab with a history entry, so Back returns to the original page.
+- **Unofficial-build disclaimer.** Settings → About gained a static, non-clickable row right below the
+  Engine row: **"Unofficial build"** — **"Unofficial build based on the Ladybird engine. Not affiliated
+  with the Ladybird Browser Initiative."** (RU: «Неофициальная сборка» — «Неофициальная сборка на движке
+  Ladybird. Не связана с Ladybird Browser Initiative.»). The same wording is in the README, on the site
+  pages and in the notes; `NOTICE` carries: "Portions © 2026 TenLux. Ladybird engine © 2018-present the
+  Ladybird developers, BSD-2-Clause." The license remains BSD-2-Clause.
+- Verified: release build (standard, versionCode 29) installed on Moto G60s — `dumpsys package` versionName
+  0.3.5, versionCode 29; first cold start to habr: LaunchState COLD, TotalTime 1421 ms, article loaded,
+  all helper processes up, FATAL/SIGSEGV/VERIFIED FAILED/UnsatisfiedLinkError 0; About screen (OCR) shows
+  "Версия 0.3.5" and the «Неофициальная сборка» row with the disclaimer; Reader mode opened a habr article
+  in the clean reader view with the A−/A+ theme/share bar. Both APKs pass `apksigner verify` with the
+  TenLux certificate SHA-256 `340eca920037db68cb1fedc87a27f50941f731c222525852031e21996363f917`, 45 `.so`,
+  arm64, Android 11+ (minSdk 30, targetSdk 35). The feature work (adblock/scriptlets, Reader mode incl.
+  restart, Sandbox in view + counters, JS timeout/loadHtml) was verified on Moto by the lead and
+  subagents before the release build.
+- Known limits: scriptlet coverage 98.65% (5199/5270; 71 rules skipped); Reader mode is heuristic,
+  http(s)-only, persistence for non-private tabs only (private tabs work but are not saved); Sandbox
+  violation counting off by default, per-session, sandboxed processes only, screen in developer options;
+  seccomp remains W^X + deny-list, not an allow-list sandbox; ad-block lists come from their providers
+  (AdGuard Russian instead of the unreachable ruadlist.txt); unchanged from 0.3.4: six backing stores cost
+  +29.7 MB Graphics / +27.7 MB PSS (4 → 6) in the Compositor, 120 fps measured on Moto G60s with
+  `cssanim.html?n=600` (rAF ~112–114/s), ICU trimmed to root/en/ru (+ en_US/en_GB/en_001/ru_RU), the
+  ImageDecoder service does not start on the device (filter compile-checked only), password manager limits,
+  no download speed limit, Failed downloads restart, pull-to-refresh estimate,
+  `Temporal.Duration.round()` RangeError near skipped-day transitions.
+- Public patch series: **244 patches** on upstream 2026.50.2 (base `d43b0f6e43`); `git am --keep-cr`
+  reproduces the renderer-v2 tree at `77b79dbb4c0` (tree `d415a8abd48ceb60cbbb904717ed0b77ffd61ef5`).
+- APK SHA-256: `b0bf6ffa7382006071d164d1581b41bce9030044494ad8b2cf965107c9ae4442` (standard, 79,908,588 bytes / 76.2 MiB),
+  `6471b02328a96f5de7ba973d79a5b2a87378434dc1f7e283ffe300f02c45ae14` (izzy, 79,908,136 bytes / 76.2 MiB).
+
 ## 0.3.4 — 2026-12-19
 
 Русская версия: [docs/release-notes-0.3.4-ru.md](release-notes-0.3.4-ru.md).
