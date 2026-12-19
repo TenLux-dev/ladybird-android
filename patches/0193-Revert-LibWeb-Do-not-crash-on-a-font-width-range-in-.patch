@@ -1,7 +1,7 @@
 From 5fad68a8d8e23dc010ebc21252549a0c65824aca Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 05:23:25 +1000
-Subject: [PATCH 193/215] Revert "LibWeb: Do not crash on a font-width range in
+Subject: [PATCH 193/235] Revert "LibWeb: Do not crash on a font-width range in
  @font-face (upstream 2b13d4b3e6b, adapted)"
 
 This reverts commit 4974a24fe778e3be6ff8e55b89308873ac40cdde.
@@ -10,7 +10,7 @@ This reverts commit 4974a24fe778e3be6ff8e55b89308873ac40cdde.
  1 file changed, 16 deletions(-)
 
 diff --git a/Libraries/LibWeb/CSS/FontFace.cpp b/Libraries/LibWeb/CSS/FontFace.cpp
-index bf26b6b892..f3d75606d8 100644
+index bf26b6b892e..f3d75606d8a 100644
 --- a/Libraries/LibWeb/CSS/FontFace.cpp
 +++ b/Libraries/LibWeb/CSS/FontFace.cpp
 @@ -170,21 +170,6 @@ static int compute_width(StyleValue const& value)
@@ -43,6 +43,3 @@ index bf26b6b892..f3d75606d8 100644
          break;
      case DescriptorID::UnicodeRange: {
          text = serialize_style_value_to_utf16(value);
--- 
-2.53.0
-

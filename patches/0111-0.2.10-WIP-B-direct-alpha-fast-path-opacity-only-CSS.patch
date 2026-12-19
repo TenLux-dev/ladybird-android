@@ -1,7 +1,7 @@
-From 2de96530741de102a5bce9adf6063004c2fa9374 Mon Sep 17 00:00:00 2001
+From 99f8e446b760bab560947b589b416efc75948afd Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 16 Dec 2026 09:39:31 +1000
-Subject: [PATCH 111/114] =?UTF-8?q?0.2.10=20WIP=20(B):=20direct-alpha=20fa?=
+Subject: [PATCH 111/235] =?UTF-8?q?0.2.10=20WIP=20(B):=20direct-alpha=20fa?=
  =?UTF-8?q?st=20path=20=D0=B4=D0=BB=D1=8F=20opacity-only=20=D1=81=D0=BB?=
  =?UTF-8?q?=D0=BE=D1=91=D0=B2=20(CSS-=D0=B0=D0=BD=D0=B8=D0=BC=D0=B0=D1=86?=
  =?UTF-8?q?=D0=B8=D0=B8=2023=E2=86=9257=E2=80=9360=20FPS)?=
@@ -19,7 +19,7 @@ Content-Transfer-Encoding: 8bit
  6 files changed, 130 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/commands.rs b/Libraries/LibCompositing/Rust/src/display_list/commands.rs
-index 22ae99d08d..a119cd9ba4 100644
+index 22ae99d08d3..a119cd9ba4b 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/commands.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/commands.rs
 @@ -196,6 +196,10 @@ pub struct ReplayLayer {
@@ -34,7 +34,7 @@ index 22ae99d08d..a119cd9ba4 100644
  
  #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/replay.rs b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
-index db51567749..94965365e4 100644
+index db515677490..94965365e41 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/replay.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
 @@ -51,6 +51,9 @@ pub trait ReplayPainter {
@@ -201,7 +201,7 @@ index db51567749..94965365e4 100644
              self.events.push(PainterEvent::PushMask(mask.rect));
              self.masks_drawing_backdrop.push(backdrop.is_some());
 diff --git a/Libraries/LibCompositing/Rust/src/host/replay.rs b/Libraries/LibCompositing/Rust/src/host/replay.rs
-index 84f7f904dd..8eb87f6876 100644
+index 84f7f904dde..8eb87f68763 100644
 --- a/Libraries/LibCompositing/Rust/src/host/replay.rs
 +++ b/Libraries/LibCompositing/Rust/src/host/replay.rs
 @@ -155,6 +155,9 @@ pub struct FfiRasterPainter {
@@ -227,7 +227,7 @@ index 84f7f904dd..8eb87f6876 100644
          let backdrop = backdrop.map_or(std::ptr::null(), |backdrop| backdrop as *const ReplayLayer);
          // SAFETY: The C++ painter reads the mask, the layer and its filter bytes synchronously; the tree keeps
 diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
-index d47ad2cb6c..c3c4b3f010 100644
+index d47ad2cb6c5..c3c4b3f0102 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.cpp
 +++ b/Services/Compositor/DisplayListPlayerSkia.cpp
 @@ -54,6 +54,8 @@ namespace Compositor {
@@ -322,7 +322,7 @@ index d47ad2cb6c..c3c4b3f010 100644
  
  void DisplayListPlayerSkia::push_device_space_plane_clip(ReadonlySpan<Gfx::FloatVector3> polygon_vertices)
 diff --git a/Services/Compositor/DisplayListPlayerSkia.h b/Services/Compositor/DisplayListPlayerSkia.h
-index d11e90bd6f..02545244cf 100644
+index d11e90bd6f6..02545244cf5 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.h
 +++ b/Services/Compositor/DisplayListPlayerSkia.h
 @@ -98,6 +98,10 @@ private:
@@ -348,7 +348,7 @@ index d11e90bd6f..02545244cf 100644
  
  }
 diff --git a/Services/Compositor/Rust/src/overlays.rs b/Services/Compositor/Rust/src/overlays.rs
-index a50a00ca07..5654d5e738 100644
+index a50a00ca07b..5654d5e7389 100644
 --- a/Services/Compositor/Rust/src/overlays.rs
 +++ b/Services/Compositor/Rust/src/overlays.rs
 @@ -350,6 +350,7 @@ impl OverlayPicture {
@@ -359,6 +359,3 @@ index a50a00ca07..5654d5e738 100644
              });
              replay_overlay_records(&controls.records, canvas);
              canvas.pop();
--- 
-2.53.0
-

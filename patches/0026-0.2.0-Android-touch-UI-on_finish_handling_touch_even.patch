@@ -1,7 +1,7 @@
-From f7af3e93d1c1a02381ce2394779c8bc87b01bb37 Mon Sep 17 00:00:00 2001
+From 3af91515bc985b6f8e9d68f75a81be49636b6ba3 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 18:37:10 +1000
-Subject: [PATCH 026/114] =?UTF-8?q?0.2.0:=20Android=20=E2=80=94=20=D1=80?=
+Subject: [PATCH 026/235] =?UTF-8?q?0.2.0:=20Android=20=E2=80=94=20=D1=80?=
  =?UTF-8?q?=D0=B5=D0=B7=D1=83=D0=BB=D1=8C=D1=82=D0=B0=D1=82=20touch-=D1=81?=
  =?UTF-8?q?=D0=BE=D0=B1=D1=8B=D1=82=D0=B8=D0=B9=20=D1=81=D0=BE=D0=BE=D0=B1?=
  =?UTF-8?q?=D1=89=D0=B0=D0=B5=D1=82=D1=81=D1=8F=20UI=20(on=5Ffinish=5Fhand?=
@@ -21,7 +21,7 @@ Content-Transfer-Encoding: 8bit
  3 files changed, 11 insertions(+), 2 deletions(-)
 
 diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
-index 9424f5d608..5862918ee0 100644
+index 9424f5d6082..5862918ee08 100644
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
 @@ -1957,8 +1957,13 @@ void ViewImplementation::did_finish_handling_input_event(Badge<WebContentPage>,
@@ -40,7 +40,7 @@ index 9424f5d608..5862918ee0 100644
              on_finish_handling_mouse_event(*mouse_event, event_result);
  
 diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
-index 6f9b56f3ce..8a43ad0e3b 100644
+index 6f9b56f3ce3..8a43ad0e3b6 100644
 --- a/Libraries/LibWebView/ViewImplementation.h
 +++ b/Libraries/LibWebView/ViewImplementation.h
 @@ -830,6 +830,8 @@ public:
@@ -53,7 +53,7 @@ index 6f9b56f3ce..8a43ad0e3b 100644
      Function<void(Web::DragEvent const&)> on_finish_handling_drag_event;
      Function<void(String const&)> on_test_finish;
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index 969b9723ad..f1ee6c8442 100644
+index 969b9723ad3..f1ee6c84424 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -91,13 +91,15 @@ void WebViewImplementationNative::finish_setup()
@@ -73,6 +73,3 @@ index 969b9723ad..f1ee6c8442 100644
  
      // Видео просит полный экран: прячем панель браузера и системные бары (решает Kotlin-сторона),
      // а движку сообщаем, что вьюпорт действительно стал полноэкранным — без этого страница
--- 
-2.53.0
-

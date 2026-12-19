@@ -1,7 +1,7 @@
 From 40c778ef65b525c89e32a38c32d191f101be1d3a Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 13:32:59 +1000
-Subject: [PATCH 131/215] renderer v2: RasterQuad clip ? accept multi-record
+Subject: [PATCH 131/235] renderer v2: RasterQuad clip ? accept multi-record
  runs with overlapping composed clips (raster surface/blit = intersection) +
  diag samples (clipmulti-108)
 
@@ -11,7 +11,7 @@ Subject: [PATCH 131/215] renderer v2: RasterQuad clip ? accept multi-record
  2 files changed, 83 insertions(+), 16 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index f8843cc8e8..a25ed33437 100755
+index f8843cc8e85..a25ed33437f 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -682,13 +682,66 @@ pub static RASTER_CLASSIFY_REJECTS: [std::sync::atomic::AtomicU64; RASTER_CLASSI
@@ -142,7 +142,7 @@ index f8843cc8e8..a25ed33437 100755
      let run_carries_inline_clip = pending.iter().any(|p| p.clip.is_some());
      let total_record_bytes: usize = pending.iter().map(|p| p.record_bytes.len()).sum();
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 8b9ccd6260..82154a0b71 100644
+index 8b9ccd62606..82154a0b71e 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -1186,9 +1186,12 @@ fn quadplan_agg_path(hybrid: bool, quads: usize, rejected: usize) {
@@ -160,6 +160,3 @@ index 8b9ccd6260..82154a0b71 100644
              ));
          }
      }
--- 
-2.53.0
-

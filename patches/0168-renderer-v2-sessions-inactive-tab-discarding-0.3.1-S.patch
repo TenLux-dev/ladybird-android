@@ -1,7 +1,7 @@
 From 8026c4290ef02a74e5d508ef41963fd6d2f6e20d Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 21:54:06 +1000
-Subject: [PATCH 168/215] =?UTF-8?q?renderer=20v2:=20sessions=20+=20inactiv?=
+Subject: [PATCH 168/235] =?UTF-8?q?renderer=20v2:=20sessions=20+=20inactiv?=
  =?UTF-8?q?e=20tab=20discarding=200.3.1=20=E2=80=94=20SessionStore=20(atom?=
  =?UTF-8?q?ic=20JSON=20url/title/active),=20nullable=20webView=20+=20lazy?=
  =?UTF-8?q?=20restore,=20discardInactiveTabs=20(trimMemory/timer/LRU),=20U?=
@@ -26,7 +26,7 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt
 
 diff --git a/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt b/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
-index d301aaa53f..7a9279fa6c 100644
+index d301aaa53ff..7a9279fa6cc 100644
 --- a/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
 +++ b/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
 @@ -35,6 +35,6 @@ class SmokeTest {
@@ -38,7 +38,7 @@ index d301aaa53f..7a9279fa6c 100644
      }
  }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
-index 4090888afc..7cb092d745 100644
+index 4090888afc6..7cb092d7457 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
 @@ -17,6 +17,17 @@ object BrowserPrefs {
@@ -78,7 +78,7 @@ index 4090888afc..7cb092d745 100644
 +    }
  }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 2d8a8ce40b..cfc4b8c90c 100755
+index 2d8a8ce40b7..cfc4b8c90c2 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -77,8 +77,12 @@ class LadybirdActivity : AppCompatActivity() {
@@ -1290,7 +1290,7 @@ index 2d8a8ce40b..cfc4b8c90c 100755
          const val DOUBLE_BACK_WINDOW_MS = 2000L
  
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
-index f86f331afd..89fd47b589 100644
+index f86f331afd6..89fd47b5891 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 @@ -66,6 +66,9 @@ object LucentDialogs {
@@ -1305,7 +1305,7 @@ index f86f331afd..89fd47b589 100644
          private val dialog: Dialog,
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt
 new file mode 100644
-index 0000000000..7177bb0af3
+index 00000000000..7177bb0af3e
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt
 @@ -0,0 +1,367 @@
@@ -1677,7 +1677,7 @@ index 0000000000..7177bb0af3
 +    }
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 10fad3784f..840a0ca755 100755
+index 10fad3784f3..840a0ca7559 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -140,6 +140,13 @@ class SettingsActivity : Activity() {
@@ -1741,7 +1741,7 @@ index 10fad3784f..840a0ca755 100755
      // 0.3.1: Secure DNS — выбор сервера (system / Cloudflare / Google / Quad9 / свой) и fallback
      // ------------------------------------------------------------------
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index 5b93e1f5a4..5e2b4982fd 100644
+index 5b93e1f5a4a..5e2b4982fd5 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -34,6 +34,9 @@ import android.widget.TextView
@@ -1791,7 +1791,7 @@ index 5b93e1f5a4..5e2b4982fd 100644
          val frameStarted = System.nanoTime()
          recordDraw()
 diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
-index aa84b41eb8..e1c25afa46 100755
+index aa84b41eb81..e1c25afa46a 100755
 --- a/UI/Android/src/main/res/layout/activity_main.xml
 +++ b/UI/Android/src/main/res/layout/activity_main.xml
 @@ -12,14 +12,7 @@
@@ -1811,7 +1811,7 @@ index aa84b41eb8..e1c25afa46 100755
      <!-- Нижняя панель в токенах Lucent: одну руку видно, до адресной строки легко дотянуться -->
      <LinearLayout
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index baecd8b758..ab12a596a8 100755
+index baecd8b758a..ab12a596a8f 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -340,4 +340,12 @@
@@ -1828,7 +1828,7 @@ index baecd8b758..ab12a596a8 100755
 +    <string name="settings_discard_tabs_24h">24 ч</string>
  </resources>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 403a8a38e7..19578ec42a 100755
+index 403a8a38e77..19578ec42a7 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -355,4 +355,12 @@
@@ -1844,6 +1844,3 @@ index 403a8a38e7..19578ec42a 100755
 +    <string name="settings_discard_tabs_2h">2 h</string>
 +    <string name="settings_discard_tabs_24h">24 h</string>
  </resources>
--- 
-2.53.0
-

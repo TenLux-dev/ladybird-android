@@ -1,7 +1,7 @@
-From c4cee4317043529f70951b8325706a87349e49a2 Mon Sep 17 00:00:00 2001
+From ee6436b2d00dc17816146cc686bd02e456c30641 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 03:58:09 +1000
-Subject: [PATCH 039/114] =?UTF-8?q?0.2.0:=20=D0=B8=D0=BD=D1=84=D1=80=D0=B0?=
+Subject: [PATCH 039/235] =?UTF-8?q?0.2.0:=20=D0=B8=D0=BD=D1=84=D1=80=D0=B0?=
  =?UTF-8?q?=D1=81=D1=82=D1=80=D1=83=D0=BA=D1=82=D1=83=D1=80=D0=B0=20fallba?=
  =?UTF-8?q?ck=20=D0=B4=D0=B5=D0=BA=D0=BE=D0=B4=D0=B5=D1=80=D0=BE=D0=B2=20+?=
  =?UTF-8?q?=20=D0=BF=D1=80=D0=B0=D0=B2=D0=BA=D0=B8=20MediaCodec-=D0=B2?=
@@ -36,7 +36,7 @@ fallback автоматически переключается на ffmpeg (set=
  create mode 100644 UI/Android/src/main/cpp/MediaServerService.cpp.bak
 
 diff --git a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
-index 1e6440f070..9b2feb6c78 100644
+index 1e6440f070f..9b2feb6c788 100644
 --- a/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
 +++ b/Libraries/LibMedia/Producers/DecodedVideoProducer.cpp
 @@ -248,6 +248,21 @@ DecoderErrorOr<void> DecodedVideoProducer::ThreadData::receive_into_decoder(Code
@@ -123,7 +123,7 @@ index 1e6440f070..9b2feb6c78 100644
                  if (m_decoder_is_draining_before_unavailable_data) {
                      wait_for_another_seek_or_exit(m_last_processed_seek_id);
 diff --git a/Libraries/LibMedia/Producers/DecodedVideoProducer.h b/Libraries/LibMedia/Producers/DecodedVideoProducer.h
-index 5449059933..0f994cf111 100644
+index 5449059933c..0f994cf111c 100644
 --- a/Libraries/LibMedia/Producers/DecodedVideoProducer.h
 +++ b/Libraries/LibMedia/Producers/DecodedVideoProducer.h
 @@ -206,6 +206,12 @@ private:
@@ -140,7 +140,7 @@ index 5449059933..0f994cf111 100644
          PipelineStatus m_current_halting_status { PipelineStatus::Pending };
          // Set by the demuxer under its own lock, which may be taken while ours is held.
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
-index d8afb65608..791a405781 100644
+index d8afb656083..791a4057815 100644
 --- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
 @@ -41,6 +41,9 @@ constexpr i32 COLOR_FORMAT_YUV420_FLEXIBLE = 0x7F420888;
@@ -293,7 +293,7 @@ index d8afb65608..791a405781 100644
          return {};
      // A flush can drop the codec-specific data a codec was configured with, and the only way to put it back is as a
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
-index 970b5de3bd..2b74aedbb5 100644
+index 970b5de3bdf..2b74aedbb5a 100644
 --- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 @@ -96,12 +96,15 @@ private:
@@ -329,7 +329,7 @@ index 970b5de3bd..2b74aedbb5 100644
      // configuration before the next frame.
      bool m_codec_specific_data_should_be_resubmitted { false };
 diff --git a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
-index a48fd253fe..74b08265b4 100644
+index a48fd253fe5..74b08265b44 100644
 --- a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
 +++ b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
 @@ -46,7 +46,7 @@ Optional<DecoderCapabilities> video_decoder_set_capabilities(ReadonlySpan<VideoD
@@ -373,7 +373,7 @@ index a48fd253fe..74b08265b4 100644
              return delegated.create(codec, codec_initialization_data, selection.decoder_index(), DecoderSearch::OnlyAtIndex);
          },
 diff --git a/Libraries/LibMediaCodecs/VideoDecoderRegistry.h b/Libraries/LibMediaCodecs/VideoDecoderRegistry.h
-index 8d5f8b4624..7d5d35f038 100644
+index 8d5f8b46241..7d5d35f0382 100644
 --- a/Libraries/LibMediaCodecs/VideoDecoderRegistry.h
 +++ b/Libraries/LibMediaCodecs/VideoDecoderRegistry.h
 @@ -92,7 +92,7 @@ MEDIACODECS_API void install_video_decoders(Vector<VideoDecoderSet>);
@@ -386,7 +386,7 @@ index 8d5f8b4624..7d5d35f038 100644
  MEDIACODECS_API Optional<DecoderCapabilities> video_decoder_capabilities(ParsedCodec const&);
  
 diff --git a/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp b/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp
-index a6ed1b51e3..45f86d556e 100644
+index a6ed1b51e30..45f86d556e2 100644
 --- a/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp
 +++ b/Libraries/LibMediaCodecs/VideoDecoderServerConnection.cpp
 @@ -143,7 +143,7 @@ private:
@@ -399,7 +399,7 @@ index a6ed1b51e3..45f86d556e 100644
              fail(decoder_or_error.release_error());
              return;
 diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
-index 013d699d5f..7ba0f59f2a 100644
+index 013d699d5f9..7ba0f59f2a2 100644
 --- a/UI/Android/src/main/cpp/MediaServerService.cpp
 +++ b/UI/Android/src/main/cpp/MediaServerService.cpp
 @@ -41,7 +41,7 @@ ErrorOr<int> service_main(int ipc_socket)
@@ -413,7 +413,7 @@ index 013d699d5f..7ba0f59f2a 100644
      // процесс медиасервера и что из этого — крупные живые блоки нашего аллокатора.
 diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp.bak b/UI/Android/src/main/cpp/MediaServerService.cpp.bak
 new file mode 100644
-index 0000000000..013d699d5f
+index 00000000000..013d699d5f9
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/MediaServerService.cpp.bak
 @@ -0,0 +1,67 @@
@@ -485,6 +485,3 @@ index 0000000000..013d699d5f
 +    return event_loop.exec();
 +}
 \ No newline at end of file
--- 
-2.53.0
-

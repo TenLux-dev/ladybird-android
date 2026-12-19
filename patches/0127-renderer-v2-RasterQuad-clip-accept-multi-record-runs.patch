@@ -1,7 +1,7 @@
 From bff4eb4be74ceaeed502af7ce4f26b21b8ffc00a Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 10:54:08 +1000
-Subject: [PATCH 127/215] renderer v2: RasterQuad clip ? accept multi-record
+Subject: [PATCH 127/235] renderer v2: RasterQuad clip ? accept multi-record
  runs with nested clip rects (effective clip = intersection) (clipmulti-104)
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 127/215] renderer v2: RasterQuad clip ? accept multi-record
  2 files changed, 68 insertions(+), 17 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 3e2b3a86de..f8843cc8e8 100755
+index 3e2b3a86de2..f8843cc8e85 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -682,18 +682,21 @@ pub static RASTER_CLASSIFY_REJECTS: [std::sync::atomic::AtomicU64; RASTER_CLASSI
@@ -137,7 +137,7 @@ index 3e2b3a86de..f8843cc8e8 100755
      let mut hasher = fast_hasher();
      hasher.write_u8(multi as u8);
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 50636aa5c9..57368e77c6 100644
+index 50636aa5c97..57368e77c69 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -1160,10 +1160,10 @@ fn quadplan_agg_path(hybrid: bool, quads: usize, rejected: usize) {
@@ -154,6 +154,3 @@ index 50636aa5c9..57368e77c6 100644
              ));
          }
      }
--- 
-2.53.0
-

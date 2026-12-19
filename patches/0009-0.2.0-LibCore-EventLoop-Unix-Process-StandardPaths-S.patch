@@ -1,7 +1,7 @@
-From c9fc48350f6e4281c9b9a85cf1497aef9d103b73 Mon Sep 17 00:00:00 2001
+From 6459f9b0721b8bebe57b093827d644a6f0712085 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 12:18:19 +1000
-Subject: [PATCH 009/114] =?UTF-8?q?0.2.0:=20=D0=BF=D0=BE=D1=80=D1=82=20?=
+Subject: [PATCH 009/235] =?UTF-8?q?0.2.0:=20=D0=BF=D0=BE=D1=80=D1=82=20?=
  =?UTF-8?q?=D0=BD=D0=B0=D1=88=D0=B8=D1=85=20=D0=BF=D1=80=D0=B0=D0=B2=D0=BE?=
  =?UTF-8?q?=D0=BA=20LibCore=20(EventLoop=20Unix/Process/StandardPaths/Syst?=
  =?UTF-8?q?em)?=
@@ -17,7 +17,7 @@ Content-Transfer-Encoding: 8bit
  4 files changed, 20 insertions(+), 3 deletions(-)
 
 diff --git a/Libraries/LibCore/EventLoopImplementationUnix.cpp b/Libraries/LibCore/EventLoopImplementationUnix.cpp
-index 10c298302c..e91e15b1fc 100644
+index 10c298302cf..e91e15b1fce 100644
 --- a/Libraries/LibCore/EventLoopImplementationUnix.cpp
 +++ b/Libraries/LibCore/EventLoopImplementationUnix.cpp
 @@ -339,7 +339,7 @@ try_select_again:
@@ -30,7 +30,7 @@ index 10c298302c..e91e15b1fc 100644
              auto revents = thread_data.poll_fds[i].revents;
  
 diff --git a/Libraries/LibCore/Process.h b/Libraries/LibCore/Process.h
-index 7492b1c930..13691bcf29 100644
+index 7492b1c9304..13691bcf29c 100644
 --- a/Libraries/LibCore/Process.h
 +++ b/Libraries/LibCore/Process.h
 @@ -192,6 +192,11 @@ public:
@@ -46,7 +46,7 @@ index 7492b1c930..13691bcf29 100644
  #if defined(AK_OS_WINDOWS)
      Handle const& handle() const { return m_handle; }
 diff --git a/Libraries/LibCore/StandardPaths.cpp b/Libraries/LibCore/StandardPaths.cpp
-index 0a295e4d83..5983a592b1 100644
+index 0a295e4d832..5983a592b16 100644
 --- a/Libraries/LibCore/StandardPaths.cpp
 +++ b/Libraries/LibCore/StandardPaths.cpp
 @@ -305,6 +305,18 @@ ErrorOr<ByteString> StandardPaths::runtime_directory()
@@ -69,7 +69,7 @@ index 0a295e4d83..5983a592b1 100644
      builder.appendff("{}", getenv("TEMP"));
  #else
 diff --git a/Libraries/LibCore/System.cpp b/Libraries/LibCore/System.cpp
-index 461bee530b..cd66479435 100644
+index 461bee530b7..cd66479435d 100644
 --- a/Libraries/LibCore/System.cpp
 +++ b/Libraries/LibCore/System.cpp
 @@ -25,7 +25,7 @@
@@ -90,6 +90,3 @@ index 461bee530b..cd66479435 100644
      auto linux_options = ((options & O_CLOEXEC) > 0) ? MFD_CLOEXEC : 0;
  #    ifdef MFD_ALLOW_SEALING
      if (allow_sealing == AllowSealing::Yes)
--- 
-2.53.0
-

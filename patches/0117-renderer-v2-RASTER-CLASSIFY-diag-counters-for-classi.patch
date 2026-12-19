@@ -1,7 +1,7 @@
 From 5147cfdef09e3a3739caa1065302b0c9353253a6 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 06:54:31 +1000
-Subject: [PATCH 117/215] renderer v2: RASTER-CLASSIFY diag counters for
+Subject: [PATCH 117/235] renderer v2: RASTER-CLASSIFY diag counters for
  classify_raster_run
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 117/215] renderer v2: RASTER-CLASSIFY diag counters for
  2 files changed, 47 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index be7e5048c2..42a809fff4 100755
+index be7e5048c26..42a809fff47 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -670,6 +670,28 @@ const MAX_RASTER_PAYLOAD_BYTES: usize = 64 * 1024;
@@ -114,7 +114,7 @@ index be7e5048c2..42a809fff4 100755
          command_type: pending[0].command_type,
          record_bytes: pending.into_iter().flat_map(|p| p.record_bytes).collect(),
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index dbe27aa309..121484fef3 100644
+index dbe27aa3098..121484fef32 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -1160,6 +1160,11 @@ fn quadplan_agg_path(hybrid: bool, quads: usize, rejected: usize) {
@@ -129,6 +129,3 @@ index dbe27aa309..121484fef3 100644
          }
      }
  }
--- 
-2.53.0
-

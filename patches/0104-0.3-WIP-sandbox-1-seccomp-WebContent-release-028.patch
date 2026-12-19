@@ -1,7 +1,7 @@
-From f50254b509a3fad2aed584ff02d70ab0e3dafbcb Mon Sep 17 00:00:00 2001
+From 734977452c393bd07a15303bf8a5b431afeb9506 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Wed, 16 Dec 2026 01:03:37 +1000
-Subject: [PATCH 104/114] =?UTF-8?q?0.3=20WIP=20(sandbox,=20=D1=88=D0=B0?=
+Subject: [PATCH 104/235] =?UTF-8?q?0.3=20WIP=20(sandbox,=20=D1=88=D0=B0?=
  =?UTF-8?q?=D0=B3=201):=20seccomp-=D1=84=D0=B8=D0=BB=D1=8C=D1=82=D1=80=20?=
  =?UTF-8?q?=D0=B4=D0=BB=D1=8F=20WebContent=20=D0=BF=D0=BE=D0=B4=20=D1=84?=
  =?UTF-8?q?=D0=BB=D0=B0=D0=B3=D0=BE=D0=BC=20(release-028)?=
@@ -33,7 +33,7 @@ example.com, gltest (WebGL 1.0/2.0 OK), fps divs x600 14.0 / canvas x1500 23.6, 
  create mode 100644 Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp
 
 diff --git a/Libraries/LibSandbox/CMakeLists.txt b/Libraries/LibSandbox/CMakeLists.txt
-index 91d957b3d0..904c27b59a 100644
+index 91d957b3d04..904c27b59ac 100644
 --- a/Libraries/LibSandbox/CMakeLists.txt
 +++ b/Libraries/LibSandbox/CMakeLists.txt
 @@ -23,7 +23,8 @@ ladybird_lib(LibSandbox sandbox)
@@ -48,7 +48,7 @@ index 91d957b3d0..904c27b59a 100644
  target_link_libraries(LibSandbox PRIVATE LibCore)
 diff --git a/Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp b/Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp
 new file mode 100644
-index 0000000000..910b5c7015
+index 00000000000..910b5c70151
 --- /dev/null
 +++ b/Libraries/LibSandbox/SandboxAndroidSeccompStubs.cpp
 @@ -0,0 +1,42 @@
@@ -95,7 +95,7 @@ index 0000000000..910b5c7015
 +
 +}
 diff --git a/Services/RendererSandboxAndroid.cpp b/Services/RendererSandboxAndroid.cpp
-index 8dd60d3ced..3638154550 100644
+index 8dd60d3cede..36381545502 100644
 --- a/Services/RendererSandboxAndroid.cpp
 +++ b/Services/RendererSandboxAndroid.cpp
 @@ -4,14 +4,40 @@
@@ -142,7 +142,7 @@ index 8dd60d3ced..3638154550 100644
  }
  
 diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
-index 19793acb5a..445b9135ec 100644
+index 19793acb5a8..445b9135ecc 100644
 --- a/Services/WebContent/CMakeLists.txt
 +++ b/Services/WebContent/CMakeLists.txt
 @@ -28,9 +28,12 @@ if (ANDROID)
@@ -159,7 +159,7 @@ index 19793acb5a..445b9135ec 100644
      # поэтому сервису нужны декодеры LibGfx. Это отклонение от апстрима живёт только здесь.
      target_link_libraries(webcontentservice PRIVATE LibImageDecoders)
 diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
-index 8e31644862..863af993cd 100644
+index 8e31644862a..863af993cda 100644
 --- a/UI/Android/src/main/cpp/WebContentService.cpp
 +++ b/UI/Android/src/main/cpp/WebContentService.cpp
 @@ -39,6 +39,7 @@
@@ -186,6 +186,3 @@ index 8e31644862..863af993cd 100644
      setup_client_connection(ipc_socket);
  
      Web::Platform::FontPlugin::install(*new Web::Platform::FontPlugin(false));
--- 
-2.53.0
-

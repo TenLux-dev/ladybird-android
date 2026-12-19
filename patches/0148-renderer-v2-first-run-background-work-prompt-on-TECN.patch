@@ -1,7 +1,7 @@
 From 584dfbb6b77f5a96ca713c684612d95e86407bf8 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 16:17:55 +1000
-Subject: [PATCH 148/215] renderer v2: first-run background-work prompt on
+Subject: [PATCH 148/235] renderer v2: first-run background-work prompt on
  TECNO/Infinix/itel (Autostart / Battery unrestricted / Not now) + settings
  entry (bgprompt-116)
 
@@ -15,7 +15,7 @@ Subject: [PATCH 148/215] renderer v2: first-run background-work prompt on
  6 files changed, 149 insertions(+)
 
 diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
-index 6beb8ccf6d..9867b73d9a 100644
+index 6beb8ccf6d3..9867b73d9ab 100644
 --- a/UI/Android/src/main/AndroidManifest.xml
 +++ b/UI/Android/src/main/AndroidManifest.xml
 @@ -28,6 +28,8 @@
@@ -28,7 +28,7 @@ index 6beb8ccf6d..9867b73d9a 100644
      <application
          android:allowBackup="true"
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 3f492f9b8e..61d25d5512 100755
+index 3f492f9b8e2..61d25d55128 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -506,6 +506,14 @@ class LadybirdActivity : AppCompatActivity() {
@@ -67,7 +67,7 @@ index 3f492f9b8e..61d25d5512 100755
          if (isFinishing || isDestroyed)
              return
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
-index 9e3d7b479d..2f7933b4cd 100644
+index 9e3d7b479de..2f7933b4cd7 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 @@ -8,6 +8,10 @@ package tech.tenlux.ladybird
@@ -193,7 +193,7 @@ index 9e3d7b479d..2f7933b4cd 100644
       * Выбор цвета в стиле Lucent: предпросмотр, ползунки R/G/B и две подписи-кнопки.
       * Пока двигают ползунки, зовём onPreview (живой предпросмотр в движке);
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 98738f44e6..ef5e417869 100755
+index 98738f44e6e..ef5e417869c 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -204,6 +204,16 @@ class SettingsActivity : Activity() {
@@ -214,7 +214,7 @@ index 98738f44e6..ef5e417869 100755
              body.addView(
                  row(
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 5cebedb837..ba94b41b31 100755
+index 5cebedb8376..ba94b41b31f 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -80,6 +80,17 @@
@@ -236,7 +236,7 @@ index 5cebedb837..ba94b41b31 100755
      <string name="download_open">Открыть файл</string>
      <string name="download_share">Поделиться файлом</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 1b97b6652f..2eea49d5d5 100755
+index 1b97b6652ff..2eea49d5d5c 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -92,6 +92,17 @@
@@ -257,6 +257,3 @@ index 1b97b6652f..2eea49d5d5 100755
      <!-- Download sheet -->
      <string name="download_title">Downloaded</string>
      <string name="download_open">Open file</string>
--- 
-2.53.0
-

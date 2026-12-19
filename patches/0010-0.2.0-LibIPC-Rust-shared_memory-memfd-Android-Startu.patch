@@ -1,7 +1,7 @@
-From 0839530ed377d3abdaf0ec7e1a84f4b0e87c400a Mon Sep 17 00:00:00 2001
+From 95182c285a06524b7eb5b7e2f93b1d28d31dc8ce Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 12:29:10 +1000
-Subject: [PATCH 010/114] =?UTF-8?q?0.2.0:=20=D0=BF=D0=BE=D1=80=D1=82=20Lib?=
+Subject: [PATCH 010/235] =?UTF-8?q?0.2.0:=20=D0=BF=D0=BE=D1=80=D1=82=20Lib?=
  =?UTF-8?q?IPC=20(Rust=20shared=5Fmemory=20memfd=20=D0=BD=D0=B0=20Android,?=
  =?UTF-8?q?=20StartupTransport=20JNI)=20=D0=B8=20LibMediaCodecs=20(MediaCo?=
  =?UTF-8?q?dec-=D0=B4=D0=B5=D0=BA=D0=BE=D0=B4=D0=B5=D1=80=D1=8B)?=
@@ -27,7 +27,7 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 
 diff --git a/Libraries/LibIPC/Connection.cpp b/Libraries/LibIPC/Connection.cpp
-index b60221a361..ff91c66eaa 100644
+index b60221a3617..ff91c66eaa7 100644
 --- a/Libraries/LibIPC/Connection.cpp
 +++ b/Libraries/LibIPC/Connection.cpp
 @@ -10,6 +10,7 @@
@@ -63,7 +63,7 @@ index b60221a361..ff91c66eaa 100644
      bool peer_disconnected_during_wait = false;
  
 diff --git a/Libraries/LibIPC/Rust/src/shared_memory.rs b/Libraries/LibIPC/Rust/src/shared_memory.rs
-index 2d101d7c65..fb3fbaf97e 100644
+index 2d101d7c658..fb3fbaf97ec 100644
 --- a/Libraries/LibIPC/Rust/src/shared_memory.rs
 +++ b/Libraries/LibIPC/Rust/src/shared_memory.rs
 @@ -14,9 +14,8 @@
@@ -209,7 +209,7 @@ index 2d101d7c65..fb3fbaf97e 100644
      use std::os::fd::AsRawFd;
  
 diff --git a/Libraries/LibIPC/StartupTransport.cpp b/Libraries/LibIPC/StartupTransport.cpp
-index bb27b2a4c1..a8ef319ad7 100644
+index bb27b2a4c16..a8ef319ad73 100644
 --- a/Libraries/LibIPC/StartupTransport.cpp
 +++ b/Libraries/LibIPC/StartupTransport.cpp
 @@ -32,7 +32,7 @@ ErrorOr<NonnullOwnPtr<Transport>> take_over_startup_transport(StringView mach_se
@@ -222,7 +222,7 @@ index bb27b2a4c1..a8ef319ad7 100644
  #    if defined(AK_OS_WINDOWS)
  // NB: A process takes over what it was spawned with on its main thread, before it starts any other.
 diff --git a/Libraries/LibIPC/StartupTransport.h b/Libraries/LibIPC/StartupTransport.h
-index ed65735d6b..874bbd8114 100644
+index ed65735d6b9..874bbd8114f 100644
 --- a/Libraries/LibIPC/StartupTransport.h
 +++ b/Libraries/LibIPC/StartupTransport.h
 @@ -12,8 +12,18 @@
@@ -247,7 +247,7 @@ index ed65735d6b..874bbd8114 100644
  
  namespace IPC {
 diff --git a/Libraries/LibMediaCodecs/CMakeLists.txt b/Libraries/LibMediaCodecs/CMakeLists.txt
-index 1769e998c4..96ccb53033 100644
+index 1769e998c49..96ccb53033d 100644
 --- a/Libraries/LibMediaCodecs/CMakeLists.txt
 +++ b/Libraries/LibMediaCodecs/CMakeLists.txt
 @@ -56,6 +56,14 @@ if (WIN32)
@@ -286,7 +286,7 @@ index 1769e998c4..96ccb53033 100644
  if (LINUX)
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
 new file mode 100644
-index 0000000000..d7fe9901af
+index 00000000000..d7fe9901af7
 --- /dev/null
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
 @@ -0,0 +1,506 @@
@@ -798,7 +798,7 @@ index 0000000000..d7fe9901af
 +}
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
 new file mode 100644
-index 0000000000..85ebaac923
+index 00000000000..85ebaac923a
 --- /dev/null
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
 @@ -0,0 +1,94 @@
@@ -898,7 +898,7 @@ index 0000000000..85ebaac923
 +}
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
 new file mode 100644
-index 0000000000..5973171665
+index 00000000000..59731716655
 --- /dev/null
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
 @@ -0,0 +1,860 @@
@@ -1764,7 +1764,7 @@ index 0000000000..5973171665
 +}
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 new file mode 100644
-index 0000000000..61d3aa4f1e
+index 00000000000..61d3aa4f1ee
 --- /dev/null
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 @@ -0,0 +1,153 @@
@@ -1922,7 +1922,7 @@ index 0000000000..61d3aa4f1e
 +
 +}
 diff --git a/Libraries/LibMediaCodecs/VideoFramePool.h b/Libraries/LibMediaCodecs/VideoFramePool.h
-index 8a80fb696f..0e1817898d 100644
+index 8a80fb696fe..0e1817898d5 100644
 --- a/Libraries/LibMediaCodecs/VideoFramePool.h
 +++ b/Libraries/LibMediaCodecs/VideoFramePool.h
 @@ -48,7 +48,13 @@ class MEDIACODECS_API VideoFramePool final : public AtomicRefCounted<VideoFrameP
@@ -1939,6 +1939,3 @@ index 8a80fb696f..0e1817898d 100644
  
      static ErrorOr<NonnullRefPtr<VideoFramePool>> create(size_t byte_budget = DEFAULT_BYTE_BUDGET);
      ~VideoFramePool();
--- 
-2.53.0
-

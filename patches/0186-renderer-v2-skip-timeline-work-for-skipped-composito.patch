@@ -1,7 +1,7 @@
 From 5142f008ba74adea18d858ffdf372df03111a3b1 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 03:04:03 +1000
-Subject: [PATCH 186/215] renderer v2: skip timeline work for skipped
+Subject: [PATCH 186/235] renderer v2: skip timeline work for skipped
  compositor-driven / stable paused animations; reset
  PerFrameAnimationTickWasSkipped on any procedure; skip CSS event bookkeeping
  for infinite compositor-driven running animations (framecost2-131)
@@ -15,7 +15,7 @@ Subject: [PATCH 186/215] renderer v2: skip timeline work for skipped
  5 files changed, 91 insertions(+), 12 deletions(-)
 
 diff --git a/Libraries/LibWeb/Rust/src/animations/css_events.rs b/Libraries/LibWeb/Rust/src/animations/css_events.rs
-index 7b00badcae..7a7d00407f 100644
+index 7b00badcaee..7a7d00407fd 100644
 --- a/Libraries/LibWeb/Rust/src/animations/css_events.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/css_events.rs
 @@ -8,6 +8,7 @@
@@ -65,7 +65,7 @@ index 7b00badcae..7a7d00407f 100644
          }
          if events.count > 0 {
 diff --git a/Libraries/LibWeb/Rust/src/animations/ffi.rs b/Libraries/LibWeb/Rust/src/animations/ffi.rs
-index 3daa0a9371..dfcd1cc1de 100644
+index 3daa0a93719..dfcd1cc1de6 100644
 --- a/Libraries/LibWeb/Rust/src/animations/ffi.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/ffi.rs
 @@ -1446,7 +1446,7 @@ pub unsafe extern "C" fn animations_document_animations_prepare_to_observe_css_a
@@ -89,7 +89,7 @@ index 3daa0a9371..dfcd1cc1de 100644
  }
  
 diff --git a/Libraries/LibWeb/Rust/src/animations/procedures.rs b/Libraries/LibWeb/Rust/src/animations/procedures.rs
-index bc8ad4cb3e..d5be73f7a3 100644
+index bc8ad4cb3e4..d5be73f7a3a 100644
 --- a/Libraries/LibWeb/Rust/src/animations/procedures.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/procedures.rs
 @@ -97,9 +97,22 @@ fn run_on<T>(
@@ -116,7 +116,7 @@ index bc8ad4cb3e..d5be73f7a3 100644
  ///               procedure ran on it. The timeline updates only those of its animations.
  pub(crate) fn note_animation_may_need_update(animation: &AnimationHandle) {
 diff --git a/Libraries/LibWeb/Rust/src/animations/rendering_update.rs b/Libraries/LibWeb/Rust/src/animations/rendering_update.rs
-index a6000efde2..9cd99e39ac 100644
+index a6000efde2f..9cd99e39acb 100644
 --- a/Libraries/LibWeb/Rust/src/animations/rendering_update.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/rendering_update.rs
 @@ -19,6 +19,7 @@ use super::ffi::{
@@ -171,7 +171,7 @@ index a6000efde2..9cd99e39ac 100644
              if let Some(iteration_event_time) = next_throttled_animation_iteration_event_time(&state, &effect)
                  && let Some(current_time) = state.current_time.get()
 diff --git a/Libraries/LibWeb/Rust/src/animations/timeline_host.rs b/Libraries/LibWeb/Rust/src/animations/timeline_host.rs
-index e7f801c6fd..a51751ae4e 100644
+index e7f801c6fd1..a51751ae4ee 100644
 --- a/Libraries/LibWeb/Rust/src/animations/timeline_host.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/timeline_host.rs
 @@ -15,7 +15,7 @@ use super::procedures::update_leaves_animation_as_it_is;
@@ -227,6 +227,3 @@ index e7f801c6fd..a51751ae4e 100644
              timeline.animations_needing_update().borrow_mut().remove(animation);
          }
      }
--- 
-2.53.0
-

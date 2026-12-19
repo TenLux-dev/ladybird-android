@@ -1,7 +1,7 @@
-From ff03b29e70f2187ed7d82907d15e048316cad4b6 Mon Sep 17 00:00:00 2001
+From bd6c70a5e0c1394055ecd49d66870fc453c36936 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 21:15:07 +1000
-Subject: [PATCH 093/114] =?UTF-8?q?0.2.6:=20=D0=B4=D0=B5=D0=B2-=D1=80?=
+Subject: [PATCH 093/235] =?UTF-8?q?0.2.6:=20=D0=B4=D0=B5=D0=B2-=D1=80?=
  =?UTF-8?q?=D0=B5=D0=B6=D0=B8=D0=BC=20=E2=80=94=205=20=D1=82=D0=B0=D0=BF?=
  =?UTF-8?q?=D0=BE=D0=B2=20=D0=BF=D0=BE=20=D0=B2=D0=B5=D1=80=D1=81=D0=B8?=
  =?UTF-8?q?=D0=B8=20=D0=BE=D1=82=D0=BA=D1=80=D1=8B=D0=B2=D0=B0=D1=8E=D1=82?=
@@ -26,7 +26,7 @@ WebGL: on → webgl-off.flag создан, шторка «WebGL: off»; обра
  3 files changed, 79 insertions(+), 1 deletion(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 7b4178a9f6..67d47ca752 100755
+index 7b4178a9f6f..67d47ca7524 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -27,6 +27,9 @@ import android.widget.TextView
@@ -115,7 +115,7 @@ index 7b4178a9f6..67d47ca752 100755
          val enabled = ContentBlocker.isEnabled(this)
          val lists = ContentBlocker.lists(this)
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 8f10cdcbf1..1cd7d1e8c7 100755
+index 8f10cdcbf12..1cd7d1e8c74 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -125,6 +125,14 @@
@@ -134,7 +134,7 @@ index 8f10cdcbf1..1cd7d1e8c7 100755
      <string name="settings_package">Пакет</string>
      <string name="settings_engine">Движок</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index f0f1f7ba41..045ebc49da 100755
+index f0f1f7ba415..045ebc49da0 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -141,6 +141,14 @@
@@ -152,6 +152,3 @@ index f0f1f7ba41..045ebc49da 100755
      <string name="settings_version">Version</string>
      <string name="settings_package">Package</string>
      <string name="settings_engine">Engine</string>
--- 
-2.53.0
-

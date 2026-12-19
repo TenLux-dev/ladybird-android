@@ -1,7 +1,7 @@
 From b0a0a152b69fb87cbc04e44c8aca27c4ea6ecfe5 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 07:47:25 +1000
-Subject: [PATCH 200/215] anim: cache pump target-fact per listener/style
+Subject: [PATCH 200/235] anim: cache pump target-fact per listener/style
  generation; WeakAnimationSet replaceable candidates with early return in
  remove_replaced_animations (framecost3-152)
 
@@ -17,7 +17,7 @@ Subject: [PATCH 200/215] anim: cache pump target-fact per listener/style
  8 files changed, 197 insertions(+), 25 deletions(-)
 
 diff --git a/Libraries/LibWeb/Animations/RecordHandles.cpp b/Libraries/LibWeb/Animations/RecordHandles.cpp
-index 64146a2998..bfc477abe3 100644
+index 64146a2998c..bfc477abe31 100644
 --- a/Libraries/LibWeb/Animations/RecordHandles.cpp
 +++ b/Libraries/LibWeb/Animations/RecordHandles.cpp
 @@ -284,6 +284,17 @@ RustFFI::FfiTargetFacts web_animation_target_facts(DOM::Element* target, u32 wan
@@ -39,7 +39,7 @@ index 64146a2998..bfc477abe3 100644
              answer.facts |= fact;
          }
 diff --git a/Libraries/LibWeb/CSS/StyleComputer.h b/Libraries/LibWeb/CSS/StyleComputer.h
-index 00ec6d6920..bfe8ed27c2 100644
+index 00ec6d69200..bfe8ed27c25 100644
 --- a/Libraries/LibWeb/CSS/StyleComputer.h
 +++ b/Libraries/LibWeb/CSS/StyleComputer.h
 @@ -127,6 +127,9 @@ public:
@@ -53,7 +53,7 @@ index 00ec6d6920..bfe8ed27c2 100644
      // walk up from an element stops at the first ancestor another element's walk reached, and a fresh one otherwise.
      [[nodiscard]] u64 subtree_style_generation_for_move();
 diff --git a/Libraries/LibWeb/Rust/src/animations/animation.rs b/Libraries/LibWeb/Rust/src/animations/animation.rs
-index 1bebe533e4..3a006031e7 100644
+index 1bebe533e4c..3a006031e79 100644
 --- a/Libraries/LibWeb/Rust/src/animations/animation.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/animation.rs
 @@ -426,6 +426,24 @@ impl AnimationRecord {
@@ -82,7 +82,7 @@ index 1bebe533e4..3a006031e7 100644
      pub(crate) fn kind(&self) -> &AnimationKind {
          &self.kind
 diff --git a/Libraries/LibWeb/Rust/src/animations/effect.rs b/Libraries/LibWeb/Rust/src/animations/effect.rs
-index 218eb979e7..94618f223a 100644
+index 218eb979e7f..94618f223a6 100644
 --- a/Libraries/LibWeb/Rust/src/animations/effect.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/effect.rs
 @@ -99,6 +99,20 @@ impl RememberedPerFrameStyleUpdateSkipDecision {
@@ -182,7 +182,7 @@ index 218eb979e7..94618f223a 100644
  }
  
 diff --git a/Libraries/LibWeb/Rust/src/animations/ffi.rs b/Libraries/LibWeb/Rust/src/animations/ffi.rs
-index dfcd1cc1de..feb1ed215b 100644
+index dfcd1cc1de6..feb1ed215bf 100644
 --- a/Libraries/LibWeb/Rust/src/animations/ffi.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/ffi.rs
 @@ -693,13 +693,23 @@ fn keep_alive_for_host_effects(effects: &HostEffects, keep_alive: FfiKeepAlive,
@@ -221,7 +221,7 @@ index dfcd1cc1de..feb1ed215b 100644
      let effects_to_synchronize: Vec<(AnimationHandle, EffectHandle)> = unsafe { &mut *animations }
          .set_mut(DocumentAnimationSetKind::Associated)
 diff --git a/Libraries/LibWeb/Rust/src/animations/procedures.rs b/Libraries/LibWeb/Rust/src/animations/procedures.rs
-index d5be73f7a3..ca60f1d6b2 100644
+index d5be73f7a3a..ca60f1d6b24 100644
 --- a/Libraries/LibWeb/Rust/src/animations/procedures.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/procedures.rs
 @@ -10,7 +10,7 @@
@@ -301,7 +301,7 @@ index d5be73f7a3..ca60f1d6b2 100644
              }
              let target = animation
 diff --git a/Libraries/LibWeb/Rust/src/animations/throttling.rs b/Libraries/LibWeb/Rust/src/animations/throttling.rs
-index f5ee587484..a04fa18720 100644
+index f5ee5874844..a04fa187204 100644
 --- a/Libraries/LibWeb/Rust/src/animations/throttling.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/throttling.rs
 @@ -17,6 +17,7 @@ use crate::css::property_metadata::property_id;
@@ -405,7 +405,7 @@ index f5ee587484..a04fa18720 100644
  
  #[cfg(test)]
 diff --git a/Libraries/LibWeb/Rust/src/animations/timeline.rs b/Libraries/LibWeb/Rust/src/animations/timeline.rs
-index 76bf022c58..cc2f5b673d 100644
+index 76bf022c58e..cc2f5b673db 100644
 --- a/Libraries/LibWeb/Rust/src/animations/timeline.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/timeline.rs
 @@ -888,6 +888,10 @@ pub struct TimelineCell {
@@ -456,6 +456,3 @@ index 76bf022c58..cc2f5b673d 100644
              object_cell: Cell::new(None),
          }))
      }
--- 
-2.53.0
-

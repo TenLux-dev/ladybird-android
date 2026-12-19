@@ -1,7 +1,7 @@
-From b369a8afe4d897aa21b30076d49906319cf0cf3a Mon Sep 17 00:00:00 2001
+From 4539e1b7d226000b8aa60f36ded6dac6042c5cd3 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 15:44:10 +1000
-Subject: [PATCH 068/114] =?UTF-8?q?0.2.0:=20=D1=80=D0=B5=D0=B0=D0=BB=D0=B8?=
+Subject: [PATCH 068/235] =?UTF-8?q?0.2.0:=20=D1=80=D0=B5=D0=B0=D0=BB=D0=B8?=
  =?UTF-8?q?=D0=B7=D0=BE=D0=B2=D0=B0=D0=BD=20screen.orientation.lock()/unlo?=
  =?UTF-8?q?ck()=20=D1=81=20=D1=80=D0=B5=D0=B0=D0=BB=D1=8C=D0=BD=D1=8B?=
  =?UTF-8?q?=D0=BC=20=D0=BF=D0=BE=D0=B2=D0=BE=D1=80=D0=BE=D1=82=D0=BE=D0=BC?=
@@ -36,7 +36,7 @@ Activity.setRequestedOrientation принудительно ставит нуж�
  15 files changed, 118 insertions(+), 7 deletions(-)
 
 diff --git a/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs b/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs
-index a5a5ab411c..035a8af112 100644
+index a5a5ab411cc..035a8af1129 100644
 --- a/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs
 +++ b/Libraries/LibWeb/Bindings/Rust/src/css/screen_orientation.rs
 @@ -11,11 +11,12 @@ use core::ffi::c_void;
@@ -103,7 +103,7 @@ index a5a5ab411c..035a8af112 100644
      }
  
 diff --git a/Libraries/LibWeb/CSS/Screen.cpp b/Libraries/LibWeb/CSS/Screen.cpp
-index 60b8266599..2dba355171 100644
+index 60b82665994..2dba3551717 100644
 --- a/Libraries/LibWeb/CSS/Screen.cpp
 +++ b/Libraries/LibWeb/CSS/Screen.cpp
 @@ -22,6 +22,8 @@ void* web_screen_create(void* realm, void* window);
@@ -135,7 +135,7 @@ index 60b8266599..2dba355171 100644
  bool web_css_screen_is_extended(void* window_pointer)
  {
 diff --git a/Libraries/LibWeb/Page/Page.h b/Libraries/LibWeb/Page/Page.h
-index a72c124ea5..7b29123363 100644
+index a72c124ea51..7b29123363d 100644
 --- a/Libraries/LibWeb/Page/Page.h
 +++ b/Libraries/LibWeb/Page/Page.h
 @@ -965,6 +965,9 @@ public:
@@ -149,7 +149,7 @@ index a72c124ea5..7b29123363 100644
      virtual void page_did_exit_picture_in_picture() { }
      virtual void page_did_change_picture_in_picture_video_size(Gfx::IntSize) { }
 diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
-index 8a43ad0e3b..169c933225 100644
+index 8a43ad0e3b6..169c9332258 100644
 --- a/Libraries/LibWebView/ViewImplementation.h
 +++ b/Libraries/LibWebView/ViewImplementation.h
 @@ -791,6 +791,8 @@ public:
@@ -162,7 +162,7 @@ index 8a43ad0e3b..169c933225 100644
      // The UI locks the pointer and answers with did_capture_pointer(), or with exit_pointer_lock() if it cannot, and lets
      // go of the pointer as the lock ends. The host of the document that locks the pointer, which the UI names to the
 diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
-index a8e4f62358..16a04b20c6 100644
+index a8e4f623585..16a04b20c6b 100644
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
 @@ -1722,6 +1722,18 @@ void WebContentPage::did_request_fullscreen_window()
@@ -185,7 +185,7 @@ index a8e4f62358..16a04b20c6 100644
  {
      if (view().on_exit_fullscreen_window)
 diff --git a/Libraries/LibWebView/WebContentPage.h b/Libraries/LibWebView/WebContentPage.h
-index dba68a1868..d0c1d05381 100644
+index dba68a18688..d0c1d053815 100644
 --- a/Libraries/LibWebView/WebContentPage.h
 +++ b/Libraries/LibWebView/WebContentPage.h
 @@ -332,6 +332,8 @@ private:
@@ -198,7 +198,7 @@ index dba68a1868..d0c1d05381 100644
      virtual void did_request_pointer_lock(Web::HTML::CrossProcessId document_id, bool has_transient_activation) override;
      virtual void did_release_pointer_lock(bool released_by_document) override;
 diff --git a/Services/WebContent/PageClient.cpp b/Services/WebContent/PageClient.cpp
-index d058d699c6..8a2d51c0ce 100644
+index d058d699c6f..8a2d51c0ce9 100644
 --- a/Services/WebContent/PageClient.cpp
 +++ b/Services/WebContent/PageClient.cpp
 @@ -1112,6 +1112,17 @@ void PageClient::page_did_request_fullscreen_window()
@@ -220,7 +220,7 @@ index d058d699c6..8a2d51c0ce 100644
  {
      client().async_did_request_exit_fullscreen(m_id);
 diff --git a/Services/WebContent/PageClient.h b/Services/WebContent/PageClient.h
-index 60688f69df..426bb5098a 100644
+index 60688f69df2..426bb5098a4 100644
 --- a/Services/WebContent/PageClient.h
 +++ b/Services/WebContent/PageClient.h
 @@ -275,6 +275,8 @@ private:
@@ -233,7 +233,7 @@ index 60688f69df..426bb5098a 100644
      virtual void page_did_request_pointer_lock(Web::HTML::CrossProcessId document_id, bool has_transient_activation) override;
      virtual void page_did_release_pointer_lock(bool released_by_document) override;
 diff --git a/Services/WebContent/WebContentClient.ipc b/Services/WebContent/WebContentClient.ipc
-index ce1f9229c3..e2d0367474 100644
+index ce1f9229c39..e2d03674748 100644
 --- a/Services/WebContent/WebContentClient.ipc
 +++ b/Services/WebContent/WebContentClient.ipc
 @@ -245,6 +245,8 @@ endpoint WebContentClient routed by Web::PageId page_id
@@ -246,7 +246,7 @@ index ce1f9229c3..e2d0367474 100644
      did_request_pointer_lock(Web::PageId page_id, Web::HTML::CrossProcessId document_id, bool has_transient_activation) =|
      did_release_pointer_lock(Web::PageId page_id, bool released_by_document) =|
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index 16b7316ef2..a15883c2f0 100644
+index 16b7316ef22..a15883c2f0c 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -115,6 +115,12 @@ void WebViewImplementationNative::finish_setup()
@@ -263,7 +263,7 @@ index 16b7316ef2..a15883c2f0 100644
          set_is_fullscreen(Web::ViewportIsFullscreen::No);
          Ladybird::JavaEnvironment env(global_vm);
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
-index 9c59a2d862..5583cb55ff 100644
+index 9c59a2d8623..5583cb55ff4 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 @@ -105,6 +105,7 @@ public:
@@ -275,7 +275,7 @@ index 9c59a2d862..5583cb55ff 100644
      static jmethodID on_file_picker_requested_method;
      // JS-диалоги страницы.
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index 0ceed15a3f..39e0a6c7e4 100644
+index 0ceed15a3f5..39e0a6c7e42 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -23,6 +23,7 @@ jmethodID WebViewImplementationNative::on_selected_text_method;
@@ -299,7 +299,7 @@ index 0ceed15a3f..39e0a6c7e4 100644
      if (!method)
          TODO();
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index d4ed4623ee..b310273e2f 100644
+index d4ed4623eec..b310273e2f9 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -545,6 +545,11 @@ class LadybirdActivity : AppCompatActivity() {
@@ -347,7 +347,7 @@ index d4ed4623ee..b310273e2f 100644
      }
  
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index 3e1bdd58e8..4bcdaf676c 100644
+index 3e1bdd58e8e..4bcdaf676cb 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -64,6 +64,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -360,7 +360,7 @@ index 3e1bdd58e8..4bcdaf676c 100644
      /** Процесс страницы умер — восстановить движок на месте нельзя. */
      var onProcessDied: () -> Unit = { }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
-index 8dcb7d9f12..b4b432c210 100644
+index 8dcb7d9f127..b4b432c2103 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -275,6 +275,11 @@ class WebViewImplementation(private val view: WebView) {
@@ -375,6 +375,3 @@ index 8dcb7d9f12..b4b432c210 100644
      fun onSelectedText(text: String) {
          view.onSelectedText(text)
      }
--- 
-2.53.0
-

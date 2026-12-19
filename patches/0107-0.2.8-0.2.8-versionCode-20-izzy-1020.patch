@@ -1,7 +1,7 @@
-From ecad1211d2f6ade4137d11a106868a07dc656a4c Mon Sep 17 00:00:00 2001
+From 29f2874407a19619a17b2076fea3c15eb8132a37 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Wed, 16 Dec 2026 01:25:15 +1000
-Subject: [PATCH 107/114] =?UTF-8?q?0.2.8:=20=D0=B2=D0=B5=D1=80=D1=81=D0=B8?=
+Subject: [PATCH 107/235] =?UTF-8?q?0.2.8:=20=D0=B2=D0=B5=D1=80=D1=81=D0=B8?=
  =?UTF-8?q?=D1=8F=200.2.8=20(versionCode=2020=20/=20izzy=201020)?=
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -12,7 +12,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 3 insertions(+), 3 deletions(-)
 
 diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
-index 5c491ba0ae..074f10d451 100644
+index 5c491ba0ae2..074f10d4518 100644
 --- a/UI/Android/build.gradle.kts
 +++ b/UI/Android/build.gradle.kts
 @@ -13,8 +13,8 @@ android {
@@ -35,6 +35,3 @@ index 5c491ba0ae..074f10d451 100644
              versionNameSuffix = "-izzy"
              buildConfigField("boolean", "IZZY_BUILD", "true")
          }
--- 
-2.53.0
-

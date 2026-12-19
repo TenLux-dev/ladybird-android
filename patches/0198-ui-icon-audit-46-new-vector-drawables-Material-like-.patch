@@ -1,7 +1,7 @@
 From 5b5771df44abb95b1c63039457884f8f79ac0cc7 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 07:07:27 +1000
-Subject: [PATCH 198/215] =?UTF-8?q?ui:=20icon=20audit=20=E2=80=94=2046=20n?=
+Subject: [PATCH 198/235] =?UTF-8?q?ui:=20icon=20audit=20=E2=80=94=2046=20n?=
  =?UTF-8?q?ew=20vector=20drawables=20(Material-like),=20menu/sheet/setting?=
  =?UTF-8?q?s=20rows=20icons,=20remove=20letter=20placeholders,=20check=20i?=
  =?UTF-8?q?cons,=20Secure=20DNS=20provider=20icons,=20incognito=20icon=20(?=
@@ -119,7 +119,7 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 UI/Android/src/main/res/drawable/ic_visibility_off.xml
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
-index ae35b0b995..9974b562cb 100755
+index ae35b0b9955..9974b562cbe 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 @@ -18,6 +18,7 @@ import android.util.Log
@@ -228,7 +228,7 @@ index ae35b0b995..9974b562cb 100755
              orientation = LinearLayout.VERTICAL
              setPadding(0, 0, 0, dp(8))
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 4841812771..5f4bf8d671 100755
+index 48418127719..5f4bf8d6715 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -1469,8 +1469,9 @@ class LadybirdActivity : AppCompatActivity() {
@@ -535,7 +535,7 @@ index 4841812771..5f4bf8d671 100755
          ) { index ->
              if (index == 1)
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
-index e27987f75c..5c0b2194e3 100644
+index e27987f75c2..5c0b2194e35 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 @@ -69,6 +69,26 @@ object LucentDialogs {
@@ -737,7 +737,7 @@ index e27987f75c..5c0b2194e3 100644
              body = activity.getString(R.string.bg_prompt_body),
              onPick = { index ->
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt
-index f14c654df3..7a2248d28d 100755
+index f14c654df3d..7a2248d28de 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt
 @@ -682,8 +682,9 @@ class PasswordBridge(private val activity: Activity) {
@@ -778,7 +778,7 @@ index f14c654df3..7a2248d28d 100755
          val titleRes = if (isUpdate) R.string.password_update_title else R.string.password_save_title
          LucentDialogs.sheet(activity, activity.getString(titleRes), items, body = body) { index ->
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordUi.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordUi.kt
-index a702bd06d0..807d29e22f 100755
+index a702bd06d08..807d29e22fd 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordUi.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordUi.kt
 @@ -42,6 +42,13 @@ class PasswordPillView(context: Context) : TextView(context) {
@@ -796,7 +796,7 @@ index a702bd06d0..807d29e22f 100755
              cornerRadius = dp(22).toFloat()
              setColor(palette.accent)
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordsActivity.kt
-index 545909d9c6..621df9c69c 100755
+index 545909d9c63..621df9c69cb 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordsActivity.kt
 @@ -140,15 +140,15 @@ class PasswordsActivity : Activity() {
@@ -925,7 +925,7 @@ index 545909d9c6..621df9c69c 100755
              isFocusable = enabled
              alpha = if (enabled) 1f else 0.45f
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 9630f5e215..006efc7755 100755
+index 9630f5e215f..006efc7755c 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -16,6 +16,7 @@ import android.os.Bundle
@@ -1388,7 +1388,7 @@ index 9630f5e215..006efc7755 100755
              body = getString(R.string.settings_download_threads_hint),
          ) { index ->
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt
-index 17dd445598..2bdff38840 100644
+index 17dd445598f..2bdff38840c 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt
 @@ -97,13 +97,13 @@ class SitePermissionsActivity : Activity() {
@@ -1464,7 +1464,7 @@ index 17dd445598..2bdff38840 100644
          LucentDialogs.sheet(this, origin, items, body = body) { index ->
              when (index) {
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
-index fbd68ba387..8a6dd2d756 100644
+index fbd68ba3875..8a6dd2d7564 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
 @@ -177,17 +177,17 @@ class StartPageView(context: Context) : LinearLayout(context) {
@@ -1525,7 +1525,7 @@ index fbd68ba387..8a6dd2d756 100644
          val texts = LinearLayout(context)
 diff --git a/UI/Android/src/main/res/drawable/ic_apps.xml b/UI/Android/src/main/res/drawable/ic_apps.xml
 new file mode 100644
-index 0000000000..8f8116d75c
+index 00000000000..8f8116d75c9
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_apps.xml
 @@ -0,0 +1,11 @@
@@ -1542,7 +1542,7 @@ index 0000000000..8f8116d75c
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_arrow_back.xml b/UI/Android/src/main/res/drawable/ic_arrow_back.xml
 new file mode 100644
-index 0000000000..f1f45a3833
+index 00000000000..f1f45a3833c
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_arrow_back.xml
 @@ -0,0 +1,11 @@
@@ -1559,7 +1559,7 @@ index 0000000000..f1f45a3833
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_arrow_forward.xml b/UI/Android/src/main/res/drawable/ic_arrow_forward.xml
 new file mode 100644
-index 0000000000..62c346ef43
+index 00000000000..62c346ef435
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_arrow_forward.xml
 @@ -0,0 +1,11 @@
@@ -1576,7 +1576,7 @@ index 0000000000..62c346ef43
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_article.xml b/UI/Android/src/main/res/drawable/ic_article.xml
 new file mode 100644
-index 0000000000..7a1495abcf
+index 00000000000..7a1495abcf5
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_article.xml
 @@ -0,0 +1,11 @@
@@ -1593,7 +1593,7 @@ index 0000000000..7a1495abcf
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_battery.xml b/UI/Android/src/main/res/drawable/ic_battery.xml
 new file mode 100644
-index 0000000000..2f56d4b6d4
+index 00000000000..2f56d4b6d48
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_battery.xml
 @@ -0,0 +1,11 @@
@@ -1610,7 +1610,7 @@ index 0000000000..2f56d4b6d4
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_block.xml b/UI/Android/src/main/res/drawable/ic_block.xml
 new file mode 100644
-index 0000000000..eee3392cbf
+index 00000000000..eee3392cbf7
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_block.xml
 @@ -0,0 +1,11 @@
@@ -1627,7 +1627,7 @@ index 0000000000..eee3392cbf
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_bolt.xml b/UI/Android/src/main/res/drawable/ic_bolt.xml
 new file mode 100644
-index 0000000000..7483d767c3
+index 00000000000..7483d767c3b
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_bolt.xml
 @@ -0,0 +1,11 @@
@@ -1644,7 +1644,7 @@ index 0000000000..7483d767c3
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_bookmark.xml b/UI/Android/src/main/res/drawable/ic_bookmark.xml
 new file mode 100644
-index 0000000000..d8a8ddc4d7
+index 00000000000..d8a8ddc4d70
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_bookmark.xml
 @@ -0,0 +1,11 @@
@@ -1661,7 +1661,7 @@ index 0000000000..d8a8ddc4d7
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_bookmarks.xml b/UI/Android/src/main/res/drawable/ic_bookmarks.xml
 new file mode 100644
-index 0000000000..66afe011be
+index 00000000000..66afe011bec
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_bookmarks.xml
 @@ -0,0 +1,11 @@
@@ -1678,7 +1678,7 @@ index 0000000000..66afe011be
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_cancel.xml b/UI/Android/src/main/res/drawable/ic_cancel.xml
 new file mode 100644
-index 0000000000..39f0f57025
+index 00000000000..39f0f570256
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_cancel.xml
 @@ -0,0 +1,11 @@
@@ -1695,7 +1695,7 @@ index 0000000000..39f0f57025
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_check.xml b/UI/Android/src/main/res/drawable/ic_check.xml
 new file mode 100644
-index 0000000000..05ecd62865
+index 00000000000..05ecd62865a
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_check.xml
 @@ -0,0 +1,11 @@
@@ -1712,7 +1712,7 @@ index 0000000000..05ecd62865
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_check_circle.xml b/UI/Android/src/main/res/drawable/ic_check_circle.xml
 new file mode 100644
-index 0000000000..e0bcd35e8a
+index 00000000000..e0bcd35e8ab
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_check_circle.xml
 @@ -0,0 +1,11 @@
@@ -1729,7 +1729,7 @@ index 0000000000..e0bcd35e8a
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_code.xml b/UI/Android/src/main/res/drawable/ic_code.xml
 new file mode 100644
-index 0000000000..4493dedc6b
+index 00000000000..4493dedc6b1
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_code.xml
 @@ -0,0 +1,11 @@
@@ -1746,7 +1746,7 @@ index 0000000000..4493dedc6b
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_contrast.xml b/UI/Android/src/main/res/drawable/ic_contrast.xml
 new file mode 100644
-index 0000000000..7e6273a5c9
+index 00000000000..7e6273a5c91
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_contrast.xml
 @@ -0,0 +1,11 @@
@@ -1763,7 +1763,7 @@ index 0000000000..7e6273a5c9
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_dark_mode.xml b/UI/Android/src/main/res/drawable/ic_dark_mode.xml
 new file mode 100644
-index 0000000000..d648aa96e5
+index 00000000000..d648aa96e53
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_dark_mode.xml
 @@ -0,0 +1,11 @@
@@ -1780,7 +1780,7 @@ index 0000000000..d648aa96e5
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_delete.xml b/UI/Android/src/main/res/drawable/ic_delete.xml
 new file mode 100644
-index 0000000000..f367f2acc2
+index 00000000000..f367f2acc2d
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_delete.xml
 @@ -0,0 +1,11 @@
@@ -1797,7 +1797,7 @@ index 0000000000..f367f2acc2
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_desktop.xml b/UI/Android/src/main/res/drawable/ic_desktop.xml
 new file mode 100644
-index 0000000000..2730ca8718
+index 00000000000..2730ca87187
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_desktop.xml
 @@ -0,0 +1,11 @@
@@ -1814,7 +1814,7 @@ index 0000000000..2730ca8718
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_dns.xml b/UI/Android/src/main/res/drawable/ic_dns.xml
 new file mode 100644
-index 0000000000..2fd83bbb14
+index 00000000000..2fd83bbb14d
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_dns.xml
 @@ -0,0 +1,11 @@
@@ -1831,7 +1831,7 @@ index 0000000000..2fd83bbb14
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_dns_cloudflare.xml b/UI/Android/src/main/res/drawable/ic_dns_cloudflare.xml
 new file mode 100644
-index 0000000000..a140738bdc
+index 00000000000..a140738bdc5
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_dns_cloudflare.xml
 @@ -0,0 +1,11 @@
@@ -1848,7 +1848,7 @@ index 0000000000..a140738bdc
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_dns_google.xml b/UI/Android/src/main/res/drawable/ic_dns_google.xml
 new file mode 100644
-index 0000000000..06b6324c75
+index 00000000000..06b6324c757
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_dns_google.xml
 @@ -0,0 +1,20 @@
@@ -1874,7 +1874,7 @@ index 0000000000..06b6324c75
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_dns_quad9.xml b/UI/Android/src/main/res/drawable/ic_dns_quad9.xml
 new file mode 100644
-index 0000000000..0f297cf546
+index 00000000000..0f297cf5462
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_dns_quad9.xml
 @@ -0,0 +1,19 @@
@@ -1899,7 +1899,7 @@ index 0000000000..0f297cf546
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_find_in_page.xml b/UI/Android/src/main/res/drawable/ic_find_in_page.xml
 new file mode 100644
-index 0000000000..cce50c76be
+index 00000000000..cce50c76bec
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_find_in_page.xml
 @@ -0,0 +1,11 @@
@@ -1916,7 +1916,7 @@ index 0000000000..cce50c76be
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_help.xml b/UI/Android/src/main/res/drawable/ic_help.xml
 new file mode 100644
-index 0000000000..cdb57b2d5e
+index 00000000000..cdb57b2d5ef
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_help.xml
 @@ -0,0 +1,11 @@
@@ -1933,7 +1933,7 @@ index 0000000000..cdb57b2d5e
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_incognito.xml b/UI/Android/src/main/res/drawable/ic_incognito.xml
 new file mode 100644
-index 0000000000..e43c9575a9
+index 00000000000..e43c9575a93
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_incognito.xml
 @@ -0,0 +1,24 @@
@@ -1963,7 +1963,7 @@ index 0000000000..e43c9575a9
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_info.xml b/UI/Android/src/main/res/drawable/ic_info.xml
 new file mode 100644
-index 0000000000..9203842d7a
+index 00000000000..9203842d7a0
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_info.xml
 @@ -0,0 +1,11 @@
@@ -1980,7 +1980,7 @@ index 0000000000..9203842d7a
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_key.xml b/UI/Android/src/main/res/drawable/ic_key.xml
 new file mode 100644
-index 0000000000..52e7e31767
+index 00000000000..52e7e317673
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_key.xml
 @@ -0,0 +1,11 @@
@@ -1997,7 +1997,7 @@ index 0000000000..52e7e31767
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_layers.xml b/UI/Android/src/main/res/drawable/ic_layers.xml
 new file mode 100644
-index 0000000000..adb333a9c3
+index 00000000000..adb333a9c3b
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_layers.xml
 @@ -0,0 +1,11 @@
@@ -2014,7 +2014,7 @@ index 0000000000..adb333a9c3
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_light_mode.xml b/UI/Android/src/main/res/drawable/ic_light_mode.xml
 new file mode 100644
-index 0000000000..fbb065eae5
+index 00000000000..fbb065eae50
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_light_mode.xml
 @@ -0,0 +1,11 @@
@@ -2031,7 +2031,7 @@ index 0000000000..fbb065eae5
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_memory.xml b/UI/Android/src/main/res/drawable/ic_memory.xml
 new file mode 100644
-index 0000000000..498ec09549
+index 00000000000..498ec095490
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_memory.xml
 @@ -0,0 +1,11 @@
@@ -2048,7 +2048,7 @@ index 0000000000..498ec09549
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_palette.xml b/UI/Android/src/main/res/drawable/ic_palette.xml
 new file mode 100644
-index 0000000000..ffeafe40a5
+index 00000000000..ffeafe40a5a
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_palette.xml
 @@ -0,0 +1,11 @@
@@ -2065,7 +2065,7 @@ index 0000000000..ffeafe40a5
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_paste.xml b/UI/Android/src/main/res/drawable/ic_paste.xml
 new file mode 100644
-index 0000000000..a21ebb4797
+index 00000000000..a21ebb4797f
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_paste.xml
 @@ -0,0 +1,11 @@
@@ -2082,7 +2082,7 @@ index 0000000000..a21ebb4797
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_pause.xml b/UI/Android/src/main/res/drawable/ic_pause.xml
 new file mode 100644
-index 0000000000..1314b3b6ba
+index 00000000000..1314b3b6ba6
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_pause.xml
 @@ -0,0 +1,11 @@
@@ -2099,7 +2099,7 @@ index 0000000000..1314b3b6ba
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_permissions.xml b/UI/Android/src/main/res/drawable/ic_permissions.xml
 new file mode 100644
-index 0000000000..359aa466cb
+index 00000000000..359aa466cbc
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_permissions.xml
 @@ -0,0 +1,11 @@
@@ -2116,7 +2116,7 @@ index 0000000000..359aa466cb
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_play.xml b/UI/Android/src/main/res/drawable/ic_play.xml
 new file mode 100644
-index 0000000000..46b2f62623
+index 00000000000..46b2f626233
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_play.xml
 @@ -0,0 +1,11 @@
@@ -2133,7 +2133,7 @@ index 0000000000..46b2f62623
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_play_circle.xml b/UI/Android/src/main/res/drawable/ic_play_circle.xml
 new file mode 100644
-index 0000000000..8b6423f6e5
+index 00000000000..8b6423f6e5e
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_play_circle.xml
 @@ -0,0 +1,11 @@
@@ -2150,7 +2150,7 @@ index 0000000000..8b6423f6e5
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_pulse.xml b/UI/Android/src/main/res/drawable/ic_pulse.xml
 new file mode 100644
-index 0000000000..2a156f2314
+index 00000000000..2a156f23140
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_pulse.xml
 @@ -0,0 +1,15 @@
@@ -2171,7 +2171,7 @@ index 0000000000..2a156f2314
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_refresh.xml b/UI/Android/src/main/res/drawable/ic_refresh.xml
 new file mode 100644
-index 0000000000..13fb974df2
+index 00000000000..13fb974df2b
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_refresh.xml
 @@ -0,0 +1,11 @@
@@ -2188,7 +2188,7 @@ index 0000000000..13fb974df2
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_shield.xml b/UI/Android/src/main/res/drawable/ic_shield.xml
 new file mode 100644
-index 0000000000..33b4d3a5ea
+index 00000000000..33b4d3a5ea3
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_shield.xml
 @@ -0,0 +1,11 @@
@@ -2205,7 +2205,7 @@ index 0000000000..33b4d3a5ea
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_shield_check.xml b/UI/Android/src/main/res/drawable/ic_shield_check.xml
 new file mode 100644
-index 0000000000..59048fc1c7
+index 00000000000..59048fc1c72
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_shield_check.xml
 @@ -0,0 +1,11 @@
@@ -2222,7 +2222,7 @@ index 0000000000..59048fc1c7
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_smartphone.xml b/UI/Android/src/main/res/drawable/ic_smartphone.xml
 new file mode 100644
-index 0000000000..3913e3d1cc
+index 00000000000..3913e3d1cc7
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_smartphone.xml
 @@ -0,0 +1,11 @@
@@ -2239,7 +2239,7 @@ index 0000000000..3913e3d1cc
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_speed.xml b/UI/Android/src/main/res/drawable/ic_speed.xml
 new file mode 100644
-index 0000000000..6a6606cdee
+index 00000000000..6a6606cdeef
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_speed.xml
 @@ -0,0 +1,23 @@
@@ -2268,7 +2268,7 @@ index 0000000000..6a6606cdee
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_theme.xml b/UI/Android/src/main/res/drawable/ic_theme.xml
 new file mode 100644
-index 0000000000..4284dd90a8
+index 00000000000..4284dd90a82
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_theme.xml
 @@ -0,0 +1,11 @@
@@ -2285,7 +2285,7 @@ index 0000000000..4284dd90a8
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_timer.xml b/UI/Android/src/main/res/drawable/ic_timer.xml
 new file mode 100644
-index 0000000000..63c1fc70a0
+index 00000000000..63c1fc70a08
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_timer.xml
 @@ -0,0 +1,11 @@
@@ -2302,7 +2302,7 @@ index 0000000000..63c1fc70a0
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_translate.xml b/UI/Android/src/main/res/drawable/ic_translate.xml
 new file mode 100644
-index 0000000000..216e6aa373
+index 00000000000..216e6aa3739
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_translate.xml
 @@ -0,0 +1,11 @@
@@ -2319,7 +2319,7 @@ index 0000000000..216e6aa373
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_upload.xml b/UI/Android/src/main/res/drawable/ic_upload.xml
 new file mode 100644
-index 0000000000..c629de5233
+index 00000000000..c629de52336
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_upload.xml
 @@ -0,0 +1,11 @@
@@ -2336,7 +2336,7 @@ index 0000000000..c629de5233
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_visibility_off.xml b/UI/Android/src/main/res/drawable/ic_visibility_off.xml
 new file mode 100644
-index 0000000000..195886e4cd
+index 00000000000..195886e4cd0
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_visibility_off.xml
 @@ -0,0 +1,11 @@
@@ -2352,7 +2352,7 @@ index 0000000000..195886e4cd
 +        android:pathData="M12,7C14.76,7 17,9.24 17,12C17,12.65 16.87,13.26 16.64,13.83L19.56,16.75C21.07,15.49 22.26,13.86 22.99,12C21.26,7.61 17,4.5 12,4.5C10.6,4.5 9.26,4.75 8.02,5.2L10.18,7.36C10.74,7.13 11.35,7 12,7ZM2,4.27L4.28,6.55L4.74,7.01C3.08,8.3 1.78,10.02 1,12C2.73,16.39 6.99,19.5 12,19.5C13.55,19.5 15.03,19.2 16.38,18.66L16.8,19.08L19.73,22L21,20.73L3.27,3L2,4.27ZM7.53,9.8L9.08,11.35C9.03,11.56 9,11.78 9,12C9,13.66 10.34,15 12,15C12.22,15 12.44,14.97 12.65,14.92L14.2,16.47C13.53,16.8 12.79,17 12,17C9.24,17 7,14.76 7,12C7,11.21 7.2,10.47 7.53,9.8ZM11.84,9.02L14.99,12.17L15.01,12C15.01,10.34 13.67,9 12.01,9L11.84,9.02Z" />
 +</vector>
 diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
-index e1c25afa46..b6614343f1 100755
+index e1c25afa46a..b6614343f1c 100755
 --- a/UI/Android/src/main/res/layout/activity_main.xml
 +++ b/UI/Android/src/main/res/layout/activity_main.xml
 @@ -134,6 +134,7 @@
@@ -2364,7 +2364,7 @@ index e1c25afa46..b6614343f1 100755
                      android:layout_height="24dp"
                      android:layout_gravity="center"
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index e2b7aa01b9..a5fd1712f8 100755
+index e2b7aa01b91..a5fd1712f8a 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -112,7 +112,7 @@
@@ -2403,7 +2403,7 @@ index e2b7aa01b9..a5fd1712f8 100755
      <string name="password_generate_another">Другой</string>
      <string name="password_generate_copy">Скопировать</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 5b82a839d0..2c3adb2dcd 100755
+index 5b82a839d0d..2c3adb2dcd7 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -122,7 +122,7 @@
@@ -2441,6 +2441,3 @@ index 5b82a839d0..2c3adb2dcd 100755
      <string name="password_generate_title">Password generated</string>
      <string name="password_generate_another">Another</string>
      <string name="password_generate_copy">Copy</string>
--- 
-2.53.0
-

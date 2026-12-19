@@ -1,7 +1,7 @@
-From b0fb71c2ea9a9b97b923f0a896fdf055e5e8ebfe Mon Sep 17 00:00:00 2001
+From 3ad5ebac637d2096827a20d53dda3e6106182dc4 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 23:28:19 +1000
-Subject: [PATCH 075/114] =?UTF-8?q?0.2.1:=20=D0=BF=D0=BE=D0=BB=D0=BD=D0=BE?=
+Subject: [PATCH 075/235] =?UTF-8?q?0.2.1:=20=D0=BF=D0=BE=D0=BB=D0=BD=D0=BE?=
  =?UTF-8?q?=D1=8D=D0=BA=D1=80=D0=B0=D0=BD=D0=BD=D1=8B=D0=B9=20=D1=80=D0=B5?=
  =?UTF-8?q?=D0=B6=D0=B8=D0=BC=20=E2=80=94=20=D1=81=D0=BA=D1=80=D1=8B=D0=B2?=
  =?UTF-8?q?=D0=B0=D1=82=D1=8C=20=D0=BD=D0=B0=D0=B2=D0=B1=D0=B0=D1=80=20?=
@@ -31,7 +31,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 32 insertions(+), 1 deletion(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index b310273e2f..8d05efdf94 100644
+index b310273e2f9..8d05efdf94c 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -2346,11 +2346,42 @@ class LadybirdActivity : AppCompatActivity() {
@@ -78,6 +78,3 @@ index b310273e2f..8d05efdf94 100644
              controller.show(android.view.WindowInsets.Type.statusBars() or android.view.WindowInsets.Type.navigationBars())
              // Выход из полного экрана снимает блокировку ориентации, запрошенную страницей.
              if (requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
--- 
-2.53.0
-

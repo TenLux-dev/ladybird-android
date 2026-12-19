@@ -1,7 +1,7 @@
 From 03847b26119ac056c17f823f6e7f18cb79207371 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 09:23:11 +1000
-Subject: [PATCH 123/215] renderer v2: 120 Hz ? use NDK constant
+Subject: [PATCH 123/235] renderer v2: 120 Hz ? use NDK constant
  ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE (EXACT not defined)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 123/215] renderer v2: 120 Hz ? use NDK constant
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
-index 4cae893ce6..18e4546a33 100755
+index 4cae893ce62..18e4546a337 100755
 --- a/UI/Android/src/main/cpp/CompositorService.cpp
 +++ b/UI/Android/src/main/cpp/CompositorService.cpp
 @@ -148,13 +148,13 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
@@ -28,6 +28,3 @@ index 4cae893ce6..18e4546a33 100755
  #endif
  #if H120_NATIVE_FRAME_RATE_HZ > 0
      {
--- 
-2.53.0
-

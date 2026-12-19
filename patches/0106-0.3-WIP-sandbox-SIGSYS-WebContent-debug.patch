@@ -1,7 +1,7 @@
-From 3ae2953b91905a359e52222fcefc37e0f55bb4bd Mon Sep 17 00:00:00 2001
+From ccb320b0cbb49acf8a81ba50ca3118f7213adc1b Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Wed, 16 Dec 2026 01:24:53 +1000
-Subject: [PATCH 106/114] =?UTF-8?q?0.3=20WIP=20(sandbox):=20=D1=84=D0=B8?=
+Subject: [PATCH 106/235] =?UTF-8?q?0.3=20WIP=20(sandbox):=20=D1=84=D0=B8?=
  =?UTF-8?q?=D0=BA=D1=81=20SIGSYS-=D0=BA=D1=80=D0=B0=D1=88=D0=B0=20WebConte?=
  =?UTF-8?q?nt=20=D0=BF=D0=BE=D1=81=D0=BB=D0=B5=20=D1=81=D0=BA=D0=B0=D1=87?=
  =?UTF-8?q?=D0=B8=D0=B2=D0=B0=D0=BD=D0=B8=D1=8F=20+=20debug-=D1=84=D0=BB?=
@@ -26,7 +26,7 @@ SIGSYS/крашей нет. Остаётся: ioctl при force-stop старо
  2 files changed, 24 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
-index 1b5aeac6fc..ab67d1463a 100644
+index 1b5aeac6fc8..ab67d1463a8 100644
 --- a/Libraries/LibSandbox/Seccomp.cpp
 +++ b/Libraries/LibSandbox/Seccomp.cpp
 @@ -2801,6 +2801,23 @@ void SeccompPolicy::allow_threads()
@@ -65,7 +65,7 @@ index 1b5aeac6fc..ab67d1463a 100644
  #else
      bool const keeps_sigsys_unblocked = sandbox_debugging_is_enabled() || m_emulates_tkill;
 diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
-index 863af993cd..396de36f8e 100644
+index 863af993cda..396de36f8e4 100644
 --- a/UI/Android/src/main/cpp/WebContentService.cpp
 +++ b/UI/Android/src/main/cpp/WebContentService.cpp
 @@ -40,6 +40,7 @@
@@ -86,6 +86,3 @@ index 863af993cd..396de36f8e 100644
          if (auto result = RendererSandbox::apply_sandbox(""sv); result.is_error())
              warnln("SANDBOX: apply_sandbox failed: {}", result.error());
          else
--- 
-2.53.0
-

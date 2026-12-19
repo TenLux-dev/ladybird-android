@@ -1,7 +1,7 @@
 From e0f6637224c60fd200b0a8ccf2a15963ece41f99 Mon Sep 17 00:00:00 2001
 From: Shannon Booth <shannon.ml.booth@gmail.com>
 Date: Thu, 17 Dec 2026 17:49:19 +0100
-Subject: [PATCH 180/215] LibJS: Keep async generators resumable after a stack
+Subject: [PATCH 180/235] LibJS: Keep async generators resumable after a stack
  overflow
 
 They were marked as executing before the check that there is stack left
@@ -16,7 +16,7 @@ to next(), return() and throw() stayed pending forever.
  create mode 100644 Tests/LibJS/Runtime/async-generator-near-stack-limit.js
 
 diff --git a/Libraries/LibJS/Rust/src/runtime/async_generator.rs b/Libraries/LibJS/Rust/src/runtime/async_generator.rs
-index d286b5ac5a..c32249b85e 100644
+index d286b5ac5a0..c32249b85ec 100644
 --- a/Libraries/LibJS/Rust/src/runtime/async_generator.rs
 +++ b/Libraries/LibJS/Rust/src/runtime/async_generator.rs
 @@ -422,37 +422,43 @@ impl AsyncGenerator {
@@ -80,7 +80,7 @@ index d286b5ac5a..c32249b85e 100644
  
 diff --git a/Tests/LibJS/Runtime/async-generator-near-stack-limit.js b/Tests/LibJS/Runtime/async-generator-near-stack-limit.js
 new file mode 100644
-index 0000000000..5bc18bc3d6
+index 00000000000..5bc18bc3d6d
 --- /dev/null
 +++ b/Tests/LibJS/Runtime/async-generator-near-stack-limit.js
 @@ -0,0 +1,62 @@
@@ -146,6 +146,3 @@ index 0000000000..5bc18bc3d6
 +    runQueuedPromiseJobs();
 +    expect(settled).toBe(generators.length);
 +});
--- 
-2.53.0
-

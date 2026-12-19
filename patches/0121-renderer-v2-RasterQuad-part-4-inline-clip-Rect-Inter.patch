@@ -1,7 +1,7 @@
 From 894485ed73958d780c217eec5dba277092e55bea Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 09:17:07 +1000
-Subject: [PATCH 121/215] renderer v2: RasterQuad part 4 ? inline clip
+Subject: [PATCH 121/235] renderer v2: RasterQuad part 4 ? inline clip
  (Rect+Intersect) for raster quads (rasterq-clip-102)
 
 ---
@@ -10,7 +10,7 @@ Subject: [PATCH 121/215] renderer v2: RasterQuad part 4 ? inline clip
  2 files changed, 106 insertions(+), 18 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 56ddc87331..3e2b3a86de 100755
+index 56ddc87331c..3e2b3a86de2 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -17,7 +17,9 @@ use crate::display_list::commands::{
@@ -211,7 +211,7 @@ index 56ddc87331..3e2b3a86de 100755
          command_type: pending[0].command_type,
          record_bytes: pending.into_iter().flat_map(|p| p.record_bytes).collect(),
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index fc1bd3da18..50636aa5c9 100644
+index fc1bd3da186..50636aa5c97 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -1160,10 +1160,10 @@ fn quadplan_agg_path(hybrid: bool, quads: usize, rejected: usize) {
@@ -228,6 +228,3 @@ index fc1bd3da18..50636aa5c9 100644
              ));
          }
      }
--- 
-2.53.0
-

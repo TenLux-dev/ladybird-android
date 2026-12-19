@@ -1,7 +1,7 @@
 From 5732305cfc447ceedf996d664c243024c43c413f Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 13:48:54 +1000
-Subject: [PATCH 134/215] renderer v2: 120 Hz ? follow display mode changes via
+Subject: [PATCH 134/235] renderer v2: 120 Hz ? follow display mode changes via
  DisplayManager.DisplayListener (re-read/re-apply refresh rate)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 134/215] renderer v2: 120 Hz ? follow display mode changes via
  1 file changed, 13 insertions(+)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index a0f3c717c7..8163bde727 100644
+index a0f3c717c78..8163bde727f 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -57,6 +57,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -39,6 +39,3 @@ index a0f3c717c7..8163bde727 100644
      private fun readSystemDisplayRefreshRate(): Float {
          val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
          val display = displayManager?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
 From 8798f1b32ddd7c0a359ab3a1f5ff03fb24044712 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 14:11:07 +1000
-Subject: [PATCH 136/215] renderer v2: polish ? quad-plan cache + skip
+Subject: [PATCH 136/235] renderer v2: polish ? quad-plan cache + skip
  clear/save when plan covers store (perf-plan-111)
 
 ---
@@ -12,7 +12,7 @@ Subject: [PATCH 136/215] renderer v2: polish ? quad-plan cache + skip
  4 files changed, 148 insertions(+), 30 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index a25ed33437..762429ada6 100755
+index a25ed33437f..762429ada60 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -17,6 +17,7 @@ use crate::display_list::commands::{
@@ -165,7 +165,7 @@ index a25ed33437..762429ada6 100755
 +    }
  }
 diff --git a/Services/Compositor/Rust/src/overlays.rs b/Services/Compositor/Rust/src/overlays.rs
-index 5654d5e738..dead076ae4 100644
+index 5654d5e7389..dead076ae42 100644
 --- a/Services/Compositor/Rust/src/overlays.rs
 +++ b/Services/Compositor/Rust/src/overlays.rs
 @@ -332,6 +332,11 @@ impl OverlayPicture {
@@ -181,7 +181,7 @@ index 5654d5e738..dead076ae4 100644
      pub fn paint(&self, canvas: &mut ReplayCanvas<'_, impl ReplayPainter>) {
          replay_overlay_records(&self.ui_overlay_records, canvas);
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 82154a0b71..33b65d8def 100644
+index 82154a0b71e..33b65d8defa 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -2090,17 +2090,36 @@ impl ContextPresenting {
@@ -260,7 +260,7 @@ index 82154a0b71..33b65d8def 100644
                  let save_count = raster.save(surface);
                  self.apply_raster_transform(raster, surface);
 diff --git a/Services/Compositor/Rust/src/presenting/mod.rs b/Services/Compositor/Rust/src/presenting/mod.rs
-index 1b64bd2d70..b2f4f8401d 100644
+index 1b64bd2d70f..b2f4f8401da 100644
 --- a/Services/Compositor/Rust/src/presenting/mod.rs
 +++ b/Services/Compositor/Rust/src/presenting/mod.rs
 @@ -42,6 +42,7 @@ use libgfx_rust::{
@@ -293,6 +293,3 @@ index 1b64bd2d70..b2f4f8401d 100644
              quad_plan_for_frame: None,
              display_id: None,
              display_refresh_rate: 60.0,
--- 
-2.53.0
-

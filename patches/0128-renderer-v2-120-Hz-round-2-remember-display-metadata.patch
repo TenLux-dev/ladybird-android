@@ -1,7 +1,7 @@
 From d3901e986a3b0673d2a3265ecd560a3156e1ed22 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 11:35:37 +1000
-Subject: [PATCH 128/215] renderer v2: 120 Hz round 2 ? remember display
+Subject: [PATCH 128/235] renderer v2: 120 Hz round 2 ? remember display
  metadata in compositor, apply to new presenting contexts; push UI rate at
  prepare_page_for_navigable; re-apply when present surface created/changed
  (h120-106)
@@ -13,7 +13,7 @@ Subject: [PATCH 128/215] renderer v2: 120 Hz round 2 ? remember display
  3 files changed, 35 insertions(+)
 
 diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
-index 5862918ee0..32ce31e89c 100644
+index 5862918ee08..32ce31e89c9 100644
 --- a/Libraries/LibWebView/ViewImplementation.cpp
 +++ b/Libraries/LibWebView/ViewImplementation.cpp
 @@ -4594,6 +4594,10 @@ void ViewImplementation::prepare_page_for_navigable(WebContentPage& page)
@@ -28,7 +28,7 @@ index 5862918ee0..32ce31e89c 100644
          page.async_set_screen_shows_high_dynamic_range(true);
      if (m_frame_rate_capped)
 diff --git a/Services/Compositor/Rust/src/core/mod.rs b/Services/Compositor/Rust/src/core/mod.rs
-index 9bebc4cd4f..bf02cd625d 100644
+index 9bebc4cd4f6..bf02cd625d2 100644
 --- a/Services/Compositor/Rust/src/core/mod.rs
 +++ b/Services/Compositor/Rust/src/core/mod.rs
 @@ -47,6 +47,11 @@ pub struct CompositorCore {
@@ -86,7 +86,7 @@ index 9bebc4cd4f..bf02cd625d 100644
              return;
          };
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 676b47f5a4..c6a590d419 100755
+index 676b47f5a4f..c6a590d419f 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -3325,6 +3325,9 @@ class LadybirdActivity : AppCompatActivity() {
@@ -108,6 +108,3 @@ index 676b47f5a4..c6a590d419 100755
                      android.util.Log.i("Ladybird", "SWAPCHAIN: Surface обновлён под новый размер ${width}x${height}")
                  } catch (error: Throwable) {
                      android.util.Log.w("Ladybird", "SWAPCHAIN: не удалось обновить Surface: $error")
--- 
-2.53.0
-

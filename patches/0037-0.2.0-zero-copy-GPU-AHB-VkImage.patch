@@ -1,7 +1,7 @@
-From 56eed1e1c7518449383c0267b371b9761e49c097 Mon Sep 17 00:00:00 2001
+From 6e8e5aa28ce4c0d3d33dffe0fdc12c411d55df3a Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 01:28:19 +1000
-Subject: [PATCH 037/114] =?UTF-8?q?0.2.0:=20=D0=BD=D0=B0=D1=81=D1=82=D0=BE?=
+Subject: [PATCH 037/235] =?UTF-8?q?0.2.0:=20=D0=BD=D0=B0=D1=81=D1=82=D0=BE?=
  =?UTF-8?q?=D1=8F=D1=89=D0=B8=D0=B9=20zero-copy=20GPU=20=E2=80=94=20AHB-?=
  =?UTF-8?q?=D1=81=D1=82=D0=BE=D1=80=20+=20=D0=B8=D0=BC=D0=BF=D0=BE=D1=80?=
  =?UTF-8?q?=D1=82=20=D0=B2=20VkImage?=
@@ -30,7 +30,7 @@ UI остаётся на GPU-презентации, AHB-сторы 1x1/257x257/
  5 files changed, 111 insertions(+), 12 deletions(-)
 
 diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
-index 219f501dc1..e4016b3030 100644
+index 219f501dc1a..e4016b3030b 100644
 --- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
 +++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
 @@ -493,6 +493,11 @@ SkSurface& HardwareBufferSurface::sk_surface()
@@ -46,7 +46,7 @@ index 219f501dc1..e4016b3030 100644
  namespace {
  
 diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
-index 7c090c9380..a9f3321d1e 100644
+index 7c090c9380d..a9f3321d1ed 100644
 --- a/Services/Compositor/AndroidHardwareBufferSurface.h
 +++ b/Services/Compositor/AndroidHardwareBufferSurface.h
 @@ -103,6 +103,7 @@ public:
@@ -58,7 +58,7 @@ index 7c090c9380..a9f3321d1e 100644
  private:
      HardwareBufferSurface() = default;
 diff --git a/Services/Compositor/BackingStoreFactory.cpp b/Services/Compositor/BackingStoreFactory.cpp
-index d8c44abccb..d5223f5df1 100644
+index d8c44abccbd..d5223f5df10 100644
 --- a/Services/Compositor/BackingStoreFactory.cpp
 +++ b/Services/Compositor/BackingStoreFactory.cpp
 @@ -11,6 +11,11 @@
@@ -108,7 +108,7 @@ index d8c44abccb..d5223f5df1 100644
      auto bitmap = buffer.bitmap();
      surface->set_on_flush([bitmap = move(bitmap)](auto& surface) {
 diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
-index 2ed32ed816..542ee7dedc 100644
+index 2ed32ed8163..542ee7dedce 100644
 --- a/Services/Compositor/PaintingSurface.cpp
 +++ b/Services/Compositor/PaintingSurface.cpp
 @@ -27,6 +27,10 @@
@@ -217,7 +217,7 @@ index 2ed32ed816..542ee7dedc 100644
              }))
              return;
 diff --git a/Services/Compositor/PaintingSurface.h b/Services/Compositor/PaintingSurface.h
-index 90c9ccb89c..68c848c7c4 100644
+index 90c9ccb89ce..68c848c7c4d 100644
 --- a/Services/Compositor/PaintingSurface.h
 +++ b/Services/Compositor/PaintingSurface.h
 @@ -39,6 +39,12 @@ class D3DSharedTexture;
@@ -249,6 +249,3 @@ index 90c9ccb89c..68c848c7c4 100644
  #ifdef USE_VULKAN_DMABUF_IMAGES
      static NonnullRefPtr<PaintingSurface> create_from_vkimage(NonnullRefPtr<SkiaBackendContext> context, NonnullRefPtr<VulkanImage> vulkan_image, Origin origin, TextAntialiasing = TextAntialiasing::Grayscale);
  #endif
--- 
-2.53.0
-

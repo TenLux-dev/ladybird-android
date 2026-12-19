@@ -1,7 +1,7 @@
-From 7c749ce70ba2988c2c77ae76011e6a3ea632097a Mon Sep 17 00:00:00 2001
+From 942ceac37483ae20a2c38d5e757e64d78efe1658 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 20:31:03 +1000
-Subject: [PATCH 090/114] =?UTF-8?q?0.2.5:=20=D0=B1=D1=8B=D1=81=D1=82=D1=80?=
+Subject: [PATCH 090/235] =?UTF-8?q?0.2.5:=20=D0=B1=D1=8B=D1=81=D1=82=D1=80?=
  =?UTF-8?q?=D0=B0=D1=8F=20=D0=B1=D0=B5=D0=B7=D0=BE=D0=BF=D0=B0=D1=81=D0=BD?=
  =?UTF-8?q?=D0=BE=D1=81=D1=82=D1=8C=20=E2=80=94=20tuple=20origins=20=D0=B4?=
  =?UTF-8?q?=D0=BB=D1=8F=20file://=20=D0=B8=20=D0=BF=D0=BE=D0=B4=D1=82?=
@@ -26,7 +26,7 @@ Cancel → URL остаётся intent-test.html; вики открываетс�
  4 files changed, 29 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibURL/URL.cpp b/Libraries/LibURL/URL.cpp
-index ac3edf6389..d019cb873a 100644
+index ac3edf63894..d019cb873a6 100644
 --- a/Libraries/LibURL/URL.cpp
 +++ b/Libraries/LibURL/URL.cpp
 @@ -20,7 +20,13 @@
@@ -44,7 +44,7 @@ index ac3edf6389..d019cb873a 100644
  Optional<URL> URL::complete_url(StringView relative_url) const
  {
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index aff3b92102..8871690f08 100755
+index aff3b92102a..8871690f087 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -3002,6 +3002,23 @@ class LadybirdActivity : AppCompatActivity() {
@@ -82,7 +82,7 @@ index aff3b92102..8871690f08 100755
                  }
              }
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index b9cec237bf..8f10cdcbf1 100755
+index b9cec237bfb..8f10cdcbf12 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -10,6 +10,8 @@
@@ -95,7 +95,7 @@ index b9cec237bf..8f10cdcbf1 100755
      <string name="action_share">Поделиться</string>
  
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index b87c820d38..f0f1f7ba41 100755
+index b87c820d383..f0f1f7ba415 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -10,6 +10,8 @@
@@ -107,6 +107,3 @@ index b87c820d38..f0f1f7ba41 100755
      <string name="action_cancel">Cancel</string>
      <string name="action_share">Share</string>
  
--- 
-2.53.0
-

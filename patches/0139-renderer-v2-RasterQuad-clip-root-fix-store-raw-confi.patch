@@ -1,7 +1,7 @@
 From a4f032417dce8aedd0af45eb0492467676d6bed5 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 14:27:16 +1000
-Subject: [PATCH 139/215] renderer v2: RasterQuad clip root fix ? store raw
+Subject: [PATCH 139/235] renderer v2: RasterQuad clip root fix ? store raw
  confining inline clip (not bbox-narrowed) in recorded_clip_rect;
  accepted_multi diag (clipraw-113)
 
@@ -12,7 +12,7 @@ Subject: [PATCH 139/215] renderer v2: RasterQuad clip root fix ? store raw
  3 files changed, 27 insertions(+), 16 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/builder.rs b/Libraries/LibCompositing/Rust/src/display_list/builder.rs
-index ffcfdd0caf..16e5b8ffe9 100644
+index ffcfdd0cafe..16e5b8ffe95 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/builder.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/builder.rs
 @@ -101,12 +101,14 @@ impl PendingInlineClip {
@@ -37,7 +37,7 @@ index ffcfdd0caf..16e5b8ffe9 100644
  }
  
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 3ef0576271..889fec6ab6 100755
+index 3ef05762711..889fec6ab6d 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -755,6 +755,11 @@ pub static RASTER_CLASSIFY_REJECTS: [std::sync::atomic::AtomicU64; RASTER_CLASSI
@@ -91,7 +91,7 @@ index 3ef0576271..889fec6ab6 100755
          RASTER_CLASSIFY_ACCEPTED_CLIPPED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
      }
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 33b65d8def..c6a722ff90 100644
+index 33b65d8defa..c6a722ff90b 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -1185,12 +1185,12 @@ fn quadplan_agg_path(hybrid: bool, quads: usize, rejected: usize) {
@@ -110,6 +110,3 @@ index 33b65d8def..c6a722ff90 100644
                  if clip_multi_diag.is_empty() { String::new() } else { format!(" samples={}", clip_multi_diag) }
              ));
          }
--- 
-2.53.0
-

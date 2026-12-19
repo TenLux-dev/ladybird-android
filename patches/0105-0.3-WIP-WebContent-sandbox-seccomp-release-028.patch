@@ -1,7 +1,7 @@
-From 1e0c3edde8be81c95ce0829244a1158c6866d661 Mon Sep 17 00:00:00 2001
+From 883d8f5a398228dc340fb6cc76c3164ad04ad761 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Wed, 16 Dec 2026 01:10:01 +1000
-Subject: [PATCH 105/114] =?UTF-8?q?0.3=20WIP:=20=D0=B4=D0=B5=D0=B2-=D1=82?=
+Subject: [PATCH 105/235] =?UTF-8?q?0.3=20WIP:=20=D0=B4=D0=B5=D0=B2-=D1=82?=
  =?UTF-8?q?=D1=83=D0=BC=D0=B1=D0=BB=D0=B5=D1=80=20=C2=ABWebContent=20sandb?=
  =?UTF-8?q?ox=20(seccomp)=C2=BB=20=D0=B2=20=D0=BD=D0=B0=D1=81=D1=82=D1=80?=
  =?UTF-8?q?=D0=BE=D0=B9=D0=BA=D0=B0=D1=85=20(release-028)?=
@@ -21,7 +21,7 @@ Content-Transfer-Encoding: 8bit
  3 files changed, 13 insertions(+)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 67d47ca752..6ccc8a2b13 100755
+index 67d47ca7524..6ccc8a2b131 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -205,12 +205,15 @@ class SettingsActivity : Activity() {
@@ -54,7 +54,7 @@ index 67d47ca752..6ccc8a2b13 100755
                      java.io.File(dir, "gpu-compositor-failed.flag").delete()
                      java.io.File(dir, "gpu-compositor-on.flag").delete()
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 08ab1e1942..238960777d 100755
+index 08ab1e19422..238960777d2 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -138,6 +138,8 @@
@@ -67,7 +67,7 @@ index 08ab1e1942..238960777d 100755
      <string name="settings_dev_close">Закрыть</string>
      <string name="settings_version">Версия</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 700fbd7a41..6cd777517f 100755
+index 700fbd7a412..6cd777517fc 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -154,6 +154,8 @@
@@ -79,6 +79,3 @@ index 700fbd7a41..6cd777517f 100755
      <string name="settings_dev_restart_hint">Applies after restarting the browser</string>
      <string name="settings_dev_close">Close</string>
      <string name="settings_version">Version</string>
--- 
-2.53.0
-

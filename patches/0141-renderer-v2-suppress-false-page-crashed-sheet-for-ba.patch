@@ -1,7 +1,7 @@
 From e125909c50a4501ce3ae0e38e2856139c299e46f Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 14:35:19 +1000
-Subject: [PATCH 141/215] renderer v2: suppress false page-crashed sheet for
+Subject: [PATCH 141/235] renderer v2: suppress false page-crashed sheet for
  background service deaths; silent recover active tab on resume after
  background (pagecrash-112)
 
@@ -11,7 +11,7 @@ Subject: [PATCH 141/215] renderer v2: suppress false page-crashed sheet for
  2 files changed, 85 insertions(+)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index c6a590d419..0671a17105 100755
+index c6a590d419f..0671a17105f 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -50,6 +50,22 @@ import tech.tenlux.ladybird.databinding.ActivityMainBinding
@@ -140,7 +140,7 @@ index c6a590d419..0671a17105 100755
          saveSession()
          val intent = Intent(this, LadybirdActivity::class.java).apply {
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
-index f24a3621bf..e615f28f51 100644
+index f24a3621bfe..e615f28f51a 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
 @@ -96,6 +96,8 @@ class LadybirdServiceConnection(
@@ -152,6 +152,3 @@ index f24a3621bf..e615f28f51 100644
          // Notify owner that the service is dead
          onDisconnect()
      }
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
 From ef4e41163b42686e68f47a91fabbbf63b57d3eac Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 19:13:25 +1000
-Subject: [PATCH 215/215] audio: grace period before exiting when the last
+Subject: [PATCH 215/235] audio: grace period before exiting when the last
  control connection goes away
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 215/215] audio: grace period before exiting when the last
  1 file changed, 42 insertions(+), 3 deletions(-)
 
 diff --git a/Services/AudioServer/ControlConnection.cpp b/Services/AudioServer/ControlConnection.cpp
-index a0938bcf87..f99b9900d5 100644
+index a0938bcf87b..f99b9900d5d 100644
 --- a/Services/AudioServer/ControlConnection.cpp
 +++ b/Services/AudioServer/ControlConnection.cpp
 @@ -8,9 +8,12 @@
@@ -87,6 +87,3 @@ index a0938bcf87..f99b9900d5 100644
  }
  
  Messages::AudioServerControl::ConnectNewClientResponse ControlConnection::connect_new_client(u64 tab_id)
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
 From 723c908bf978ec9cbae12fd5f8f8a9533561bf84 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 13:43:08 +1000
-Subject: [PATCH 133/215] renderer v2: revert accidental LibIPC
+Subject: [PATCH 133/235] renderer v2: revert accidental LibIPC
  shared_memory.rs changes (from GCh perf-plan-110 in-progress edit) taken into
  2c73ef02beb
 
@@ -10,7 +10,7 @@ Subject: [PATCH 133/215] renderer v2: revert accidental LibIPC
  1 file changed, 35 insertions(+), 112 deletions(-)
 
 diff --git a/Libraries/LibIPC/Rust/src/shared_memory.rs b/Libraries/LibIPC/Rust/src/shared_memory.rs
-index 17ebc81c50..736bb8a88e 100644
+index 17ebc81c506..736bb8a88e7 100644
 --- a/Libraries/LibIPC/Rust/src/shared_memory.rs
 +++ b/Libraries/LibIPC/Rust/src/shared_memory.rs
 @@ -11,135 +11,58 @@
@@ -184,6 +184,3 @@ index 17ebc81c50..736bb8a88e 100644
      file.write_all(bytes).unwrap();
      file
  }
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
 From c861a3a8a4b24bc57d8d7c0f8148d05fff839e54 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 14:17:39 +1000
-Subject: [PATCH 138/215] renderer v2: fallback to old path when quad plan has
+Subject: [PATCH 138/235] renderer v2: fallback to old path when quad plan has
  too many rejected runs (HYBRID_MAX_REJECTED_RUNS=24) ? habr feed replay cost
  ~22 ms/frame
 
@@ -10,7 +10,7 @@ Subject: [PATCH 138/215] renderer v2: fallback to old path when quad plan has
  1 file changed, 7 insertions(+)
 
 diff --git a/Services/Compositor/Rust/src/presenting/mod.rs b/Services/Compositor/Rust/src/presenting/mod.rs
-index b2f4f8401d..0b7aee0d35 100644
+index b2f4f8401da..0b7aee0d35c 100644
 --- a/Services/Compositor/Rust/src/presenting/mod.rs
 +++ b/Services/Compositor/Rust/src/presenting/mod.rs
 @@ -322,6 +322,9 @@ pub struct ContextPresenting {
@@ -39,6 +39,3 @@ index b2f4f8401d..0b7aee0d35 100644
          } else {
              None
          };
--- 
-2.53.0
-

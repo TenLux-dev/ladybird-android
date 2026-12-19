@@ -1,7 +1,7 @@
-From 734d8c404ecf29f618d5592c94fe1e888ca8d42b Mon Sep 17 00:00:00 2001
+From 4f5cf0b9a973fa61be5cf93f3fa42d40cd0e67ed Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 084/114] Android: themes AMOLED/Sailor Dark/Sailor Paper +
+Subject: [PATCH 084/235] Android: themes AMOLED/Sailor Dark/Sailor Paper +
  global accent, changelog window, UI glue
 
 AMOLED (true black), Sailor Dark (warm black, coral, dot pattern) and
@@ -44,7 +44,7 @@ integration of PiP/MediaSession in LadybirdActivity/WebView.
  create mode 100755 UI/Android/src/main/res/values/attrs.xml
 
 diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
-index b758d6e83f..f1c5aaf6ad 100644
+index b758d6e83fc..f1c5aaf6ad9 100644
 --- a/UI/Android/build.gradle.kts
 +++ b/UI/Android/build.gradle.kts
 @@ -16,6 +16,11 @@ android {
@@ -60,7 +60,7 @@ index b758d6e83f..f1c5aaf6ad 100644
          externalNativeBuild {
              cmake {
 diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
-index ab01b332e2..43db721125 100644
+index ab01b332e21..43db721125b 100644
 --- a/UI/Android/src/main/AndroidManifest.xml
 +++ b/UI/Android/src/main/AndroidManifest.xml
 @@ -37,10 +37,11 @@
@@ -86,7 +86,7 @@ index ab01b332e2..43db721125 100644
              android:name="androidx.core.content.FileProvider"
              android:authorities="${applicationId}.files"
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
-index 4e8888ac5f..eae7de9081 100755
+index 4e8888ac5fd..eae7de90816 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
 @@ -34,14 +34,15 @@ class DiagnosticsActivity : Activity() {
@@ -109,7 +109,7 @@ index 4e8888ac5f..eae7de9081 100755
          val root = LinearLayout(this).apply {
              orientation = LinearLayout.VERTICAL
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
-index fd1bc02d2d..9b40c2dfd4 100755
+index fd1bc02d2df..9b40c2dfd46 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 @@ -36,16 +36,17 @@ class DownloadsActivity : Activity() {
@@ -146,7 +146,7 @@ index fd1bc02d2d..9b40c2dfd4 100755
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 old mode 100644
 new mode 100755
-index 8d05efdf94..aff3b92102
+index 8d05efdf94c..aff3b92102a
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -12,6 +12,10 @@ import android.content.ClipboardManager
@@ -746,7 +746,7 @@ index 8d05efdf94..aff3b92102
      private external fun execMainEventLoop()
  
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
-index 200e8673d0..48547d21c2 100644
+index 200e8673d00..48547d21c25 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 @@ -27,8 +27,10 @@ import android.widget.TextView
@@ -1103,7 +1103,7 @@ index 200e8673d0..48547d21c2 100644
 +}
 \ No newline at end of file
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
-index e220384942..16f7ec9dd4 100644
+index e220384942c..16f7ec9dd42 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
 @@ -28,7 +28,7 @@ class ProgressLine @JvmOverloads constructor(
@@ -1116,7 +1116,7 @@ index e220384942..16f7ec9dd4 100644
  
      private var phase = 0f
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index d869d1ea76..e788dd727b 100755
+index d869d1ea764..e788dd727b3 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -28,12 +28,12 @@ class SettingsActivity : Activity() {
@@ -1285,7 +1285,7 @@ index d869d1ea76..e788dd727b 100755
          }, "update-check").start()
      }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
-index e1cb05af2c..3aed946ce5 100644
+index e1cb05af2c6..3aed946ce51 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
 @@ -38,15 +38,24 @@ class StartPageView(context: Context) : LinearLayout(context) {
@@ -1409,7 +1409,7 @@ index e1cb05af2c..3aed946ce5 100644
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
 old mode 100644
 new mode 100755
-index 0405602277..68270f44d1
+index 04056022779..68270f44d1d
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
 @@ -1,34 +1,79 @@
@@ -1744,7 +1744,7 @@ index 0405602277..68270f44d1
 +}
 \ No newline at end of file
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
-index 1ce1c34a3f..a6eb512f47 100755
+index 1ce1c34a3fa..a6eb512f470 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
 @@ -14,11 +14,13 @@ import java.security.MessageDigest
@@ -1870,7 +1870,7 @@ index 1ce1c34a3f..a6eb512f47 100755
          } catch (error: Exception) {
              null
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index 2869b1dc08..71454e576c 100644
+index 2869b1dc08c..71454e576c5 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -6,6 +6,7 @@
@@ -1971,7 +1971,7 @@ index 2869b1dc08..71454e576c 100644
          // Кадр будет копироваться прямо в этот Bitmap: без второго прохода memcpy.
          viewImpl.setFrameTarget(contentBitmap)
 diff --git a/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml b/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
-index aed18cf6a4..c34847e4a6 100644
+index aed18cf6a4c..c34847e4a61 100644
 --- a/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
 +++ b/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
 @@ -2,6 +2,6 @@
@@ -1986,7 +1986,7 @@ index aed18cf6a4..c34847e4a6 100644
 +</shape>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/drawable/sheet_row_bg.xml b/UI/Android/src/main/res/drawable/sheet_row_bg.xml
-index 23f2a69c65..bd3bfdccae 100644
+index 23f2a69c659..bd3bfdccae9 100644
 --- a/UI/Android/src/main/res/drawable/sheet_row_bg.xml
 +++ b/UI/Android/src/main/res/drawable/sheet_row_bg.xml
 @@ -1,10 +1,10 @@
@@ -2004,7 +2004,7 @@ index 23f2a69c65..bd3bfdccae 100644
 +</ripple>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/drawable/start_search_bg.xml b/UI/Android/src/main/res/drawable/start_search_bg.xml
-index 7f8d38a7a3..8791c96111 100644
+index 7f8d38a7a39..8791c96111b 100644
 --- a/UI/Android/src/main/res/drawable/start_search_bg.xml
 +++ b/UI/Android/src/main/res/drawable/start_search_bg.xml
 @@ -1,6 +1,6 @@
@@ -2019,7 +2019,7 @@ index 7f8d38a7a3..8791c96111 100644
 +</shape>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/drawable/tab_badge_bg.xml b/UI/Android/src/main/res/drawable/tab_badge_bg.xml
-index cfd6f2bd1e..44fd22cb53 100644
+index cfd6f2bd1ed..44fd22cb535 100644
 --- a/UI/Android/src/main/res/drawable/tab_badge_bg.xml
 +++ b/UI/Android/src/main/res/drawable/tab_badge_bg.xml
 @@ -1,4 +1,4 @@
@@ -2031,7 +2031,7 @@ index cfd6f2bd1e..44fd22cb53 100644
 +</shape>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/drawable/url_pill_bg.xml b/UI/Android/src/main/res/drawable/url_pill_bg.xml
-index 089f0d08dd..8cd6e1efbb 100644
+index 089f0d08dda..8cd6e1efbb9 100644
 --- a/UI/Android/src/main/res/drawable/url_pill_bg.xml
 +++ b/UI/Android/src/main/res/drawable/url_pill_bg.xml
 @@ -1,6 +1,6 @@
@@ -2046,7 +2046,7 @@ index 089f0d08dd..8cd6e1efbb 100644
 +</shape>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
-index 071e42f702..b9eefbbc91 100755
+index 071e42f702f..b9eefbbc91f 100755
 --- a/UI/Android/src/main/res/layout/activity_main.xml
 +++ b/UI/Android/src/main/res/layout/activity_main.xml
 @@ -12,7 +12,7 @@
@@ -2144,7 +2144,7 @@ index 071e42f702..b9eefbbc91 100755
 +</FrameLayout>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/layout/start_page.xml b/UI/Android/src/main/res/layout/start_page.xml
-index ea503e595b..654b799869 100644
+index ea503e595b8..654b7998696 100644
 --- a/UI/Android/src/main/res/layout/start_page.xml
 +++ b/UI/Android/src/main/res/layout/start_page.xml
 @@ -1,12 +1,14 @@
@@ -2201,7 +2201,7 @@ index ea503e595b..654b799869 100644
 +</LinearLayout>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/values-night/colors.xml b/UI/Android/src/main/res/values-night/colors.xml
-index b131a8202b..82a34dfe9b 100644
+index b131a8202b1..82a34dfe9bb 100644
 --- a/UI/Android/src/main/res/values-night/colors.xml
 +++ b/UI/Android/src/main/res/values-night/colors.xml
 @@ -12,4 +12,4 @@
@@ -2212,7 +2212,7 @@ index b131a8202b..82a34dfe9b 100644
 +</resources>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/values-night/themes.xml b/UI/Android/src/main/res/values-night/themes.xml
-index b6aa60b646..aa4decf97c 100644
+index b6aa60b646d..aa4decf97cd 100644
 --- a/UI/Android/src/main/res/values-night/themes.xml
 +++ b/UI/Android/src/main/res/values-night/themes.xml
 @@ -1,18 +1,31 @@
@@ -2300,7 +2300,7 @@ index b6aa60b646..aa4decf97c 100644
 +</resources>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index bf733e05f0..ce53356ad0 100755
+index bf733e05f0a..ce53356ad0d 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -101,6 +101,10 @@
@@ -2345,7 +2345,7 @@ index bf733e05f0..ce53356ad0 100755
  </resources>
 diff --git a/UI/Android/src/main/res/values/attrs.xml b/UI/Android/src/main/res/values/attrs.xml
 new file mode 100755
-index 0000000000..04e252359b
+index 00000000000..04e252359b5
 --- /dev/null
 +++ b/UI/Android/src/main/res/values/attrs.xml
 @@ -0,0 +1,17 @@
@@ -2368,7 +2368,7 @@ index 0000000000..04e252359b
 +</resources>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/values/colors.xml b/UI/Android/src/main/res/values/colors.xml
-index e992dc20c8..62a1b3fe78 100644
+index e992dc20c8f..62a1b3fe784 100644
 --- a/UI/Android/src/main/res/values/colors.xml
 +++ b/UI/Android/src/main/res/values/colors.xml
 @@ -22,6 +22,16 @@
@@ -2416,7 +2416,7 @@ index e992dc20c8..62a1b3fe78 100644
 +</resources>
 \ No newline at end of file
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 0142b75b79..099f13ee25 100755
+index 0142b75b796..099f13ee257 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -116,6 +116,10 @@
@@ -2460,7 +2460,7 @@ index 0142b75b79..099f13ee25 100755
 +    <string name="settings_accent_coral">Coral</string>
  </resources>
 diff --git a/UI/Android/src/main/res/values/themes.xml b/UI/Android/src/main/res/values/themes.xml
-index 8d5f0301de..74979900bf 100644
+index 8d5f0301de3..74979900bff 100644
 --- a/UI/Android/src/main/res/values/themes.xml
 +++ b/UI/Android/src/main/res/values/themes.xml
 @@ -1,18 +1,31 @@
@@ -2723,6 +2723,3 @@ index 8d5f0301de..74979900bf 100644
 -</resources>
 +</resources>
 \ No newline at end of file
--- 
-2.53.0
-

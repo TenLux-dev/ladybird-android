@@ -1,7 +1,7 @@
-From 8065dfeb65aa6df77b23d987c0f7ec356a2fb7bd Mon Sep 17 00:00:00 2001
+From 5e13f02f5cfdc3f2812ef4efc5663928071df820 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 09:45:49 +1000
-Subject: [PATCH 004/114] =?UTF-8?q?0.2.0=20WIP:=20=D0=BF=D0=BE=D1=80=D1=82?=
+Subject: [PATCH 004/235] =?UTF-8?q?0.2.0=20WIP:=20=D0=BF=D0=BE=D1=80=D1=82?=
  =?UTF-8?q?=20=D1=81=D0=B5=D1=80=D0=B2=D0=B8=D1=81=D0=BD=D1=8B=D1=85=20CMa?=
  =?UTF-8?q?keLists=20=D0=B8=20Android-=D0=B0=D1=83=D0=B4=D0=B8=D0=BE=20?=
  =?UTF-8?q?=D0=BD=D0=B0=20=D1=82=D0=B5=D0=B3?=
@@ -35,7 +35,7 @@ Configure ещё не проходит: следующий шаг — разби
 
 diff --git a/Services/AudioServer/AudioDevicesAndroid.cpp b/Services/AudioServer/AudioDevicesAndroid.cpp
 new file mode 100644
-index 0000000000..5365cc290c
+index 00000000000..5365cc290cb
 --- /dev/null
 +++ b/Services/AudioServer/AudioDevicesAndroid.cpp
 @@ -0,0 +1,127 @@
@@ -167,7 +167,7 @@ index 0000000000..5365cc290c
 +    Audio::report_devices_from_java();
 +}
 diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
-index 89b3b381e4..5f173ecc97 100644
+index 89b3b381e40..5f173ecc97f 100644
 --- a/Services/AudioServer/CMakeLists.txt
 +++ b/Services/AudioServer/CMakeLists.txt
 @@ -10,7 +10,18 @@ set(SOURCES
@@ -218,7 +218,7 @@ index 89b3b381e4..5f173ecc97 100644
  endif()
 diff --git a/Services/AudioServer/PlaybackStreamAAudio.cpp b/Services/AudioServer/PlaybackStreamAAudio.cpp
 new file mode 100644
-index 0000000000..1aae7534f0
+index 00000000000..1aae7534f0d
 --- /dev/null
 +++ b/Services/AudioServer/PlaybackStreamAAudio.cpp
 @@ -0,0 +1,742 @@
@@ -966,7 +966,7 @@ index 0000000000..1aae7534f0
 +}
 diff --git a/Services/AudioServer/PlaybackStreamAAudio.h b/Services/AudioServer/PlaybackStreamAAudio.h
 new file mode 100644
-index 0000000000..42f60ee272
+index 00000000000..42f60ee2726
 --- /dev/null
 +++ b/Services/AudioServer/PlaybackStreamAAudio.h
 @@ -0,0 +1,43 @@
@@ -1015,7 +1015,7 @@ index 0000000000..42f60ee272
 +}
 diff --git a/Services/AudioServer/RecordStreamAAudio.cpp b/Services/AudioServer/RecordStreamAAudio.cpp
 new file mode 100644
-index 0000000000..09d9a4b5ef
+index 00000000000..09d9a4b5ef4
 --- /dev/null
 +++ b/Services/AudioServer/RecordStreamAAudio.cpp
 @@ -0,0 +1,154 @@
@@ -1174,7 +1174,7 @@ index 0000000000..09d9a4b5ef
 +
 +}
 diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
-index f79ef7304a..ea0663b7b3 100644
+index f79ef7304a0..ea0663b7b37 100644
 --- a/Services/Compositor/CMakeLists.txt
 +++ b/Services/Compositor/CMakeLists.txt
 @@ -43,7 +43,18 @@ target_link_libraries(compositor_core INTERFACE LibGfx)
@@ -1236,7 +1236,7 @@ index f79ef7304a..ea0663b7b3 100644
 +    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
 +)
 diff --git a/Services/ImageDecoder/CMakeLists.txt b/Services/ImageDecoder/CMakeLists.txt
-index c40d773a74..54e999c309 100644
+index c40d773a749..54e999c3090 100644
 --- a/Services/ImageDecoder/CMakeLists.txt
 +++ b/Services/ImageDecoder/CMakeLists.txt
 @@ -7,7 +7,18 @@ set(SOURCES
@@ -1276,7 +1276,7 @@ index c40d773a74..54e999c309 100644
 +    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
 +)
 diff --git a/Services/MediaServer/CMakeLists.txt b/Services/MediaServer/CMakeLists.txt
-index b2f71d6d33..4b6a8da027 100644
+index b2f71d6d334..4b6a8da027a 100644
 --- a/Services/MediaServer/CMakeLists.txt
 +++ b/Services/MediaServer/CMakeLists.txt
 @@ -3,7 +3,18 @@ set(SOURCES
@@ -1314,7 +1314,7 @@ index b2f71d6d33..4b6a8da027 100644
  
  if (WIN32)
 diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
-index 23be3e3271..128aaeeb0b 100644
+index 23be3e3271e..128aaeeb0b4 100644
 --- a/Services/RequestServer/CMakeLists.txt
 +++ b/Services/RequestServer/CMakeLists.txt
 @@ -21,9 +21,22 @@ else()
@@ -1356,7 +1356,7 @@ index 23be3e3271..128aaeeb0b 100644
 +    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
 +)
 diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
-index 9caec7ee19..80ae5b64ae 100644
+index 9caec7ee19f..80ae5b64ae2 100644
 --- a/Services/WebContent/CMakeLists.txt
 +++ b/Services/WebContent/CMakeLists.txt
 @@ -20,8 +20,24 @@ set(SOURCES
@@ -1402,6 +1402,3 @@ index 9caec7ee19..80ae5b64ae 100644
 +    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
 +    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
 +)
--- 
-2.53.0
-

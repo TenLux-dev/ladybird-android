@@ -1,7 +1,7 @@
 From 1e4d905f999347ee93c894e2e835481995195b62 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 20:48:21 +1000
-Subject: [PATCH 164/215] renderer v2: Home button on the bottom bar (ic_home
+Subject: [PATCH 164/235] renderer v2: Home button on the bottom bar (ic_home
  next to reload) -> goToStartPageInCurrentTab (home-121)
 
 ---
@@ -12,7 +12,7 @@ Subject: [PATCH 164/215] renderer v2: Home button on the bottom bar (ic_home
  4 files changed, 14 insertions(+)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 61d25d5512..1c0f5ed447 100755
+index 61d25d55128..1c0f5ed447f 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -573,6 +573,7 @@ class LadybirdActivity : AppCompatActivity() {
@@ -24,7 +24,7 @@ index 61d25d5512..1c0f5ed447 100755
  
          urlEditText.setOnFocusChangeListener { field, hasFocus ->
 diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
-index b9eefbbc91..aa84b41eb8 100755
+index b9eefbbc91f..aa84b41eb81 100755
 --- a/UI/Android/src/main/res/layout/activity_main.xml
 +++ b/UI/Android/src/main/res/layout/activity_main.xml
 @@ -49,6 +49,17 @@
@@ -46,7 +46,7 @@ index b9eefbbc91..aa84b41eb8 100755
                  android:id="@+id/button_reload"
                  android:layout_width="40dp"
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index a9cf8c2cbd..b1aa9ddbe1 100755
+index a9cf8c2cbdc..b1aa9ddbe16 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -7,6 +7,7 @@
@@ -58,7 +58,7 @@ index a9cf8c2cbd..b1aa9ddbe1 100755
      <string name="color_picker_title">Выбор цвета</string>
      <string name="color_picker_done">Готово</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 6af4ecae83..5962e79882 100755
+index 6af4ecae836..5962e79882f 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -7,6 +7,7 @@
@@ -69,6 +69,3 @@ index 6af4ecae83..5962e79882 100755
      <string name="action_close">Close</string>
      <string name="color_picker_title">Pick a color</string>
      <string name="color_picker_done">Done</string>
--- 
-2.53.0
-

@@ -1,0 +1,441 @@
+From ef72f7342466f608627764f6fffaffebf2ba8bce Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 20:42:10 +1000
+Subject: [PATCH 222/235] Android: build all Lagom libraries as shared
+ libraries (apksize Stage 2)
+
+Stage 2 of the APK size reduction: on Android every Lagom library is now built as a plain unversioned SHARED library (BUILD_SHARED_LIBS defaults ON), so the service .so files load one copy of each library via DT_NEEDED instead of embedding the whole static closure. IOS stays static-only; the PoC-only AK/LibUnicode option is superseded by the generic build.
+
+- enable (LINUX OR BSD OR ANDROID) guards for the Rust archive symbol hiding and static duplicate allowance
+- AK: do not install imported runtime artifacts on Android (vcpkg triplet is static-only)
+- hide statically linked third-party archive symbols (--exclude-libs,ALL) in shared Lagom libraries and service .so targets; LibWeb keeps its Rust FFI exported since inline methods in public headers call it, and hides its other archives explicitly
+- fix missing direct link dependencies exposed by shared linking: LibFileSystem in LibMediaCodecs and Android service .so, libandroid (ALooper) in ImageDecoder service, mimalloc for mi_process_info in WebContent diagnostic code
+
+Result: 38 liblagom-*.so + 7 service .so + libLadybird.so in the APK, 91,094,076 bytes (86.87 MiB).
+---
+ AK/CMakeLists.txt                       | 11 ++++-------
+ CMakeLists.txt                          | 10 +++-------
+ Libraries/LibCompositing/CMakeLists.txt |  4 ++--
+ Libraries/LibFetch/CMakeLists.txt       |  2 +-
+ Libraries/LibHTTP/CMakeLists.txt        |  2 +-
+ Libraries/LibIPC/CMakeLists.txt         |  4 ++--
+ Libraries/LibJS/CMakeLists.txt          |  6 +++---
+ Libraries/LibJS/Rust/CMakeLists.txt     |  2 +-
+ Libraries/LibMediaCodecs/CMakeLists.txt |  2 +-
+ Libraries/LibRegex/CMakeLists.txt       |  2 +-
+ Libraries/LibUnicode/CMakeLists.txt     |  7 +------
+ Libraries/LibWeb/CMakeLists.txt         |  8 +++++++-
+ Libraries/LibWebView/CMakeLists.txt     |  2 +-
+ Libraries/LibXML/CMakeLists.txt         |  2 +-
+ Meta/CMake/targets.cmake                |  6 ++++++
+ Services/AudioServer/CMakeLists.txt     |  3 ++-
+ Services/CameraServer/CMakeLists.txt    |  3 ++-
+ Services/Compositor/CMakeLists.txt      |  5 +++--
+ Services/ImageDecoder/CMakeLists.txt    |  3 ++-
+ Services/MediaServer/CMakeLists.txt     |  3 ++-
+ Services/RequestServer/CMakeLists.txt   |  3 ++-
+ Services/WebContent/CMakeLists.txt      |  5 ++++-
+ UI/Android/CMakeLists.txt               |  3 +++
+ 23 files changed, 55 insertions(+), 43 deletions(-)
+
+diff --git a/AK/CMakeLists.txt b/AK/CMakeLists.txt
+index 722d48babae..14c6555c377 100644
+--- a/AK/CMakeLists.txt
++++ b/AK/CMakeLists.txt
+@@ -54,12 +54,7 @@ else()
+     )
+ endif()
+ 
+-set(AK_LIBRARY_TYPE)
+-if (ANDROID AND LADYBIRD_ANDROID_SHARED_AK_UNICODE)
+-    # One liblagom-ak.so (with its mimalloc) shared by all Android service libraries.
+-    set(AK_LIBRARY_TYPE TYPE SHARED)
+-endif()
+-ladybird_lib(AK ak ${AK_LIBRARY_TYPE})
++ladybird_lib(AK ak)
+ 
+ if (ANDROID)
+     # Format.cpp/Assertions.cpp call __android_log_write(); a shared AK must resolve it itself.
+@@ -95,7 +90,9 @@ endif()
+ target_link_libraries(AK ${MIMALLOC_VISIBILITY} mimalloc)
+ 
+ # FIXME: Make this generic for all imported shared library dependencies and apply globally
+-if (BUILD_SHARED_LIBS AND NOT CMAKE_SKIP_INSTALL_RULES AND NOT "${VCPKG_INSTALLED_DIR}" STREQUAL "")
++# Android's vcpkg triplet provides static third-party archives only; they are linked into the
++# Lagom shared libraries and there are no imported runtime artifacts to install.
++if (BUILD_SHARED_LIBS AND NOT ANDROID AND NOT CMAKE_SKIP_INSTALL_RULES AND NOT "${VCPKG_INSTALLED_DIR}" STREQUAL "")
+     install(IMPORTED_RUNTIME_ARTIFACTS simdutf::simdutf
+             LIBRARY COMPONENT Lagom_Runtime NAMELINK_COMPONENT Lagom_Development
+             FRAMEWORK COMPONENT Lagom_Runtime
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ff8944b9ae3..5edf03a4b69 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -31,16 +31,12 @@ project(ladybird
+     HOMEPAGE_URL "https://ladybird.org"
+ )
+ 
+-if (ANDROID OR IOS)
++if (IOS)
+     set(BUILD_SHARED_LIBS OFF)
+ endif()
+ 
+-# Android: even though most Lagom libraries stay static, AK and LibUnicode can be
+-# built as shared libraries so that the service .so files load one common copy
+-# (notably one copy of the ICU data) instead of embedding their own.
+-if (ANDROID)
+-    option(LADYBIRD_ANDROID_SHARED_AK_UNICODE "Build AK and LibUnicode as shared libraries on Android" ON)
+-endif()
++# Android: Lagom libraries are built as shared libraries (BUILD_SHARED_LIBS is ON by default), so every
++# service library loads one copy of each library (AK, LibUnicode/ICU, LibGfx, LibWeb, ...) via DT_NEEDED.
+ 
+ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+ 
+diff --git a/Libraries/LibCompositing/CMakeLists.txt b/Libraries/LibCompositing/CMakeLists.txt
+index b7665a477c7..ce45c4dc2e8 100644
+--- a/Libraries/LibCompositing/CMakeLists.txt
++++ b/Libraries/LibCompositing/CMakeLists.txt
+@@ -58,10 +58,10 @@ target_link_libraries(LibCompositing PUBLIC LibWebCommon)
+ target_link_libraries(LibCompositing PRIVATE LibCore LibGfx LibIPC LibMedia LibThreading libcompositing_rust)
+ 
+ get_target_property(_libcompositing_rust_lib libcompositing_rust IMPORTED_LOCATION)
+-if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND NOT BUILD_SHARED_LIBS)
+     target_link_options(LibCompositing INTERFACE LINKER:--allow-multiple-definition)
+ endif()
+-if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND BUILD_SHARED_LIBS)
+     # The crate is an implementation detail of this library, and LibWeb carries its own copy of the
+     # same entry points. Keep the crate's symbols, including its copy of the Rust standard library,
+     # out of the dynamic symbol table: ELF symbol interposition would otherwise let the other Rust
+diff --git a/Libraries/LibFetch/CMakeLists.txt b/Libraries/LibFetch/CMakeLists.txt
+index bedfe02db6e..9b6a1b64598 100644
+--- a/Libraries/LibFetch/CMakeLists.txt
++++ b/Libraries/LibFetch/CMakeLists.txt
+@@ -53,7 +53,7 @@ target_link_libraries(LibFetch PUBLIC LibWebCommon)
+ target_link_libraries(LibFetch PRIVATE LibCore LibCrypto LibHTTP LibIPC LibRequests LibTextCodec LibURL libweb_content_blocker_rust)
+ 
+ import_rust_crate(MANIFEST_PATH ContentBlocker/Rust/Cargo.toml CRATE_NAME libweb_content_blocker_rust FEATURES allocator FFI_HEADER ContentBlockerRustFFI.h)
+-if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND BUILD_SHARED_LIBS)
+     # NB: The crate is an implementation detail of this library. Keep its symbols, including its copy of the Rust
+     #     standard library, out of the dynamic symbol table, as ELF symbol interposition would otherwise let the other
+     #     copies in the process bind to this one.
+diff --git a/Libraries/LibHTTP/CMakeLists.txt b/Libraries/LibHTTP/CMakeLists.txt
+index 9cf2b87932d..b53975f3d6d 100644
+--- a/Libraries/LibHTTP/CMakeLists.txt
++++ b/Libraries/LibHTTP/CMakeLists.txt
+@@ -29,7 +29,7 @@ target_link_libraries(libhttp_rust INTERFACE OpenSSL::Crypto)
+ 
+ ladybird_lib(LibHTTP http)
+ target_link_libraries(LibHTTP PRIVATE LibCore LibCrypto LibFileSystem LibIPC LibRegex LibTextCodec LibUnicode LibURL libhttp_rust)
+-if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND BUILD_SHARED_LIBS)
+     # NB: The crate is an implementation detail of this library, and other libraries carry their own copies of it. Keep
+     #     its symbols, including its copy of the Rust standard library, out of the dynamic symbol table, as ELF symbol
+     #     interposition would otherwise let the other copies in the process bind to this one.
+diff --git a/Libraries/LibIPC/CMakeLists.txt b/Libraries/LibIPC/CMakeLists.txt
+index 6bfe8848797..ebcb0412bc0 100644
+--- a/Libraries/LibIPC/CMakeLists.txt
++++ b/Libraries/LibIPC/CMakeLists.txt
+@@ -35,11 +35,11 @@ endif()
+ 
+ ladybird_lib(LibIPC ipc)
+ target_link_libraries(LibIPC PRIVATE LibCore LibThreading LibURL libipc_rust)
+-if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND BUILD_SHARED_LIBS)
+     # NB: The crate is an implementation detail of this library, and other libraries carry their own copies of it. Keep
+     #     its symbols, including its copy of the Rust standard library, out of the dynamic symbol table, as ELF symbol
+     #     interposition would otherwise let the other copies in the process bind to this one.
+     target_link_options(LibIPC PRIVATE LINKER:--exclude-libs=liblibipc_rust.a)
+-elseif (LINUX OR BSD)
++elseif (LINUX OR BSD OR ANDROID)
+     target_link_options(LibIPC INTERFACE LINKER:--allow-multiple-definition)
+ endif()
+diff --git a/Libraries/LibJS/CMakeLists.txt b/Libraries/LibJS/CMakeLists.txt
+index 95933760247..b68a513c5dd 100644
+--- a/Libraries/LibJS/CMakeLists.txt
++++ b/Libraries/LibJS/CMakeLists.txt
+@@ -128,7 +128,7 @@ if (LIBJS_FOLDED_INTO_LIBWEB)
+         $<TARGET_OBJECTS:LibJSObjects>
+         LibJSHeaders libjs_rust AK LibCore LibGC LibSyntax LibTextCodec
+     )
+-    if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
++    if ((LINUX OR BSD OR ANDROID) AND BUILD_SHARED_LIBS)
+         # The tool's copy of the runtime, with its Rust standard library, stays out of its dynamic symbol table, as the
+         # copy in LibJS's own library does.
+         target_link_options(LibJSStandalone INTERFACE
+@@ -178,11 +178,11 @@ function(import_js_runtime_program_crate)
+         $<TARGET_OBJECTS:LibJSObjects>
+         LibJSHeaders ${ARG_CRATE_NAME} AK LibCore LibGC LibSyntax LibTextCodec
+     )
+-    if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
++    if ((LINUX OR BSD OR ANDROID) AND BUILD_SHARED_LIBS)
+         target_link_options(${ARG_CRATE_NAME}_libraries INTERFACE
+             "LINKER:--exclude-libs,$<TARGET_FILE_NAME:${ARG_CRATE_NAME}>"
+         )
+-    elseif ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++    elseif ((LINUX OR BSD OR ANDROID) AND NOT BUILD_SHARED_LIBS)
+         target_link_options(${ARG_CRATE_NAME}_libraries INTERFACE LINKER:--allow-multiple-definition)
+     endif()
+ endfunction()
+diff --git a/Libraries/LibJS/Rust/CMakeLists.txt b/Libraries/LibJS/Rust/CMakeLists.txt
+index 2233523541b..9ca4528a1dd 100644
+--- a/Libraries/LibJS/Rust/CMakeLists.txt
++++ b/Libraries/LibJS/Rust/CMakeLists.txt
+@@ -21,7 +21,7 @@ import_rust_crate(
+ 
+ # The runtime allocates its cells from LibGC, and its regex engine reads Unicode properties from LibUnicode.
+ target_link_libraries(libjs_rust INTERFACE LibGC LibUnicode)
+-if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND NOT BUILD_SHARED_LIBS)
+     # The staticlib carries its own copy of the Rust standard library and of the Rust crates it shares with
+     # LibUnicode, whose exported symbols then appear twice in static ELF links.
+     target_link_options(libjs_rust INTERFACE LINKER:--allow-multiple-definition)
+diff --git a/Libraries/LibMediaCodecs/CMakeLists.txt b/Libraries/LibMediaCodecs/CMakeLists.txt
+index 6cdeca315d4..12c4e884489 100644
+--- a/Libraries/LibMediaCodecs/CMakeLists.txt
++++ b/Libraries/LibMediaCodecs/CMakeLists.txt
+@@ -123,7 +123,7 @@ compile_ipc(../../Services/VideoDecoderServer/VideoDecoderServerControl.ipc ../.
+ compile_ipc(../../Services/VideoDecoderServer/VideoDecoderServerControlClient.ipc ../../Services/VideoDecoderServer/VideoDecoderServerControlClientEndpoint.h)
+ 
+ ladybird_lib(LibMediaCodecs mediacodecs EXPLICIT_SYMBOL_EXPORT)
+-target_link_libraries(LibMediaCodecs PRIVATE LibCore LibGfx LibIPC LibPlatformFeatures LibThreading)
++target_link_libraries(LibMediaCodecs PRIVATE LibCore LibFileSystem LibGfx LibIPC LibPlatformFeatures LibThreading)
+ target_link_libraries(LibMediaCodecs PUBLIC LibAudio)
+ 
+ if (ANDROID)
+diff --git a/Libraries/LibRegex/CMakeLists.txt b/Libraries/LibRegex/CMakeLists.txt
+index 26828179b1f..03436cf36ba 100644
+--- a/Libraries/LibRegex/CMakeLists.txt
++++ b/Libraries/LibRegex/CMakeLists.txt
+@@ -7,6 +7,6 @@ ladybird_lib(LibRegex regex EXPLICIT_SYMBOL_EXPORT)
+ 
+ import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libregex_rust FEATURES allocator FFI_HEADER RustFFI.h)
+ target_link_libraries(LibRegex PRIVATE libregex_rust LibUnicode)
+-if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND NOT BUILD_SHARED_LIBS)
+     target_link_options(LibRegex INTERFACE LINKER:--allow-multiple-definition)
+ endif()
+diff --git a/Libraries/LibUnicode/CMakeLists.txt b/Libraries/LibUnicode/CMakeLists.txt
+index b4129a3b1a7..5504af681dc 100644
+--- a/Libraries/LibUnicode/CMakeLists.txt
++++ b/Libraries/LibUnicode/CMakeLists.txt
+@@ -32,12 +32,7 @@ set(SOURCES
+ 
+ set(GENERATED_SOURCES ${CURRENT_LIB_GENERATED})
+ 
+-set(LIBUNICODE_LIBRARY_TYPE)
+-if (ANDROID AND LADYBIRD_ANDROID_SHARED_AK_UNICODE)
+-    # One liblagom-unicode.so (with the ICU data) shared by all Android service libraries.
+-    set(LIBUNICODE_LIBRARY_TYPE TYPE SHARED)
+-endif()
+-ladybird_lib(LibUnicode unicode ${LIBUNICODE_LIBRARY_TYPE})
++ladybird_lib(LibUnicode unicode)
+ 
+ target_link_libraries(LibUnicode PRIVATE ICU::i18n ICU::uc ICU::data)
+ 
+diff --git a/Libraries/LibWeb/CMakeLists.txt b/Libraries/LibWeb/CMakeLists.txt
+index 9c776047999..acbaf6c455c 100644
+--- a/Libraries/LibWeb/CMakeLists.txt
++++ b/Libraries/LibWeb/CMakeLists.txt
+@@ -893,11 +893,17 @@ test_rust_crate(MANIFEST_PATH Bindings/Rust/Cargo.toml CRATE_NAME libweb_binding
+ test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libweb_rust)
+ 
+ target_link_libraries(LibWeb PRIVATE libweb_bindings_rust)
++if (ANDROID AND BUILD_SHARED_LIBS)
++    # libweb_bindings_rust exports FFI functions used from inline methods in public LibWeb headers
++    # (e.g. Web::Layout::Node calls layout_row_flags/layout_row_link_shell), so it cannot be hidden.
++    # Hide the other, statically linked third-party archives (OpenSSL, FreeType, HarfBuzz, ...).
++    target_link_options(LibWeb PRIVATE "LINKER:--exclude-libs,libbrotlicommon.a:libbrotlidec.a:libbz2.a:libcrypto.a:libfreetype.a:libharfbuzz.a:libpng16.a:libz.a")
++endif()
+ get_target_property(_libweb_rust_lib libweb_bindings_rust IMPORTED_LOCATION)
+ set_property(SOURCE HTML/Parser/HTMLTokenizer.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libweb_rust_lib})
+ set_property(SOURCE HTML/Parser/HTMLParser.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libweb_rust_lib})
+ set_property(SOURCE HTML/Parser/SpeculativeHTMLParser.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libweb_rust_lib})
+-if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND NOT BUILD_SHARED_LIBS)
+     target_link_options(LibWeb INTERFACE LINKER:--allow-multiple-definition)
+ endif()
+ 
+diff --git a/Libraries/LibWebView/CMakeLists.txt b/Libraries/LibWebView/CMakeLists.txt
+index ead1db331e1..276f2e44f4c 100644
+--- a/Libraries/LibWebView/CMakeLists.txt
++++ b/Libraries/LibWebView/CMakeLists.txt
+@@ -229,7 +229,7 @@ import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libwebview_rust FEATU
+ # The crate calls OpenSSL through libcrypto_rust, which leaves linking it to its users.
+ target_link_libraries(libwebview_rust INTERFACE OpenSSL::Crypto)
+ target_link_libraries(LibWebView PRIVATE libwebview_rust)
+-if ((LINUX OR BSD) AND BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND BUILD_SHARED_LIBS)
+     # NB: The crate is an implementation detail of this library. Keep its symbols, including its copy of the Rust
+     #     standard library, out of the dynamic symbol table, as ELF symbol interposition would otherwise let the other
+     #     copies in the process bind to this one.
+diff --git a/Libraries/LibXML/CMakeLists.txt b/Libraries/LibXML/CMakeLists.txt
+index 25ab0f96ab6..ccf2dfdfd38 100644
+--- a/Libraries/LibXML/CMakeLists.txt
++++ b/Libraries/LibXML/CMakeLists.txt
+@@ -7,6 +7,6 @@ ladybird_lib(LibXML xml EXPLICIT_SYMBOL_EXPORT)
+ 
+ import_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libxml_rust FEATURES allocator FFI_HEADER RustFFI.h)
+ target_link_libraries(LibXML PRIVATE libxml_rust)
+-if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND NOT BUILD_SHARED_LIBS)
+     target_link_options(LibXML INTERFACE LINKER:--allow-multiple-definition)
+ endif()
+diff --git a/Meta/CMake/targets.cmake b/Meta/CMake/targets.cmake
+index 8061f8ab8e9..cfb5eaf9458 100644
+--- a/Meta/CMake/targets.cmake
++++ b/Meta/CMake/targets.cmake
+@@ -162,6 +162,12 @@ function(ladybird_lib name fs_name)
+     endif()
+ 
+     add_library(${name} ${LADYBIRD_LIB_TYPE} ${SOURCES} ${GENERATED_SOURCES})
++    if (ANDROID AND BUILD_SHARED_LIBS AND NOT LADYBIRD_LIB_TYPE STREQUAL "STATIC" AND NOT "${name}" STREQUAL "LibWeb")
++        # Third-party code is linked statically into the Lagom shared libraries (Rust crates and their copy of
++        # std, ICU, Skia, FFmpeg, OpenSSL, ...). Keep its symbols, including the dynamic relocations against
++        # them, out of the dynamic symbol table; only the Lagom API itself is exported.
++        target_link_options(${name} PRIVATE "LINKER:--exclude-libs,ALL")
++    endif()
+     set_target_properties(
+             ${name} PROPERTIES
+             EXPORT_NAME ${library}
+diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
+index e994304b76b..19d9c2b36ab 100644
+--- a/Services/AudioServer/CMakeLists.txt
++++ b/Services/AudioServer/CMakeLists.txt
+@@ -40,12 +40,13 @@ target_include_directories(audioserverservice PRIVATE ${CMAKE_CURRENT_BINARY_DIR
+ target_include_directories(audioserverservice PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+ 
+ target_link_libraries(AudioServer PRIVATE audioserverservice LibAudio LibCore LibMain LibSandbox)
+-target_link_libraries(audioserverservice PRIVATE LibAudio LibCore LibIPC LibThreading)
++target_link_libraries(audioserverservice PRIVATE LibAudio LibCore LibFileSystem LibIPC LibThreading)
+ 
+ if (ANDROID)
+     # JNI-символы сервиса и Android-цикл событий (ALooper); LibWebView нужен для s_ladybird_resource_root.
+     ladybird_generated_sources(audioserverservice)
+     target_link_libraries(audioserverservice PUBLIC LibWebView LibMain android)
++    target_link_options(audioserverservice PRIVATE "LINKER:--exclude-libs,ALL")
+     # Android: сервис сам ставит W^X seccomp-фильтр (AudioServerService.cpp -> LibSandbox::install_wx_filter).
+     target_link_libraries(audioserverservice PRIVATE LibSandbox)
+ endif()
+diff --git a/Services/CameraServer/CMakeLists.txt b/Services/CameraServer/CMakeLists.txt
+index acd4b9ded29..e13470c93c3 100644
+--- a/Services/CameraServer/CMakeLists.txt
++++ b/Services/CameraServer/CMakeLists.txt
+@@ -28,6 +28,7 @@ add_executable(CameraServer main.cpp)
+ if (ANDROID)
+     target_include_directories(cameraserverservice PRIVATE ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp)
+     target_link_libraries(cameraserverservice PUBLIC LibWebView LibMain android)
++    target_link_options(cameraserverservice PRIVATE "LINKER:--exclude-libs,ALL")
+ endif()
+ 
+ if (LINUX)
+@@ -60,7 +61,7 @@ if (NOT libyuv_FOUND)
+         INTERFACE_INCLUDE_DIRECTORIES "${LIBYUV_INCLUDE_DIR}"
+     )
+ endif()
+-target_link_libraries(cameraserverservice PRIVATE LibCamera LibCore LibIPC LibThreading yuv)
++target_link_libraries(cameraserverservice PRIVATE LibCamera LibCore LibFileSystem LibIPC LibThreading yuv)
+ if (ANDROID)
+     target_link_libraries(cameraserverservice PRIVATE LibSandbox)
+     ladybird_generated_sources(cameraserverservice)
+diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
+index b67a4d129f6..62c8e766f2e 100644
+--- a/Services/Compositor/CMakeLists.txt
++++ b/Services/Compositor/CMakeLists.txt
+@@ -104,11 +104,12 @@ if (ANDROID)
+     # libEGL/libGLESv2 (их тянет Skia). Экспортированные, они подменяли системные во всём процессе, и драйвер звал
+     # ANGLE вместо себя (kleops9 e36cf6729). Прячем символы ANGLE-архивов.
+     target_link_options(compositorservice PRIVATE LINKER:--exclude-libs,libEGL_angle.a:libGLESv2_angle.a)
++    target_link_options(compositorservice PRIVATE "LINKER:--exclude-libs,ALL")
+ endif()
+ 
+-target_link_libraries(compositorservice PRIVATE LibCore LibGfx LibImageDecoderClient LibIPC LibMedia LibCompositing compositor_core ${ANGLE_TARGETS} skia)
++target_link_libraries(compositorservice PRIVATE LibCore LibFileSystem LibGfx LibImageDecoderClient LibIPC LibMedia LibCompositing compositor_core ${ANGLE_TARGETS} skia)
+ 
+-if ((LINUX OR BSD) AND NOT BUILD_SHARED_LIBS)
++if ((LINUX OR BSD OR ANDROID) AND NOT BUILD_SHARED_LIBS)
+     target_link_options(compositorservice INTERFACE LINKER:--allow-multiple-definition)
+ endif()
+ 
+diff --git a/Services/ImageDecoder/CMakeLists.txt b/Services/ImageDecoder/CMakeLists.txt
+index 47cffe20edc..39fc1b0d19c 100644
+--- a/Services/ImageDecoder/CMakeLists.txt
++++ b/Services/ImageDecoder/CMakeLists.txt
+@@ -16,7 +16,8 @@ if (ANDROID)
+         ${SOURCES}
+     )
+     # LibSandbox: ImageDecoderService.cpp ставит W^X seccomp-фильтр (LibSandbox::install_wx_filter).
+-    target_link_libraries(imagedecoderservice PRIVATE LibWebView LibSandbox)
++    target_link_libraries(imagedecoderservice PRIVATE LibFileSystem LibWebView LibSandbox android)
++    target_link_options(imagedecoderservice PRIVATE "LINKER:--exclude-libs,ALL")
+ else()
+     add_library(imagedecoderservice STATIC ${SOURCES})
+ endif()
+diff --git a/Services/MediaServer/CMakeLists.txt b/Services/MediaServer/CMakeLists.txt
+index 26232e08ee9..c567e67dc46 100644
+--- a/Services/MediaServer/CMakeLists.txt
++++ b/Services/MediaServer/CMakeLists.txt
+@@ -35,13 +35,14 @@ target_include_directories(mediaserverservice PRIVATE ${CMAKE_CURRENT_BINARY_DIR
+ target_include_directories(mediaserverservice PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+ 
+ target_link_libraries(MediaServer PRIVATE mediaserverservice LibCore LibMain LibMedia LibPlatformFeatures LibSandbox)
+-target_link_libraries(mediaserverservice PRIVATE LibAudio LibCore LibGfx LibIPC LibMedia LibMediaClient LibThreading)
++target_link_libraries(mediaserverservice PRIVATE LibAudio LibCore LibFileSystem LibGfx LibIPC LibMedia LibMediaClient LibThreading)
+ 
+ if (ANDROID)
+     # JNI-символы сервиса и Android-цикл событий; LibWebView нужен для s_ladybird_resource_root,
+     # android — для ALooper_*.
+     ladybird_generated_sources(mediaserverservice)
+     target_link_libraries(mediaserverservice PUBLIC LibWebView LibMain android)
++    target_link_options(mediaserverservice PRIVATE "LINKER:--exclude-libs,ALL")
+     # Android: сервис сам ставит W^X seccomp-фильтр (MediaServerService.cpp -> LibSandbox::install_wx_filter).
+     target_link_libraries(mediaserverservice PRIVATE LibSandbox)
+ endif()
+diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
+index a9657d20b9b..2e4beb27f81 100644
+--- a/Services/RequestServer/CMakeLists.txt
++++ b/Services/RequestServer/CMakeLists.txt
+@@ -51,9 +51,10 @@ if (ANDROID)
+     ladybird_generated_sources(requestserverservice)
+     target_include_directories(requestserverservice PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+     target_link_libraries(requestserverservice PUBLIC
+-        LibCore LibDNS LibHTTP LibIPC LibRequests LibSandbox LibWebSocket LibURL LibTextCodec
++        LibCore LibDNS LibFileSystem LibHTTP LibIPC LibRequests LibSandbox LibWebSocket LibURL LibTextCodec
+         LibWebView requestserver_service android CURL::libcurl
+         OpenSSL::Crypto OpenSSL::SSL)
++    target_link_options(requestserverservice PRIVATE "LINKER:--exclude-libs,ALL")
+ endif()
+ 
+ test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME requestserver_service
+diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
+index 445b9135ecc..24be949bba1 100644
+--- a/Services/WebContent/CMakeLists.txt
++++ b/Services/WebContent/CMakeLists.txt
+@@ -36,7 +36,10 @@ if (ANDROID)
+     target_link_libraries(webcontentservice PRIVATE LibSandbox)
+     # Android: картинки декодируются в самом процессе страницы (см. WebContentService.cpp),
+     # поэтому сервису нужны декодеры LibGfx. Это отклонение от апстрима живёт только здесь.
+-    target_link_libraries(webcontentservice PRIVATE LibImageDecoders)
++    # Android: диагностика в WebContentService.cpp сама зовёт mi_process_info() из mimalloc;
++    # в shared-сборке статическая копия mimalloc внутри LibCore больше не видна снаружи.
++    target_link_libraries(webcontentservice PRIVATE LibImageDecoders mimalloc)
++    target_link_options(webcontentservice PRIVATE "LINKER:--exclude-libs,ALL")
+ else()
+     add_library(webcontentservice STATIC ${SOURCES})
+     set_target_properties(webcontentservice PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index 092131b37ab..2b99b37394b 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -19,6 +19,9 @@ add_library(ladybird SHARED
+         src/main/cpp/VulkanSwapchainTest.cpp
+ )
+ target_link_libraries(ladybird PRIVATE LibFileSystem jnigraphics android LibWebView LibIPC LibCore )
++if (ANDROID AND BUILD_SHARED_LIBS)
++    target_link_options(ladybird PRIVATE "LINKER:--exclude-libs,ALL")
++endif()
+ 
+ include(../cmake/AndroidExtras.cmake)
+ create_ladybird_bundle(ladybird)

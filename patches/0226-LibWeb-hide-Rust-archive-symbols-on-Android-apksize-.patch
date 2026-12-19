@@ -1,0 +1,82 @@
+From cde97ad2961df2e254a858b53ddc6b52626f0a9f Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 21:37:29 +1000
+Subject: [PATCH 226/235] LibWeb: hide Rust archive symbols on Android (apksize
+ Stage 3)
+
+Now that Web::Layout::Node::has_flag() and linked_node() are out-of-line exported member functions (Node is WEB_API), the inline methods in public LibWeb headers no longer reference Rust FFI symbols directly. LibWeb can therefore be linked with --exclude-libs,ALL like every other shared Lagom library, removing the libweb_bindings_rust/Rust std symbols from the dynamic symbol table (liblagom-web.so defined dynsym: 33612 -> 9744, raw 68.88 -> 61.08 MiB).
+---
+ Libraries/LibWeb/CMakeLists.txt  |  9 +++++----
+ Libraries/LibWeb/Layout/Node.cpp | 10 ++++++++++
+ Libraries/LibWeb/Layout/Node.h   | 10 ++--------
+ 3 files changed, 17 insertions(+), 12 deletions(-)
+
+diff --git a/Libraries/LibWeb/CMakeLists.txt b/Libraries/LibWeb/CMakeLists.txt
+index acbaf6c455c..a5bb8ddaf7f 100644
+--- a/Libraries/LibWeb/CMakeLists.txt
++++ b/Libraries/LibWeb/CMakeLists.txt
+@@ -894,10 +894,11 @@ test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME libweb_rust)
+ 
+ target_link_libraries(LibWeb PRIVATE libweb_bindings_rust)
+ if (ANDROID AND BUILD_SHARED_LIBS)
+-    # libweb_bindings_rust exports FFI functions used from inline methods in public LibWeb headers
+-    # (e.g. Web::Layout::Node calls layout_row_flags/layout_row_link_shell), so it cannot be hidden.
+-    # Hide the other, statically linked third-party archives (OpenSSL, FreeType, HarfBuzz, ...).
+-    target_link_options(LibWeb PRIVATE "LINKER:--exclude-libs,libbrotlicommon.a:libbrotlidec.a:libbz2.a:libcrypto.a:libfreetype.a:libharfbuzz.a:libpng16.a:libz.a")
++    # Hide symbols of all statically linked archives (libweb_bindings_rust + Rust std, OpenSSL, FreeType,
++    # HarfBuzz, ...). The two Rust FFI calls that used to be made from inline methods in the public
++    # Web::Layout::Node header (layout_row_flags / layout_row_link_shell) are out-of-line exported Node
++    # methods now, so no Rust archive symbol is needed in the dynamic symbol table.
++    target_link_options(LibWeb PRIVATE "LINKER:--exclude-libs,ALL")
+ endif()
+ get_target_property(_libweb_rust_lib libweb_bindings_rust IMPORTED_LOCATION)
+ set_property(SOURCE HTML/Parser/HTMLTokenizer.cpp APPEND PROPERTY OBJECT_DEPENDS ${_libweb_rust_lib})
+diff --git a/Libraries/LibWeb/Layout/Node.cpp b/Libraries/LibWeb/Layout/Node.cpp
+index f81daa7108a..ab685514686 100644
+--- a/Libraries/LibWeb/Layout/Node.cpp
++++ b/Libraries/LibWeb/Layout/Node.cpp
+@@ -795,6 +795,16 @@ CSS::StyleNodeID Node::style_node_id() const
+     return RustFFI::layout_row_style_node(document_host(), m_slot);
+ }
+ 
++bool Node::has_flag(RustFFI::NodeFlag flag) const
++{
++    return (RustFFI::layout_row_flags(document_host(), m_slot) & static_cast<u32>(flag)) != 0;
++}
++
++Node* Node::linked_node(RustFFI::FfiNodeLink link) const
++{
++    return static_cast<Node*>(RustFFI::layout_row_link_shell(document_host(), m_slot, link));
++}
++
+ DOM::Document& Node::document()
+ {
+     VERIFY(m_arena->document());
+diff --git a/Libraries/LibWeb/Layout/Node.h b/Libraries/LibWeb/Layout/Node.h
+index a23f32b7251..afc752f02e4 100644
+--- a/Libraries/LibWeb/Layout/Node.h
++++ b/Libraries/LibWeb/Layout/Node.h
+@@ -221,10 +221,7 @@ public:
+ protected:
+     Node(DOM::Document&, BindToPreparedArenaSlot, Compositing::RustFFI::NodeSlotId, RustFFI::NodeKind);
+ 
+-    bool has_flag(RustFFI::NodeFlag flag) const
+-    {
+-        return (RustFFI::layout_row_flags(document_host(), m_slot) & static_cast<u32>(flag)) != 0;
+-    }
++    bool has_flag(RustFFI::NodeFlag flag) const;
+ 
+     // A flag that says what node the row stands for, which installing a style never changes, so reading it waits for
+     // no rows to be published again after one.
+@@ -253,10 +250,7 @@ protected:
+ private:
+     friend class NodeWithStyle;
+ 
+-    Node* linked_node(RustFFI::FfiNodeLink link) const
+-    {
+-        return static_cast<Node*>(RustFFI::layout_row_link_shell(document_host(), m_slot, link));
+-    }
++    Node* linked_node(RustFFI::FfiNodeLink link) const;
+ 
+     Node* containing_block_node_if_live() const
+     {

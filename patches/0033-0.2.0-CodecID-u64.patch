@@ -1,7 +1,7 @@
-From ce119b2a24ff3e97ce0bf36ae3b31100a4d6cbb4 Mon Sep 17 00:00:00 2001
+From fbb6ef5f79236c9edf606672df4a23f9d6d65af8 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 22:34:52 +1000
-Subject: [PATCH 033/114] =?UTF-8?q?0.2.0:=20=D1=84=D0=B8=D0=BA=D1=81=20?=
+Subject: [PATCH 033/235] =?UTF-8?q?0.2.0:=20=D1=84=D0=B8=D0=BA=D1=81=20?=
  =?UTF-8?q?=D0=BA=D0=BE=D0=BC=D0=BF=D0=B8=D0=BB=D1=8F=D1=86=D0=B8=D0=B8=20?=
  =?UTF-8?q?=D0=BB=D0=BE=D0=B3=D0=BE=D0=B2=20=D0=B4=D0=B5=D0=BA=D0=BE=D0=B4?=
  =?UTF-8?q?=D0=B5=D1=80=D0=BE=D0=B2=20(CodecID=20=D0=B2=D0=BC=D0=B5=D1=81?=
@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
  2 files changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp b/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
-index 0e04b0b39a..019d490d3f 100644
+index 0e04b0b39aa..019d490d3f8 100644
 --- a/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
 +++ b/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
 @@ -39,7 +39,7 @@ Optional<DecoderCapabilities> audio_decoder_capabilities(ParsedCodec const& code
@@ -29,7 +29,7 @@ index 0e04b0b39a..019d490d3f 100644
  
      auto const& sets = installed_audio_decoder_sets();
 diff --git a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
-index 89abe51277..a48fd253fe 100644
+index 89abe512775..a48fd253fe5 100644
 --- a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
 +++ b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
 @@ -90,7 +90,7 @@ DecoderErrorOr<CreatedVideoDecoder> create_video_decoder(ParsedCodec const& code
@@ -41,6 +41,3 @@ index 89abe51277..a48fd253fe 100644
          return DecoderError::format(DecoderErrorCategory::NotImplemented, "{} is not a video codec", static_cast<u64>(codec.codec_id()));
  
      auto const& sets = installed_video_decoder_sets();
--- 
-2.53.0
-

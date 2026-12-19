@@ -1,7 +1,7 @@
 From 5d9de555a50376e68abf592b73a39f2a29a79b54 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 20:59:46 +1000
-Subject: [PATCH 165/215] =?UTF-8?q?renderer=20v2:=20site=20permissions=200?=
+Subject: [PATCH 165/235] =?UTF-8?q?renderer=20v2:=20site=20permissions=200?=
  =?UTF-8?q?.3.1=20=E2=80=94=20granular=20revoke,=20JNI=20all/set/reset,=20?=
  =?UTF-8?q?SitePermissionsActivity=20(search,=20Ask/Allow/Block,=20system?=
  =?UTF-8?q?=20runtime=20prompts),=20RU=20strings,=20permissionPopup=20canc?=
@@ -28,7 +28,7 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt
 
 diff --git a/Libraries/LibWebView/PermissionManager.cpp b/Libraries/LibWebView/PermissionManager.cpp
-index 106d6d7167..b2ccabf26b 100644
+index 106d6d71671..b2ccabf26b0 100644
 --- a/Libraries/LibWebView/PermissionManager.cpp
 +++ b/Libraries/LibWebView/PermissionManager.cpp
 @@ -432,6 +432,29 @@ Vector<SiteDecision> PermissionManager::site_decisions(PermissionName name) cons
@@ -62,7 +62,7 @@ index 106d6d7167..b2ccabf26b 100644
  {
      Optional<UnixDateTime> deadline;
 diff --git a/Libraries/LibWebView/PermissionManager.h b/Libraries/LibWebView/PermissionManager.h
-index e5299fc891..56359f296a 100644
+index e5299fc8915..56359f296a5 100644
 --- a/Libraries/LibWebView/PermissionManager.h
 +++ b/Libraries/LibWebView/PermissionManager.h
 @@ -47,6 +47,14 @@ struct SiteDecision {
@@ -92,7 +92,7 @@ index e5299fc891..56359f296a 100644
      // The earliest time at which run_expiry() has something to expire.
      Optional<UnixDateTime> next_deadline() const;
 diff --git a/Tests/LibWebView/TestPermissionManager.cpp b/Tests/LibWebView/TestPermissionManager.cpp
-index 1a1e31f099..f82e8330bd 100644
+index 1a1e31f099d..f82e8330bd6 100644
 --- a/Tests/LibWebView/TestPermissionManager.cpp
 +++ b/Tests/LibWebView/TestPermissionManager.cpp
 @@ -488,3 +488,72 @@ TEST_CASE(snapshot_for_lists_only_the_given_origins)
@@ -169,7 +169,7 @@ index 1a1e31f099..f82e8330bd 100644
 +    EXPECT(!manager->next_deadline().has_value());
 +}
 diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
-index 9867b73d9a..afd8698e53 100644
+index 9867b73d9ab..afd8698e53b 100644
 --- a/UI/Android/src/main/AndroidManifest.xml
 +++ b/UI/Android/src/main/AndroidManifest.xml
 @@ -98,6 +98,13 @@
@@ -187,7 +187,7 @@ index 9867b73d9a..afd8698e53 100644
              android:name="androidx.core.content.FileProvider"
              android:authorities="${applicationId}.files"
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index 3783caec5f..180abadd1b 100644
+index 3783caec5fe..180abadd1ba 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -23,12 +23,14 @@
@@ -342,7 +342,7 @@ index 3783caec5f..180abadd1b 100644
 +    return true;
  }
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
-index f3cdb2e018..a17040e0ba 100644
+index f3cdb2e018f..a17040e0ba0 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 @@ -91,6 +91,12 @@ public:
@@ -359,7 +359,7 @@ index f3cdb2e018..a17040e0ba 100644
  
      static jclass global_class_reference;
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index 6371d8708c..da466daaeb 100644
+index 6371d8708cf..da466daaebd 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -246,6 +246,15 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeRevokeSitePermission(JNIEn
@@ -420,7 +420,7 @@ index 6371d8708c..da466daaeb 100644
 +    return WebViewImplementationNative::reset_all_site_permissions_global() ? JNI_TRUE : JNI_FALSE;
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 1c0f5ed447..e07c0834e2 100755
+index 1c0f5ed447f..e07c0834e29 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -828,7 +828,18 @@ class LadybirdActivity : AppCompatActivity() {
@@ -453,7 +453,7 @@ index 1c0f5ed447..e07c0834e2 100755
  
      /** Режим языка + фактическая локаль: меняются — пересоздаём активити. */
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index ef5e417869..e23ce6f5ba 100755
+index ef5e417869c..e23ce6f5baf 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -148,6 +148,12 @@ class SettingsActivity : Activity() {
@@ -471,7 +471,7 @@ index ef5e417869..e23ce6f5ba 100755
              row(
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt
 new file mode 100644
-index 0000000000..becd4c5d04
+index 00000000000..becd4c5d042
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SitePermissionsActivity.kt
 @@ -0,0 +1,548 @@
@@ -1024,7 +1024,7 @@ index 0000000000..becd4c5d04
 +    }
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
-index 88783c887d..512cc594f4 100644
+index 88783c887d6..512cc594f45 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -572,6 +572,27 @@ class WebViewImplementation(private val view: WebView) {
@@ -1056,7 +1056,7 @@ index 88783c887d..512cc594f4 100644
           * We use a static class initializer to allow the native code to cache some
           * field offsets. This native function looks up and caches interesting
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index b1aa9ddbe1..456bdc9394 100755
+index b1aa9ddbe16..456bdc93942 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -53,9 +53,11 @@
@@ -1106,7 +1106,7 @@ index b1aa9ddbe1..456bdc9394 100755
      <string name="ctx_copy_page_url">Копировать адрес страницы</string>
      <string name="ctx_share_link">Поделиться ссылкой</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 5962e79882..c36ef1dbac 100755
+index 5962e79882f..c36ef1dbac8 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -79,6 +79,33 @@
@@ -1143,6 +1143,3 @@ index 5962e79882..c36ef1dbac 100755
      <string name="ctx_paste">Paste</string>
      <string name="ctx_copy_page_url">Copy page address</string>
      <string name="ctx_share_link">Share link</string>
--- 
-2.53.0
-

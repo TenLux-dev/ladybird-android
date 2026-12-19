@@ -1,7 +1,7 @@
 From 07202f728c021cee7ce74cc9db4c323121794b30 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 03:00:00 +1000
-Subject: [PATCH 185/215] renderer v2: QuadPlan cache hits on animations
+Subject: [PATCH 185/235] renderer v2: QuadPlan cache hits on animations
  (copy_without_animation_samples), cached run CSR/big-fill candidates, single
  content hash, scratch buffers in draw_quad_plan; ns split timers +
  QUADPLAN-CACHE diag (quad-132)
@@ -14,7 +14,7 @@ Subject: [PATCH 185/215] renderer v2: QuadPlan cache hits on animations
  4 files changed, 230 insertions(+), 52 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 492807a4a1..7fb546a404 100755
+index 492807a4a1a..7fb546a404c 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -103,6 +103,19 @@ pub struct QuadPlan {
@@ -220,7 +220,7 @@ index 492807a4a1..7fb546a404 100755
      }
  }
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/storage.rs b/Libraries/LibCompositing/Rust/src/display_list/storage.rs
-index f4ce714257..35b9b3d9d6 100644
+index f4ce7142578..35b9b3d9d6d 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/storage.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/storage.rs
 @@ -266,6 +266,9 @@ pub struct DisplayListStorage {
@@ -255,7 +255,7 @@ index f4ce714257..35b9b3d9d6 100644
          &self.chunks_in_paint_order[index.0 as usize]
      }
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index e5732ca76b..bbd449b84e 100644
+index e5732ca76b6..bbd449b84ef 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -22,8 +22,9 @@ use super::tiles::{
@@ -465,7 +465,7 @@ index e5732ca76b..bbd449b84e 100644
          }
          if crate::diag_enabled() && !plan.rejected.is_empty() {
 diff --git a/Services/Compositor/Rust/src/presenting/mod.rs b/Services/Compositor/Rust/src/presenting/mod.rs
-index 0b7aee0d35..94e301ab08 100644
+index 0b7aee0d35c..94e301ab089 100644
 --- a/Services/Compositor/Rust/src/presenting/mod.rs
 +++ b/Services/Compositor/Rust/src/presenting/mod.rs
 @@ -260,6 +260,28 @@ fn inflated(rect: IntRect, margin: i32) -> IntRect {
@@ -515,6 +515,3 @@ index 0b7aee0d35..94e301ab08 100644
              display_id: None,
              display_refresh_rate: 60.0,
              display_high_dynamic_range_headroom: None,
--- 
-2.53.0
-

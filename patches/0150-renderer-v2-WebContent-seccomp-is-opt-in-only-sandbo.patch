@@ -1,7 +1,7 @@
 From 5663997b6451cc6d05ccdcee4322d80933695b0a Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 17:08:16 +1000
-Subject: [PATCH 150/215] =?UTF-8?q?renderer=20v2:=20WebContent=20seccomp?=
+Subject: [PATCH 150/235] =?UTF-8?q?renderer=20v2:=20WebContent=20seccomp?=
  =?UTF-8?q?=20is=20opt-in=20only=20(sandbox-webcontent.flag)=20=E2=80=94?=
  =?UTF-8?q?=20filter=20blocked=20GPU=20ioctl=200xc020aa00=20causing=20clea?=
  =?UTF-8?q?n=20=5Fexit(159)=20every=20~32s;=20verified=20stable=20with=20s?=
@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
-index 2f34316ded..d2a8c02236 100644
+index 2f34316ded2..d2a8c022364 100644
 --- a/UI/Android/src/main/cpp/WebContentService.cpp
 +++ b/UI/Android/src/main/cpp/WebContentService.cpp
 @@ -292,7 +292,10 @@ int run_web_content_process(int ipc_socket)
@@ -30,6 +30,3 @@ index 2f34316ded..d2a8c02236 100644
          // Отладка: sandbox-debug.flag включает логирование отказов (LADYBIRD_SANDBOX_DEBUG) и TRAP+лог вместо kill.
          if (FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/sandbox-debug.flag"sv))
              setenv("LADYBIRD_SANDBOX_DEBUG", "1", 1);
--- 
-2.53.0
-

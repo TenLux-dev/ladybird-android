@@ -1,7 +1,7 @@
 From 0f2b09b8d4b4d993b5a1cb457e25fadca61ed939 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 02:23:21 +1000
-Subject: [PATCH 183/215] Revert "LibWeb: Sample a single animation refresh
+Subject: [PATCH 183/235] Revert "LibWeb: Sample a single animation refresh
  request directly"
 
 This reverts commit 8aca12546dc216bfe316e80460a7c5c2b754883c.
@@ -10,7 +10,7 @@ This reverts commit 8aca12546dc216bfe316e80460a7c5c2b754883c.
  1 file changed, 7 deletions(-)
 
 diff --git a/Libraries/LibWeb/CSS/StyleComputer.cpp b/Libraries/LibWeb/CSS/StyleComputer.cpp
-index 5e98b9ca2d..e7084891cb 100644
+index 5e98b9ca2df..e7084891cb1 100644
 --- a/Libraries/LibWeb/CSS/StyleComputer.cpp
 +++ b/Libraries/LibWeb/CSS/StyleComputer.cpp
 @@ -513,13 +513,6 @@ void StyleComputer::refresh_animations_into_each(Layout::BegunRead const& read,
@@ -27,6 +27,3 @@ index 5e98b9ca2d..e7084891cb 100644
      // The samples are taken in one call of the style engine, each over the record its element holds.
      Vector<NonnullOwnPtr<AnimationSample>> samples;
      Vector<ComputedValuesFFI::FfiHostAnimationSample> inputs;
--- 
-2.53.0
-

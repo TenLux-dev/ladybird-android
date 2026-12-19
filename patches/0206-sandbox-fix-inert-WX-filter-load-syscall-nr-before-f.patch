@@ -1,7 +1,7 @@
 From 3b0dfc081918d5cb7f208b15c10c60b32a3b2a47 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 15:51:08 +1000
-Subject: [PATCH 206/215] sandbox: fix inert WX filter (load syscall nr before
+Subject: [PATCH 206/235] sandbox: fix inert WX filter (load syscall nr before
  first rule), personality allowed, deny-list ~50 syscalls; attach WX+deny
  filter to RequestServer/Media/Audio/ImageDecoder/Camera helpers via
  AndroidHelperSandbox; per-service off flags (seccomp-159)
@@ -23,7 +23,7 @@ Subject: [PATCH 206/215] sandbox: fix inert WX filter (load syscall nr before
  create mode 100644 UI/Android/src/main/cpp/AndroidHelperSandbox.h
 
 diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
-index f6cb4d6daa..afaf0c0475 100644
+index f6cb4d6daa9..afaf0c0475f 100644
 --- a/Libraries/LibSandbox/Seccomp.cpp
 +++ b/Libraries/LibSandbox/Seccomp.cpp
 @@ -3267,9 +3267,10 @@ ErrorOr<void> SeccompPolicy::install()
@@ -179,7 +179,7 @@ index f6cb4d6daa..afaf0c0475 100644
  
      sock_fprog program {
 diff --git a/Libraries/LibSandbox/Seccomp.h b/Libraries/LibSandbox/Seccomp.h
-index 5c738db3cb..8d7ccd8c90 100644
+index 5c738db3cb7..8d7ccd8c90f 100644
 --- a/Libraries/LibSandbox/Seccomp.h
 +++ b/Libraries/LibSandbox/Seccomp.h
 @@ -63,9 +63,10 @@ private:
@@ -197,7 +197,7 @@ index 5c738db3cb..8d7ccd8c90 100644
  
  }
 diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
-index d8853bc2c7..e994304b76 100644
+index d8853bc2c72..e994304b76b 100644
 --- a/Services/AudioServer/CMakeLists.txt
 +++ b/Services/AudioServer/CMakeLists.txt
 @@ -46,6 +46,8 @@ if (ANDROID)
@@ -210,7 +210,7 @@ index d8853bc2c7..e994304b76 100644
  target_link_libraries(AudioServer PRIVATE LibThreading)
  
 diff --git a/Services/ImageDecoder/CMakeLists.txt b/Services/ImageDecoder/CMakeLists.txt
-index 58c293cc87..47cffe20ed 100644
+index 58c293cc873..47cffe20edc 100644
 --- a/Services/ImageDecoder/CMakeLists.txt
 +++ b/Services/ImageDecoder/CMakeLists.txt
 @@ -15,7 +15,8 @@ if (ANDROID)
@@ -224,7 +224,7 @@ index 58c293cc87..47cffe20ed 100644
      add_library(imagedecoderservice STATIC ${SOURCES})
  endif()
 diff --git a/Services/MediaServer/CMakeLists.txt b/Services/MediaServer/CMakeLists.txt
-index a6501ad4ac..26232e08ee 100644
+index a6501ad4acc..26232e08ee9 100644
 --- a/Services/MediaServer/CMakeLists.txt
 +++ b/Services/MediaServer/CMakeLists.txt
 @@ -42,6 +42,8 @@ if (ANDROID)
@@ -237,7 +237,7 @@ index a6501ad4ac..26232e08ee 100644
  target_link_libraries(MediaServer PRIVATE LibThreading)
  
 diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
-index a3d27ba77e..a9657d20b9 100644
+index a3d27ba77ef..a9657d20b9b 100644
 --- a/Services/RequestServer/CMakeLists.txt
 +++ b/Services/RequestServer/CMakeLists.txt
 @@ -51,7 +51,7 @@ if (ANDROID)
@@ -251,7 +251,7 @@ index a3d27ba77e..a9657d20b9 100644
  endif()
 diff --git a/UI/Android/src/main/cpp/AndroidHelperSandbox.h b/UI/Android/src/main/cpp/AndroidHelperSandbox.h
 new file mode 100644
-index 0000000000..541327009e
+index 00000000000..541327009e1
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/AndroidHelperSandbox.h
 @@ -0,0 +1,40 @@
@@ -296,7 +296,7 @@ index 0000000000..541327009e
 +        warnln("SANDBOX-WX: writable+executable memory refused ({})", service_name);
 +}
 diff --git a/UI/Android/src/main/cpp/AudioServerService.cpp b/UI/Android/src/main/cpp/AudioServerService.cpp
-index a95b6b89e6..1d508eb481 100644
+index a95b6b89e6f..1d508eb4811 100644
 --- a/UI/Android/src/main/cpp/AudioServerService.cpp
 +++ b/UI/Android/src/main/cpp/AudioServerService.cpp
 @@ -5,6 +5,7 @@
@@ -318,7 +318,7 @@ index a95b6b89e6..1d508eb481 100644
  
      // Перечень аудиоустройств: движку (enumerateDevices/getUserMedia) нужен список,
 diff --git a/UI/Android/src/main/cpp/CameraServerService.cpp b/UI/Android/src/main/cpp/CameraServerService.cpp
-index 78bf2975e8..39256753d0 100755
+index 78bf2975e83..39256753d06 100755
 --- a/UI/Android/src/main/cpp/CameraServerService.cpp
 +++ b/UI/Android/src/main/cpp/CameraServerService.cpp
 @@ -5,6 +5,7 @@
@@ -348,7 +348,7 @@ index 78bf2975e8..39256753d0 100755
 \ No newline at end of file
 +}
 diff --git a/UI/Android/src/main/cpp/ImageDecoderService.cpp b/UI/Android/src/main/cpp/ImageDecoderService.cpp
-index ae1a509e1e..4f647d4abb 100644
+index ae1a509e1e8..4f647d4abb9 100644
 --- a/UI/Android/src/main/cpp/ImageDecoderService.cpp
 +++ b/UI/Android/src/main/cpp/ImageDecoderService.cpp
 @@ -7,6 +7,7 @@
@@ -371,7 +371,7 @@ index ae1a509e1e..4f647d4abb 100644
      setup_connection(ipc_socket);
  
 diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
-index 836047fc81..1abdd7fbbc 100644
+index 836047fc81e..1abdd7fbbc2 100644
 --- a/UI/Android/src/main/cpp/MediaServerService.cpp
 +++ b/UI/Android/src/main/cpp/MediaServerService.cpp
 @@ -8,6 +8,7 @@
@@ -400,7 +400,7 @@ index 836047fc81..1abdd7fbbc 100644
 \ No newline at end of file
 +}
 diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
-index bb64101934..c2fcb9853f 100644
+index bb64101934b..c2fcb9853f6 100644
 --- a/UI/Android/src/main/cpp/RequestServerService.cpp
 +++ b/UI/Android/src/main/cpp/RequestServerService.cpp
 @@ -10,6 +10,7 @@
@@ -421,6 +421,3 @@ index bb64101934..c2fcb9853f 100644
      // Rust берёт транспорт из env INHERITED_HANDLES=ipc:socket:<fd> (lib.rs take_over_transport,
      // cfg(all(unix, not(target_vendor = "apple"))) — Android подходит). fd принадлежит этому
      // процессу: Rust забирает его себе (UnixStream::from_raw_fd) и ставит CLOEXEC.
--- 
-2.53.0
-

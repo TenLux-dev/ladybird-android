@@ -1,7 +1,7 @@
 From 4de985bd01dcd30e1d9a4638c1ae780c29948b6b Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 15:13:57 +1000
-Subject: [PATCH 204/215] font-width @font-face: FontWidthRange descriptor
+Subject: [PATCH 204/235] font-width @font-face: FontWidthRange descriptor
  (compute_width_descriptor), width clamp of wdth in font resolution for both
  lookup paths; auto weight no longer skips width clamp (upstream
  2b13d4b3e6b/242f3389ca adapted) (fontwidth-155)
@@ -16,7 +16,7 @@ Subject: [PATCH 204/215] font-width @font-face: FontWidthRange descriptor
  6 files changed, 89 insertions(+), 22 deletions(-)
 
 diff --git a/Libraries/LibWeb/CSS/FontComputer.cpp b/Libraries/LibWeb/CSS/FontComputer.cpp
-index 471a641acc..3daac68aff 100644
+index 471a641acc3..3daac68aff0 100644
 --- a/Libraries/LibWeb/CSS/FontComputer.cpp
 +++ b/Libraries/LibWeb/CSS/FontComputer.cpp
 @@ -573,6 +573,7 @@ NonnullRefPtr<FontFaceSnapshot const> FontComputer::font_face_snapshot() const
@@ -28,7 +28,7 @@ index 471a641acc..3daac68aff 100644
          }
          table.set(key, move(snapshot_faces));
 diff --git a/Libraries/LibWeb/CSS/FontComputer.h b/Libraries/LibWeb/CSS/FontComputer.h
-index fb0b6517f6..ddf55957dc 100644
+index fb0b6517f66..ddf55957dce 100644
 --- a/Libraries/LibWeb/CSS/FontComputer.h
 +++ b/Libraries/LibWeb/CSS/FontComputer.h
 @@ -46,6 +46,12 @@ struct FontWeightRange {
@@ -45,7 +45,7 @@ index fb0b6517f6..ddf55957dc 100644
      Utf16FlyString family_name;
      FontWeightRange weight;
 diff --git a/Libraries/LibWeb/CSS/FontFace.cpp b/Libraries/LibWeb/CSS/FontFace.cpp
-index f3d75606d8..7984b24e84 100644
+index f3d75606d8a..7984b24e84e 100644
 --- a/Libraries/LibWeb/CSS/FontFace.cpp
 +++ b/Libraries/LibWeb/CSS/FontFace.cpp
 @@ -170,6 +170,30 @@ static int compute_width(StyleValue const& value)
@@ -95,7 +95,7 @@ index f3d75606d8..7984b24e84 100644
          text = serialize_style_value_to_utf16(value);
          auto const& ranges = value.as_value_list().values();
 diff --git a/Libraries/LibWeb/CSS/FontFaceSnapshot.h b/Libraries/LibWeb/CSS/FontFaceSnapshot.h
-index 77908e2175..eb83adc64c 100644
+index 77908e21757..eb83adc64cd 100644
 --- a/Libraries/LibWeb/CSS/FontFaceSnapshot.h
 +++ b/Libraries/LibWeb/CSS/FontFaceSnapshot.h
 @@ -66,6 +66,8 @@ public:
@@ -108,7 +108,7 @@ index 77908e2175..eb83adc64c 100644
  
      // Each key of the table and the faces registered under it, in order.
 diff --git a/Libraries/LibWeb/CSS/FontFaceState.h b/Libraries/LibWeb/CSS/FontFaceState.h
-index 984b74f7ef..d43d1cf396 100644
+index 984b74f7ef2..d43d1cf3962 100644
 --- a/Libraries/LibWeb/CSS/FontFaceState.h
 +++ b/Libraries/LibWeb/CSS/FontFaceState.h
 @@ -88,6 +88,9 @@ public:
@@ -130,7 +130,7 @@ index 984b74f7ef..d43d1cf396 100644
      int m_cached_slope { 0 };
      int m_cached_width { 100 };
 diff --git a/Libraries/LibWeb/CSS/FontResolution.cpp b/Libraries/LibWeb/CSS/FontResolution.cpp
-index e97cb97418..80895b3110 100644
+index e97cb97418d..80895b31105 100644
 --- a/Libraries/LibWeb/CSS/FontResolution.cpp
 +++ b/Libraries/LibWeb/CSS/FontResolution.cpp
 @@ -90,6 +90,9 @@ struct FontFaceSize {
@@ -251,6 +251,3 @@ index e97cb97418..80895b3110 100644
                      result->extend(move(*face_fonts));
              }
              if (!result->is_empty())
--- 
-2.53.0
-

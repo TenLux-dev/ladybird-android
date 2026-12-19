@@ -1,7 +1,7 @@
 From faf40caf19b477ed2fea17c2995dc50703a64423 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 07:57:08 +1000
-Subject: [PATCH 201/215] =?UTF-8?q?ui:=20Hardware=20acceleration=20(GPU=20?=
+Subject: [PATCH 201/235] =?UTF-8?q?ui:=20Hardware=20acceleration=20(GPU=20?=
  =?UTF-8?q?compositor)=20toggle=20in=20settings=20=E2=80=94=20creates/remo?=
  =?UTF-8?q?ves=20gpu-compositor-off.flag=20and=20restarts;=20ru/en=20strin?=
  =?UTF-8?q?gs=20(gpu-cpu-149)?=
@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
  3 files changed, 51 insertions(+)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 006efc7755..dd42f2536f 100755
+index 006efc7755c..dd42f2536fa 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -148,6 +148,16 @@ class SettingsActivity : Activity() {
@@ -79,7 +79,7 @@ index 006efc7755..dd42f2536f 100755
      private fun formatMegabytes(bytes: Long): String {
          return if (bytes >= 1_000_000L) String.format(java.util.Locale.US, "%.1f МБ", bytes / 1_000_000.0)
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index a5fd1712f8..5c4408e598 100755
+index a5fd1712f8a..5c4408e598d 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -232,6 +232,9 @@
@@ -93,7 +93,7 @@ index a5fd1712f8..5c4408e598 100755
      <string name="settings_mobile_sub">как на телефоне — по умолчанию</string>
      <string name="settings_full">Полная (как на ПК)</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 2c3adb2dcd..4bb42d6ce8 100755
+index 2c3adb2dcd7..4bb42d6ce8b 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -246,6 +246,9 @@
@@ -106,6 +106,3 @@ index 2c3adb2dcd..4bb42d6ce8 100755
      <string name="settings_mobile">Mobile</string>
      <string name="settings_mobile_sub">like on a phone — default</string>
      <string name="settings_full">Full (desktop)</string>
--- 
-2.53.0
-

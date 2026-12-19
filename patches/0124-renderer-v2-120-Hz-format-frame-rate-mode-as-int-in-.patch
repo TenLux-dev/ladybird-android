@@ -1,7 +1,7 @@
 From 8bc5254deb67fd883994b6a00b572be3cce9e0c0 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 09:24:22 +1000
-Subject: [PATCH 124/215] renderer v2: 120 Hz ? format frame rate mode as int
+Subject: [PATCH 124/235] renderer v2: 120 Hz ? format frame rate mode as int
  in warnln
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 124/215] renderer v2: 120 Hz ? format frame rate mode as int
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
-index 18e4546a33..5bfe3cb794 100755
+index 18e4546a337..5bfe3cb7948 100755
 --- a/UI/Android/src/main/cpp/CompositorService.cpp
 +++ b/UI/Android/src/main/cpp/CompositorService.cpp
 @@ -160,7 +160,7 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
@@ -21,6 +21,3 @@ index 18e4546a33..5bfe3cb794 100755
      }
  #endif
      warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
--- 
-2.53.0
-

@@ -1,0 +1,468 @@
+From df680cc2641684e3ec7428fd4ca80a32473a82a2 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 22:15:18 +1000
+Subject: [PATCH 229/235] perf(182): batch cached rounded-rect quad blits +
+ diag tick breakdown
+
+The quad-plan loop now hands runs of cached rounded fills placed by a translation-only
+matrix (animated transform steps, scroll offsets) to one FfiRasterPainter call: the C++
+painter memos the last key/size, queues the origins into the existing batched drawAtlas
+path and rasterizes cache misses through the old single-quad path. Saves the per-quad
+set_matrix FFI call and the per-quad cache lookup. Anything non-translation or non-rounded
+flushes the batch first and keeps the old path, so paint order is unchanged.
+
+Also adds dev-only breakdown counters (gpu-diag.flag): PFRAME-PHASES, PREPARE-TAIL,
+PREPARE-OUTCOMES, VSYNC-SKIPS. They showed on cssanim?n=600: raster_us ~1.50 -> ~1.25 ms
+(QUADPLAN rounded_us 254-359 -> 136 us), diag mean 103.2 -> 110.2 fps; no-flag 109.9 fps.
+---
+ .../LibCompositing/Rust/src/host/replay.rs    | 27 ++++++++
+ Services/Compositor/DisplayListPlayerSkia.cpp | 41 +++++++++++
+ Services/Compositor/DisplayListPlayerSkia.h   |  4 ++
+ .../Compositor/Rust/src/core/presenting.rs    | 69 +++++++++++++++++++
+ .../Compositor/Rust/src/presenting/layers.rs  | 62 ++++++++++++++++-
+ .../Compositor/Rust/src/presenting/mod.rs     | 52 ++++++++++++++
+ 6 files changed, 253 insertions(+), 2 deletions(-)
+
+diff --git a/Libraries/LibCompositing/Rust/src/host/replay.rs b/Libraries/LibCompositing/Rust/src/host/replay.rs
+index 5f5572c73ed..fabe74e13a7 100644
+--- a/Libraries/LibCompositing/Rust/src/host/replay.rs
++++ b/Libraries/LibCompositing/Rust/src/host/replay.rs
+@@ -32,6 +32,20 @@ pub struct ResolvedFillRectWithRoundedCorners {
+     pub corner_radii: CornerRadii,
+ }
+ 
++/// One cached rounded-rect blit the quad plan draws in a batch. The quad's node matrix has already been checked
++/// to be a translation alone and is passed as its offsets, so the painter needs neither a `set_matrix` call nor a
++/// matrix read per blit.
++#[derive(Clone, Copy, Debug, PartialEq)]
++#[repr(C)]
++pub struct CachedRoundedRectBatchItem {
++    pub key: u64,
++    pub rect: IntRect,
++    pub color: Color,
++    pub corner_radii: CornerRadii,
++    pub translate_x: f32,
++    pub translate_y: f32,
++}
++
+ /// A scrollbar as it is painted, somewhere between its thin and its expanded geometry.
+ #[derive(Clone, Copy, Debug, PartialEq)]
+ #[repr(C)]
+@@ -209,6 +223,19 @@ pub struct FfiRasterPainter {
+     /// opacity). Returns false when the record cannot be cached (a cache miss after re-raster, an unreadable
+     /// record, or an empty draw), so the caller can replay the run instead.
+     pub draw_cached_raster_run: unsafe extern "C" fn(*mut c_void, u64, IntSize, u8, *const u8, usize, IntPoint, IntRect, f32) -> bool,
++    /// Draws cached rounded-rect fills in order, each placed by the translation-only node matrix whose offsets the
++    /// item carries. Cached keys go into the painter's batched atlas path (one `drawAtlas` for a run of them, with a
++    /// one-entry memo so repeated keys skip the cache lookup); a key that is not cached yet is rasterized through
++    /// the single-quad path under the same translation. Answers false if any item could not be drawn.
++    pub draw_cached_rounded_rect_batch: unsafe extern "C" fn(*mut c_void, *const CachedRoundedRectBatchItem, usize) -> bool,
++}
++
++impl FfiRasterPainter {
++    /// Draws `items` as cached rounded-rect blits placed by translation-only matrices, in order.
++    pub fn draw_cached_rounded_rects_batch(&mut self, items: &[CachedRoundedRectBatchItem]) -> bool {
++        // SAFETY: The C++ painter reads the items synchronously.
++        unsafe { (self.draw_cached_rounded_rect_batch)(self.context, items.as_ptr(), items.len()) }
++    }
+ }
+ 
+ impl ReplayPainter for FfiRasterPainter {
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index bf92d0c619a..89174b43a29 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -152,6 +152,7 @@ struct DisplayListPlayerSkia::PainterCallbacks {
+             .draw_cached_glyph_run = [](void* context, u64 key, u8 const* payload, size_t payload_len) { return PainterCallbacks::player(context).draw_cached_glyph_run(key, payload, payload_len); },
+             .draw_image_quad = [](void* context, u64 frame_id, bool has_src, Gfx::FloatRect src_rect, Gfx::FloatRect dst_rect, float opacity, int32_t scaling_mode, bool apply_force_dark) { return PainterCallbacks::player(context).draw_image_quad(frame_id, has_src, src_rect, dst_rect, opacity, scaling_mode, apply_force_dark); },
+             .draw_cached_raster_run = [](void* context, u64 key, Gfx::IntSize size, u8 command_type, u8 const* record_bytes, size_t record_len, Gfx::IntPoint origin, Gfx::IntRect rect, float opacity) { return PainterCallbacks::player(context).draw_cached_raster_run(key, size, command_type, record_bytes, record_len, origin, rect, opacity); },
++            .draw_cached_rounded_rect_batch = [](void* context, RustFFI::CachedRoundedRectBatchItem const* items, size_t count) { return PainterCallbacks::player(context).draw_cached_rounded_rect_batch({ items, count }); },
+         };
+     }
+ };
+@@ -1343,6 +1344,46 @@ bool DisplayListPlayerSkia::draw_cached_rounded_rect(u64 key, RustFFI::ResolvedF
+     return true;
+ }
+ 
++bool DisplayListPlayerSkia::draw_cached_rounded_rect_batch(ReadonlySpan<RustFFI::CachedRoundedRectBatchItem> items)
++{
++    auto& canvas = surface().canvas();
++    bool all_drawn = true;
++    // One-entry memo: 600 quads of the same shape share a key, so the cache lookup (and its timestamp) runs once.
++    u64 memo_key = 0;
++    Gfx::IntSize memo_size {};
++    sk_sp<SkImage> memo_image;
++    bool memo_valid = false;
++    for (auto const& item : items) {
++        auto size = Gfx::IntSize { item.rect.width(), item.rect.height() };
++        if (size.is_empty() || item.rect.is_empty())
++            continue;
++        if (!memo_valid || memo_key != item.key || memo_size != size) {
++            memo_valid = false;
++            memo_image = raster_cache().cached_content_image(item.key, size, m_skia_backend_context);
++            if (!memo_image) {
++                // Not cached yet: rasterize and queue through the single-quad path with this quad's translation
++                // as the canvas matrix, exactly as the old per-quad draw did.
++                canvas.setMatrix(SkM44::Translate(item.translate_x, item.translate_y, 0.0f));
++                RustFFI::ResolvedFillRectWithRoundedCorners fill { item.rect, item.color, item.corner_radii };
++                if (!draw_cached_rounded_rect(item.key, fill))
++                    all_drawn = false;
++                continue;
++            }
++            memo_key = item.key;
++            memo_size = size;
++            memo_valid = true;
++        }
++        if (!m_batched_blit_origins.is_empty() && (m_batched_blit_key != memo_key || m_batched_blit_size != memo_size))
++            flush_batched_blits();
++        if (m_batched_blit_origins.is_empty()) {
++            m_batched_blit_key = memo_key;
++            m_batched_blit_size = memo_size;
++        }
++        m_batched_blit_origins.append(Gfx::FloatPoint { item.rect.x() + item.translate_x, item.rect.y() + item.translate_y });
++    }
++    return all_drawn;
++}
++
+ bool DisplayListPlayerSkia::draw_cached_glyph_run(u64 key, u8 const* payload_bytes, size_t payload_len)
+ {
+     flush_batched_blits();
+diff --git a/Services/Compositor/DisplayListPlayerSkia.h b/Services/Compositor/DisplayListPlayerSkia.h
+index f7787731139..6ad16409b37 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.h
++++ b/Services/Compositor/DisplayListPlayerSkia.h
+@@ -123,6 +123,10 @@ private:
+     void draw_surface(Compositing::RustFFI::SurfaceDraw const&);
+     bool draw_cached_rect_fill(u64 key, Gfx::IntSize size, Gfx::IntRect rect, u32 color);
+     bool draw_cached_rounded_rect(u64 key, Compositing::RustFFI::ResolvedFillRectWithRoundedCorners const& fill);
++    // Draws cached rounded fills that are each placed by a translation-only matrix, in order. A cached key is
++    // queued into the batched atlas path (a one-entry memo skips the cache lookup for repeated keys); a key that is
++    // not cached yet is rasterized through the single-quad path under the same translation.
++    bool draw_cached_rounded_rect_batch(ReadonlySpan<Compositing::RustFFI::CachedRoundedRectBatchItem> items);
+     bool draw_cached_glyph_run(u64 key, u8 const* payload, size_t payload_len);
+     // Draws the image frame registered under `frame_id` from `src_rect` (the whole image when `has_src` is false)
+     // into `dst_rect`, under the canvas matrix and clip. `opacity` folds the run's effect-chain opacity into the
+diff --git a/Services/Compositor/Rust/src/core/presenting.rs b/Services/Compositor/Rust/src/core/presenting.rs
+index d6c78eeb9f9..fec4ecda223 100644
+--- a/Services/Compositor/Rust/src/core/presenting.rs
++++ b/Services/Compositor/Rust/src/core/presenting.rs
+@@ -460,6 +460,7 @@ impl CompositorCore {
+             }
+         }
+         let _pf_timer = PfTimer { start: pf_start };
++        let pf_diag = crate::diag_enabled();
+         let Some(context) = self.context_if_present(context_id) else {
+             return;
+         };
+@@ -481,7 +482,9 @@ impl CompositorCore {
+         };
+         let environment = self.environment(context_id, now, &nested_contexts);
+         let mut presenting = presenting.borrow_mut();
++        let pf_before_prepare_us = pf_start.elapsed().as_micros() as u64;
+         let prepared_frame = presenting.prepare_frame(&environment, pending_frame, display_list.as_ref(), frame_inputs);
++        let pf_after_prepare_us = pf_start.elapsed().as_micros() as u64;
+         if let Some(presentation_id) = bound_presentation
+             && let Some(layers) = presenting.take_description_of_layers_to_publish(now)
+         {
+@@ -537,9 +540,35 @@ impl CompositorCore {
+             && !presenting.presents_from_cpu_memory
+             && self.frame_hand_off(context_id) == FrameHandOff::OnceGpuWorkIsScheduled;
+         drop(presenting);
++        let pf_before_hand_off_us = pf_start.elapsed().as_micros() as u64;
+         if hands_off_early {
+             self.raster.hand_off_once_gpu_work_is_scheduled(token);
+         }
++        if pf_diag {
++            use std::sync::atomic::{AtomicU64, Ordering};
++            static N: AtomicU64 = AtomicU64::new(0);
++            static INPUTS: AtomicU64 = AtomicU64::new(0);
++            static PREPARE: AtomicU64 = AtomicU64::new(0);
++            static MID: AtomicU64 = AtomicU64::new(0);
++            static HANDOFF: AtomicU64 = AtomicU64::new(0);
++            static TOTAL: AtomicU64 = AtomicU64::new(0);
++            let total = pf_start.elapsed().as_micros() as u64;
++            INPUTS.fetch_add(pf_before_prepare_us, Ordering::Relaxed);
++            PREPARE.fetch_add(pf_after_prepare_us.saturating_sub(pf_before_prepare_us), Ordering::Relaxed);
++            MID.fetch_add(pf_before_hand_off_us.saturating_sub(pf_after_prepare_us), Ordering::Relaxed);
++            HANDOFF.fetch_add(total.saturating_sub(pf_before_hand_off_us), Ordering::Relaxed);
++            TOTAL.fetch_add(total, Ordering::Relaxed);
++            if N.fetch_add(1, Ordering::Relaxed) % 60 == 59 {
++                crate::diag_log(&format!(
++                    "PFRAME-PHASES: n=60 inputs_us={} prepare_us={} mid_us={} handoff_us={} total_us={}",
++                    INPUTS.swap(0, Ordering::Relaxed) / 60,
++                    PREPARE.swap(0, Ordering::Relaxed) / 60,
++                    MID.swap(0, Ordering::Relaxed) / 60,
++                    HANDOFF.swap(0, Ordering::Relaxed) / 60,
++                    TOTAL.swap(0, Ordering::Relaxed) / 60
++                ));
++            }
++        }
+     }
+ 
+     fn take_delivery(&self, present: &mut PendingAsyncPresent) -> Option<Delivery> {
+@@ -1268,12 +1297,21 @@ impl CompositorCore {
+                 },
+             );
+             self.finish_entry(now);
++            if crate::diag_enabled() {
++                vsync_diag::tick();
++            }
+             if !tick.presents_on_display {
++                if crate::diag_enabled() {
++                    vsync_diag::NO_DISPLAY.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
+                 continue;
+             }
+             // What the tick advanced asked for a frame with it. An animation that showed nothing new at this tick, as
+             // between two steps of a stepped easing, asks only for the next tick.
+             if !presenting.borrow().presents_to_client {
++                if crate::diag_enabled() {
++                    vsync_diag::NOT_TO_CLIENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
+                 let has_pending_present_frame = presenting.borrow().has_pending_present_frame();
+                 if has_pending_present_frame {
+                     self.schedule_pending_present_frame(context_id, now);
+@@ -1286,6 +1324,9 @@ impl CompositorCore {
+             self.add_backing_store_for_pending_frame_if_needed(context_id);
+             let pending_frame = presenting.borrow_mut().take_pending_present_frame_if_unblocked();
+             let Some(pending_frame) = pending_frame else {
++                if crate::diag_enabled() {
++                    vsync_diag::NO_PENDING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                }
+                 let present_is_scheduled = {
+                     let presenting = presenting.borrow();
+                     presenting.pending_present_frame_scheduled() && presenting.display_id == display_id
+@@ -1298,6 +1339,9 @@ impl CompositorCore {
+             if tick.needs_animation_frames {
+                 self.request_vsync_for(context_id);
+             }
++            if crate::diag_enabled() {
++                vsync_diag::PRESENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            }
+             self.present_frame(context_id, pending_frame, now);
+         }
+         self.finish_entry(now);
+@@ -1375,3 +1419,28 @@ impl CompositorCore {
+             .fold(60.0, f64::max)
+     }
+ }
++
++/// Dev-only counters (enabled by `gpu-diag.flag`): how many vsync ticks actually reach a present, and where the
++/// others stop. Logged as `VSYNC-SKIPS` every 120 ticks so the missing presented fps can be attributed.
++mod vsync_diag {
++    use std::sync::atomic::{AtomicU64, Ordering};
++
++    pub static TICKS: AtomicU64 = AtomicU64::new(0);
++    pub static NO_DISPLAY: AtomicU64 = AtomicU64::new(0);
++    pub static NOT_TO_CLIENT: AtomicU64 = AtomicU64::new(0);
++    pub static NO_PENDING: AtomicU64 = AtomicU64::new(0);
++    pub static PRESENTS: AtomicU64 = AtomicU64::new(0);
++
++    pub fn tick() {
++        let n = TICKS.fetch_add(1, Ordering::Relaxed) + 1;
++        if n % 120 == 0 {
++            crate::diag_log(&format!(
++                "VSYNC-SKIPS: n=120 no_display={} not_to_client={} no_pending={} presents={}",
++                NO_DISPLAY.swap(0, Ordering::Relaxed),
++                NOT_TO_CLIENT.swap(0, Ordering::Relaxed),
++                NO_PENDING.swap(0, Ordering::Relaxed),
++                PRESENTS.swap(0, Ordering::Relaxed)
++            ));
++        }
++    }
++}
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index bbd449b84ef..2a1613ac0d8 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -32,7 +32,7 @@ use crate::surfaces::painting_surface::PaintingSurface;
+ use crate::window_server::PlannedSublayer;
+ use libcompositing_rust::display_list::replay::{ReplayFrame, ReplayPainter, replay_display_list};
+ use libgfx_rust::{enclosing_int_rect, map_rect_through_matrix};
+-use libcompositing_rust::host::ResolvedFillRect;
++use libcompositing_rust::host::{CachedRoundedRectBatchItem, ResolvedFillRect};
+ use libgfx_rust::FloatSize;
+ use libcompositing_rust::display_list::commands::{
+     CanvasId, CompositorContextId, EffectNodeIndex, ImageFrameResourceId, SpatialNodeIndex, VideoSinkHandle,
+@@ -706,6 +706,27 @@ fn quad_rect_in_frame(world: &WorldTransformsWorkedOutAsRead, spatial: SpatialNo
+     quad_rect_in_frame_with_matrix(&matrix, rect)
+ }
+ 
++/// The offsets of `matrix` when it places content by translation alone (what the Skia painter's
++/// `SkMatrix::isTranslate()` accepts as a pure translate); None for any scale, rotation or projection.
++fn translation_only_offsets(matrix: &FloatMatrix4x4) -> Option<(f32, f32)> {
++    let e = &matrix.elements;
++    let pure_translation = e[0][0] == 1.0
++        && e[0][1] == 0.0
++        && e[0][2] == 0.0
++        && e[1][0] == 0.0
++        && e[1][1] == 1.0
++        && e[1][2] == 0.0
++        && e[2][0] == 0.0
++        && e[2][1] == 0.0
++        && e[2][2] == 1.0
++        && e[2][3] == 0.0
++        && e[3][0] == 0.0
++        && e[3][1] == 0.0
++        && e[3][2] == 0.0
++        && e[3][3] == 1.0;
++    pure_translation.then_some((e[0][3], e[1][3]))
++}
++
+ /// `quad_rect_in_frame` for a draw matrix the caller already has (the plan draw looks each node's matrix up once
+ /// and keeps it for `painter.set_matrix`, instead of a second lookup in the draw loop).
+ fn quad_rect_in_frame_with_matrix(matrix: &FloatMatrix4x4, rect: IntRect) -> IntRect {
+@@ -2148,6 +2169,7 @@ impl ContextPresenting {
+         let mut scratch = std::mem::take(&mut self.quad_plan_draw_scratch);
+         scratch.rejected_run_indices.clear();
+         scratch.rejected_run_indices.extend(plan.rejected.iter().map(|rejected| rejected.run_index));
++        scratch.rounded_batch.clear();
+         let replay_frame = ReplayFrame {
+             scroll_offsets: frame.frame_inputs.presented_scroll_state_snapshot.device_offsets(),
+             scrollbars: &frame.frame_inputs.scrollbars,
+@@ -2197,6 +2219,13 @@ impl ContextPresenting {
+                     let mut run_replayed = false;
+                     if scratch.rejected_run_indices.contains(&run_index) {
+                         if needs_replay {
++                            // Blits queued for earlier quads land before this run's records.
++                            if !scratch.rounded_batch.is_empty() {
++                                let batch_start = std::time::Instant::now();
++                                painter.draw_cached_rounded_rects_batch(&scratch.rounded_batch);
++                                scratch.rounded_batch.clear();
++                                split[3] += batch_start.elapsed().as_nanos() as u64;
++                            }
+                             let replay_t0 = std::time::Instant::now();
+                             replay_display_list(
+                                 tree,
+@@ -2255,9 +2284,38 @@ impl ContextPresenting {
+                         } else {
+                             base_matrix.multiplied(mapped.matrix)
+                         };
++                        let color = Color(quads[index].color);
++                        // A rounded fill placed by a translation alone (an animated transform step, a scroll offset)
++                        // goes into the batch: no set_matrix call and no per-quad FFI round trip, the painter keeps
++                        // the cached raster and all 600 blits become one drawAtlas. Anything else flushes the batch
++                        // first so paint order is kept, then takes the per-quad path below.
++                        if quads[index].image.is_none() && quads[index].glyph_run.is_none() && quads[index].raster_payload.is_none() {
++                            if let Some(corner_radii) = quads[index].rounded {
++                                if let Some((translate_x, translate_y)) = translation_only_offsets(&matrix) {
++                                    split[1] += split_m.elapsed().as_nanos() as u64;
++                                    let split_d = std::time::Instant::now();
++                                    scratch.rounded_batch.push(CachedRoundedRectBatchItem {
++                                        key: quads[index].content_key,
++                                        rect: quads[index].rect,
++                                        color,
++                                        corner_radii,
++                                        translate_x,
++                                        translate_y,
++                                    });
++                                    split[3] += split_d.elapsed().as_nanos() as u64;
++                                    painted.push(*dst_int);
++                                    continue;
++                                }
++                            }
++                        }
++                        if !scratch.rounded_batch.is_empty() {
++                            let batch_start = std::time::Instant::now();
++                            painter.draw_cached_rounded_rects_batch(&scratch.rounded_batch);
++                            scratch.rounded_batch.clear();
++                            split[3] += batch_start.elapsed().as_nanos() as u64;
++                        }
+                         painter.set_matrix(&matrix);
+                         split[1] += split_m.elapsed().as_nanos() as u64;
+-                        let color = Color(quads[index].color);
+                         let split_d = std::time::Instant::now();
+                         let (drawn, kind) = if let Some(image) = quads[index].image.as_ref() {
+                             (
+diff --git a/Services/Compositor/Rust/src/presenting/mod.rs b/Services/Compositor/Rust/src/presenting/mod.rs
+index 94e301ab089..9f1a063fc0e 100644
+--- a/Services/Compositor/Rust/src/presenting/mod.rs
++++ b/Services/Compositor/Rust/src/presenting/mod.rs
+@@ -280,6 +280,8 @@ pub(crate) struct QuadPlanDrawScratch {
+     pub mapped: Vec<QuadPlanMappedQuad>,
+     pub opaque_big_fills: Vec<(usize, IntRect)>,
+     pub rejected_run_indices: Vec<usize>,
++    /// Cached rounded-rect blits waiting for the next non-batched quad (or the end of the paint) to be drawn.
++    pub rounded_batch: Vec<libcompositing_rust::host::CachedRoundedRectBatchItem>,
+ }
+ 
+ pub struct ContextPresenting {
+@@ -950,10 +952,18 @@ impl ContextPresenting {
+     ) -> Option<PreparedFrame> {
+         if self.is_present_blocked() {
+             self.queue_present_frame(pending_frame);
++            if crate::diag_enabled() {
++                prepare_diag::BLOCKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                prepare_diag::finish();
++            }
+             return None;
+         }
+         if !self.can_render_frame(display_list) {
+             self.presented_frame = Some(pending_frame.viewport_rect);
++            if crate::diag_enabled() {
++                prepare_diag::CANNOT_RENDER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                prepare_diag::finish();
++            }
+             return None;
+         }
+         let display_list = display_list.expect("a frame that can render has a display list");
+@@ -1088,6 +1098,10 @@ impl ContextPresenting {
+                     && !hides_store_shown_with_latest_frame
+                     && frame_was_presented_within_same_viewport_rect
+                 {
++                    if crate::diag_enabled() {
++                        prepare_diag::NOTHING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                        prepare_diag::finish();
++                    }
+                     return None;
+                 }
+                 self.frame_without_store_in_flight = true;
+@@ -1106,6 +1120,20 @@ impl ContextPresenting {
+                 (None, -1, damage_rect)
+             }
+         };
++        if crate::diag_enabled() {
++            use std::sync::atomic::{AtomicU64, Ordering};
++            static TAIL_SUM: AtomicU64 = AtomicU64::new(0);
++            static TAIL_N: AtomicU64 = AtomicU64::new(0);
++            TAIL_SUM.fetch_add(perf_after_composite.elapsed().as_micros() as u64, Ordering::Relaxed);
++            let n = TAIL_N.fetch_add(1, Ordering::Relaxed) + 1;
++            if n % 60 == 0 {
++                crate::diag_log(&format!("PREPARE-TAIL: n=60 avg_us={}", TAIL_SUM.swap(0, Ordering::Relaxed) / 60));
++            }
++        }
++        if crate::diag_enabled() {
++            prepare_diag::OK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            prepare_diag::finish();
++        }
+         let sublayers_for_frame = sublayers_for_frame(&sublayers, &live_content);
+         self.sublayers_of_latest_frame = sublayers;
+         Some(PreparedFrame {
+@@ -1612,3 +1640,27 @@ mod tests {
+         );
+     }
+ }
++
++/// Dev-only outcome counters of `prepare_frame` (see `VSYNC-SKIPS` in `core/presenting.rs`).
++mod prepare_diag {
++    use std::sync::atomic::{AtomicU64, Ordering};
++
++    pub static CHECKS: AtomicU64 = AtomicU64::new(0);
++    pub static BLOCKED: AtomicU64 = AtomicU64::new(0);
++    pub static CANNOT_RENDER: AtomicU64 = AtomicU64::new(0);
++    pub static NOTHING: AtomicU64 = AtomicU64::new(0);
++    pub static OK: AtomicU64 = AtomicU64::new(0);
++
++    pub fn finish() {
++        let n = CHECKS.fetch_add(1, Ordering::Relaxed) + 1;
++        if n % 120 == 0 {
++            crate::diag_log(&format!(
++                "PREPARE-OUTCOMES: n=120 blocked={} cannot_render={} nothing={} ok={}",
++                BLOCKED.swap(0, Ordering::Relaxed),
++                CANNOT_RENDER.swap(0, Ordering::Relaxed),
++                NOTHING.swap(0, Ordering::Relaxed),
++                OK.swap(0, Ordering::Relaxed)
++            ));
++        }
++    }
++}

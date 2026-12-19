@@ -1,7 +1,7 @@
-From 6baf336d339ed25cd6590d55708e32df0e5ccb17 Mon Sep 17 00:00:00 2001
+From a0c2e7a2a14be634fd63e4be9f7dda8cd8f429fe Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 12:19:05 +1000
-Subject: [PATCH 060/114] =?UTF-8?q?0.2.0:=20fix=20=D0=BF=D0=BE=D0=B2=D0=BE?=
+Subject: [PATCH 060/235] =?UTF-8?q?0.2.0:=20fix=20=D0=BF=D0=BE=D0=B2=D0=BE?=
  =?UTF-8?q?=D1=80=D0=BE=D1=82=D0=B0=20=D0=B2=20GPU-=D1=80=D0=B5=D0=B6?=
  =?UTF-8?q?=D0=B8=D0=BC=D0=B5=20=E2=80=94=20preTransform=3DIDENTITY,=20?=
  =?UTF-8?q?=D0=B5=D1=81=D0=BB=D0=B8=20=D0=BF=D0=BE=D0=B4=D0=B4=D0=B5=D1=80?=
@@ -19,7 +19,7 @@ preTransform=currentTransform, но рисовали кадр без таког�
  1 file changed, 13 insertions(+), 1 deletion(-)
 
 diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
-index c29903e572..e5365345c4 100644
+index c29903e5722..e5365345c42 100644
 --- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
 +++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
 @@ -686,7 +686,19 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
@@ -43,6 +43,3 @@ index c29903e572..e5365345c4 100644
      swapchain_info.compositeAlpha = VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR;
      swapchain_info.presentMode = present_mode;
      swapchain_info.clipped = VK_TRUE;
--- 
-2.53.0
-

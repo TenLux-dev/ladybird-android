@@ -1,7 +1,7 @@
 From c5f3222f07b1e4f1c529cc8d99efa0a8d9506ba9 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 07:19:40 +1000
-Subject: [PATCH 199/215] =?UTF-8?q?hud:=20presented=20fps=20to=20page=20?=
+Subject: [PATCH 199/235] =?UTF-8?q?hud:=20presented=20fps=20to=20page=20?=
  =?UTF-8?q?=E2=80=94=20PresentStats=20observer=20->=20did=5Fpresented=5Fst?=
  =?UTF-8?q?ats=20IPC=20->=20Application::presented=5Ffps=20->=20JNI=20WebV?=
  =?UTF-8?q?iewImplementation.presentedFps/Count=20->=20Kotlin=20ticker=20e?=
@@ -26,7 +26,7 @@ Content-Transfer-Encoding: 8bit
  11 files changed, 187 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index 45b5c07148..f50fe804aa 100644
+index 45b5c071489..f50fe804aa5 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
 @@ -2328,6 +2328,13 @@ ErrorOr<void> Application::launch_compositor_process()
@@ -73,7 +73,7 @@ index 45b5c07148..f50fe804aa 100644
          m_compositor_presentation_client->on_death = nullptr;
          // The client can go before it hears that the connection closed, and the snapshots it waits for never come.
 diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
-index 3b6edec617..4482414698 100755
+index 3b6edec6179..4482414698f 100755
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
 @@ -420,6 +420,13 @@ public:
@@ -103,7 +103,7 @@ index 3b6edec617..4482414698 100755
      u64 m_compositor_presentation_id { 0 };
      // IDs are never reused, so one from before a Compositor restart names no layer of the new process.
 diff --git a/Libraries/LibWebView/CompositorClient.cpp b/Libraries/LibWebView/CompositorClient.cpp
-index 69aafcf3fc..d6228915dd 100644
+index 69aafcf3fc8..d6228915dd2 100644
 --- a/Libraries/LibWebView/CompositorClient.cpp
 +++ b/Libraries/LibWebView/CompositorClient.cpp
 @@ -30,4 +30,11 @@ void CompositorClient::gpu_device_reported(Optional<Gfx::GpuDeviceIdentity> iden
@@ -119,7 +119,7 @@ index 69aafcf3fc..d6228915dd 100644
 +
  }
 diff --git a/Libraries/LibWebView/CompositorClient.h b/Libraries/LibWebView/CompositorClient.h
-index 661a510655..2bef4ed95f 100644
+index 661a510655d..2bef4ed95fd 100644
 --- a/Libraries/LibWebView/CompositorClient.h
 +++ b/Libraries/LibWebView/CompositorClient.h
 @@ -26,11 +26,14 @@ public:
@@ -138,7 +138,7 @@ index 661a510655..2bef4ed95f 100644
  
  }
 diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
-index fc8909f1f7..fc2c9885be 100644
+index fc8909f1f73..fc2c9885bea 100644
 --- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
 +++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
 @@ -972,6 +972,10 @@ bool perf_stats_enabled()
@@ -175,7 +175,7 @@ index fc8909f1f7..fc2c9885be 100644
  {
      if (!m_current_surface)
 diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
-index 0a79c6bd1f..502adbdcad 100644
+index 0a79c6bd1f4..502adbdcade 100644
 --- a/Services/Compositor/AndroidHardwareBufferSurface.h
 +++ b/Services/Compositor/AndroidHardwareBufferSurface.h
 @@ -229,6 +229,12 @@ SwapchainSurface* shared_swapchain_surface();
@@ -192,7 +192,7 @@ index 0a79c6bd1f..502adbdcad 100644
  bool run_hardware_buffer_surface_smoke_test();
  
 diff --git a/Services/Compositor/CompositorControlClient.ipc b/Services/Compositor/CompositorControlClient.ipc
-index ddd5dabb47..d864e74a53 100644
+index ddd5dabb47f..d864e74a53e 100644
 --- a/Services/Compositor/CompositorControlClient.ipc
 +++ b/Services/Compositor/CompositorControlClient.ipc
 @@ -6,4 +6,8 @@ endpoint CompositorControlClient
@@ -205,7 +205,7 @@ index ddd5dabb47..d864e74a53 100644
 +    did_presented_stats(double fps, u64 count) =|
  }
 diff --git a/Services/Compositor/ConnectionFromClient.cpp b/Services/Compositor/ConnectionFromClient.cpp
-index 16e8ca7699..e5df3f697c 100644
+index 16e8ca7699f..e5df3f697c2 100644
 --- a/Services/Compositor/ConnectionFromClient.cpp
 +++ b/Services/Compositor/ConnectionFromClient.cpp
 @@ -6,6 +6,9 @@
@@ -234,7 +234,7 @@ index 16e8ca7699..e5df3f697c 100644
  
  void ConnectionFromClient::die()
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index 77987923b8..1274441392 100644
+index 77987923b84..12744413921 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -6,6 +6,7 @@
@@ -275,7 +275,7 @@ index 77987923b8..1274441392 100644
 +    return static_cast<jlong>(WebView::Application::the().presented_count());
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index d62b3863fc..6f2d6a3338 100644
+index d62b3863fc1..6f2d6a33387 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -29,6 +29,7 @@ import android.view.ViewGroup
@@ -399,7 +399,7 @@ index d62b3863fc..6f2d6a3338 100644
                      jsQueue.addFirst(request)
                      jsHandler.postDelayed({ pumpJavascriptQueue() }, 150L)
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
-index 1d1549cdef..8f2afe45c5 100644
+index 1d1549cdef9..8f2afe45c5e 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -632,9 +632,22 @@ class WebViewImplementation(private val view: WebView) {
@@ -425,6 +425,3 @@ index 1d1549cdef..8f2afe45c5 100644
  
          /*
           * We use a static class initializer to allow the native code to cache some
--- 
-2.53.0
-

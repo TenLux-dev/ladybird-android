@@ -1,7 +1,7 @@
 From 6e7d89c91fbd0b501e8cbdc085e747b6c9f0ce7d Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 17:46:52 +1000
-Subject: [PATCH 211/215] =?UTF-8?q?jni:=20make=20nativeRebindHelper=20publ?=
+Subject: [PATCH 211/235] =?UTF-8?q?jni:=20make=20nativeRebindHelper=20publ?=
  =?UTF-8?q?ic=20external=20=E2=80=94=20internal=20mangled=20JNI=20name=20(?=
  =?UTF-8?q?nativeRebindHelper)=20did=20not=20match=20C++=20export,=20reens?=
  =?UTF-8?q?ureBindings=20silently=20failed=20and=20after=208s=20forced=20r?=
@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index a1b3646f4c..0d6a2b5460 100755
+index a1b3646f4cc..0d6a2b54607 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -4358,7 +4358,7 @@ class LadybirdActivity : AppCompatActivity() {
@@ -28,6 +28,3 @@ index a1b3646f4c..0d6a2b5460 100755
      private external fun nativeVulkanSwapchainTest(surface: android.view.Surface): Boolean
  
      // Система закрыла PiP (X на окне, выход из PiP): уведомляем движок.
--- 
-2.53.0
-

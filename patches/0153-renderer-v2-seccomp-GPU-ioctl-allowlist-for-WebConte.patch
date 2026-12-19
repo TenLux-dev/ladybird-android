@@ -1,7 +1,7 @@
 From 8e8a414d31f2377bf6ee3cc181ee824d21256458 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 17:31:41 +1000
-Subject: [PATCH 153/215] =?UTF-8?q?renderer=20v2:=20seccomp=20GPU=20ioctl?=
+Subject: [PATCH 153/235] =?UTF-8?q?renderer=20v2:=20seccomp=20GPU=20ioctl?=
  =?UTF-8?q?=20allowlist=20for=20WebContent=20=E2=80=94=20add=20type=200xaa?=
  =?UTF-8?q?=20(+aarch64=200xc0..0xc3),=20call=20allow=5Fgpu=5Fdevice=5Fope?=
  =?UTF-8?q?rations()=20in=20RendererSandboxAndroid=20(seccomp-gpu-117;=20o?=
@@ -17,7 +17,7 @@ Content-Transfer-Encoding: 8bit
  3 files changed, 18 insertions(+), 2 deletions(-)
 
 diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
-index d657a131b6..9260f60f1c 100644
+index d657a131b6f..9260f60f1c2 100644
 --- a/Libraries/LibSandbox/Seccomp.cpp
 +++ b/Libraries/LibSandbox/Seccomp.cpp
 @@ -2898,6 +2898,17 @@ void SeccompPolicy::allow_gpu_device_operations()
@@ -39,7 +39,7 @@ index d657a131b6..9260f60f1c 100644
          // NVIDIA Tegra's nvmap and nvhost interfaces.
          'N',
 diff --git a/Services/RendererSandboxAndroid.cpp b/Services/RendererSandboxAndroid.cpp
-index 3638154550..51a25103fe 100644
+index 36381545502..51a25103fec 100644
 --- a/Services/RendererSandboxAndroid.cpp
 +++ b/Services/RendererSandboxAndroid.cpp
 @@ -8,7 +8,8 @@
@@ -64,7 +64,7 @@ index 3638154550..51a25103fe 100644
  
      return {};
 diff --git a/Tests/LibSandbox/TestSeccomp.cpp b/Tests/LibSandbox/TestSeccomp.cpp
-index 86c593fd3c..78c2102020 100644
+index 86c593fd3ca..78c21020206 100644
 --- a/Tests/LibSandbox/TestSeccomp.cpp
 +++ b/Tests/LibSandbox/TestSeccomp.cpp
 @@ -482,7 +482,7 @@ TEST_CASE(gpu_policy_allows_graphics_ioctl_families)
@@ -76,6 +76,3 @@ index 86c593fd3c..78c2102020 100644
                  // EBADF proves the request reached the kernel without requiring GPU hardware.
                  VERIFY(ioctl(-1, _IO(type, 0), nullptr) == -1);
                  VERIFY(errno == EBADF);
--- 
-2.53.0
-

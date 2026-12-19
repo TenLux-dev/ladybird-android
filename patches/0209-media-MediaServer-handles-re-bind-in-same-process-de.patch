@@ -1,7 +1,7 @@
 From 9f1486e1cc76333610877c1bade935d85faa27bc Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 16:29:15 +1000
-Subject: [PATCH 209/215] media: MediaServer handles re-bind in same process
+Subject: [PATCH 209/235] media: MediaServer handles re-bind in same process
  (deferred socket to existing loop; die() exits only without controllers);
  bind-token keyed pid map fixes false WebContent crash; crash screen only for
  current displayed page (mediaserver-165)
@@ -19,7 +19,7 @@ Subject: [PATCH 209/215] media: MediaServer handles re-bind in same process
  9 files changed, 123 insertions(+), 42 deletions(-)
 
 diff --git a/Libraries/LibWebView/WebContentClient.cpp b/Libraries/LibWebView/WebContentClient.cpp
-index 8e03328444..1bbd82b6d4 100644
+index 8e03328444e..1bbd82b6d48 100644
 --- a/Libraries/LibWebView/WebContentClient.cpp
 +++ b/Libraries/LibWebView/WebContentClient.cpp
 @@ -715,7 +715,12 @@ void WebContentClient::did_lose_process()
@@ -37,7 +37,7 @@ index 8e03328444..1bbd82b6d4 100644
          lost_pages.append(move(lost));
          return IterationDecision::Continue;
 diff --git a/Services/MediaServer/ConnectionFromClient.cpp b/Services/MediaServer/ConnectionFromClient.cpp
-index cc8ea17544..389b4261f8 100644
+index cc8ea175445..389b4261f88 100644
 --- a/Services/MediaServer/ConnectionFromClient.cpp
 +++ b/Services/MediaServer/ConnectionFromClient.cpp
 @@ -55,8 +55,14 @@ void ConnectionFromClient::die()
@@ -58,7 +58,7 @@ index cc8ea17544..389b4261f8 100644
  }
  
 diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
-index 81f0784e7b..91b2be3242 100755
+index 81f0784e7b0..91b2be3242f 100755
 --- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 +++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 @@ -32,11 +32,17 @@ static jstring s_resource_dir { nullptr };
@@ -172,7 +172,7 @@ index 81f0784e7b..91b2be3242 100755
  }
  
 diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
-index 7f8d0a4725..beca643502 100755
+index 7f8d0a47258..beca6435028 100755
 --- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
 +++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
 @@ -39,7 +39,7 @@
@@ -217,7 +217,7 @@ index 7f8d0a4725..beca643502 100755
  }
  
 diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
-index 1abdd7fbbc..1d000062fc 100644
+index 1abdd7fbbc2..1d000062fc6 100644
 --- a/UI/Android/src/main/cpp/MediaServerService.cpp
 +++ b/UI/Android/src/main/cpp/MediaServerService.cpp
 @@ -5,6 +5,8 @@
@@ -306,7 +306,7 @@ index 1abdd7fbbc..1d000062fc 100644
      return event_loop.exec();
  }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
-index c2907ca23b..e2f2061139 100755
+index c2907ca23be..e2f20611396 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 @@ -23,7 +23,7 @@ import java.util.concurrent.Executors
@@ -357,7 +357,7 @@ index c2907ca23b..e2f2061139 100755
          }
          connector.cancelConnectTimeout = { mainHandler.removeCallbacks(timeout) }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 5f4bf8d671..a1b3646f4c 100755
+index 5f4bf8d6715..a1b3646f4cc 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -567,10 +567,10 @@ class LadybirdActivity : AppCompatActivity() {
@@ -383,7 +383,7 @@ index 5f4bf8d671..a1b3646f4c 100755
      internal external fun nativeRebindHelper(serviceName: String)
      private external fun nativeVulkanSwapchainTest(surface: android.view.Surface): Boolean
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
-index 7e51deddd9..2cfe1c819c 100644
+index 7e51deddd93..2cfe1c819c8 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
 @@ -69,7 +69,10 @@ abstract class LadybirdServiceBase(protected val TAG: String) : Service() {
@@ -399,7 +399,7 @@ index 7e51deddd9..2cfe1c819c 100644
          }
          resourceDir = path
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
-index 33f25c86d6..648668e734 100644
+index 33f25c86d6f..648668e734c 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
 @@ -17,7 +17,8 @@ class LadybirdServiceConnection(
@@ -412,6 +412,3 @@ index 33f25c86d6..648668e734 100644
  ) :
      ServiceConnection {
      var boundToService: Boolean = false
--- 
-2.53.0
-

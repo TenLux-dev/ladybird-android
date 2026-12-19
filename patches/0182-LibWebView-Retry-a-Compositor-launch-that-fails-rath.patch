@@ -1,7 +1,7 @@
 From 1e4a8800762a8d82ad687ee03759486ea6897352 Mon Sep 17 00:00:00 2001
 From: sideshowbarker <mike@w3.org>
 Date: Wed, 9 Dec 2026 15:35:36 +0900
-Subject: [PATCH 182/215] LibWebView: Retry a Compositor launch that fails,
+Subject: [PATCH 182/235] LibWebView: Retry a Compositor launch that fails,
  rather than crash
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -34,7 +34,7 @@ Fixes https://github.com/LadybirdBrowser/ladybird/issues/17646
  create mode 100644 Tests/LibWebView/TestCompositorRelaunchFailure.cpp
 
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index 7cb28dda88..6f2317aa86 100644
+index 7cb28dda882..6f2317aa86a 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
 @@ -2311,8 +2311,17 @@ ErrorOr<void> Application::launch_compositor_process()
@@ -81,7 +81,7 @@ index 7cb28dda88..6f2317aa86 100644
  
      Vector<NonnullRefPtr<WebContentClient>> clients;
 diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
-index 8cfd55d121..295162e8e6 100755
+index 8cfd55d121e..295162e8e65 100755
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
 @@ -295,6 +295,7 @@ public:
@@ -101,7 +101,7 @@ index 8cfd55d121..295162e8e6 100755
      bool m_compositor_gpu_painting_enabled { true };
  
 diff --git a/Tests/LibWebView/CMakeLists.txt b/Tests/LibWebView/CMakeLists.txt
-index c4a47ac121..ad5fbca9b8 100644
+index c4a47ac1216..ad5fbca9b8d 100644
 --- a/Tests/LibWebView/CMakeLists.txt
 +++ b/Tests/LibWebView/CMakeLists.txt
 @@ -181,6 +181,7 @@ if (NOT WIN32)
@@ -114,7 +114,7 @@ index c4a47ac121..ad5fbca9b8 100644
          TestCrashReportSubmission.cpp
 diff --git a/Tests/LibWebView/TestCompositorRelaunchFailure.cpp b/Tests/LibWebView/TestCompositorRelaunchFailure.cpp
 new file mode 100644
-index 0000000000..137d0080e9
+index 00000000000..137d0080e94
 --- /dev/null
 +++ b/Tests/LibWebView/TestCompositorRelaunchFailure.cpp
 @@ -0,0 +1,39 @@
@@ -157,6 +157,3 @@ index 0000000000..137d0080e9
 +    Core::EventLoop::current().spin_until([&] { return app->has_compositor_process(); });
 +    EXPECT(app->compositor_generation() > generation);
 +}
--- 
-2.53.0
-

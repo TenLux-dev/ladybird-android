@@ -7,11 +7,11 @@ This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Kh
 an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Latest release: **0.3.3** (19 December 2026) — [release v0.3.3](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.3).
-  Standard APK `ladybird-0.3.3-arm64.apk`: 236,025,537 bytes, SHA-256 `67fa1aef760180c6d116807383d5fcdb93ae967c6be20965b5c6915802c9216a`;
-  the izzy/F-Droid flavour (`0.3.3-izzy`) is versionCode 1023 (236,025,537 bytes), SHA-256 `d39a06796459b31328396d366266ee3485b8af6a6d2586611e14a9280cb8f870`.
+* Latest release: **0.3.4** (19 December 2026) — [release v0.3.4](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.4).
+  Standard APK `ladybird-0.3.4-arm64.apk`: 79,688,989 bytes (76.0 MiB), versionCode 28, versionName 0.3.4, SHA-256 `ee12ed90fc9bb1126785267c113e7354f13f46c38a5d77df8e38a55d58743ee5`;
+  the izzy/F-Droid flavour (`0.3.4-izzy`) is versionCode 1024 (79,688,537 bytes / 76.0 MiB), SHA-256 `1be6c7e716e08d6b8a4d914efe9af7cff9746af72b9624bf27d8a5af770221a7`.
 * Product page and APK: <https://tenlux.tech/ladybird/> (English: <https://tenlux.tech/ladybird/en/>)
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
 ## Feedback
@@ -69,6 +69,54 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   SHA-256-checked APK, installed through the system installer.
 
 ## What's new in 0.3.x
+
+**0.3.4** (19 December 2026, [release v0.3.4](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.4)):
+
+* **120 fps presented on the Moto G60s.** The Android compositor now keeps **6 backing stores** instead of 4;
+  on `cssanim.html?n=600` it presents a steady **119.6–120.0 fps** with big cores at 774–820 MHz and thermal
+  status 0. In the lead's run the steady 10-second windows were **119.9 / 119.7 / 119.4 / 119.4 fps**; in the
+  45-second diagnostic run 47 of 48 windows presented 120 frames with **zero skipped vsyncs** (the exception is
+  the startup window). 5 stores were tested and **not shipped** (mean 116.4 fps, one window with 12 skipped
+  frames in a row). The compositor no longer holds the next frame back while the previous store is still
+  `Rendering`; cached rounded-rect blits are batched into one `drawAtlas`; split-affinity is on by default
+  (big cores autodetected from `cpu_capacity`, `wc-main` → fastest big core, `comp-main`/`comp-vsync` → the
+  other; `dvfs-affinity-off.flag` disables, an explicit `dvfs-affinity.flag` still wins).
+* **A 3× smaller APK: 79.7 MB instead of 236 MB.** Signed standard APK **79,688,989 bytes (76.0 MiB)** versus
+  236,025,537 bytes (225.1 MiB) in 0.3.3 (−66.2%); izzy 79,688,537 bytes. All Lagom libraries are now shared
+  libraries on Android (first AK and LibUnicode, then all of them), unused leaf libraries
+  `liblagom-diff/gamepad/test` are dropped (45 `.so` remain), LibWeb Rust symbols are hidden, and ICU data is
+  trimmed at build time to root/en/ru (+ en_US/en_GB/en_001/ru_RU; `libicudata.a` 27.69 → 5.67 MB). LTO was
+  tried and reverted — no worthwhile gain.
+* **Async image decoding.** `LocalImageCodecPlugin::decode_image()` copies the encoded bytes into an owned
+  `Vector<u8>` and decodes on the shared `ThreadPool` (4 workers); the `Core::Promise` is resolved from a
+  deferred callback on the WebContent event loop. `decode_first_frame_synchronously()` and the 32 MiB
+  animation limit are unchanged. Main-thread time: local `imgdecode.html` 540.9 → 19.97 ms (−96.3%),
+  Kinopoisk home 119.5 → 6.91 ms (−94.2%), Kinopoisk search 36.1 → 2.44 ms (−93.2%), 36 sequential decodes
+  1951.3 → 36.9 ms (−98.1%).
+* **Audio/video survive cross-origin swaps (B1/B2).** AudioServer keeps a registry of live
+  `ControlConnection`s and exits only with the last one; AudioServer and MediaServer wait 15 s before exiting
+  when the last controller goes away, and a new controller cancels the timer. On the Moto G60s, cold start +
+  8 cycles habr ↔ av (16 swaps): MediaServer pid 15311 and AudioServer pid 15219 never changed, A/V playing,
+  no "did not connect within 8 seconds", no crashes.
+* **Clean exit (B4).** When the Rust server loop returns, the `RequestServer` process terminates immediately
+  (`Core::Process::terminate_immediately`). Verified on the Moto: RequestServer dies at the moment the
+  launcher is reached; AudioServer/MediaServer leave after their 15 s grace, no `tech.tenlux.ladybird`
+  process remains after ~20 s.
+* **Background/return lifecycle fixes (B3, B3b).** A helper WebContent exiting no longer sets
+  `pendingBackgroundServiceDeath`/`restartBrowser`/the crash sheet — a hidden tab is marked
+  `needsReloadAfterProcessDeath` and silently reloaded when selected. A fresh CONNECTING bind is no longer
+  mistaken for a lost connection in `reensureBindings` (`awaitingConnection`, `isAnyBound`,
+  `cancelConnectTimeout` from `dropConnectionsFor`, the extra `startService` removed). Verified on the Moto:
+  habr → Settings → Home for 48 s → return; the Activity was recreated, UI pid 20466 and all helper
+  processes stayed the same, the article was intact, `restartBrowser` 0.
+* **Developer instrumentation (off by default).** `wc-framecost.flag` (WC-FRAMECOST — phases of the WebContent
+  main rendering update), `image-decode-stats.flag` (IMGDECODE with worker tid and submit/main timings),
+  `perf-stats.flag` + `gpu-diag.flag` (DVFS-DIAG, VSYNC-SKIPS, `hover-lane-off.flag`); DvfsTuning knobs stay
+  dev-only behind flag files in the app's external files directory.
+* **Memory price, honestly.** The 4 → 6 backing-store step costs **+29.7 MB Graphics (+19.4 MB EGL mtrack)
+  and +27.7 MB TOTAL PSS** in the Compositor process (173.5 → 201.2 MB PSS); one store is
+  1080×2285×4 = 9.87 MB. 0.3.3 shipped 2 stores, so 0.3.4 uses more graphics memory. No leak over 60 s.
+  rAF callbacks run at ~112–114/s while 120 frames/s are presented.
 
 **0.3.3** (19 December 2026, [release v0.3.3](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.3)):
 
@@ -231,9 +279,11 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   top-level HTTPS documents and the first login/registration form per page, not iframes or Shadow DOM, and
   login success is inferred from a URL change or the form disappearing; "Never for this site" is per exact
   origin and is managed from the vault screen.
-* **Cross-origin transitions still restart some helpers.** On habr ↔ av the MediaServer (on av → habr) and
-  the AudioServer are restarted: audio and video are unavailable for about 5–8 s and then work on the new
-  page. After leaving the browser a `:RequestServer` process may remain running.
+* **Memory cost of 120 fps.** Six backing stores in the Android compositor cost +29.7 MB Graphics and
+  +27.7 MB total PSS compared with the four-store intermediate build (173.5 → 201.2 MB PSS in the
+  Compositor process); 0.3.3 shipped two stores, so 0.3.4 uses more graphics memory. Five stores were
+  tested but not shipped (mean 116.4 fps, one window with 12 consecutive skipped frames). There is no
+  user-facing switch for the backing-store count.
 * **DNS-over-HTTPS is preset-only in the UI.** Auto/DDR transport detection and CNAME resolution are not
   included; a custom DoH host/path can only be set by editing `Settings.json`.
 * **GPU acceleration is on, with a CPU fallback.** Skia rasterizes on the GPU (Vulkan) and frames
@@ -245,11 +295,19 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   sandbox; if a GPU driver needs writable+executable memory, `files/sandbox-compositor-wx-off.flag` turns
   that filter off (each service has its own `sandbox-<service>-wx-off.flag`). The ImageDecoder filter is not
   verified on a device: that service does not start there and images are decoded inside WebContent.
-* **Large APK (236,025,537 bytes / ~225.1 MiB for 0.3.3).** Every Android service statically links the
-  engine. Shared libraries would shrink it a lot; that work is pending.
-* **120 fps is not stable on the Moto G60s without touch input.** With the screen untouched the first ~26 s
-  show 97–112 fps, then the big cores drop to 835 MHz and presented fps returns to 60–61; touching the
-  screen triggers MediaTek touch boost and brings it back to 114–120 fps.
+* **ICU locales are trimmed to root/en/ru.** ICU data keeps root, en and ru locale data plus the
+  en_US/en_GB/en_001/ru_RU bundles; `Intl` in other locales falls back to root/English formats (for
+  example `de` formats like `en`). Dictionary-based break data for zh/ja/khmer/burmese/lao/thai is
+  dropped; non-locale ICU data (Unicode properties, normalizers, converters, collation root, break
+  rules) is kept.
+* **120 fps is measured on the Moto G60s with `cssanim.html?n=600`.** Steady presented 119.6–120.0 fps
+  at big cores 774–820 MHz and thermal status 0; rAF callbacks run at ~112–114/s (the cadence of
+  rendering opportunities). Other pages, other devices or sustained loads may be slower — this is not
+  a general 120 Hz guarantee. Automatic split-affinity needs at least two big cores with readable
+  `cpu_capacity`, otherwise it pins nothing.
+* **APK size.** 0.3.4 standard is 79,688,989 bytes (76.0 MiB), izzy is 79,688,537 bytes (76.0 MiB) — down
+  from 236,025,537 bytes in 0.3.3 thanks to shared Lagom libraries, dropped leaf libraries, hidden
+  LibWeb Rust symbols and trimmed ICU data (LTO gave no gain and is not enabled).
 * No Play Store listing — the app updates itself from the project site.
 
 ## How it is built
@@ -364,6 +422,13 @@ MediaTek touch boost (2050 MHz) and the same page goes back to 114–120 fps.
 
 0.3.3 adds no new frame-rate gains: the extra frame-pump work (`framecost3`) measured 46.7% WebContent main
 thread vs 44.7% without it, so the 0.3.2 figures above remain the reference.
+
+0.3.4 reaches a steady 120 fps presented on the Moto G60s in `cssanim.html?n=600`: the Android compositor
+keeps 6 backing stores (47 of 48 diagnostic windows presented 120 frames with zero skipped vsyncs; the
+lead's run measured 119.9 / 119.7 / 119.4 / 119.4 at big cores 774–820 MHz, thermal status 0). rAF
+callbacks run at ~112–114/s. The 4 → 6 store step costs +29.7 MB Graphics and +27.7 MB PSS in the
+Compositor (173.5 → 201.2 MB PSS); 5 stores were tested and not shipped. See
+[CHANGELOG.md](CHANGELOG.md) and [docs/release-notes-0.3.4-ru.md](docs/release-notes-0.3.4-ru.md).
 
 ## Repository layout
 

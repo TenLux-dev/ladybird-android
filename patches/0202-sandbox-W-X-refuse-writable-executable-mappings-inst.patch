@@ -1,7 +1,7 @@
 From f930942857a20929e5c97c8d909eea0e70a18612 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 07:57:10 +1000
-Subject: [PATCH 202/215] =?UTF-8?q?sandbox:=20W^X=20=E2=80=94=20refuse=20w?=
+Subject: [PATCH 202/235] =?UTF-8?q?sandbox:=20W^X=20=E2=80=94=20refuse=20w?=
  =?UTF-8?q?ritable+executable=20mappings;=20install=20WX=20filter=20for=20?=
  =?UTF-8?q?Compositor=20on=20Android=20(off=20flag=20sandbox-compositor-wx?=
  =?UTF-8?q?-off.flag),=20WebContent=20loses=20pkey=5Fmprotect=20allow;=20d?=
@@ -22,7 +22,7 @@ Content-Transfer-Encoding: 8bit
  8 files changed, 179 insertions(+), 6 deletions(-)
 
 diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
-index 9260f60f1c..f6cb4d6daa 100644
+index 9260f60f1c2..f6cb4d6daa9 100644
 --- a/Libraries/LibSandbox/Seccomp.cpp
 +++ b/Libraries/LibSandbox/Seccomp.cpp
 @@ -17,6 +17,7 @@
@@ -181,7 +181,7 @@ index 9260f60f1c..f6cb4d6daa 100644
  
  // Every architecture numbers the system calls from 424 on alike, so these hold even where the headers predate them.
 diff --git a/Libraries/LibSandbox/Seccomp.h b/Libraries/LibSandbox/Seccomp.h
-index 6ca401b4f8..5c738db3cb 100644
+index 6ca401b4f83..5c738db3cb7 100644
 --- a/Libraries/LibSandbox/Seccomp.h
 +++ b/Libraries/LibSandbox/Seccomp.h
 @@ -36,6 +36,7 @@ public:
@@ -203,7 +203,7 @@ index 6ca401b4f8..5c738db3cb 100644
 +
  }
 diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
-index e4706a95e4..b67a4d129f 100644
+index e4706a95e46..b67a4d129f6 100644
 --- a/Services/Compositor/CMakeLists.txt
 +++ b/Services/Compositor/CMakeLists.txt
 @@ -89,6 +89,9 @@ if (ANDROID)
@@ -217,7 +217,7 @@ index e4706a95e4..b67a4d129f 100644
      # Флаг-файл внутри прототипа не даёт тратить GPU-время на обычном старте.
      target_sources(compositorservice PRIVATE SkiaVulkanTest.cpp SkiaVulkanMemoryAllocator.cpp
 diff --git a/Services/Compositor/SandboxAndroid.cpp b/Services/Compositor/SandboxAndroid.cpp
-index ce68ab52d2..cf3e9e7206 100644
+index ce68ab52d20..cf3e9e72063 100644
 --- a/Services/Compositor/SandboxAndroid.cpp
 +++ b/Services/Compositor/SandboxAndroid.cpp
 @@ -5,9 +5,11 @@
@@ -244,7 +244,7 @@ index ce68ab52d2..cf3e9e7206 100644
  
  }
 diff --git a/Services/Compositor/SandboxLinux.cpp b/Services/Compositor/SandboxLinux.cpp
-index c92ac20a51..d2bc93fe67 100644
+index c92ac20a51a..d2bc93fe671 100644
 --- a/Services/Compositor/SandboxLinux.cpp
 +++ b/Services/Compositor/SandboxLinux.cpp
 @@ -49,9 +49,16 @@ ErrorOr<void> apply_sandbox(StringView, StringView, StringView)
@@ -265,7 +265,7 @@ index c92ac20a51..d2bc93fe67 100644
  
      return {};
 diff --git a/Services/RendererSandboxAndroid.cpp b/Services/RendererSandboxAndroid.cpp
-index 51a25103fe..a2bdba165f 100644
+index 51a25103fec..a2bdba165f2 100644
 --- a/Services/RendererSandboxAndroid.cpp
 +++ b/Services/RendererSandboxAndroid.cpp
 @@ -5,8 +5,8 @@
@@ -294,7 +294,7 @@ index 51a25103fe..a2bdba165f 100644
      // allows the DRM/DMA-BUF/sync/udmabuf/NVIDIA type field and Android type 0xaa (0xc020aa00 seen in
      // logcat) plus the 0xc0-0xc3 families; command numbers stay the driver's responsibility.
 diff --git a/Services/VideoDecoderServer/SandboxLinux.cpp b/Services/VideoDecoderServer/SandboxLinux.cpp
-index 475a05270c..6674baabef 100644
+index 475a05270c0..6674baabef8 100644
 --- a/Services/VideoDecoderServer/SandboxLinux.cpp
 +++ b/Services/VideoDecoderServer/SandboxLinux.cpp
 @@ -47,7 +47,13 @@ ErrorOr<void> apply_sandbox(StringView)
@@ -312,7 +312,7 @@ index 475a05270c..6674baabef 100644
  
      return {};
 diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
-index a0623dc05a..70387c5b9d 100755
+index a0623dc05ac..70387c5b9da 100755
 --- a/UI/Android/src/main/cpp/CompositorService.cpp
 +++ b/UI/Android/src/main/cpp/CompositorService.cpp
 @@ -12,6 +12,7 @@
@@ -340,6 +340,3 @@ index a0623dc05a..70387c5b9d 100755
      auto& event_loop = Core::EventLoop::initialize_for_current_thread();
  
      // Прототип GPU-рендера (этап 2): запускается только по флаг-файлу, ошибки не фатальны.
--- 
-2.53.0
-

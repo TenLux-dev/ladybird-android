@@ -1,7 +1,7 @@
 From 6ce1dae4dfb8972df491a8ae24055e1e0e964429 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 06:54:26 +1000
-Subject: [PATCH 116/215] renderer v2: rasterquad2-096 multi-record attempt
+Subject: [PATCH 116/235] renderer v2: rasterquad2-096 multi-record attempt
 
 ---
  .../Rust/src/display_list/quad_plan.rs        | 114 ++++++++++++++----
@@ -10,7 +10,7 @@ Subject: [PATCH 116/215] renderer v2: rasterquad2-096 multi-record attempt
  3 files changed, 121 insertions(+), 30 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 41bb761623..be7e5048c2 100755
+index 41bb761623f..be7e5048c26 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -95,6 +95,11 @@ pub struct QuadPlan {
@@ -224,7 +224,7 @@ index 41bb761623..be7e5048c2 100755
  pub fn single_rect_fill_content_key(display_list: &DisplayListStorage, run_index: usize) -> u64 {
      let span = display_list.span_of_run(run_index);
 diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
-index c4c72ac23b..d25518414c 100644
+index c4c72ac23b9..d25518414c7 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.cpp
 +++ b/Services/Compositor/DisplayListPlayerSkia.cpp
 @@ -1387,9 +1387,7 @@ bool DisplayListPlayerSkia::draw_cached_raster_run(u64 key, Gfx::IntSize size, u
@@ -272,7 +272,7 @@ index c4c72ac23b..d25518414c 100644
      auto image = surface->sk_surface().makeImageSnapshot();
      if (!image)
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 97414bdd1e..dbe27aa309 100644
+index 97414bdd1e5..dbe27aa3098 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -2024,10 +2024,13 @@ impl ContextPresenting {
@@ -291,6 +291,3 @@ index 97414bdd1e..dbe27aa309 100644
              ));
          }
          if plan_n == 2 {
--- 
-2.53.0
-

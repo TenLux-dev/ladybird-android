@@ -1,7 +1,7 @@
 From 5b012774d1c4b78622828be2b4ebd65de8f975a3 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 09:22:22 +1000
-Subject: [PATCH 122/215] renderer v2: 120 Hz first patch ? report display
+Subject: [PATCH 122/235] renderer v2: 120 Hz first patch ? report display
  refresh rate from Android UI, set frame rate on surface, fling decay from
  real refresh (h120-103)
 
@@ -17,7 +17,7 @@ Subject: [PATCH 122/215] renderer v2: 120 Hz first patch ? report display
  8 files changed, 93 insertions(+), 8 deletions(-)
 
 diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
-index f2ff5bcc58..4cae893ce6 100755
+index f2ff5bcc58b..4cae893ce62 100755
 --- a/UI/Android/src/main/cpp/CompositorService.cpp
 +++ b/UI/Android/src/main/cpp/CompositorService.cpp
 @@ -17,6 +17,7 @@
@@ -79,7 +79,7 @@ index f2ff5bcc58..4cae893ce6 100755
  
      // Общая поверхность презентации: с этого момента композитор блитит кадры прямо в Surface.
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index 921d3002ed..3783caec5f 100644
+index 921d3002ed6..3783caec5fe 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -739,6 +739,14 @@ void WebViewImplementationNative::set_device_pixel_ratio(double device_pixel_rat
@@ -98,7 +98,7 @@ index 921d3002ed..3783caec5f 100644
  {
      set_zoom(zoom_level);
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
-index 7787d5a37d..f3cdb2e018 100644
+index 7787d5a37d4..f3cdb2e018f 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 @@ -38,6 +38,9 @@ public:
@@ -112,7 +112,7 @@ index 7787d5a37d..f3cdb2e018 100644
  
      void mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y, int click_count = 1);
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index 944796cb96..6371d8708c 100644
+index 944796cb969..6371d8708cf 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -383,6 +383,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDevicePixelRatio(JNIEnv
@@ -133,7 +133,7 @@ index 944796cb96..6371d8708c 100644
  {
      if (value == nullptr)
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
-index 0f342ee743..0190a074bc 100644
+index 0f342ee7431..0190a074bc5 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
 @@ -26,8 +26,9 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
@@ -158,7 +158,7 @@ index 0f342ee743..0190a074bc 100644
      external fun nativeShutdown()
      external fun nativePaintIntoHardwareBuffer(buffer: android.hardware.HardwareBuffer?): Boolean
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 5db9748b41..676b47f5a4 100755
+index 5db9748b41e..676b47f5a4f 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -1681,6 +1681,10 @@ class LadybirdActivity : AppCompatActivity() {
@@ -203,7 +203,7 @@ index 5db9748b41..676b47f5a4 100755
                      android.util.Log.i("Ladybird", "SWAPCHAIN: Surface обновлён под новый размер ${width}x${height}")
                  } catch (error: Throwable) {
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index 733b84c94a..aed1ce4f62 100644
+index 733b84c94a2..aed1ce4f62a 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -420,6 +420,21 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -242,7 +242,7 @@ index 733b84c94a..aed1ce4f62 100644
                  flingVelocityY *= decay
                  if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 25f) {
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
-index 0aa65639f2..88783c887d 100644
+index 0aa65639f29..88783c887d6 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -27,6 +27,8 @@ class WebViewImplementation(private val view: WebView) {
@@ -284,6 +284,3 @@ index 0aa65639f2..88783c887d 100644
      private external fun nativeLoadURL(instance: Long, url: String)
      private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int)
      private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float, gesturePhase: Int)
--- 
-2.53.0
-

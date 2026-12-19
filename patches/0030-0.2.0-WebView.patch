@@ -1,7 +1,7 @@
-From 7e69afd5302ef9fad225ec658312229e7ee950ef Mon Sep 17 00:00:00 2001
+From cd4d1e5876f0af0a053f9ca15818531caf48cc1c Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 21:28:37 +1000
-Subject: [PATCH 030/114] =?UTF-8?q?0.2.0:=20=D0=BD=D0=B5=20=D0=BF=D0=B5?=
+Subject: [PATCH 030/235] =?UTF-8?q?0.2.0:=20=D0=BD=D0=B5=20=D0=BF=D0=B5?=
  =?UTF-8?q?=D1=80=D0=B5=D1=85=D0=B2=D0=B0=D1=82=D1=8B=D0=B2=D0=B0=D1=82?=
  =?UTF-8?q?=D1=8C=20=D0=BA=D0=BD=D0=BE=D0=BF=D0=BA=D0=B8=20=D0=B3=D1=80?=
  =?UTF-8?q?=D0=BE=D0=BC=D0=BA=D0=BE=D1=81=D1=82=D0=B8=20=D0=B2=20WebView?=
@@ -16,7 +16,7 @@ onKeyDown отдавал движку все клавиши, кроме BACK, и
  1 file changed, 8 insertions(+)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index ec2b951fa7..f485ad7b51 100644
+index ec2b951fa7b..f485ad7b51d 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -256,6 +256,11 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -41,6 +41,3 @@ index ec2b951fa7..f485ad7b51 100644
          viewImpl.keyEvent(keyCode, 0, event.metaState, false)
          return true
      }
--- 
-2.53.0
-

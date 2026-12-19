@@ -1,7 +1,7 @@
-From 70c2e6142cf34af9c3de1846a641200420068d7d Mon Sep 17 00:00:00 2001
+From 9ab473cf152e7e522a1df0af925815adae1f31a4 Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 16 Dec 2026 08:15:33 +1000
-Subject: [PATCH 113/114] =?UTF-8?q?0.2.11=20WIP:=20=D1=85=D0=B0=D0=B9?=
+Subject: [PATCH 113/235] =?UTF-8?q?0.2.11=20WIP:=20=D1=85=D0=B0=D0=B9?=
  =?UTF-8?q?=D0=BF-=D0=BF=D0=B0=D0=BA=D0=B5=D1=82=20=E2=80=94=20=D1=82?=
  =?UTF-8?q?=D1=91=D0=BC=D0=BD=D0=B0=D1=8F=20=D1=82=D0=B5=D0=BC=D0=B0=20?=
  =?UTF-8?q?=D0=B4=D0=BB=D1=8F=20=D1=81=D0=B0=D0=B9=D1=82=D0=BE=D0=B2=20(Fo?=
@@ -22,7 +22,7 @@ Content-Transfer-Encoding: 8bit
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
 new file mode 100644
-index 0000000000..5e3caef17c
+index 00000000000..5e3caef17cc
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
 @@ -0,0 +1,76 @@
@@ -103,7 +103,7 @@ index 0000000000..5e3caef17c
 +    }
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 404e18184b..98738f44e6 100755
+index 404e18184b4..98738f44e6e 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -149,6 +149,28 @@ class SettingsActivity : Activity() {
@@ -150,7 +150,7 @@ index 404e18184b..98738f44e6 100755
      private fun formatMegabytes(bytes: Long): String {
          return if (bytes >= 1_000_000L) String.format(java.util.Locale.US, "%.1f МБ", bytes / 1_000_000.0)
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 238960777d..198d84cdab 100755
+index 238960777d2..198d84cdab5 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -257,4 +257,13 @@
@@ -168,7 +168,7 @@ index 238960777d..198d84cdab 100755
 +    <string name="settings_autoplay_off">Заблокирован</string>
  </resources>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 6cd777517f..d7ac9a8f0f 100755
+index 6cd777517fc..d7ac9a8f0fe 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -274,4 +274,13 @@
@@ -185,6 +185,3 @@ index 6cd777517f..d7ac9a8f0f 100755
 +    <string name="settings_autoplay_on">Allowed</string>
 +    <string name="settings_autoplay_off">Blocked</string>
  </resources>
--- 
-2.53.0
-

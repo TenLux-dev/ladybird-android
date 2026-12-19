@@ -1,7 +1,7 @@
 From 80c20d1c96d0e414a5e42d6053c0d90f6bda7e3e Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 17:11:42 +1000
-Subject: [PATCH 210/215] =?UTF-8?q?settings:=20Feedback=20row=20in=20About?=
+Subject: [PATCH 210/235] =?UTF-8?q?settings:=20Feedback=20row=20in=20About?=
  =?UTF-8?q?=20=E2=80=94=20sheet=20with=20Report=20a=20bug=20(issues=20choo?=
  =?UTF-8?q?ser),=20Discussions,=20VK,=20Website;=20new=20icons=20ic=5Ffeed?=
  =?UTF-8?q?back/ic=5Fbug/ic=5Fforum/ic=5Fvk;=20strings=20ru/en=20(feedback?=
@@ -25,7 +25,7 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 UI/Android/src/main/res/drawable/ic_vk.xml
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index dd42f2536f..aec2bbbb52 100755
+index dd42f2536fa..aec2bbbb52a 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -301,6 +301,15 @@ class SettingsActivity : Activity() {
@@ -90,7 +90,7 @@ index dd42f2536f..aec2bbbb52 100755
              Intent(this, LadybirdActivity::class.java)
 diff --git a/UI/Android/src/main/res/drawable/ic_bug.xml b/UI/Android/src/main/res/drawable/ic_bug.xml
 new file mode 100644
-index 0000000000..01f7bd0414
+index 00000000000..01f7bd0414c
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_bug.xml
 @@ -0,0 +1,11 @@
@@ -107,7 +107,7 @@ index 0000000000..01f7bd0414
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_feedback.xml b/UI/Android/src/main/res/drawable/ic_feedback.xml
 new file mode 100644
-index 0000000000..f1835d2a58
+index 00000000000..f1835d2a58e
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_feedback.xml
 @@ -0,0 +1,11 @@
@@ -124,7 +124,7 @@ index 0000000000..f1835d2a58
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_forum.xml b/UI/Android/src/main/res/drawable/ic_forum.xml
 new file mode 100644
-index 0000000000..d26c202293
+index 00000000000..d26c202293e
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_forum.xml
 @@ -0,0 +1,11 @@
@@ -141,7 +141,7 @@ index 0000000000..d26c202293
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_vk.xml b/UI/Android/src/main/res/drawable/ic_vk.xml
 new file mode 100644
-index 0000000000..0d93d44b79
+index 00000000000..0d93d44b791
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_vk.xml
 @@ -0,0 +1,11 @@
@@ -157,7 +157,7 @@ index 0000000000..0d93d44b79
 +        android:pathData="m9.489.004.729-.003h3.564l.73.003.914.01.433.007.418.011.403.014.388.016.374.021.36.025.345.03.333.033c1.74.196 2.933.616 3.833 1.516.9.9 1.32 2.092 1.516 3.833l.034.333.029.346.025.36.02.373.025.588.012.41.013.644.009.915.004.98-.001 3.313-.003.73-.01.914-.007.433-.011.418-.014.403-.016.388-.021.374-.025.36-.03.345-.033.333c-.196 1.74-.616 2.933-1.516 3.833-.9.9-2.092 1.32-3.833 1.516l-.333.034-.346.029-.36.025-.373.02-.588.025-.41.012-.644.013-.915.009-.98.004-3.313-.001-.73-.003-.914-.01-.433-.007-.418-.011-.403-.014-.388-.016-.374-.021-.36-.025-.345-.03-.333-.033c-1.74-.196-2.933-.616-3.833-1.516-.9-.9-1.32-2.092-1.516-3.833l-.034-.333-.029-.346-.025-.36-.02-.373-.025-.588-.012-.41-.013-.644-.009-.915-.004-.98.001-3.313.003-.73.01-.914.007-.433.011-.418.014-.403.016-.388.021-.374.025-.36.03-.345.033-.333c.196-1.74.616-2.933 1.516-3.833.9-.9 2.092-1.32 3.833-1.516l.333-.034.346-.029.36-.025.373-.02.588-.025.41-.012.644-.013.915-.009ZM6.79 7.3H4.05c.13 6.24 3.25 9.99 8.72 9.99h.31v-3.57c2.01.2 3.53 1.67 4.14 3.57h2.84c-.78-2.84-2.83-4.41-4.11-5.01 1.28-.74 3.08-2.54 3.51-4.98h-2.58c-.56 1.98-2.22 3.78-3.8 3.95V7.3H10.5v6.92c-1.6-.4-3.62-2.34-3.71-6.92Z" />
 +</vector>
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 11b6cef7d1..f42ee7a1e7 100755
+index 11b6cef7d1f..f42ee7a1e7f 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -202,6 +202,12 @@
@@ -174,7 +174,7 @@ index 11b6cef7d1..f42ee7a1e7 100755
      <string name="settings_search_engine_sheet">Поисковик по умолчанию</string>
      <string name="settings_start_page_full">Обычная</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 1fac8c245a..3aaefc2eb3 100755
+index 1fac8c245a1..3aaefc2eb3d 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -216,6 +216,12 @@
@@ -190,6 +190,3 @@ index 1fac8c245a..3aaefc2eb3 100755
      <string name="settings_source_code">Ladybird source code</string>
      <string name="settings_search_engine_sheet">Default search engine</string>
      <string name="settings_start_page_full">Standard</string>
--- 
-2.53.0
-

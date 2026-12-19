@@ -1,7 +1,7 @@
 From 64e1b02f3caf953ed0e4d44e2bfff385140be473 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 12:28:46 +1000
-Subject: [PATCH 129/215] renderer v2: 120 Hz polish ? translate-only quad
+Subject: [PATCH 129/235] renderer v2: 120 Hz polish ? translate-only quad
  mapping fast path + prep/draw allocation trim in draw_quad_plan (perf120-107)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 129/215] renderer v2: 120 Hz polish ? translate-only quad
  1 file changed, 49 insertions(+), 17 deletions(-)
 
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 57368e77c6..a7fc478d2d 100644
+index 57368e77c69..a7fc478d2d9 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -695,6 +695,31 @@ fn rect_in_frame_of_space(
@@ -132,6 +132,3 @@ index 57368e77c6..a7fc478d2d 100644
                          split[1] += split_m.elapsed().as_micros() as u64;
                          let color = Color(quads[index].color);
                          let split_d = std::time::Instant::now();
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
 From 4d9d5cb3751a3daf3e24d61f6aae9cb1ae7a4b50 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 22:09:14 +1000
-Subject: [PATCH 169/215] =?UTF-8?q?renderer=20v2:=20downloads=200.3.1=20?=
+Subject: [PATCH 169/235] =?UTF-8?q?renderer=20v2:=20downloads=200.3.1=20?=
  =?UTF-8?q?=E2=80=94=20per-download=20threads=20settings=20(1/2/4/auto)=20?=
  =?UTF-8?q?applied=20to=20FileDownloader,=20progress/speed/status=20rows,?=
  =?UTF-8?q?=20pause/continue/cancel/dismiss=20buttons,=20engine=20download?=
@@ -26,7 +26,7 @@ Content-Transfer-Encoding: 8bit
  12 files changed, 931 insertions(+), 24 deletions(-)
 
 diff --git a/Libraries/LibWebView/FileDownloader.cpp b/Libraries/LibWebView/FileDownloader.cpp
-index 7933fbb5ef..5e21dcdd67 100644
+index 7933fbb5ef9..5e21dcdd670 100644
 --- a/Libraries/LibWebView/FileDownloader.cpp
 +++ b/Libraries/LibWebView/FileDownloader.cpp
 @@ -1696,6 +1696,20 @@ Vector<FileDownloader::Download> FileDownloader::downloads_of_session(IsPrivate
@@ -51,7 +51,7 @@ index 7933fbb5ef..5e21dcdd67 100644
  {
      return remove_inactive_downloads_created_since(UnixDateTime::earliest(), is_private);
 diff --git a/Libraries/LibWebView/FileDownloader.h b/Libraries/LibWebView/FileDownloader.h
-index 3e3cfa60e2..dbdec78260 100644
+index 3e3cfa60e2d..dbdec78260b 100644
 --- a/Libraries/LibWebView/FileDownloader.h
 +++ b/Libraries/LibWebView/FileDownloader.h
 @@ -111,6 +111,8 @@ public:
@@ -64,7 +64,7 @@ index 3e3cfa60e2..dbdec78260 100644
      Vector<u64> remove_inactive_downloads_created_since(UnixDateTime, Optional<IsPrivate> = {});
  
 diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
-index 950706ea7e..6ae0abeaa5 100644
+index 950706ea7ef..6ae0abeaa58 100644
 --- a/Libraries/LibWebView/Settings.cpp
 +++ b/Libraries/LibWebView/Settings.cpp
 @@ -1764,7 +1764,7 @@ bool Settings::config_variable_as_bool(ConfigVariableID id) const
@@ -87,7 +87,7 @@ index 950706ea7e..6ae0abeaa5 100644
      for (auto& observer : m_observers)
          observer.config_variable_changed(id);
 diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
-index de68a13ba6..cd69bd5b0f 100644
+index de68a13ba6a..cd69bd5b0f4 100644
 --- a/Libraries/LibWebView/Settings.h
 +++ b/Libraries/LibWebView/Settings.h
 @@ -407,7 +407,9 @@ public:
@@ -102,7 +102,7 @@ index de68a13ba6..cd69bd5b0f 100644
  
      template<Integral T>
 diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
-index 1ea2f27ad0..7f38ba6661 100755
+index 1ea2f27ad03..7f38ba66615 100755
 --- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
 +++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
 @@ -13,6 +13,8 @@
@@ -399,7 +399,7 @@ index 1ea2f27ad0..7f38ba6661 100755
 +    return downloader->remove_inactive_download(static_cast<u64>(download_id)) ? JNI_TRUE : JNI_FALSE;
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
-index 7cb092d745..fb7a173293 100644
+index 7cb092d7457..fb7a1732936 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
 @@ -62,4 +62,30 @@ object BrowserPrefs {
@@ -434,7 +434,7 @@ index 7cb092d745..fb7a173293 100644
 +    }
  }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
-index 9b40c2dfd4..c8db7d9a66 100755
+index 9b40c2dfd46..c8db7d9a662 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 @@ -1,7 +1,6 @@
@@ -839,7 +839,7 @@ index 9b40c2dfd4..c8db7d9a66 100755
          }
          Toast.makeText(
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
-index b6ab9f9da2..c569a19430 100755
+index b6ab9f9da28..c569a194301 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
 @@ -6,7 +6,11 @@ import android.net.Uri
@@ -1110,7 +1110,7 @@ index b6ab9f9da2..c569a19430 100755
 +    private external fun nativeDismissDownload(id: Long): Boolean
  }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index cfc4b8c90c..2c34b8af8a 100755
+index cfc4b8c90c2..2c34b8af8ae 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -506,6 +506,9 @@ class LadybirdActivity : AppCompatActivity() {
@@ -1156,7 +1156,7 @@ index cfc4b8c90c..2c34b8af8a 100755
          val pending = downloadCount >= 1
          downloadCount++
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index 840a0ca755..84955455ab 100755
+index 840a0ca7559..84955455abc 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -201,6 +201,15 @@ class SettingsActivity : Activity() {
@@ -1221,7 +1221,7 @@ index 840a0ca755..84955455ab 100755
          LucentDialogs.confirm(
              this,
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index ab12a596a8..545e983340 100755
+index ab12a596a8f..545e9833407 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -348,4 +348,24 @@
@@ -1250,7 +1250,7 @@ index ab12a596a8..545e983340 100755
 +    <string name="download_continue_failed">Не удалось продолжить загрузку</string>
  </resources>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 19578ec42a..0e49925784 100755
+index 19578ec42a7..0e499257840 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -363,4 +363,24 @@
@@ -1278,6 +1278,3 @@ index 19578ec42a..0e49925784 100755
 +    <string name="download_restart_note">Continue will start the download over from the beginning.</string>
 +    <string name="download_continue_failed">Could not continue the download</string>
  </resources>
--- 
-2.53.0
-

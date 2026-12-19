@@ -1,7 +1,7 @@
-From f42dae4883ee26e0d011ba5edb9e3715878e6ac3 Mon Sep 17 00:00:00 2001
+From f6df1e0ac8a30631e25dbfdb7141f859fb18cbb4 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 04:17:06 +1000
-Subject: [PATCH 041/114] =?UTF-8?q?0.2.0:=20=D0=BF=D0=B5=D1=80=D0=B5=D0=B4?=
+Subject: [PATCH 041/235] =?UTF-8?q?0.2.0:=20=D0=BF=D0=B5=D1=80=D0=B5=D0=B4?=
  =?UTF-8?q?=20=D0=BF=D1=80=D0=B8=D0=BD=D1=83=D0=B4=D0=B8=D1=82=D0=B5=D0=BB?=
  =?UTF-8?q?=D1=8C=D0=BD=D0=BE=D0=B9=20=D0=BD=D0=B0=D0=B2=D0=B8=D0=B3=D0=B0?=
  =?UTF-8?q?=D1=86=D0=B8=D0=B5=D0=B9=20=D0=BE=D1=81=D1=82=D0=B0=D0=BD=D0=B0?=
@@ -19,7 +19,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 7 insertions(+), 1 deletion(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 519d9bae91..509fdd23ac 100644
+index 519d9bae91d..509fdd23ac7 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -1506,8 +1506,14 @@ class LadybirdActivity : AppCompatActivity() {
@@ -38,6 +38,3 @@ index 519d9bae91..509fdd23ac 100644
                      }
                  }
              }, 1500)
--- 
-2.53.0
-

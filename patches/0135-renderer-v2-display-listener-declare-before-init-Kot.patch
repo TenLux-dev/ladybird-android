@@ -1,7 +1,7 @@
 From ba7bc1f08adc98b23517c58c5120bb0ac4ae351c Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 13:49:49 +1000
-Subject: [PATCH 135/215] renderer v2: display listener ? declare before init
+Subject: [PATCH 135/235] renderer v2: display listener ? declare before init
  (Kotlin init-order fix)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 135/215] renderer v2: display listener ? declare before init
  1 file changed, 11 insertions(+), 11 deletions(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index 8163bde727..b187f12102 100644
+index 8163bde727f..b187f12102e 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -49,6 +49,17 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -48,6 +48,3 @@ index 8163bde727..b187f12102 100644
      private fun readSystemDisplayRefreshRate(): Float {
          val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
          val display = displayManager?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
--- 
-2.53.0
-

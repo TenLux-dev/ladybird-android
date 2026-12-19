@@ -1,7 +1,7 @@
-From f6c280d1fe673960aad0a65b6e18e575e905fc42 Mon Sep 17 00:00:00 2001
+From 3fc4ef8bee50a8a1b83b20145799b19258039e5e Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 07:59:50 +1000
-Subject: [PATCH 002/114] =?UTF-8?q?0.2.0:=20=D0=B2=D0=B5=D1=80=D0=BD=D1=83?=
+Subject: [PATCH 002/235] =?UTF-8?q?0.2.0:=20=D0=B2=D0=B5=D1=80=D0=BD=D1=83?=
  =?UTF-8?q?=D1=82=D1=8C=20Android-UI=20(UI/Android=20+=20AndroidExtras.cma?=
  =?UTF-8?q?ke)=20=D0=BD=D0=B0=20=D1=82=D0=B5=D0=B3=202026.50.1?=
 MIME-Version: 1.0
@@ -323,7 +323,7 @@ JNI/C++ (LadybirdActivity, WebViewImplementationNative, CompositorService и д�
 
 diff --git a/UI/Android/.gitignore b/UI/Android/.gitignore
 new file mode 100644
-index 0000000000..19e8a4e95d
+index 00000000000..19e8a4e95df
 --- /dev/null
 +++ b/UI/Android/.gitignore
 @@ -0,0 +1,7 @@
@@ -336,7 +336,7 @@ index 0000000000..19e8a4e95d
 +*.apk
 diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
 new file mode 100644
-index 0000000000..604ba179e5
+index 00000000000..604ba179e51
 --- /dev/null
 +++ b/UI/Android/CMakeLists.txt
 @@ -0,0 +1,22 @@
@@ -364,7 +364,7 @@ index 0000000000..604ba179e5
 +create_ladybird_bundle(ladybird)
 diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
 new file mode 100644
-index 0000000000..74876af9d0
+index 00000000000..74876af9d08
 --- /dev/null
 +++ b/UI/Android/build.gradle.kts
 @@ -0,0 +1,155 @@
@@ -525,7 +525,7 @@ index 0000000000..74876af9d0
 +}
 diff --git a/UI/Android/gradle.properties b/UI/Android/gradle.properties
 new file mode 100644
-index 0000000000..2cbd6d19d3
+index 00000000000..2cbd6d19d33
 --- /dev/null
 +++ b/UI/Android/gradle.properties
 @@ -0,0 +1,23 @@
@@ -1592,7 +1592,7 @@ HcmV?d00001
 
 diff --git a/UI/Android/gradle/wrapper/gradle-wrapper.properties b/UI/Android/gradle/wrapper/gradle-wrapper.properties
 new file mode 100644
-index 0000000000..103ad6520b
+index 00000000000..103ad6520b1
 --- /dev/null
 +++ b/UI/Android/gradle/wrapper/gradle-wrapper.properties
 @@ -0,0 +1,6 @@
@@ -1604,7 +1604,7 @@ index 0000000000..103ad6520b
 +zipStorePath=wrapper/dists
 diff --git a/UI/Android/gradlew b/UI/Android/gradlew
 new file mode 100755
-index 0000000000..4f906e0c81
+index 00000000000..4f906e0c811
 --- /dev/null
 +++ b/UI/Android/gradlew
 @@ -0,0 +1,185 @@
@@ -1795,7 +1795,7 @@ index 0000000000..4f906e0c81
 +exec "$JAVACMD" "$@"
 diff --git a/UI/Android/proguard-rules.pro b/UI/Android/proguard-rules.pro
 new file mode 100644
-index 0000000000..f1b424510d
+index 00000000000..f1b424510da
 --- /dev/null
 +++ b/UI/Android/proguard-rules.pro
 @@ -0,0 +1,21 @@
@@ -1822,7 +1822,7 @@ index 0000000000..f1b424510d
 +#-renamesourcefileattribute SourceFile
 diff --git a/UI/Android/settings.gradle.kts b/UI/Android/settings.gradle.kts
 new file mode 100644
-index 0000000000..5895af3dc5
+index 00000000000..5895af3dc53
 --- /dev/null
 +++ b/UI/Android/settings.gradle.kts
 @@ -0,0 +1,16 @@
@@ -1844,7 +1844,7 @@ index 0000000000..5895af3dc5
 +rootProject.name = "Ladybird"
 diff --git a/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt b/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
 new file mode 100644
-index 0000000000..d301aaa53f
+index 00000000000..d301aaa53ff
 --- /dev/null
 +++ b/UI/Android/src/androidTest/java/tech/tenlux/ladybird/SmokeTest.kt
 @@ -0,0 +1,40 @@
@@ -18540,7 +18540,7 @@ HcmV?d00001
 
 diff --git a/UI/Android/src/izzy/AndroidManifest.xml b/UI/Android/src/izzy/AndroidManifest.xml
 new file mode 100644
-index 0000000000..47d39aa802
+index 00000000000..47d39aa8021
 --- /dev/null
 +++ b/UI/Android/src/izzy/AndroidManifest.xml
 @@ -0,0 +1,10 @@
@@ -18556,7 +18556,7 @@ index 0000000000..47d39aa802
 +</manifest>
 diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
 new file mode 100644
-index 0000000000..f664c11f78
+index 00000000000..f664c11f786
 --- /dev/null
 +++ b/UI/Android/src/main/AndroidManifest.xml
 @@ -0,0 +1,141 @@
@@ -18703,7 +18703,7 @@ index 0000000000..f664c11f78
 +</manifest>
 diff --git a/UI/Android/src/main/assets/.gitkeep b/UI/Android/src/main/assets/.gitkeep
 new file mode 100644
-index 0000000000..e69de29bb2
+index 00000000000..e69de29bb2d
 diff --git a/UI/Android/src/main/assets/ladybird-assets.zip b/UI/Android/src/main/assets/ladybird-assets.zip
 new file mode 100644
 index 0000000000000000000000000000000000000000..8207462bad7aafa228d3df3161f57d49b5b64406
@@ -46402,7 +46402,7 @@ HcmV?d00001
 
 diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
 new file mode 100644
-index 0000000000..b349306d47
+index 00000000000..b349306d47f
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
 @@ -0,0 +1,303 @@
@@ -46711,7 +46711,7 @@ index 0000000000..b349306d47
 +}
 diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
 new file mode 100644
-index 0000000000..1f6d9360d2
+index 00000000000..1f6d9360d2f
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.h
 @@ -0,0 +1,104 @@
@@ -46821,7 +46821,7 @@ index 0000000000..1f6d9360d2
 +}
 diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 new file mode 100755
-index 0000000000..0a278bd8b0
+index 00000000000..0a278bd8b0f
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 @@ -0,0 +1,127 @@
@@ -46954,7 +46954,7 @@ index 0000000000..0a278bd8b0
 +}
 diff --git a/UI/Android/src/main/cpp/AudioServerService.cpp b/UI/Android/src/main/cpp/AudioServerService.cpp
 new file mode 100644
-index 0000000000..0492bf8ffc
+index 00000000000..0492bf8ffce
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/AudioServerService.cpp
 @@ -0,0 +1,37 @@
@@ -46997,7 +46997,7 @@ index 0000000000..0492bf8ffc
 +}
 diff --git a/UI/Android/src/main/cpp/CameraAuthorizerAndroid.cpp b/UI/Android/src/main/cpp/CameraAuthorizerAndroid.cpp
 new file mode 100644
-index 0000000000..9b4c679e70
+index 00000000000..9b4c679e705
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/CameraAuthorizerAndroid.cpp
 @@ -0,0 +1,131 @@
@@ -47134,7 +47134,7 @@ index 0000000000..9b4c679e70
 +}
 diff --git a/UI/Android/src/main/cpp/CameraAuthorizerAndroid.h b/UI/Android/src/main/cpp/CameraAuthorizerAndroid.h
 new file mode 100644
-index 0000000000..07f2ac8d8f
+index 00000000000..07f2ac8d8f1
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/CameraAuthorizerAndroid.h
 @@ -0,0 +1,26 @@
@@ -47166,7 +47166,7 @@ index 0000000000..07f2ac8d8f
 +}
 diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
 new file mode 100755
-index 0000000000..e3f9ae348d
+index 00000000000..e3f9ae348de
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/CompositorService.cpp
 @@ -0,0 +1,197 @@
@@ -47369,7 +47369,7 @@ index 0000000000..e3f9ae348d
 +}
 diff --git a/UI/Android/src/main/cpp/CrashLog.cpp b/UI/Android/src/main/cpp/CrashLog.cpp
 new file mode 100755
-index 0000000000..491982ee73
+index 00000000000..491982ee733
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/CrashLog.cpp
 @@ -0,0 +1,125 @@
@@ -47500,7 +47500,7 @@ index 0000000000..491982ee73
 +}
 diff --git a/UI/Android/src/main/cpp/CrashLog.h b/UI/Android/src/main/cpp/CrashLog.h
 new file mode 100755
-index 0000000000..7ddbb88ea1
+index 00000000000..7ddbb88ea1e
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/CrashLog.h
 @@ -0,0 +1,13 @@
@@ -47519,7 +47519,7 @@ index 0000000000..7ddbb88ea1
 +}
 diff --git a/UI/Android/src/main/cpp/GeolocationProviderAndroid.cpp b/UI/Android/src/main/cpp/GeolocationProviderAndroid.cpp
 new file mode 100755
-index 0000000000..3187ff4426
+index 00000000000..3187ff4426a
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/GeolocationProviderAndroid.cpp
 @@ -0,0 +1,252 @@
@@ -47777,7 +47777,7 @@ index 0000000000..3187ff4426
 +}
 diff --git a/UI/Android/src/main/cpp/GeolocationProviderAndroid.h b/UI/Android/src/main/cpp/GeolocationProviderAndroid.h
 new file mode 100755
-index 0000000000..4bece4548a
+index 00000000000..4bece4548ac
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/GeolocationProviderAndroid.h
 @@ -0,0 +1,49 @@
@@ -47832,7 +47832,7 @@ index 0000000000..4bece4548a
 +}
 diff --git a/UI/Android/src/main/cpp/ImageDecoderService.cpp b/UI/Android/src/main/cpp/ImageDecoderService.cpp
 new file mode 100644
-index 0000000000..856abd7d59
+index 00000000000..856abd7d595
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/ImageDecoderService.cpp
 @@ -0,0 +1,62 @@
@@ -47900,7 +47900,7 @@ index 0000000000..856abd7d59
 +}
 diff --git a/UI/Android/src/main/cpp/JNIHelpers.cpp b/UI/Android/src/main/cpp/JNIHelpers.cpp
 new file mode 100644
-index 0000000000..dd27231590
+index 00000000000..dd272315903
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/JNIHelpers.cpp
 @@ -0,0 +1,25 @@
@@ -47931,7 +47931,7 @@ index 0000000000..dd27231590
 +}
 diff --git a/UI/Android/src/main/cpp/JNIHelpers.h b/UI/Android/src/main/cpp/JNIHelpers.h
 new file mode 100644
-index 0000000000..6145ab2009
+index 00000000000..6145ab20090
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/JNIHelpers.h
 @@ -0,0 +1,51 @@
@@ -47988,7 +47988,7 @@ index 0000000000..6145ab2009
 +extern JavaVM* global_vm;
 diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
 new file mode 100644
-index 0000000000..69f176db07
+index 00000000000..69f176db07a
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
 @@ -0,0 +1,420 @@
@@ -48414,7 +48414,7 @@ index 0000000000..69f176db07
 +}
 diff --git a/UI/Android/src/main/cpp/LadybirdServiceBase.h b/UI/Android/src/main/cpp/LadybirdServiceBase.h
 new file mode 100644
-index 0000000000..c75f2c46df
+index 00000000000..c75f2c46dfa
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/LadybirdServiceBase.h
 @@ -0,0 +1,12 @@
@@ -48432,7 +48432,7 @@ index 0000000000..c75f2c46df
 +ErrorOr<int> service_main(int ipc_socket);
 diff --git a/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp b/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
 new file mode 100644
-index 0000000000..675a4b57fd
+index 00000000000..675a4b57fd0
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
 @@ -0,0 +1,71 @@
@@ -48509,7 +48509,7 @@ index 0000000000..675a4b57fd
 +}
 diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
 new file mode 100644
-index 0000000000..3176efcab6
+index 00000000000..3176efcab69
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/MediaServerService.cpp
 @@ -0,0 +1,56 @@
@@ -48571,7 +48571,7 @@ index 0000000000..3176efcab6
 +}
 diff --git a/UI/Android/src/main/cpp/MediaSessionBackendAndroid.cpp b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.cpp
 new file mode 100755
-index 0000000000..74fc35a017
+index 00000000000..74fc35a017d
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.cpp
 @@ -0,0 +1,90 @@
@@ -48667,7 +48667,7 @@ index 0000000000..74fc35a017
 +}
 diff --git a/UI/Android/src/main/cpp/MediaSessionBackendAndroid.h b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.h
 new file mode 100755
-index 0000000000..eb9cf31847
+index 00000000000..eb9cf318470
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/MediaSessionBackendAndroid.h
 @@ -0,0 +1,23 @@
@@ -48696,7 +48696,7 @@ index 0000000000..eb9cf31847
 +}
 diff --git a/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.cpp b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.cpp
 new file mode 100755
-index 0000000000..7f3d1fc810
+index 00000000000..7f3d1fc810c
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.cpp
 @@ -0,0 +1,133 @@
@@ -48835,7 +48835,7 @@ index 0000000000..7f3d1fc810
 +}
 diff --git a/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.h b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.h
 new file mode 100755
-index 0000000000..76124e34de
+index 00000000000..76124e34de1
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/MicrophoneAuthorizerAndroid.h
 @@ -0,0 +1,31 @@
@@ -48872,7 +48872,7 @@ index 0000000000..76124e34de
 +}
 diff --git a/UI/Android/src/main/cpp/NotificationBackendAndroid.cpp b/UI/Android/src/main/cpp/NotificationBackendAndroid.cpp
 new file mode 100755
-index 0000000000..b3ef7a98fc
+index 00000000000..b3ef7a98fc2
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/NotificationBackendAndroid.cpp
 @@ -0,0 +1,176 @@
@@ -49054,7 +49054,7 @@ index 0000000000..b3ef7a98fc
 +}
 diff --git a/UI/Android/src/main/cpp/NotificationBackendAndroid.h b/UI/Android/src/main/cpp/NotificationBackendAndroid.h
 new file mode 100755
-index 0000000000..9d76886ace
+index 00000000000..9d76886ace0
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/NotificationBackendAndroid.h
 @@ -0,0 +1,29 @@
@@ -49089,7 +49089,7 @@ index 0000000000..9d76886ace
 +}
 diff --git a/UI/Android/src/main/cpp/NotificationBridge.kt b/UI/Android/src/main/cpp/NotificationBridge.kt
 new file mode 100755
-index 0000000000..77118f4254
+index 00000000000..77118f42544
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/NotificationBridge.kt
 @@ -0,0 +1,129 @@
@@ -49224,7 +49224,7 @@ index 0000000000..77118f4254
 +}
 diff --git a/UI/Android/src/main/cpp/NotificationDismissReceiver.kt b/UI/Android/src/main/cpp/NotificationDismissReceiver.kt
 new file mode 100755
-index 0000000000..527034e08b
+index 00000000000..527034e08b1
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/NotificationDismissReceiver.kt
 @@ -0,0 +1,14 @@
@@ -49244,7 +49244,7 @@ index 0000000000..527034e08b
 +}
 diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
 new file mode 100644
-index 0000000000..454912c378
+index 00000000000..454912c3789
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/RequestServerService.cpp
 @@ -0,0 +1,74 @@
@@ -49324,7 +49324,7 @@ index 0000000000..454912c378
 +}
 diff --git a/UI/Android/src/main/cpp/TimerExecutorService.cpp b/UI/Android/src/main/cpp/TimerExecutorService.cpp
 new file mode 100644
-index 0000000000..29ba5cf523
+index 00000000000..29ba5cf5233
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/TimerExecutorService.cpp
 @@ -0,0 +1,49 @@
@@ -49379,7 +49379,7 @@ index 0000000000..29ba5cf523
 +}
 diff --git a/UI/Android/src/main/cpp/VulkanProbe.cpp b/UI/Android/src/main/cpp/VulkanProbe.cpp
 new file mode 100755
-index 0000000000..57d6471ffd
+index 00000000000..57d6471ffd6
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/VulkanProbe.cpp
 @@ -0,0 +1,172 @@
@@ -49557,7 +49557,7 @@ index 0000000000..57d6471ffd
 +}
 diff --git a/UI/Android/src/main/cpp/VulkanProbe.h b/UI/Android/src/main/cpp/VulkanProbe.h
 new file mode 100755
-index 0000000000..bb284c37be
+index 00000000000..bb284c37be0
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/VulkanProbe.h
 @@ -0,0 +1,15 @@
@@ -49578,7 +49578,7 @@ index 0000000000..bb284c37be
 +}
 diff --git a/UI/Android/src/main/cpp/VulkanRenderTest.cpp b/UI/Android/src/main/cpp/VulkanRenderTest.cpp
 new file mode 100644
-index 0000000000..8b1ee1d68d
+index 00000000000..8b1ee1d68dd
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/VulkanRenderTest.cpp
 @@ -0,0 +1,558 @@
@@ -50142,7 +50142,7 @@ index 0000000000..8b1ee1d68d
 +}
 diff --git a/UI/Android/src/main/cpp/VulkanRenderTest.h b/UI/Android/src/main/cpp/VulkanRenderTest.h
 new file mode 100644
-index 0000000000..4266e53670
+index 00000000000..4266e536709
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/VulkanRenderTest.h
 @@ -0,0 +1,18 @@
@@ -50166,7 +50166,7 @@ index 0000000000..4266e53670
 +}
 diff --git a/UI/Android/src/main/cpp/VulkanSwapchainTest.cpp b/UI/Android/src/main/cpp/VulkanSwapchainTest.cpp
 new file mode 100644
-index 0000000000..1179046936
+index 00000000000..11790469366
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/VulkanSwapchainTest.cpp
 @@ -0,0 +1,340 @@
@@ -50512,7 +50512,7 @@ index 0000000000..1179046936
 +}
 diff --git a/UI/Android/src/main/cpp/VulkanSwapchainTest.h b/UI/Android/src/main/cpp/VulkanSwapchainTest.h
 new file mode 100644
-index 0000000000..b3ba44d36b
+index 00000000000..b3ba44d36b7
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/VulkanSwapchainTest.h
 @@ -0,0 +1,20 @@
@@ -50538,7 +50538,7 @@ index 0000000000..b3ba44d36b
 +}
 diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
 new file mode 100644
-index 0000000000..1fdd9395d3
+index 00000000000..1fdd9395d38
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/WebContentService.cpp
 @@ -0,0 +1,290 @@
@@ -50834,7 +50834,7 @@ index 0000000000..1fdd9395d3
 +}
 diff --git a/UI/Android/src/main/cpp/WebContentService.h b/UI/Android/src/main/cpp/WebContentService.h
 new file mode 100644
-index 0000000000..18ac67ba0f
+index 00000000000..18ac67ba0ff
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/WebContentService.h
 @@ -0,0 +1,15 @@
@@ -50855,7 +50855,7 @@ index 0000000000..18ac67ba0f
 +void bind_image_decoder_java(int ipc_socket);
 diff --git a/UI/Android/src/main/cpp/WebContentServiceJNI.cpp b/UI/Android/src/main/cpp/WebContentServiceJNI.cpp
 new file mode 100644
-index 0000000000..e0160e70ac
+index 00000000000..e0160e70ac0
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/WebContentServiceJNI.cpp
 @@ -0,0 +1,52 @@
@@ -50913,7 +50913,7 @@ index 0000000000..e0160e70ac
 +}
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 new file mode 100644
-index 0000000000..a89ae78db3
+index 00000000000..a89ae78db33
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -0,0 +1,1116 @@
@@ -52035,7 +52035,7 @@ index 0000000000..a89ae78db3
 +}
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 new file mode 100644
-index 0000000000..3df4a24eb9
+index 00000000000..3df4a24eb9e
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 @@ -0,0 +1,178 @@
@@ -52219,7 +52219,7 @@ index 0000000000..3df4a24eb9
 +}
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 new file mode 100644
-index 0000000000..412087428f
+index 00000000000..412087428fa
 --- /dev/null
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -0,0 +1,852 @@
@@ -53077,7 +53077,7 @@ index 0000000000..412087428f
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/AudioDevicesBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioDevicesBridge.kt
 new file mode 100755
-index 0000000000..818b6ae50d
+index 00000000000..818b6ae50d4
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioDevicesBridge.kt
 @@ -0,0 +1,89 @@
@@ -53172,7 +53172,7 @@ index 0000000000..818b6ae50d
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/AudioServerService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioServerService.kt
 new file mode 100644
-index 0000000000..d7f20071c1
+index 00000000000..d7f20071c1a
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/AudioServerService.kt
 @@ -0,0 +1,27 @@
@@ -53205,7 +53205,7 @@ index 0000000000..d7f20071c1
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/BookmarksStore.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/BookmarksStore.kt
 new file mode 100755
-index 0000000000..d43a7ce1f6
+index 00000000000..d43a7ce1f6b
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/BookmarksStore.kt
 @@ -0,0 +1,83 @@
@@ -53294,7 +53294,7 @@ index 0000000000..d43a7ce1f6
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
 new file mode 100644
-index 0000000000..4090888afc
+index 00000000000..4090888afc6
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/BrowserPrefs.kt
 @@ -0,0 +1,41 @@
@@ -53341,7 +53341,7 @@ index 0000000000..4090888afc
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CameraBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CameraBridge.kt
 new file mode 100644
-index 0000000000..a78e6ba108
+index 00000000000..a78e6ba108a
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CameraBridge.kt
 @@ -0,0 +1,64 @@
@@ -53411,7 +53411,7 @@ index 0000000000..a78e6ba108
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
 new file mode 100644
-index 0000000000..0f342ee743
+index 00000000000..0f342ee7431
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
 @@ -0,0 +1,57 @@
@@ -53474,7 +53474,7 @@ index 0000000000..0f342ee743
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
 new file mode 100755
-index 0000000000..59479da04a
+index 00000000000..59479da04ae
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
 @@ -0,0 +1,128 @@
@@ -53608,7 +53608,7 @@ index 0000000000..59479da04a
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashLog.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashLog.kt
 new file mode 100755
-index 0000000000..06f41b85f7
+index 00000000000..06f41b85f74
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashLog.kt
 @@ -0,0 +1,65 @@
@@ -53679,7 +53679,7 @@ index 0000000000..06f41b85f7
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
 new file mode 100755
-index 0000000000..725c1dc961
+index 00000000000..725c1dc961a
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CrashReports.kt
 @@ -0,0 +1,132 @@
@@ -53817,7 +53817,7 @@ index 0000000000..725c1dc961
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
 new file mode 100755
-index 0000000000..4e8888ac5f
+index 00000000000..4e8888ac5fd
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DiagnosticsActivity.kt
 @@ -0,0 +1,163 @@
@@ -53986,7 +53986,7 @@ index 0000000000..4e8888ac5f
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 new file mode 100755
-index 0000000000..fd1bc02d2d
+index 00000000000..fd1bc02d2df
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 @@ -0,0 +1,266 @@
@@ -54258,7 +54258,7 @@ index 0000000000..fd1bc02d2d
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
 new file mode 100755
-index 0000000000..b6ab9f9da2
+index 00000000000..b6ab9f9da28
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
 @@ -0,0 +1,112 @@
@@ -54376,7 +54376,7 @@ index 0000000000..b6ab9f9da2
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 new file mode 100755
-index 0000000000..b23e3cd737
+index 00000000000..b23e3cd737b
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 @@ -0,0 +1,72 @@
@@ -54454,7 +54454,7 @@ index 0000000000..b23e3cd737
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ImageDecoderService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ImageDecoderService.kt
 new file mode 100644
-index 0000000000..f4a9df33a1
+index 00000000000..f4a9df33a16
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ImageDecoderService.kt
 @@ -0,0 +1,21 @@
@@ -54481,7 +54481,7 @@ index 0000000000..f4a9df33a1
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 new file mode 100644
-index 0000000000..60cb7c4c3c
+index 00000000000..60cb7c4c3ce
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -0,0 +1,2892 @@
@@ -57379,7 +57379,7 @@ index 0000000000..60cb7c4c3c
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
 new file mode 100644
-index 0000000000..7e51deddd9
+index 00000000000..7e51deddd93
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceBase.kt
 @@ -0,0 +1,115 @@
@@ -57500,7 +57500,7 @@ index 0000000000..7e51deddd9
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
 new file mode 100644
-index 0000000000..f24a3621bf
+index 00000000000..f24a3621bfe
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdServiceConnection.kt
 @@ -0,0 +1,102 @@
@@ -57608,7 +57608,7 @@ index 0000000000..f24a3621bf
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LocaleHelper.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LocaleHelper.kt
 new file mode 100755
-index 0000000000..7b245c5a56
+index 00000000000..7b245c5a567
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LocaleHelper.kt
 @@ -0,0 +1,40 @@
@@ -57654,7 +57654,7 @@ index 0000000000..7b245c5a56
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LocationBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LocationBridge.kt
 new file mode 100755
-index 0000000000..dd886c191c
+index 00000000000..dd886c191c5
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LocationBridge.kt
 @@ -0,0 +1,192 @@
@@ -57852,7 +57852,7 @@ index 0000000000..dd886c191c
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 new file mode 100644
-index 0000000000..200e8673d0
+index 00000000000..200e8673d00
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 @@ -0,0 +1,558 @@
@@ -58416,7 +58416,7 @@ index 0000000000..200e8673d0
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MediaActionReceiver.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaActionReceiver.kt
 new file mode 100755
-index 0000000000..8058484672
+index 00000000000..80584846725
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaActionReceiver.kt
 @@ -0,0 +1,18 @@
@@ -58440,7 +58440,7 @@ index 0000000000..8058484672
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MediaServerService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaServerService.kt
 new file mode 100644
-index 0000000000..15f8a2030f
+index 00000000000..15f8a2030fc
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaServerService.kt
 @@ -0,0 +1,21 @@
@@ -58467,7 +58467,7 @@ index 0000000000..15f8a2030f
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
 new file mode 100755
-index 0000000000..6331732b5d
+index 00000000000..6331732b5d2
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MediaSessionBridge.kt
 @@ -0,0 +1,165 @@
@@ -58638,7 +58638,7 @@ index 0000000000..6331732b5d
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/MicrophoneBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/MicrophoneBridge.kt
 new file mode 100755
-index 0000000000..b784c38766
+index 00000000000..b784c387668
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/MicrophoneBridge.kt
 @@ -0,0 +1,64 @@
@@ -58708,7 +58708,7 @@ index 0000000000..b784c38766
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationBridge.kt
 new file mode 100755
-index 0000000000..77118f4254
+index 00000000000..77118f42544
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationBridge.kt
 @@ -0,0 +1,129 @@
@@ -58843,7 +58843,7 @@ index 0000000000..77118f4254
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationDismissReceiver.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationDismissReceiver.kt
 new file mode 100755
-index 0000000000..527034e08b
+index 00000000000..527034e08b1
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/NotificationDismissReceiver.kt
 @@ -0,0 +1,14 @@
@@ -58863,7 +58863,7 @@ index 0000000000..527034e08b
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
 new file mode 100644
-index 0000000000..e220384942
+index 00000000000..e220384942c
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ProgressLine.kt
 @@ -0,0 +1,122 @@
@@ -58991,7 +58991,7 @@ index 0000000000..e220384942
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/RequestServerService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/RequestServerService.kt
 new file mode 100644
-index 0000000000..f4006536cd
+index 00000000000..f4006536cd1
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/RequestServerService.kt
 @@ -0,0 +1,21 @@
@@ -59018,7 +59018,7 @@ index 0000000000..f4006536cd
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
 new file mode 100644
-index 0000000000..ca54727481
+index 00000000000..ca547274812
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SearchEngine.kt
 @@ -0,0 +1,68 @@
@@ -59092,7 +59092,7 @@ index 0000000000..ca54727481
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 new file mode 100755
-index 0000000000..d869d1ea76
+index 00000000000..d869d1ea764
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -0,0 +1,484 @@
@@ -59582,7 +59582,7 @@ index 0000000000..d869d1ea76
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
 new file mode 100644
-index 0000000000..e1cb05af2c
+index 00000000000..e1cb05af2c6
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/StartPageView.kt
 @@ -0,0 +1,288 @@
@@ -59876,7 +59876,7 @@ index 0000000000..e1cb05af2c
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
 new file mode 100644
-index 0000000000..0405602277
+index 00000000000..04056022779
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ThemeHelper.kt
 @@ -0,0 +1,70 @@
@@ -59952,7 +59952,7 @@ index 0000000000..0405602277
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
 new file mode 100644
-index 0000000000..2839f85163
+index 00000000000..2839f851633
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TimerExecutorService.kt
 @@ -0,0 +1,54 @@
@@ -60012,7 +60012,7 @@ index 0000000000..2839f85163
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TransferAssets.java b/UI/Android/src/main/java/tech/tenlux/ladybird/TransferAssets.java
 new file mode 100644
-index 0000000000..521005bc7a
+index 00000000000..521005bc7a7
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TransferAssets.java
 @@ -0,0 +1,63 @@
@@ -60081,7 +60081,7 @@ index 0000000000..521005bc7a
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
 new file mode 100755
-index 0000000000..1ce1c34a3f
+index 00000000000..1ce1c34a3fa
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateChecker.kt
 @@ -0,0 +1,121 @@
@@ -60208,7 +60208,7 @@ index 0000000000..1ce1c34a3f
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
 new file mode 100755
-index 0000000000..2a15b0e408
+index 00000000000..2a15b0e4088
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/UpdateInstaller.kt
 @@ -0,0 +1,178 @@
@@ -60392,7 +60392,7 @@ index 0000000000..2a15b0e408
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/VisitStore.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/VisitStore.kt
 new file mode 100644
-index 0000000000..aefb0a06c4
+index 00000000000..aefb0a06c4e
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/VisitStore.kt
 @@ -0,0 +1,121 @@
@@ -60519,7 +60519,7 @@ index 0000000000..aefb0a06c4
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
 new file mode 100644
-index 0000000000..7a72c0f4fa
+index 00000000000..7a72c0f4fac
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
 @@ -0,0 +1,60 @@
@@ -60585,7 +60585,7 @@ index 0000000000..7a72c0f4fa
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 new file mode 100644
-index 0000000000..ec2b951fa7
+index 00000000000..ec2b951fa7b
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -0,0 +1,855 @@
@@ -61446,7 +61446,7 @@ index 0000000000..ec2b951fa7
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 new file mode 100644
-index 0000000000..7905e45ec6
+index 00000000000..7905e45ec68
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -0,0 +1,544 @@
@@ -61996,7 +61996,7 @@ index 0000000000..7905e45ec6
 +};
 diff --git a/UI/Android/src/main/res/drawable/ic_chevron_right.xml b/UI/Android/src/main/res/drawable/ic_chevron_right.xml
 new file mode 100644
-index 0000000000..06330fdd7e
+index 00000000000..06330fdd7e4
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_chevron_right.xml
 @@ -0,0 +1,11 @@
@@ -62013,7 +62013,7 @@ index 0000000000..06330fdd7e
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_close.xml b/UI/Android/src/main/res/drawable/ic_close.xml
 new file mode 100644
-index 0000000000..fd4f2755f6
+index 00000000000..fd4f2755f6d
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_close.xml
 @@ -0,0 +1,11 @@
@@ -62030,7 +62030,7 @@ index 0000000000..fd4f2755f6
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_copy.xml b/UI/Android/src/main/res/drawable/ic_copy.xml
 new file mode 100755
-index 0000000000..5dda64b7ee
+index 00000000000..5dda64b7ee0
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_copy.xml
 @@ -0,0 +1,11 @@
@@ -62047,7 +62047,7 @@ index 0000000000..5dda64b7ee
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_dots.xml b/UI/Android/src/main/res/drawable/ic_dots.xml
 new file mode 100644
-index 0000000000..0a3d684b6d
+index 00000000000..0a3d684b6df
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_dots.xml
 @@ -0,0 +1,11 @@
@@ -62064,7 +62064,7 @@ index 0000000000..0a3d684b6d
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_download.xml b/UI/Android/src/main/res/drawable/ic_download.xml
 new file mode 100755
-index 0000000000..35c27f99e8
+index 00000000000..35c27f99e88
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_download.xml
 @@ -0,0 +1,11 @@
@@ -62081,7 +62081,7 @@ index 0000000000..35c27f99e8
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_forward.xml b/UI/Android/src/main/res/drawable/ic_forward.xml
 new file mode 100644
-index 0000000000..7d96e596f2
+index 00000000000..7d96e596f27
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_forward.xml
 @@ -0,0 +1,11 @@
@@ -62098,7 +62098,7 @@ index 0000000000..7d96e596f2
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_globe.xml b/UI/Android/src/main/res/drawable/ic_globe.xml
 new file mode 100644
-index 0000000000..a034987f08
+index 00000000000..a034987f082
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_globe.xml
 @@ -0,0 +1,11 @@
@@ -62115,7 +62115,7 @@ index 0000000000..a034987f08
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_history.xml b/UI/Android/src/main/res/drawable/ic_history.xml
 new file mode 100644
-index 0000000000..f2c620d613
+index 00000000000..f2c620d613a
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_history.xml
 @@ -0,0 +1,11 @@
@@ -62132,7 +62132,7 @@ index 0000000000..f2c620d613
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_home.xml b/UI/Android/src/main/res/drawable/ic_home.xml
 new file mode 100755
-index 0000000000..65be59f3e7
+index 00000000000..65be59f3e7b
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_home.xml
 @@ -0,0 +1,11 @@
@@ -62149,7 +62149,7 @@ index 0000000000..65be59f3e7
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_launcher_background.xml b/UI/Android/src/main/res/drawable/ic_launcher_background.xml
 new file mode 100644
-index 0000000000..59795ee5f0
+index 00000000000..59795ee5f08
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_launcher_background.xml
 @@ -0,0 +1,11 @@
@@ -62166,7 +62166,7 @@ index 0000000000..59795ee5f0
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_launcher_foreground.xml b/UI/Android/src/main/res/drawable/ic_launcher_foreground.xml
 new file mode 100644
-index 0000000000..0c16bf395f
+index 00000000000..0c16bf395f5
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_launcher_foreground.xml
 @@ -0,0 +1,18 @@
@@ -62190,7 +62190,7 @@ index 0000000000..0c16bf395f
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_lock.xml b/UI/Android/src/main/res/drawable/ic_lock.xml
 new file mode 100755
-index 0000000000..df0f0e888b
+index 00000000000..df0f0e888b0
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_lock.xml
 @@ -0,0 +1,11 @@
@@ -62207,7 +62207,7 @@ index 0000000000..df0f0e888b
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_perm_bell.xml b/UI/Android/src/main/res/drawable/ic_perm_bell.xml
 new file mode 100644
-index 0000000000..f636fe42cc
+index 00000000000..f636fe42cc6
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_perm_bell.xml
 @@ -0,0 +1,11 @@
@@ -62224,7 +62224,7 @@ index 0000000000..f636fe42cc
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_perm_location.xml b/UI/Android/src/main/res/drawable/ic_perm_location.xml
 new file mode 100644
-index 0000000000..3e4d59581b
+index 00000000000..3e4d59581b4
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_perm_location.xml
 @@ -0,0 +1,11 @@
@@ -62241,7 +62241,7 @@ index 0000000000..3e4d59581b
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_perm_mic.xml b/UI/Android/src/main/res/drawable/ic_perm_mic.xml
 new file mode 100644
-index 0000000000..7a7089c356
+index 00000000000..7a7089c356c
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_perm_mic.xml
 @@ -0,0 +1,11 @@
@@ -62258,7 +62258,7 @@ index 0000000000..7a7089c356
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_plus.xml b/UI/Android/src/main/res/drawable/ic_plus.xml
 new file mode 100644
-index 0000000000..f189bafca4
+index 00000000000..f189bafca46
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_plus.xml
 @@ -0,0 +1,11 @@
@@ -62275,7 +62275,7 @@ index 0000000000..f189bafca4
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_reload.xml b/UI/Android/src/main/res/drawable/ic_reload.xml
 new file mode 100644
-index 0000000000..6b1389cb7a
+index 00000000000..6b1389cb7a9
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_reload.xml
 @@ -0,0 +1,11 @@
@@ -62292,7 +62292,7 @@ index 0000000000..6b1389cb7a
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_search.xml b/UI/Android/src/main/res/drawable/ic_search.xml
 new file mode 100644
-index 0000000000..07f7da050c
+index 00000000000..07f7da050ce
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_search.xml
 @@ -0,0 +1,11 @@
@@ -62309,7 +62309,7 @@ index 0000000000..07f7da050c
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_select.xml b/UI/Android/src/main/res/drawable/ic_select.xml
 new file mode 100755
-index 0000000000..773adbdb58
+index 00000000000..773adbdb58b
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_select.xml
 @@ -0,0 +1,11 @@
@@ -62326,7 +62326,7 @@ index 0000000000..773adbdb58
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_settings.xml b/UI/Android/src/main/res/drawable/ic_settings.xml
 new file mode 100644
-index 0000000000..60f5043512
+index 00000000000..60f5043512e
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_settings.xml
 @@ -0,0 +1,11 @@
@@ -62343,7 +62343,7 @@ index 0000000000..60f5043512
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_share.xml b/UI/Android/src/main/res/drawable/ic_share.xml
 new file mode 100755
-index 0000000000..e18a781475
+index 00000000000..e18a7814753
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_share.xml
 @@ -0,0 +1,11 @@
@@ -62360,7 +62360,7 @@ index 0000000000..e18a781475
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_star.xml b/UI/Android/src/main/res/drawable/ic_star.xml
 new file mode 100644
-index 0000000000..095658e59b
+index 00000000000..095658e59b3
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_star.xml
 @@ -0,0 +1,9 @@
@@ -62375,7 +62375,7 @@ index 0000000000..095658e59b
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_tabs.xml b/UI/Android/src/main/res/drawable/ic_tabs.xml
 new file mode 100644
-index 0000000000..d6de2d3528
+index 00000000000..d6de2d35286
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_tabs.xml
 @@ -0,0 +1,11 @@
@@ -62392,7 +62392,7 @@ index 0000000000..d6de2d3528
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_warning.xml b/UI/Android/src/main/res/drawable/ic_warning.xml
 new file mode 100755
-index 0000000000..a603c1f440
+index 00000000000..a603c1f440a
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/ic_warning.xml
 @@ -0,0 +1,11 @@
@@ -62409,7 +62409,7 @@ index 0000000000..a603c1f440
 +</vector>
 diff --git a/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml b/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
 new file mode 100644
-index 0000000000..aed18cf6a4
+index 00000000000..aed18cf6a4c
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/indicator_capsule_bg.xml
 @@ -0,0 +1,7 @@
@@ -62422,7 +62422,7 @@ index 0000000000..aed18cf6a4
 +</shape>
 diff --git a/UI/Android/src/main/res/drawable/sheet_bg.xml b/UI/Android/src/main/res/drawable/sheet_bg.xml
 new file mode 100644
-index 0000000000..89555bb3c4
+index 00000000000..89555bb3c49
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/sheet_bg.xml
 @@ -0,0 +1,6 @@
@@ -62434,7 +62434,7 @@ index 0000000000..89555bb3c4
 +</shape>
 diff --git a/UI/Android/src/main/res/drawable/sheet_row_bg.xml b/UI/Android/src/main/res/drawable/sheet_row_bg.xml
 new file mode 100644
-index 0000000000..23f2a69c65
+index 00000000000..23f2a69c659
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/sheet_row_bg.xml
 @@ -0,0 +1,10 @@
@@ -62450,7 +62450,7 @@ index 0000000000..23f2a69c65
 +</ripple>
 diff --git a/UI/Android/src/main/res/drawable/start_search_bg.xml b/UI/Android/src/main/res/drawable/start_search_bg.xml
 new file mode 100644
-index 0000000000..7f8d38a7a3
+index 00000000000..7f8d38a7a39
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/start_search_bg.xml
 @@ -0,0 +1,6 @@
@@ -62462,7 +62462,7 @@ index 0000000000..7f8d38a7a3
 +</shape>
 diff --git a/UI/Android/src/main/res/drawable/start_tile_bg.xml b/UI/Android/src/main/res/drawable/start_tile_bg.xml
 new file mode 100644
-index 0000000000..5637c383b0
+index 00000000000..5637c383b0f
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/start_tile_bg.xml
 @@ -0,0 +1,6 @@
@@ -62474,7 +62474,7 @@ index 0000000000..5637c383b0
 +</shape>
 diff --git a/UI/Android/src/main/res/drawable/tab_badge_bg.xml b/UI/Android/src/main/res/drawable/tab_badge_bg.xml
 new file mode 100644
-index 0000000000..cfd6f2bd1e
+index 00000000000..cfd6f2bd1ed
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/tab_badge_bg.xml
 @@ -0,0 +1,4 @@
@@ -62484,7 +62484,7 @@ index 0000000000..cfd6f2bd1e
 +</shape>
 diff --git a/UI/Android/src/main/res/drawable/url_pill_bg.xml b/UI/Android/src/main/res/drawable/url_pill_bg.xml
 new file mode 100644
-index 0000000000..089f0d08dd
+index 00000000000..089f0d08dda
 --- /dev/null
 +++ b/UI/Android/src/main/res/drawable/url_pill_bg.xml
 @@ -0,0 +1,6 @@
@@ -62496,7 +62496,7 @@ index 0000000000..089f0d08dd
 +</shape>
 diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
 new file mode 100755
-index 0000000000..071e42f702
+index 00000000000..071e42f702f
 --- /dev/null
 +++ b/UI/Android/src/main/res/layout/activity_main.xml
 @@ -0,0 +1,167 @@
@@ -62669,7 +62669,7 @@ index 0000000000..071e42f702
 +</FrameLayout>
 diff --git a/UI/Android/src/main/res/layout/start_page.xml b/UI/Android/src/main/res/layout/start_page.xml
 new file mode 100644
-index 0000000000..ea503e595b
+index 00000000000..ea503e595b8
 --- /dev/null
 +++ b/UI/Android/src/main/res/layout/start_page.xml
 @@ -0,0 +1,64 @@
@@ -62739,7 +62739,7 @@ index 0000000000..ea503e595b
 +</LinearLayout>
 diff --git a/UI/Android/src/main/res/layout/tab_webview.xml b/UI/Android/src/main/res/layout/tab_webview.xml
 new file mode 100644
-index 0000000000..67d1b4d953
+index 00000000000..67d1b4d9531
 --- /dev/null
 +++ b/UI/Android/src/main/res/layout/tab_webview.xml
 @@ -0,0 +1,5 @@
@@ -62750,7 +62750,7 @@ index 0000000000..67d1b4d953
 +    android:layout_height="match_parent" />
 diff --git a/UI/Android/src/main/res/mipmap-anydpi/ic_launcher.xml b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher.xml
 new file mode 100644
-index 0000000000..b3e26b4c60
+index 00000000000..b3e26b4c60c
 --- /dev/null
 +++ b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher.xml
 @@ -0,0 +1,6 @@
@@ -62762,7 +62762,7 @@ index 0000000000..b3e26b4c60
 +</adaptive-icon>
 diff --git a/UI/Android/src/main/res/mipmap-anydpi/ic_launcher_round.xml b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher_round.xml
 new file mode 100644
-index 0000000000..b3e26b4c60
+index 00000000000..b3e26b4c60c
 --- /dev/null
 +++ b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher_round.xml
 @@ -0,0 +1,6 @@
@@ -63511,7 +63511,7 @@ HcmV?d00001
 
 diff --git a/UI/Android/src/main/res/values-night/colors.xml b/UI/Android/src/main/res/values-night/colors.xml
 new file mode 100644
-index 0000000000..b131a8202b
+index 00000000000..b131a8202b1
 --- /dev/null
 +++ b/UI/Android/src/main/res/values-night/colors.xml
 @@ -0,0 +1,15 @@
@@ -63532,7 +63532,7 @@ index 0000000000..b131a8202b
 +</resources>
 diff --git a/UI/Android/src/main/res/values-night/themes.xml b/UI/Android/src/main/res/values-night/themes.xml
 new file mode 100644
-index 0000000000..b6aa60b646
+index 00000000000..b6aa60b646d
 --- /dev/null
 +++ b/UI/Android/src/main/res/values-night/themes.xml
 @@ -0,0 +1,36 @@
@@ -63574,7 +63574,7 @@ index 0000000000..b6aa60b646
 +</resources>
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
 new file mode 100755
-index 0000000000..9a90562a14
+index 00000000000..9a90562a146
 --- /dev/null
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -0,0 +1,227 @@
@@ -63807,7 +63807,7 @@ index 0000000000..9a90562a14
 +</resources>
 diff --git a/UI/Android/src/main/res/values/colors.xml b/UI/Android/src/main/res/values/colors.xml
 new file mode 100644
-index 0000000000..7fb555d5d1
+index 00000000000..7fb555d5d1b
 --- /dev/null
 +++ b/UI/Android/src/main/res/values/colors.xml
 @@ -0,0 +1,45 @@
@@ -63858,7 +63858,7 @@ index 0000000000..7fb555d5d1
 +</resources>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
 new file mode 100755
-index 0000000000..6a467c5a8b
+index 00000000000..6a467c5a8bb
 --- /dev/null
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -0,0 +1,244 @@
@@ -64108,7 +64108,7 @@ index 0000000000..6a467c5a8b
 +</resources>
 diff --git a/UI/Android/src/main/res/values/themes.xml b/UI/Android/src/main/res/values/themes.xml
 new file mode 100644
-index 0000000000..8d5f0301de
+index 00000000000..8d5f0301de3
 --- /dev/null
 +++ b/UI/Android/src/main/res/values/themes.xml
 @@ -0,0 +1,36 @@
@@ -64150,7 +64150,7 @@ index 0000000000..8d5f0301de
 +</resources>
 diff --git a/UI/Android/src/main/res/xml/backup_rules.xml b/UI/Android/src/main/res/xml/backup_rules.xml
 new file mode 100644
-index 0000000000..148c18b659
+index 00000000000..148c18b6593
 --- /dev/null
 +++ b/UI/Android/src/main/res/xml/backup_rules.xml
 @@ -0,0 +1,13 @@
@@ -64169,7 +64169,7 @@ index 0000000000..148c18b659
 +</full-backup-content>
 diff --git a/UI/Android/src/main/res/xml/data_extraction_rules.xml b/UI/Android/src/main/res/xml/data_extraction_rules.xml
 new file mode 100644
-index 0000000000..0c4f95cab9
+index 00000000000..0c4f95cab91
 --- /dev/null
 +++ b/UI/Android/src/main/res/xml/data_extraction_rules.xml
 @@ -0,0 +1,19 @@
@@ -64194,7 +64194,7 @@ index 0000000000..0c4f95cab9
 +</data-extraction-rules>
 diff --git a/UI/Android/src/main/res/xml/file_paths.xml b/UI/Android/src/main/res/xml/file_paths.xml
 new file mode 100644
-index 0000000000..765d7c7939
+index 00000000000..765d7c79395
 --- /dev/null
 +++ b/UI/Android/src/main/res/xml/file_paths.xml
 @@ -0,0 +1,6 @@
@@ -64206,7 +64206,7 @@ index 0000000000..765d7c7939
 +</paths>
 diff --git a/UI/Android/src/main/res/xml/network_security_config.xml b/UI/Android/src/main/res/xml/network_security_config.xml
 new file mode 100755
-index 0000000000..4aa0154267
+index 00000000000..4aa0154267b
 --- /dev/null
 +++ b/UI/Android/src/main/res/xml/network_security_config.xml
 @@ -0,0 +1,8 @@
@@ -64220,7 +64220,7 @@ index 0000000000..4aa0154267
 +</network-security-config>
 diff --git a/UI/Android/vcpkg_android.cmake b/UI/Android/vcpkg_android.cmake
 new file mode 100644
-index 0000000000..165e6cc584
+index 00000000000..165e6cc584b
 --- /dev/null
 +++ b/UI/Android/vcpkg_android.cmake
 @@ -0,0 +1,97 @@
@@ -64323,7 +64323,7 @@ index 0000000000..165e6cc584
 +endif(VCPKG_TARGET_ANDROID)
 diff --git a/UI/cmake/AndroidExtras.cmake b/UI/cmake/AndroidExtras.cmake
 new file mode 100644
-index 0000000000..5c8ce83250
+index 00000000000..5c8ce832501
 --- /dev/null
 +++ b/UI/cmake/AndroidExtras.cmake
 @@ -0,0 +1,26 @@
@@ -64353,6 +64353,3 @@ index 0000000000..5c8ce83250
 +add_custom_target(copy-assets COMMAND ${CMAKE_COMMAND} -E copy_if_different ladybird-assets.zip "${CMAKE_SOURCE_DIR}/UI/Android/src/main/assets/")
 +add_dependencies(copy-assets archive-assets)
 +add_dependencies(ladybird copy-assets)
--- 
-2.53.0
-

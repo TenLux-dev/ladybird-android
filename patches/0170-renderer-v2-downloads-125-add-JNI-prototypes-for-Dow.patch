@@ -1,7 +1,7 @@
 From 072471392d028653b12a8c028043694d9757aa85 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 22:10:34 +1000
-Subject: [PATCH 170/215] =?UTF-8?q?renderer=20v2:=20downloads-125=20?=
+Subject: [PATCH 170/235] =?UTF-8?q?renderer=20v2:=20downloads-125=20?=
  =?UTF-8?q?=E2=80=94=20add=20JNI=20prototypes=20for=20DownloadsRepo=20nati?=
  =?UTF-8?q?ve=20methods=20(Werror)?=
 MIME-Version: 1.0
@@ -13,7 +13,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 12 insertions(+)
 
 diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
-index 7f38ba6661..69f1505fde 100755
+index 7f38ba66615..69f1505fde1 100755
 --- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
 +++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
 @@ -717,6 +717,18 @@ static WebView::FileDownloader* android_file_downloader()
@@ -35,6 +35,3 @@ index 7f38ba6661..69f1505fde 100755
  Java_tech_tenlux_ladybird_DownloadsRepo_nativeApplyDownloadSettings(JNIEnv*, jobject, jint max_connections, jboolean split_without_validators)
  {
      if (!s_initialized || !s_application)
--- 
-2.53.0
-

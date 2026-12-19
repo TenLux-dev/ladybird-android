@@ -1,7 +1,7 @@
-From d30c35dcf81d1ccd7d14f9bb3531ece38ef4496b Mon Sep 17 00:00:00 2001
+From bd36af259dcbf18a2a30a388b050135033f7e9ab Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 16:55:49 +1000
-Subject: [PATCH 072/114] =?UTF-8?q?LibGfx:=20=D0=BD=D0=B0=D0=B9=D1=82?=
+Subject: [PATCH 072/235] =?UTF-8?q?LibGfx:=20=D0=BD=D0=B0=D0=B9=D1=82?=
  =?UTF-8?q?=D0=B8=20=D1=88=D1=80=D0=B8=D1=84=D1=82=20=D0=B4=D0=BB=D1=8F=20?=
  =?UTF-8?q?=D0=BD=D0=B5=D0=BF=D0=BE=D0=BA=D1=80=D1=8B=D1=82=D1=8B=D1=85=20?=
  =?UTF-8?q?=D0=BA=D0=BE=D0=B4=D0=BF=D0=BE=D0=B8=D0=BD=D1=82=D0=BE=D0=B2=20?=
@@ -23,7 +23,7 @@ Content-Transfer-Encoding: 8bit
  2 files changed, 82 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibGfx/Font/PathFontProvider.cpp b/Libraries/LibGfx/Font/PathFontProvider.cpp
-index 7e9dc885ae..7684ba4386 100644
+index 7e9dc885ae7..7684ba43865 100644
 --- a/Libraries/LibGfx/Font/PathFontProvider.cpp
 +++ b/Libraries/LibGfx/Font/PathFontProvider.cpp
 @@ -43,7 +43,10 @@ static u32 number_of_fonts_in_ttc(ReadonlyBytes bytes)
@@ -113,7 +113,7 @@ index 7e9dc885ae..7684ba4386 100644
  {
      auto root_or_error = Core::Resource::load_from_uri(uri);
 diff --git a/Libraries/LibGfx/Font/PathFontProvider.h b/Libraries/LibGfx/Font/PathFontProvider.h
-index 7837c99802..90064f07ea 100644
+index 7837c99802e..90064f07ea4 100644
 --- a/Libraries/LibGfx/Font/PathFontProvider.h
 +++ b/Libraries/LibGfx/Font/PathFontProvider.h
 @@ -30,6 +30,11 @@ public:
@@ -141,6 +141,3 @@ index 7837c99802..90064f07ea 100644
  };
  
  }
--- 
-2.53.0
-

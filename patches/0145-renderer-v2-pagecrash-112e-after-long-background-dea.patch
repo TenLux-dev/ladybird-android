@@ -1,7 +1,7 @@
 From bc573816b55c35c2250581ad3d451bd77b1a728f Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 15:04:41 +1000
-Subject: [PATCH 145/215] renderer v2: pagecrash-112e ? after long-background
+Subject: [PATCH 145/235] renderer v2: pagecrash-112e ? after long-background
  deaths do full restartBrowser() (fresh activity+services, tabs from session)
  instead of silent reload in half-dead process; autoRestart guard
 
@@ -10,7 +10,7 @@ Subject: [PATCH 145/215] renderer v2: pagecrash-112e ? after long-background
  1 file changed, 13 insertions(+), 22 deletions(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 3a6804d4c5..82bd68c2c3 100755
+index 3a6804d4c50..82bd68c2c30 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -1692,8 +1692,8 @@ class LadybirdActivity : AppCompatActivity() {
@@ -89,6 +89,3 @@ index 3a6804d4c5..82bd68c2c3 100755
          saveSession()
          val intent = Intent(this, LadybirdActivity::class.java).apply {
              flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
--- 
-2.53.0
-

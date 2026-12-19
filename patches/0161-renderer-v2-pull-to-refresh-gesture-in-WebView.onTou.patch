@@ -1,7 +1,7 @@
 From 019aa18144399062d4dd150d3a1431ad917b0071 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 18:23:26 +1000
-Subject: [PATCH 161/215] renderer v2: pull-to-refresh gesture in
+Subject: [PATCH 161/235] renderer v2: pull-to-refresh gesture in
  WebView.onTouchEvent (ptr-119)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 161/215] renderer v2: pull-to-refresh gesture in
  1 file changed, 236 insertions(+), 1 deletion(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index b187f12102..5b93e1f5a4 100644
+index b187f12102e..5b93e1f5a4a 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -21,7 +21,14 @@ import android.view.inputmethod.InputConnection
@@ -338,6 +338,3 @@ index b187f12102..5b93e1f5a4 100644
                  edgeSwipeConsumed = false
                  edgeSwipeCandidate = false
                  if (isSelecting) {
--- 
-2.53.0
-

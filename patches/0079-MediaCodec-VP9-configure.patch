@@ -1,7 +1,7 @@
-From 509ac3b17b2207c194be017cfde90f0f600d3e12 Mon Sep 17 00:00:00 2001
+From b2d6e7a078456f62dd5913c6c918b1908f2bbcf3 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Mon, 14 Dec 2026 03:59:14 +1000
-Subject: [PATCH 079/114] =?UTF-8?q?MediaCodec:=20=D0=B0=D0=BF=D0=BF=D0=B0?=
+Subject: [PATCH 079/235] =?UTF-8?q?MediaCodec:=20=D0=B0=D0=BF=D0=BF=D0=B0?=
  =?UTF-8?q?=D1=80=D0=B0=D1=82=D0=BD=D1=8B=D0=B9=20VP9=20=D1=87=D0=B5=D1=80?=
  =?UTF-8?q?=D0=B5=D0=B7=20=D0=BB=D0=B5=D0=BD=D0=B8=D0=B2=D1=8B=D0=B9=20con?=
  =?UTF-8?q?figure=20=D0=BF=D0=BE=20=D0=B7=D0=B0=D0=B3=D0=BE=D0=BB=D0=BE?=
@@ -28,7 +28,7 @@ H.264 по-прежнему на MediaCodec, смоук 5/5, GPU-соак без
  2 files changed, 87 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
-index 3326c8dd54..daff4da86b 100644
+index 3326c8dd546..daff4da86b8 100644
 --- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.cpp
 @@ -16,6 +16,7 @@
@@ -176,7 +176,7 @@ index 3326c8dd54..daff4da86b 100644
      // pictures that have to be taken first, and those are only freed by copying them out.
      static constexpr i64 WAIT_TIMEOUT_US = 5'000;
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
-index fc1924a19b..fba31482fe 100644
+index fc1924a19bb..fba31482fe9 100644
 --- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 @@ -115,6 +115,8 @@ private:
@@ -209,6 +209,3 @@ index fc1924a19b..fba31482fe 100644
      Optional<OutputFormat> m_output_format;
      // Pictures waiting for the caller, oldest first, and the frames they were decoded from.
      Vector<DecodedOutput> m_decoded_outputs;
--- 
-2.53.0
-

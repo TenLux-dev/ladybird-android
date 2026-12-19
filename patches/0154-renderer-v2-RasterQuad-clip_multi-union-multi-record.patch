@@ -1,7 +1,7 @@
 From 1d239d36c0b2adede943226da8a66873ffd54b4a Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 17:36:52 +1000
-Subject: [PATCH 154/215] =?UTF-8?q?renderer=20v2:=20RasterQuad=20clip=5Fmu?=
+Subject: [PATCH 154/235] =?UTF-8?q?renderer=20v2:=20RasterQuad=20clip=5Fmu?=
  =?UTF-8?q?lti=20union=20=E2=80=94=20multi-record=20runs=20with=20differin?=
  =?UTF-8?q?g=20non-intersecting=20raw=20clips=20accepted=20(effective=5Fcl?=
  =?UTF-8?q?ip=3DNone=20hull;=20per-record=20clips=20replayed);=20accepted?=
@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
  2 files changed, 163 insertions(+), 40 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 889fec6ab6..bf6941ab4f 100755
+index 889fec6ab6d..bf6941ab4fa 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -319,6 +319,11 @@ fn build_quad_plan(tree: &VisualContextTree, display_list: &DisplayListStorage)
@@ -354,7 +354,7 @@ index 889fec6ab6..bf6941ab4f 100755
          return None;
      }
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index c6a722ff90..e5732ca76b 100644
+index c6a722ff90b..e5732ca76b6 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -1185,13 +1185,19 @@ fn quadplan_agg_path(hybrid: bool, quads: usize, rejected: usize) {
@@ -381,6 +381,3 @@ index c6a722ff90..e5732ca76b 100644
              ));
          }
      }
--- 
-2.53.0
-

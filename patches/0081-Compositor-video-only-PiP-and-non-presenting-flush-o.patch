@@ -1,7 +1,7 @@
-From 545a68d00aa579869839176e7d0dea1eba0e2881 Mon Sep 17 00:00:00 2001
+From c43938aa7ebb6afeee6dd0820f8074797da92bc6 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 081/114] Compositor: video-only PiP and non-presenting flush
+Subject: [PATCH 081/235] Compositor: video-only PiP and non-presenting flush
  of canvas/nested surfaces
 
 PiP variant A: while the page layout is frozen for PiP, draw the active
@@ -28,7 +28,7 @@ at (0,0) over the page for a few frames while animating.
  10 files changed, 194 insertions(+), 12 deletions(-)
 
 diff --git a/Services/Compositor/CanvasHost.cpp b/Services/Compositor/CanvasHost.cpp
-index 64224aa003..8c9dfe1fb1 100644
+index 64224aa0039..8c9dfe1fb1d 100644
 --- a/Services/Compositor/CanvasHost.cpp
 +++ b/Services/Compositor/CanvasHost.cpp
 @@ -356,7 +356,7 @@ Gfx::ShareableBitmap CanvasHost::read_back_surface(Gfx::PaintingSurface& surface
@@ -50,7 +50,7 @@ index 64224aa003..8c9dfe1fb1 100644
      return clipped_rect.size();
  }
 diff --git a/Services/Compositor/CompositorPresentationServer.ipc b/Services/Compositor/CompositorPresentationServer.ipc
-index dc44932100..68a887cce9 100644
+index dc449321000..68a887cce9a 100644
 --- a/Services/Compositor/CompositorPresentationServer.ipc
 +++ b/Services/Compositor/CompositorPresentationServer.ipc
 @@ -9,6 +9,7 @@ endpoint CompositorPresentationServer
@@ -62,7 +62,7 @@ index dc44932100..68a887cce9 100644
      [RustReceiver] set_scrollbar_track_press_jumps(bool jumps) =|
      [RustReceiver] set_scrollbars_always_shown(bool always_shown) =|
 diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
-index 048b0f052d..9c1503c5b9 100644
+index 048b0f052d4..9c1503c5b96 100644
 --- a/Services/Compositor/CompositorState.cpp
 +++ b/Services/Compositor/CompositorState.cpp
 @@ -40,6 +40,17 @@
@@ -185,7 +185,7 @@ index 048b0f052d..9c1503c5b9 100644
  
  namespace {
 diff --git a/Services/Compositor/CompositorState.h b/Services/Compositor/CompositorState.h
-index d292aaae4f..34398390a1 100644
+index d292aaae4f4..34398390a1e 100644
 --- a/Services/Compositor/CompositorState.h
 +++ b/Services/Compositor/CompositorState.h
 @@ -19,6 +19,7 @@
@@ -219,7 +219,7 @@ index d292aaae4f..34398390a1 100644
  
      AnimatedImage* animated_image_mutable(ConnectionFromWebContent&, Compositing::ImageFrameResourceId);
 diff --git a/Services/Compositor/ConnectionFromPresentation.cpp b/Services/Compositor/ConnectionFromPresentation.cpp
-index 3df795eb85..d558e12787 100644
+index 3df795eb85b..d558e12787c 100644
 --- a/Services/Compositor/ConnectionFromPresentation.cpp
 +++ b/Services/Compositor/ConnectionFromPresentation.cpp
 @@ -42,6 +42,11 @@ ErrorOr<OwnPtr<IPC::MessageBuffer>> ConnectionFromPresentation::handle_raw(IPC::
@@ -235,7 +235,7 @@ index 3df795eb85..d558e12787 100644
  {
      Optional<Gfx::ShareableBitmap> snapshot;
 diff --git a/Services/Compositor/ConnectionFromPresentation.h b/Services/Compositor/ConnectionFromPresentation.h
-index d79d4b67f1..1fbaaf8739 100644
+index d79d4b67f11..1fbaaf8739e 100644
 --- a/Services/Compositor/ConnectionFromPresentation.h
 +++ b/Services/Compositor/ConnectionFromPresentation.h
 @@ -33,6 +33,7 @@ private:
@@ -247,7 +247,7 @@ index d79d4b67f1..1fbaaf8739 100644
      bool is_bound_to(Web::CompositorContextId) const;
  
 diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
-index 6ef4193f21..d47ad2cb6c 100644
+index 6ef4193f217..d47ad2cb6c5 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.cpp
 +++ b/Services/Compositor/DisplayListPlayerSkia.cpp
 @@ -162,6 +162,38 @@ RustFFI::FfiRasterPainter DisplayListPlayerSkia::begin_painting(Gfx::PaintingSur
@@ -302,7 +302,7 @@ index 6ef4193f21..d47ad2cb6c 100644
  
  void DisplayListPlayerSkia::flush_async(Gfx::PaintingSurface& surface, Function<void()>&& callback)
 diff --git a/Services/Compositor/DisplayListPlayerSkia.h b/Services/Compositor/DisplayListPlayerSkia.h
-index 3925d877f4..d11e90bd6f 100644
+index 3925d877f41..d11e90bd6f6 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.h
 +++ b/Services/Compositor/DisplayListPlayerSkia.h
 @@ -56,6 +56,8 @@ public:
@@ -315,7 +315,7 @@ index 3925d877f4..d11e90bd6f 100644
      static void flush(Gfx::PaintingSurface&);
      static void flush_async(Gfx::PaintingSurface&, Function<void()>&&);
 diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
-index fdb82f515d..d133d2b532 100644
+index fdb82f515df..d133d2b532e 100644
 --- a/Services/Compositor/PaintingSurface.cpp
 +++ b/Services/Compositor/PaintingSurface.cpp
 @@ -7,6 +7,7 @@
@@ -410,7 +410,7 @@ index fdb82f515d..d133d2b532 100644
  void PaintingSurface::ref() const
  {
 diff --git a/Services/Compositor/PaintingSurface.h b/Services/Compositor/PaintingSurface.h
-index 68c848c7c4..2890b41c74 100644
+index 68c848c7c4d..2890b41c74d 100644
 --- a/Services/Compositor/PaintingSurface.h
 +++ b/Services/Compositor/PaintingSurface.h
 @@ -133,6 +133,9 @@ public:
@@ -423,6 +423,3 @@ index 68c848c7c4..2890b41c74 100644
  
      void ref() const;
      void unref() const;
--- 
-2.53.0
-

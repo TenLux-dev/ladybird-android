@@ -1,7 +1,7 @@
 From 52ed491791de2ce35543fbabca04bc0e36059618 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 19:08:22 +1000
-Subject: [PATCH 213/215] audio: survive re-bind and old controller death on
+Subject: [PATCH 213/235] audio: survive re-bind and old controller death on
  per-origin swap
 
 ---
@@ -11,7 +11,7 @@ Subject: [PATCH 213/215] audio: survive re-bind and old controller death on
  3 files changed, 92 insertions(+), 12 deletions(-)
 
 diff --git a/Services/AudioServer/ControlConnection.cpp b/Services/AudioServer/ControlConnection.cpp
-index f129d5bdd2..a0938bcf87 100644
+index f129d5bdd24..a0938bcf87b 100644
 --- a/Services/AudioServer/ControlConnection.cpp
 +++ b/Services/AudioServer/ControlConnection.cpp
 @@ -4,22 +4,42 @@
@@ -60,7 +60,7 @@ index f129d5bdd2..a0938bcf87 100644
  
  Messages::AudioServerControl::ConnectNewClientResponse ControlConnection::connect_new_client(u64 tab_id)
 diff --git a/Services/AudioServer/ControlConnection.h b/Services/AudioServer/ControlConnection.h
-index 1085328997..2eae4793c2 100644
+index 10853289972..2eae4793c2f 100644
 --- a/Services/AudioServer/ControlConnection.h
 +++ b/Services/AudioServer/ControlConnection.h
 @@ -13,7 +13,7 @@
@@ -73,7 +73,7 @@ index 1085328997..2eae4793c2 100644
      : public IPC::ConnectionFromClient<AudioServerControlClientEndpoint, AudioServerControlEndpoint> {
      C_OBJECT(ControlConnection);
 diff --git a/UI/Android/src/main/cpp/AudioServerService.cpp b/UI/Android/src/main/cpp/AudioServerService.cpp
-index 1d508eb481..23f67a1b67 100644
+index 1d508eb4811..23f67a1b671 100644
 --- a/UI/Android/src/main/cpp/AudioServerService.cpp
 +++ b/UI/Android/src/main/cpp/AudioServerService.cpp
 @@ -4,6 +4,10 @@
@@ -178,6 +178,3 @@ index 1d508eb481..23f67a1b67 100644
 -    return event_loop.exec();
 +    return event_loop->exec();
  }
--- 
-2.53.0
-

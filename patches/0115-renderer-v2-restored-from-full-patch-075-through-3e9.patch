@@ -1,7 +1,7 @@
 From a1281429bd47a9ccb0cc899537e60bc6943e1298 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 06:54:26 +1000
-Subject: [PATCH 115/215] renderer v2: restored from full patch 075 (through
+Subject: [PATCH 115/235] renderer v2: restored from full patch 075 (through
  3e96670bd2)
 
 ---
@@ -34,7 +34,7 @@ Subject: [PATCH 115/215] renderer v2: restored from full patch 075 (through
  create mode 100755 Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/mod.rs b/Libraries/LibCompositing/Rust/src/display_list/mod.rs
-index bfd940ec0b..38a0320497 100644
+index bfd940ec0b7..38a03204978 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/mod.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/mod.rs
 @@ -26,6 +26,7 @@ pub mod replay;
@@ -47,7 +47,7 @@ index bfd940ec0b..38a0320497 100644
  pub mod tile_keys;
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 new file mode 100755
-index 0000000000..41bb761623
+index 00000000000..41bb761623f
 --- /dev/null
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -0,0 +1,1049 @@
@@ -1101,7 +1101,7 @@ index 0000000000..41bb761623
 +    build_quad_plan(tree, display_list).ok()
 +}
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/replay.rs b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
-index 94965365e4..02956ee55e 100644
+index 94965365e41..02956ee55e3 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/replay.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
 @@ -38,7 +38,7 @@ use libgfx_rust::filter::Filter;
@@ -1313,7 +1313,7 @@ index 94965365e4..02956ee55e 100644
              canvas: &mut ReplayCanvas<'_, Self>,
              run_index: usize,
 diff --git a/Libraries/LibCompositing/Rust/src/host/replay.rs b/Libraries/LibCompositing/Rust/src/host/replay.rs
-index 8eb87f6876..2cb35d4f69 100644
+index 8eb87f68763..2cb35d4f697 100644
 --- a/Libraries/LibCompositing/Rust/src/host/replay.rs
 +++ b/Libraries/LibCompositing/Rust/src/host/replay.rs
 @@ -10,7 +10,7 @@ use libgfx_rust::path::Path;
@@ -1418,7 +1418,7 @@ index 8eb87f6876..2cb35d4f69 100644
 +    }
  }
 diff --git a/Libraries/LibCompositing/Rust/src/lib.rs b/Libraries/LibCompositing/Rust/src/lib.rs
-index 89d82ffad9..bf2d726dae 100644
+index 89d82ffad96..bf2d726daee 100644
 --- a/Libraries/LibCompositing/Rust/src/lib.rs
 +++ b/Libraries/LibCompositing/Rust/src/lib.rs
 @@ -15,6 +15,25 @@ mod rust_panic;
@@ -1448,7 +1448,7 @@ index 89d82ffad9..bf2d726dae 100644
  #[cfg(feature = "math-stubs")]
  mod ladybird_math_stubs;
 diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
-index ab67d1463a..d657a131b6 100644
+index ab67d1463a8..d657a131b6f 100644
 --- a/Libraries/LibSandbox/Seccomp.cpp
 +++ b/Libraries/LibSandbox/Seccomp.cpp
 @@ -2237,6 +2237,17 @@ void SeccompPolicy::allow_file_descriptor_operations()
@@ -1487,7 +1487,7 @@ index ab67d1463a..d657a131b6 100644
  #endif
  #ifdef __NR_sched_setscheduler
 diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/records.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/records.rs
-index 7901c9d39a..3e9022fc29 100644
+index 7901c9d39a1..3e9022fc297 100644
 --- a/Libraries/LibWeb/Rust/src/painting/visual_context/records.rs
 +++ b/Libraries/LibWeb/Rust/src/painting/visual_context/records.rs
 @@ -69,6 +69,34 @@ pub fn publish_compositor_animations(
@@ -1526,7 +1526,7 @@ index 7901c9d39a..3e9022fc29 100644
          return FfiCompositorAnimationPublishOutcome::default();
      }
 diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
-index e5365345c4..fc8909f1f7 100644
+index e5365345c42..fc8909f1f73 100644
 --- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
 +++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
 @@ -21,6 +21,7 @@
@@ -1571,7 +1571,7 @@ index e5365345c4..fc8909f1f7 100644
              auto copy = intervals_microseconds;
              quick_sort(copy);
 diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
-index c3c4b3f010..c4c72ac23b 100644
+index c3c4b3f0102..c4c72ac23b9 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.cpp
 +++ b/Services/Compositor/DisplayListPlayerSkia.cpp
 @@ -23,6 +23,7 @@
@@ -1922,7 +1922,7 @@ index c3c4b3f010..c4c72ac23b 100644
  {
      auto& canvas = surface().canvas();
 diff --git a/Services/Compositor/DisplayListPlayerSkia.h b/Services/Compositor/DisplayListPlayerSkia.h
-index 02545244cf..46792c98e5 100644
+index 02545244cf5..46792c98e55 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.h
 +++ b/Services/Compositor/DisplayListPlayerSkia.h
 @@ -18,6 +18,7 @@
@@ -1975,7 +1975,7 @@ index 02545244cf..46792c98e5 100644
      struct RasterState;
      NonnullOwnPtr<RasterState> m_raster_state;
 diff --git a/Services/Compositor/DisplayListRasterCache.cpp b/Services/Compositor/DisplayListRasterCache.cpp
-index 2824e8f902..65701587c0 100644
+index 2824e8f9029..65701587c05 100644
 --- a/Services/Compositor/DisplayListRasterCache.cpp
 +++ b/Services/Compositor/DisplayListRasterCache.cpp
 @@ -88,6 +88,24 @@ struct DisplayListRasterCache::VideoSinkImage {
@@ -2055,7 +2055,7 @@ index 2824e8f902..65701587c0 100644
  {
      auto cached_raster = m_repeated_tile_rasters.find(tile_key);
 diff --git a/Services/Compositor/DisplayListRasterCache.h b/Services/Compositor/DisplayListRasterCache.h
-index a9b33518fc..a503d8da4a 100644
+index a9b33518fc6..a503d8da4a8 100644
 --- a/Services/Compositor/DisplayListRasterCache.h
 +++ b/Services/Compositor/DisplayListRasterCache.h
 @@ -95,6 +95,11 @@ public:
@@ -2083,7 +2083,7 @@ index a9b33518fc..a503d8da4a 100644
      size_t m_vector_image_raster_cache_bytes { 0 };
      size_t m_vector_image_raster_cache_reserved_bytes { 0 };
 diff --git a/Services/Compositor/Rust/src/core/presenting.rs b/Services/Compositor/Rust/src/core/presenting.rs
-index 3f4fba7604..d6c78eeb9f 100644
+index 3f4fba7604a..d6c78eeb9f9 100644
 --- a/Services/Compositor/Rust/src/core/presenting.rs
 +++ b/Services/Compositor/Rust/src/core/presenting.rs
 @@ -395,7 +395,8 @@ impl CompositorCore {
@@ -2155,7 +2155,7 @@ index 3f4fba7604..d6c78eeb9f 100644
              return;
          };
 diff --git a/Services/Compositor/Rust/src/lib.rs b/Services/Compositor/Rust/src/lib.rs
-index c8edeb1065..de997a1be8 100644
+index c8edeb10655..de997a1be80 100644
 --- a/Services/Compositor/Rust/src/lib.rs
 +++ b/Services/Compositor/Rust/src/lib.rs
 @@ -27,7 +27,7 @@ pub fn diag_enabled() -> bool {
@@ -2168,7 +2168,7 @@ index c8edeb1065..de997a1be8 100644
  
  pub fn diag_log(line: &str) {
 diff --git a/Services/Compositor/Rust/src/presenting/damage.rs b/Services/Compositor/Rust/src/presenting/damage.rs
-index 9a957f2cb3..00a4125861 100644
+index 9a957f2cb3f..00a41258619 100644
 --- a/Services/Compositor/Rust/src/presenting/damage.rs
 +++ b/Services/Compositor/Rust/src/presenting/damage.rs
 @@ -170,8 +170,11 @@ impl ContextPresenting {
@@ -2203,7 +2203,7 @@ index 9a957f2cb3..00a4125861 100644
              rect_in_raster_device_pixels: if repaints_everything {
                  raster_rect
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index e0862ce764..97414bdd1e 100644
+index e0862ce7640..97414bdd1e5 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -26,9 +26,13 @@ use super::{
@@ -2773,7 +2773,7 @@ index e0862ce764..97414bdd1e 100644
          // A frame that maps the raster to its pixels through a transform repaints all of them, and what effects read is
          // in the pixels of the raster.
 diff --git a/Services/Compositor/Rust/src/presenting/mod.rs b/Services/Compositor/Rust/src/presenting/mod.rs
-index 6d0869822a..1b64bd2d70 100644
+index 6d0869822a2..1b64bd2d70f 100644
 --- a/Services/Compositor/Rust/src/presenting/mod.rs
 +++ b/Services/Compositor/Rust/src/presenting/mod.rs
 @@ -310,6 +310,12 @@ pub struct ContextPresenting {
@@ -2876,7 +2876,7 @@ index 6d0869822a..1b64bd2d70 100644
          self.remember_painted_frame(
              env,
 diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
-index 08978e8fdc..e19201da1b 100644
+index 08978e8fdc5..e19201da1b0 100644
 --- a/UI/Android/src/main/AndroidManifest.xml
 +++ b/UI/Android/src/main/AndroidManifest.xml
 @@ -99,6 +99,22 @@
@@ -2903,7 +2903,7 @@ index 08978e8fdc..e19201da1b 100644
              android:name=".WebContentService"
              android:enabled="true"
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index 5703c45a8d..921d3002ed 100644
+index 5703c45a8d0..921d3002ed6 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -556,6 +556,16 @@ void WebViewImplementationNative::set_frame_target(JNIEnv* env, jobject bitmap)
@@ -2924,7 +2924,7 @@ index 5703c45a8d..921d3002ed 100644
      // до того, как Java попросит отрисовать кадр.
      if (auto frame = backing_stores().displayed_frame(); frame.has_value() && frame->shared_image_buffer && frame->bitmap_id.has_value()) {
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
-index 8a8a94c4c7..7787d5a37d 100644
+index 8a8a94c4c7b..7787d5a37d4 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 @@ -35,6 +35,8 @@ public:
@@ -2945,7 +2945,7 @@ index 8a8a94c4c7..7787d5a37d 100644
      // Снимок согласован только после копирования целого кадра.
      bool m_snapshot_valid { false };
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index 4149993c41..944796cb96 100644
+index 4149993c41d..944796cb969 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -322,6 +322,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetFrameTarget(JNIEnv* env
@@ -2966,7 +2966,7 @@ index 4149993c41..944796cb96 100644
  Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetScreenRect(JNIEnv*, jobject /* thiz */, jlong, jint, jint, jint, jint);
  
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
-index 87f978e7ca..8bd1a930f2 100755
+index 87f978e7ca1..8bd1a930f2f 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 @@ -54,6 +54,11 @@ object HelperServiceLauncher {
@@ -2991,7 +2991,7 @@ index 87f978e7ca..8bd1a930f2 100755
              connector
          )
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
-index 449facea11..c8530763aa 100644
+index 449facea113..c8530763aa3 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
 @@ -31,7 +31,7 @@ open class WebContentService : LadybirdServiceBase("WebContentService") {
@@ -3013,7 +3013,7 @@ index 449facea11..c8530763aa 100644
      }
  
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index 71454e576c..733b84c94a 100644
+index 71454e576c5..733b84c94a2 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -851,6 +851,11 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -3029,7 +3029,7 @@ index 71454e576c..733b84c94a 100644
      private var drawCount = 0L
      private var lastDrawNanos = 0L
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
-index c9e08ef714..0aa65639f2 100644
+index c9e08ef714c..0aa65639f29 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -66,6 +66,12 @@ class WebViewImplementation(private val view: WebView) {
@@ -3066,6 +3066,3 @@ index c9e08ef714..0aa65639f2 100644
  
      private external fun nativeDrawIntoBitmap(instance: Long, bitmap: Bitmap)
      private external fun nativeSetScreenRect(instance: Long, width: Int, height: Int, availableWidth: Int, availableHeight: Int)
--- 
-2.53.0
-

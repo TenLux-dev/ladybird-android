@@ -1,7 +1,7 @@
 From 274d68ed87b862540e001f36b12da9238c9fcebd Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 06:54:45 +1000
-Subject: [PATCH 119/215] =?UTF-8?q?renderer=20v2:=20RasterQuad=20part=203?=
+Subject: [PATCH 119/235] =?UTF-8?q?renderer=20v2:=20RasterQuad=20part=203?=
  =?UTF-8?q?=20=E2=80=94=20fold=20opacity<1=20into=20raster=20quads=20(099,?=
  =?UTF-8?q?=20merged=20with=20diag=20counters)?=
 MIME-Version: 1.0
@@ -18,7 +18,7 @@ Content-Transfer-Encoding: 8bit
  6 files changed, 52 insertions(+), 25 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 42a809fff4..56ddc87331 100755
+index 42a809fff47..56ddc87331c 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -593,7 +593,7 @@ fn build_quad_plan(tree: &VisualContextTree, display_list: &DisplayListStorage)
@@ -59,7 +59,7 @@ index 42a809fff4..56ddc87331 100755
  }
  pub fn single_rect_fill_content_key(display_list: &DisplayListStorage, run_index: usize) -> u64 {
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/replay.rs b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
-index 02956ee55e..861dfed817 100644
+index 02956ee55e3..861dfed8174 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/replay.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
 @@ -106,9 +106,11 @@ pub trait ReplayPainter {
@@ -94,7 +94,7 @@ index 02956ee55e..861dfed817 100644
              false
          }
 diff --git a/Libraries/LibCompositing/Rust/src/host/replay.rs b/Libraries/LibCompositing/Rust/src/host/replay.rs
-index 2cb35d4f69..5f5572c73e 100644
+index 2cb35d4f697..5f5572c73ed 100644
 --- a/Libraries/LibCompositing/Rust/src/host/replay.rs
 +++ b/Libraries/LibCompositing/Rust/src/host/replay.rs
 @@ -204,10 +204,11 @@ pub struct FfiRasterPainter {
@@ -130,7 +130,7 @@ index 2cb35d4f69..5f5572c73e 100644
          }
      }
 diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
-index d25518414c..bf92d0c619 100644
+index d25518414c7..bf92d0c619a 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.cpp
 +++ b/Services/Compositor/DisplayListPlayerSkia.cpp
 @@ -151,7 +151,7 @@ struct DisplayListPlayerSkia::PainterCallbacks {
@@ -243,7 +243,7 @@ index d25518414c..bf92d0c619 100644
  
  static bool raster_command_type_is_cacheable(DisplayListCommandType command_type)
 diff --git a/Services/Compositor/DisplayListPlayerSkia.h b/Services/Compositor/DisplayListPlayerSkia.h
-index 46792c98e5..f778773113 100644
+index 46792c98e55..f7787731139 100644
 --- a/Services/Compositor/DisplayListPlayerSkia.h
 +++ b/Services/Compositor/DisplayListPlayerSkia.h
 @@ -133,10 +133,12 @@ private:
@@ -264,7 +264,7 @@ index 46792c98e5..f778773113 100644
      void clip_path(SkPath, Gfx::WindingRule, bool anti_aliased);
  
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 121484fef3..fc1bd3da18 100644
+index 121484fef32..fc1bd3da186 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -2217,6 +2217,7 @@ impl ContextPresenting {
@@ -275,6 +275,3 @@ index 121484fef3..fc1bd3da18 100644
                                  ),
                                  7,
                              )
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
-From 82322efdd19764a0b170146e1f44323cf0d51053 Mon Sep 17 00:00:00 2001
+From f7ff4d0204828caaec2543a5932f275e11a2e496 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 01:20:43 +1000
-Subject: [PATCH 036/114] =?UTF-8?q?0.2.0:=20=D1=87=D0=B8=D1=81=D1=82=D0=B8?=
+Subject: [PATCH 036/235] =?UTF-8?q?0.2.0:=20=D1=87=D0=B8=D1=81=D1=82=D0=B8?=
  =?UTF-8?q?=D1=82=D1=8C=20=D0=BC=D0=B0=D1=80=D0=BA=D0=B5=D1=80=20GPU-?=
  =?UTF-8?q?=D0=BF=D1=80=D0=B5=D0=B7=D0=B5=D0=BD=D1=82=D0=B0=D1=86=D0=B8?=
  =?UTF-8?q?=D0=B8=20=D0=B4=D0=BE=20=D1=81=D1=82=D0=B0=D1=80=D1=82=D0=B0=20?=
@@ -18,7 +18,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 4 insertions(+), 4 deletions(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 196044b132..d9600b0ff7 100644
+index 196044b1328..d9600b0ff7f 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -169,6 +169,10 @@ class LadybirdActivity : AppCompatActivity() {
@@ -43,6 +43,3 @@ index 196044b132..d9600b0ff7 100644
          // Отдельный флаг: swapchain-презентация ещё в разработке (падает на teardown),
          // поэтому не включаем её вместе с рабочим GPU-режимом.
          // Zero-copy презентация включена по умолчанию: без неё GPU-кадр пришлось бы
--- 
-2.53.0
-

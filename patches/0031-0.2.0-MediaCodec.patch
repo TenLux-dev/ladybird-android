@@ -1,7 +1,7 @@
-From dce617b5d6ab77a67f56f0755d3b32ad1e5b50a1 Mon Sep 17 00:00:00 2001
+From 7beabfcc7173e308bdb63040ea6fd1b163c04995 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 22:25:00 +1000
-Subject: [PATCH 031/114] =?UTF-8?q?0.2.0:=20=D0=BC=D0=B5=D0=B4=D0=B8=D0=B0?=
+Subject: [PATCH 031/235] =?UTF-8?q?0.2.0:=20=D0=BC=D0=B5=D0=B4=D0=B8=D0=B0?=
  =?UTF-8?q?-=D0=BF=D1=83=D1=82=D1=8C=20=E2=80=94=20MediaCodec=20=D0=B2?=
  =?UTF-8?q?=D0=BE=D0=B7=D0=B2=D1=80=D0=B0=D1=89=D1=91=D0=BD=20=D0=B2=20?=
  =?UTF-8?q?=D1=80=D0=B5=D0=B3=D0=B8=D1=81=D1=82=D1=80=D0=B0=D1=86=D0=B8?=
@@ -26,7 +26,7 @@ Content-Transfer-Encoding: 8bit
  3 files changed, 43 insertions(+), 16 deletions(-)
 
 diff --git a/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp b/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
-index 4e4ec33627..0e04b0b39a 100644
+index 4e4ec33627d..0e04b0b39aa 100644
 --- a/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
 +++ b/Libraries/LibMediaCodecs/AudioDecoderRegistry.cpp
 @@ -4,6 +4,7 @@
@@ -79,7 +79,7 @@ index 4e4ec33627..0e04b0b39a 100644
  
  }
 diff --git a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
-index 0fc93c5b9b..89abe51277 100644
+index 0fc93c5b9ba..89abe512775 100644
 --- a/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
 +++ b/Libraries/LibMediaCodecs/VideoDecoderRegistry.cpp
 @@ -4,11 +4,19 @@
@@ -158,7 +158,7 @@ index 0fc93c5b9b..89abe51277 100644
  
  DecoderErrorOr<NonnullOwnPtr<VideoDecoder>> create_video_decoder_at(ParsedCodec const& codec, ReadonlyBytes codec_initialization_data, VideoDecoderSelection selection)
 diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
-index 67f0af33c4..013d699d5f 100644
+index 67f0af33c40..013d699d5f9 100644
 --- a/UI/Android/src/main/cpp/MediaServerService.cpp
 +++ b/UI/Android/src/main/cpp/MediaServerService.cpp
 @@ -35,11 +35,13 @@ ErrorOr<int> service_main(int ipc_socket)
@@ -187,6 +187,3 @@ index 67f0af33c4..013d699d5f 100644
 -}
 +}
 \ No newline at end of file
--- 
-2.53.0
-

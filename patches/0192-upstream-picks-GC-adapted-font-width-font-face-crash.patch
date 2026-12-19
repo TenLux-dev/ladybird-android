@@ -1,7 +1,7 @@
 From 89dc96c8d1f2c5c53f1a0227ca5589f7173456c5 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 05:22:51 +1000
-Subject: [PATCH 192/215] upstream picks (GC-adapted): font-width @font-face
+Subject: [PATCH 192/235] upstream picks (GC-adapted): font-width @font-face
  crash (2b13d4b3e6b), Compositor crash-loop counting with stable uptime reset
  (cdb26a1270b); password bullets (713f00a99e) and sensitive fields
  (0bc82fb340) already in HEAD
@@ -14,7 +14,7 @@ Subject: [PATCH 192/215] upstream picks (GC-adapted): font-width @font-face
  4 files changed, 124 insertions(+)
 
 diff --git a/Libraries/LibWeb/CSS/FontFace.cpp b/Libraries/LibWeb/CSS/FontFace.cpp
-index f3d75606d8..bf26b6b892 100644
+index f3d75606d8a..bf26b6b892e 100644
 --- a/Libraries/LibWeb/CSS/FontFace.cpp
 +++ b/Libraries/LibWeb/CSS/FontFace.cpp
 @@ -170,6 +170,21 @@ static int compute_width(StyleValue const& value)
@@ -48,7 +48,7 @@ index f3d75606d8..bf26b6b892 100644
      case DescriptorID::UnicodeRange: {
          text = serialize_style_value_to_utf16(value);
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index 6f2317aa86..45b5c07148 100644
+index 6f2317aa86a..45b5c071489 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
 @@ -2305,6 +2305,7 @@ PlatformFeatures::ProcessFeatures Application::platform_features_for(FeatureProc
@@ -72,7 +72,7 @@ index 6f2317aa86..45b5c07148 100644
      // the probe reports. It only counts as a crash if the probe leaves it with the same features.
      if (counts_as_crash && m_system_probe && !m_system_probe->has_finished()) {
 diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
-index 295162e8e6..3b6edec617 100755
+index 295162e8e65..3b6edec6179 100755
 --- a/Libraries/LibWebView/Application.h
 +++ b/Libraries/LibWebView/Application.h
 @@ -296,6 +296,7 @@ public:
@@ -93,7 +93,7 @@ index 295162e8e6..3b6edec617 100755
      bool m_compositor_relaunch_is_planned { false };
      RefPtr<Core::Timer> m_compositor_relaunch_timer;
 diff --git a/Tests/LibWebView/TestCompositorRelaunchFailure.cpp b/Tests/LibWebView/TestCompositorRelaunchFailure.cpp
-index 137d0080e9..508333c9f7 100644
+index 137d0080e94..508333c9f7a 100644
 --- a/Tests/LibWebView/TestCompositorRelaunchFailure.cpp
 +++ b/Tests/LibWebView/TestCompositorRelaunchFailure.cpp
 @@ -37,3 +37,102 @@ TEST_CASE(a_compositor_that_cannot_be_relaunched_at_once_is_relaunched_later)
@@ -199,6 +199,3 @@ index 137d0080e9..508333c9f7 100644
 +    Core::EventLoop::current().spin_until([&] { return loads_finished > loads_before_reload && !view->crash_overlay_active(); });
 +}
 +#endif
--- 
-2.53.0
-

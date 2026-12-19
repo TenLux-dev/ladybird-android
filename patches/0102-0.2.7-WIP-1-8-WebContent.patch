@@ -1,7 +1,7 @@
-From 0ab8de9077456b2e13c2b0516c79a93c7b1b3e13 Mon Sep 17 00:00:00 2001
+From 116c6aad1eca634ffb05b2135a8209a1ba872689 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 23:01:15 +1000
-Subject: [PATCH 102/114] =?UTF-8?q?0.2.7=20WIP=20(=D0=B8=D0=B7=D0=BE=D0=BB?=
+Subject: [PATCH 102/235] =?UTF-8?q?0.2.7=20WIP=20(=D0=B8=D0=B7=D0=BE=D0=BB?=
  =?UTF-8?q?=D1=8F=D1=86=D0=B8=D1=8F-1):=20=D0=BF=D1=83=D0=BB=20=D0=B8?=
  =?UTF-8?q?=D0=B7=208=20WebContent-=D1=81=D0=BB=D0=BE=D1=82=D0=BE=D0=B2=20?=
  =?UTF-8?q?=D1=81=20=D0=B2=D1=8B=D0=B4=D0=B0=D1=87=D0=B5=D0=B9=20=D1=81?=
@@ -26,7 +26,7 @@ Content-Transfer-Encoding: 8bit
  4 files changed, 66 insertions(+), 11 deletions(-)
 
 diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
-index 513c07f6d8..08978e8fdc 100644
+index 513c07f6d89..08978e8fdc5 100644
 --- a/UI/Android/src/main/AndroidManifest.xml
 +++ b/UI/Android/src/main/AndroidManifest.xml
 @@ -115,6 +115,31 @@
@@ -62,7 +62,7 @@ index 513c07f6d8..08978e8fdc 100644
              android:name=".RequestServerService"
              android:enabled="true"
 diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
-index ee22518f6e..e9acad99f5 100755
+index ee22518f6e0..e9acad99f5a 100755
 --- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 +++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 @@ -37,8 +37,30 @@ static ByteString s_last_launched_service_name;
@@ -119,7 +119,7 @@ index ee22518f6e..e9acad99f5 100755
      case WebView::ProcessType::RequestServer:
          return "RequestServer";
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
-index fe46b20ff2..87f978e7ca 100755
+index fe46b20ff20..87f978e7ca1 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 @@ -34,6 +34,11 @@ object HelperServiceLauncher {
@@ -135,7 +135,7 @@ index fe46b20ff2..87f978e7ca 100755
              "ImageDecoder" -> ImageDecoderService::class.java
              "Compositor" -> CompositorService::class.java
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
-index ac14830651..449facea11 100644
+index ac14830651e..449facea113 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
 @@ -66,3 +66,13 @@ open class WebContentService : LadybirdServiceBase("WebContentService") {
@@ -152,6 +152,3 @@ index ac14830651..449facea11 100644
 +class WebContentServiceAlt6 : WebContentService()
 +
 +class WebContentServiceAlt7 : WebContentService()
--- 
-2.53.0
-

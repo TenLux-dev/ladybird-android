@@ -1,0 +1,717 @@
+From d9423bdb87e502ed9aa066eda955b1788d837d29 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 22:46:06 +1000
+Subject: [PATCH 234/235] =?UTF-8?q?dev(183):=20WC-FRAMECOST=20=E2=80=94=20?=
+ =?UTF-8?q?where=20WebContent=20main=20spends=20the=20rendering=20update?=
+ =?UTF-8?q?=20(wc-framecost.flag)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Gated on files/wc-framecost.flag (off by default), warnln every 60 updates:
+- EventLoop.cpp: WC-FRAMECOST — gap/update plus phases: anim (steps 11-13), raf (step 14),
+  style/layout, finish, resume, after, paint, and the AFTER sub-phases (clock plan, play tasks,
+  step 19, paint timing, canvas prep, ...).
+- Document.cpp: WC-FRAMECOST-DOC — sub-phases of update_animations_and_send_events
+  (timelines, queue_events, remove_replaced, dispatch_events, frame_pump).
+- ClockPlan.cpp: WC-FRAMECOST-PLAN — seal_clock_plan split (animation collect, hover collect,
+  Rust render_state_seal_clock_plan) and a dev knob files/hover-lane-off.flag to turn the hover
+  lane off for measurement only (default unchanged, LIBWEB_HOVER_LANE still honoured).
+
+Findings on cssanim?n=600, 6 stores, presented 120 fps: WebContent update avg 2.5 ms:
+seal_clock_plan 1.26-1.47 ms (hover collect 0.80-0.93 + Rust hover seal 0.38-0.39, animation
+plan loop 6 us), animations frame_pump 0.57-0.63 ms, queue_events 0.26-0.27, paint 0.47-0.97
+when the flight resumes, rAF JS ~50 us, style/layout ~40-65 us. With hover-lane-off.flag the
+update drops to 1.31-1.33 ms (clock plan 94-168 us) but rAF HUD only 112 -> 114 at the same
+120.0-120.4 presented: rAF cadence is limited elsewhere (compositor tick ~7 ms, WSI present).
+---
+ Libraries/LibWeb/DOM/Document.cpp             | 104 +++++++-
+ Libraries/LibWeb/HTML/EventLoop/ClockPlan.cpp |  44 ++++
+ Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp | 230 +++++++++++++++---
+ 3 files changed, 344 insertions(+), 34 deletions(-)
+
+diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
+index 84721b3ef70..a4659ec76dc 100644
+--- a/Libraries/LibWeb/DOM/Document.cpp
++++ b/Libraries/LibWeb/DOM/Document.cpp
+@@ -95,6 +95,7 @@
+ #include <LibWeb/DOM/CommitMessages.h>
+ #include <LibWeb/DOM/CustomEvent.h>
+ #include <LibWeb/DOM/DOMImplementation.h>
++#include <unistd.h>
+ #include <LibWeb/DOM/Document.h>
+ #include <LibWeb/HTML/WC6MS.h>
+ #include <LibWeb/DOM/DocumentFragment.h>
+@@ -281,6 +282,83 @@
+ #include <LibWebCommon/WebDriver/UserPrompt.h>
+ #include <LibWebCommon/WebView/AccessibilityNodeData.h>
+ 
++
++// WC-FRAMECOST-DOC (dev, perf120-183; gated on files/wc-framecost.flag): sub-phases of
++// Document::update_animations_and_send_events, which the rendering update runs for every document each frame.
++namespace Web::HTML::WCPerf183Doc {
++
++enum Kind : size_t { TIMELINES = 0, QUEUE_EVENTS, REMOVE_REPLACED, DISPATCH_EVENTS, FRAME_PUMP, COUNT };
++
++struct Totals {
++    u64 calls = 0;
++    u64 total_us = 0;
++    u64 sums[COUNT] {};
++};
++
++inline Totals& totals()
++{
++    static Totals totals;
++    return totals;
++}
++
++inline bool enabled()
++{
++    static int enabled = -1;
++    if (enabled < 0)
++        enabled = ::access("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/wc-framecost.flag", F_OK) == 0 ? 1 : 0;
++    return enabled == 1;
++}
++
++inline u64 now_us()
++{
++    return static_cast<u64>(HighResolutionTime::unsafe_shared_current_time() * 1000.0);
++}
++
++struct Scope {
++    Kind kind { COUNT };
++    u64 start { 0 };
++    bool on { false };
++    explicit Scope(Kind kind)
++        : kind(kind)
++    {
++        on = enabled();
++        if (on)
++            start = now_us();
++    }
++    ~Scope()
++    {
++        if (on)
++            totals().sums[kind] += now_us() - start;
++    }
++};
++
++struct CallScope {
++    u64 start { 0 };
++    bool on { false };
++    CallScope()
++    {
++        on = enabled();
++        if (on)
++            start = now_us();
++    }
++    ~CallScope()
++    {
++        if (!on)
++            return;
++        auto& t = totals();
++        t.total_us += now_us() - start;
++        if (++t.calls % 60 != 0)
++            return;
++        warnln("WC-FRAMECOST-DOC: n=60 total_us={} timelines_us={} queue_events_us={} remove_replaced_us={} dispatch_events_us={} frame_pump_us={}",
++            t.total_us / 60, t.sums[TIMELINES] / 60, t.sums[QUEUE_EVENTS] / 60, t.sums[REMOVE_REPLACED] / 60, t.sums[DISPATCH_EVENTS] / 60, t.sums[FRAME_PUMP] / 60);
++        t.total_us = 0;
++        for (auto& sum : t.sums)
++            sum = 0;
++    }
++};
++
++}
++
+ namespace Web::DOM {
+ 
+ // What dispatching the events of the pending animation event queue of a document asks of the document.
+@@ -9004,6 +9082,7 @@ void Document::prepare_to_observe_css_animation_events()
+ // https://www.w3.org/TR/web-animations-1/#update-animations-and-send-events
+ void Document::update_animations_and_send_events(double timestamp)
+ {
++    ::Web::HTML::WCPerf183Doc::CallScope wc_doc_update_scope;
+     m_last_animation_frame_timestamp = timestamp;
+ 
+     // AD-HOC: Take the motion paths of animateMotion elements from the elements their mpath children refer to. See
+@@ -9023,7 +9102,10 @@ void Document::update_animations_and_send_events(double timestamp)
+                 .keep_alive = Animations::keep_animation_alive_in,
+                 .perform = Animations::web_animation_perform_host_effect,
+             };
+-            Animations::RustFFI::animations_document_update_timelines(m_animations, Animations::RustFFI::FfiTimelinesUpdate::All, timestamp, &timelines_host);
++            {
++                ::Web::HTML::WCPerf183Doc::Scope wc_timelines_scope(::Web::HTML::WCPerf183Doc::TIMELINES);
++                Animations::RustFFI::animations_document_update_timelines(m_animations, Animations::RustFFI::FfiTimelinesUpdate::All, timestamp, &timelines_host);
++            }
+         }
+ 
+         // NB: We dispatch events for all animations regardless of whether they have a timeline. The core queues the events
+@@ -9038,12 +9120,18 @@ void Document::update_animations_and_send_events(double timestamp)
+             .perform = Animations::web_animation_perform_host_effect,
+         };
+         auto provisional = m_style_stabilization_epoch_depth > 0;
+-        auto queued = Animations::RustFFI::animations_document_animations_queue_events(m_animations, provisional, &host);
++        auto queued = [&] {
++            ::Web::HTML::WCPerf183Doc::Scope wc_queue_events_scope(::Web::HTML::WCPerf183Doc::QUEUE_EVENTS);
++            return Animations::RustFFI::animations_document_animations_queue_events(m_animations, provisional, &host);
++        }();
+         for (; queued > 0; --queued)
+             HTML::note_rendering_trace_event(provisional ? "provisional animation events"sv : "animation events committed"sv);
+ 
+         // 2. Remove replaced animations for doc.
+-        remove_replaced_animations();
++        {
++            ::Web::HTML::WCPerf183Doc::Scope wc_remove_replaced_scope(::Web::HTML::WCPerf183Doc::REMOVE_REPLACED);
++            remove_replaced_animations();
++        }
+ 
+         // 3. Perform a microtask checkpoint.
+         // NB: This is executed by the destructor of the TemporaryExecutionContext above.
+@@ -9063,7 +9151,10 @@ void Document::update_animations_and_send_events(double timestamp)
+         .dispatch_at_element = [](void*, void* element, void* event) { static_cast<Element*>(element)->dispatch_event(*static_cast<Event*>(event)); },
+         .dispatch_time_event = [](void*, Animations::RustFFI::AnimationCell const* animation, Animations::RustFFI::FfiPendingAnimationEvent const* event) { static_cast<SVG::SVGAnimationElement*>(Animations::RustFFI::animations_smil_animation_element(animation))->dispatch_pending_time_event(*event); },
+     };
+-    web_animation_dispatch_pending_animation_events(this, m_animations, Animations::compare_elements_in_tree_order_for_composite_order, &host);
++    {
++        ::Web::HTML::WCPerf183Doc::Scope wc_dispatch_events_scope(::Web::HTML::WCPerf183Doc::DISPATCH_EVENTS);
++        web_animation_dispatch_pending_animation_events(this, m_animations, Animations::compare_elements_in_tree_order_for_composite_order, &host);
++    }
+ 
+     // AD-HOC: Nothing else re-requests a rendering update while time-driven animations are running, since
+     //         Document::set_needs_animated_style_update() only requests a frame when its flag flips from
+@@ -9071,7 +9162,10 @@ void Document::update_animations_and_send_events(double timestamp)
+     //         Without this, animations only advance when unrelated tasks happen to schedule rendering
+     //         updates. Keep the frame pump going as long as some animation attached to a monotonically
+     //         increasing timeline needs main-thread painting or observable animation events.
+-    auto pump = Animations::RustFFI::animations_document_animations_frame_pump(m_animations);
++    auto pump = [&] {
++        ::Web::HTML::WCPerf183Doc::Scope wc_frame_pump_scope(::Web::HTML::WCPerf183Doc::FRAME_PUMP);
++        return Animations::RustFFI::animations_document_animations_frame_pump(m_animations);
++    }();
+     if (pump.wakeup_delay.has_value)
+         schedule_compositor_animation_wakeup(pump.wakeup_delay.value);
+     if (!pump.request_frame)
+diff --git a/Libraries/LibWeb/HTML/EventLoop/ClockPlan.cpp b/Libraries/LibWeb/HTML/EventLoop/ClockPlan.cpp
+index 89c805a6c0f..7b15bb12b56 100644
+--- a/Libraries/LibWeb/HTML/EventLoop/ClockPlan.cpp
++++ b/Libraries/LibWeb/HTML/EventLoop/ClockPlan.cpp
+@@ -4,6 +4,8 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <time.h>
++#include <unistd.h>
+ #include <AK/HashTable.h>
+ #include <AK/Math.h>
+ #include <LibWeb/Animations/AnimationEffect.h>
+@@ -28,6 +30,22 @@
+ 
+ namespace Web::HTML {
+ 
++// WC-FRAMECOST-PLAN (dev, perf120-183; gated on files/wc-framecost.flag): split of seal_clock_plan.
++static bool wc_framecost_enabled()
++{
++    static int enabled = -1;
++    if (enabled < 0)
++        enabled = ::access("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/wc-framecost.flag", F_OK) == 0 ? 1 : 0;
++    return enabled == 1;
++}
++
++static u64 wc_now_us()
++{
++    timespec ts {};
++    clock_gettime(CLOCK_MONOTONIC, &ts);
++    return static_cast<u64>(ts.tv_sec) * 1'000'000ULL + static_cast<u64>(ts.tv_nsec) / 1000;
++}
++
+ // Whether the keyframes of `effect` animate a property a clock tick cannot sample: a custom property, or one that changes
+ // the layout tree's shape or what the main thread observes of an element's box.
+ static bool animates_what_a_tick_cannot(Animations::EffectRef const& effect)
+@@ -89,6 +107,9 @@ static bool runs_on_compositor(Animations::EffectRef const& effect)
+ bool hover_lane_is_enabled()
+ {
+     static bool const enabled = [] {
++        // perf120-183 dev measurement knob: files/hover-lane-off.flag turns the hover lane off without changing the env.
++        if (::access("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/hover-lane-off.flag", F_OK) == 0)
++            return false;
+         auto value = getenv("LIBWEB_HOVER_LANE");
+         return !value || StringView { value, strlen(value) } != "0"sv;
+     }();
+@@ -204,7 +225,11 @@ bool seal_clock_plan(DOM::Document& document, bool may_plan, u64 update_serial)
+             elements.remove_all_matching([&](auto element) { return held_elements.contains(element); });
+             return !elements.is_empty();
+         };
++        bool const wc_on = wc_framecost_enabled();
++        u64 const wc_plan_start = wc_on ? wc_now_us() : 0;
+         bool const animates = plan();
++        u64 const wc_plan_us = wc_on ? wc_now_us() - wc_plan_start : 0;
++        u64 const wc_hover_start = wc_on ? wc_now_us() : 0;
+         if (!animates) {
+             elements.clear();
+             last_end = -AK::Infinity<double>;
+@@ -273,9 +298,28 @@ bool seal_clock_plan(DOM::Document& document, bool may_plan, u64 update_serial)
+                 },
+             };
+         }
++        u64 const wc_hover_us = wc_on ? wc_now_us() - wc_hover_start : 0;
+         if (animates || hover.has_value()) {
+             auto time_origin = document.relevant_settings_object().time_origin();
++            u64 const wc_rust_start = wc_on ? wc_now_us() : 0;
+             Layout::RustFFI::render_state_seal_clock_plan(arena->host(), read, elements.data(), elements.size(), time_origin, last_end, scroll_timelines.data(), scroll_timelines.size(), hover.has_value() ? &*hover : nullptr, update_serial);
++            if (wc_on) {
++                static u64 s_calls = 0;
++                static u64 s_plan = 0;
++                static u64 s_hover_collect = 0;
++                static u64 s_rust = 0;
++                s_calls++;
++                s_plan += wc_plan_us;
++                s_hover_collect += wc_hover_us;
++                s_rust += wc_now_us() - wc_rust_start;
++                if (s_calls % 60 == 0) {
++                    warnln("WC-FRAMECOST-PLAN: n=60 collect_us={} hover_collect_us={} rust_seal_us={} effect_timings={} elements={}",
++                        s_plan / 60, s_hover_collect / 60, s_rust / 60, effect_timings.size(), elements.size());
++                    s_plan = 0;
++                    s_hover_collect = 0;
++                    s_rust = 0;
++                }
++            }
+             return true;
+         }
+     }
+diff --git a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
+index cf599ff053d..15071ff1e6f 100644
+--- a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
++++ b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
+@@ -5,6 +5,7 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
++#include <unistd.h>
+ #include <AK/AnyOf.h>
+ #include <AK/Debug.h>
+ #include <AK/JsonObject.h>
+@@ -104,6 +105,108 @@ void Web::HTML::WC6MS::report_if_due()
+ 
+ namespace Web::HTML {
+ 
++// WC-FRAMECOST (dev, perf120-183; gated on files/wc-framecost.flag): where the WebContent main thread spends the
++// rendering update of a 120 Hz page. Single-threaded: the event loop's main thread owns all the counters.
++namespace WCPerf183 {
++
++enum Kind : size_t {
++    ANIM = 0,       // steps 11-13: update animations, marquee, fullscreen, video frame callbacks
++    RAF,            // step 14: animation frame callbacks
++    STYLE,          // update_style_and_layout_for_rendering (includes UPDATE_LAYOUT and AFTER inside RESUME)
++    UPDATE_LAYOUT,  // the document.update_layout() call inside STYLE
++    AFTER,          // update_the_rendering_after_style_and_layout (includes PAINT)
++    PAINT,          // paint_next_frame_if_needed inside AFTER
++    FINISH,         // finish_rendering_update
++    RESUME,         // resume_rendering_update_in_flight
++    ENDED,          // finish_ended_rendering_update_in_flight
++    // sub-phases of AFTER (update_the_rendering_after_style_and_layout)
++    PLAY_TASKS, FOCUS_TRANS, STEP19, MEDIA_SYNC, PAINT_TIMING, EVENT_TIMING,
++    CANVAS_PREP, CONTAINERS, TOP_LAYER, CSS_IMAGES, FONTFACE, CLOCK_PLAN,
++    // prologue and steps 7-10 of update_the_rendering
++    CLOCK_TAKE, PRE11,
++    COUNT,
++};
++
++struct Totals {
++    u64 updates = 0;
++    u64 gap_us = 0;
++    u64 total_us = 0;
++    u64 sums[COUNT] {};
++    u64 last_start_us = 0;
++};
++
++inline Totals& totals()
++{
++    static Totals totals;
++    return totals;
++}
++
++inline bool enabled()
++{
++    static int enabled = -1;
++    if (enabled < 0)
++        enabled = ::access("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/wc-framecost.flag", F_OK) == 0 ? 1 : 0;
++    return enabled == 1;
++}
++
++inline u64 now_us()
++{
++    return static_cast<u64>(Web::HighResolutionTime::unsafe_shared_current_time() * 1000.0);
++}
++
++struct Scope {
++    Kind kind { COUNT };
++    u64 start { 0 };
++    bool on { false };
++    explicit Scope(Kind kind)
++        : kind(kind)
++    {
++        on = enabled();
++        if (on)
++            start = now_us();
++    }
++    ~Scope()
++    {
++        if (on)
++            totals().sums[kind] += now_us() - start;
++    }
++};
++
++struct UpdateScope {
++    u64 start { 0 };
++    bool on { false };
++    UpdateScope()
++    {
++        on = enabled();
++        if (on)
++            start = now_us();
++    }
++    ~UpdateScope()
++    {
++        if (!on)
++            return;
++        auto& t = totals();
++        auto now = now_us();
++        if (t.last_start_us != 0 && now > t.last_start_us)
++            t.gap_us += start - t.last_start_us;
++        t.last_start_us = start;
++        t.total_us += now - start;
++        if (++t.updates % 60 != 0)
++            return;
++        warnln("WC-FRAMECOST: n=60 gap_us={} update_us={} anim_us={} raf_us={} style_us={} update_layout_us={} after_us={} paint_us={} finish_us={} resume_us={} ended_us={} play_us={} focus_trans_us={} step19_us={} media_sync_us={} paint_timing_us={} event_timing_us={} canvas_prep_us={} containers_us={} top_layer_us={} css_images_us={} fontface_us={} clock_plan_us={} clock_take_us={} pre11_us={}",
++            t.gap_us / 60, t.total_us / 60, t.sums[ANIM] / 60, t.sums[RAF] / 60, t.sums[STYLE] / 60, t.sums[UPDATE_LAYOUT] / 60, t.sums[AFTER] / 60, t.sums[PAINT] / 60, t.sums[FINISH] / 60, t.sums[RESUME] / 60, t.sums[ENDED] / 60,
++            t.sums[PLAY_TASKS] / 60, t.sums[FOCUS_TRANS] / 60, t.sums[STEP19] / 60, t.sums[MEDIA_SYNC] / 60, t.sums[PAINT_TIMING] / 60, t.sums[EVENT_TIMING] / 60, t.sums[CANVAS_PREP] / 60, t.sums[CONTAINERS] / 60, t.sums[TOP_LAYER] / 60, t.sums[CSS_IMAGES] / 60, t.sums[FONTFACE] / 60, t.sums[CLOCK_PLAN] / 60, t.sums[CLOCK_TAKE] / 60, t.sums[PRE11] / 60);
++        t.gap_us = 0;
++        t.total_us = 0;
++        for (auto& sum : t.sums)
++            sum = 0;
++        t.last_start_us = 0;
++    }
++};
++
++}
++
++
+ GC_DEFINE_ALLOCATOR(EventLoop);
+ 
+ EventLoop::EventLoop(Type type)
+@@ -1059,6 +1162,7 @@ void EventLoop::queue_task_to_process_input_events()
+ // https://html.spec.whatwg.org/multipage/webappapis.html#update-the-rendering
+ void EventLoop::update_the_rendering()
+ {
++    WCPerf183::UpdateScope wc_update_scope;
+     VERIFY(!m_running_rendering_task);
+     m_running_rendering_task = true;
+     for (auto const& page : pages_of_local_roots())
+@@ -1076,7 +1180,10 @@ void EventLoop::update_the_rendering()
+         && !let_layout_of_rendering_update_fly())
+         finish_rendering_update_in_flight();
+ 
+-    auto documents_with_lanes = take_clock_lanes_and_input_events_in(m_rendering_update_serial);
++    auto documents_with_lanes = [&] {
++        WCPerf183::Scope wc_clock_take_scope(WCPerf183::CLOCK_TAKE);
++        return take_clock_lanes_and_input_events_in(m_rendering_update_serial);
++    }();
+ 
+     // 1. Let frameTimestamp be eventLoop's last render opportunity time.
+     auto frame_timestamp = m_last_render_opportunity_time;
+@@ -1119,6 +1226,8 @@ void EventLoop::update_the_rendering()
+ 
+     // FIXME: 6. For each doc of docs, reveal doc.
+ 
++    {
++        WCPerf183::Scope wc_pre11_scope(WCPerf183::PRE11);
+     // 7. For each doc of docs, flush autofocus candidates for doc if its node navigable is a top-level traversable.
+     for (auto& document : docs) {
+         auto navigable = document->navigable();
+@@ -1149,34 +1258,41 @@ void EventLoop::update_the_rendering()
+     for (auto& document : docs) {
+         document->evaluate_media_queries_and_report_changes();
+     }
++    }
+ 
+-    // 11. For each doc of docs, update animations and send events for doc, passing in relative high resolution time given frameTimestamp and doc's relevant global object as the timestamp [WEBANIMATIONS]
+-    for (auto& document : docs) {
+-        document->update_animations_and_send_events(relative_frame_timestamp_for(*document));
+-    };
++    {
++        WCPerf183::Scope wc_anim_scope(WCPerf183::ANIM);
++        // 11. For each doc of docs, update animations and send events for doc, passing in relative high resolution time given frameTimestamp and doc's relevant global object as the timestamp [WEBANIMATIONS]
++        for (auto& document : docs) {
++            document->update_animations_and_send_events(relative_frame_timestamp_for(*document));
++        };
+ 
+-    // AD-HOC: Marquee elements move their contents in each rendering update, as animations do.
+-    for (auto& document : docs)
+-        document->run_marquee_frames(relative_frame_timestamp_for(*document));
++        // AD-HOC: Marquee elements move their contents in each rendering update, as animations do.
++        for (auto& document : docs)
++            document->run_marquee_frames(relative_frame_timestamp_for(*document));
+ 
+-    // 12. For each doc of docs, run the fullscreen steps for doc. [FULLSCREEN]
+-    for (auto& document : docs) {
+-        document->run_fullscreen_steps();
+-    }
++        // 12. For each doc of docs, run the fullscreen steps for doc. [FULLSCREEN]
++        for (auto& document : docs) {
++            document->run_fullscreen_steps();
++        }
+ 
+-    // FIXME: 13. For each doc of docs, if the user agent detects that the backing storage associated with a CanvasRenderingContext2D or an OffscreenCanvasRenderingContext2D, context, has been lost, then it must run the context lost steps for each such context:
++        // FIXME: 13. For each doc of docs, if the user agent detects that the backing storage associated with a CanvasRenderingContext2D or an OffscreenCanvasRenderingContext2D, context, has been lost, then it must run the context lost steps for each such context:
+ 
+-    // https://wicg.github.io/video-rvfc/#video-rvfc-rendering-step
+-    // For each fully active Document in docs, for each associated video element for that Document, run the video
+-    // frame request callbacks passing now as the timestamp.
+-    for (auto& document : docs)
+-        document->run_the_video_frame_request_callbacks(relative_frame_timestamp_for(*document));
++        // https://wicg.github.io/video-rvfc/#video-rvfc-rendering-step
++        // For each fully active Document in docs, for each associated video element for that Document, run the video
++        // frame request callbacks passing now as the timestamp.
++        for (auto& document : docs)
++            document->run_the_video_frame_request_callbacks(relative_frame_timestamp_for(*document));
++    }
+ 
+     // 14. For each doc of docs, run the animation frame callbacks for doc, passing in the relative high resolution time given frameTimestamp and doc's relevant global object as the timestamp.
+-    for (auto& document : docs) {
+-        auto now = relative_frame_timestamp_for(*document);
+-        run_animation_frame_callbacks(*document, now);
+-        document->window()->animation_frame_callback_driver().run_after_callbacks(now);
++    {
++        WCPerf183::Scope wc_raf_scope(WCPerf183::RAF);
++        for (auto& document : docs) {
++            auto now = relative_frame_timestamp_for(*document);
++            run_animation_frame_callbacks(*document, now);
++            document->window()->animation_frame_callback_driver().run_after_callbacks(now);
++        }
+     }
+ 
+     // AD-HOC: Captures in this update's video frame and animation frame callbacks draw the frame that the video frame
+@@ -1228,16 +1344,25 @@ void EventLoop::update_the_rendering()
+                     m_rendering_update_in_flight = make<RenderingUpdateInFlight>(move(docs), frame_timestamp, m_rendering_update_serial, exchange(m_holds_next_frame_for_testing, false), held_tasks, style_taken_in == StyleTakenIn::Yes, held_tasks);
+                     // The next rendering opportunity is asked for now, so that the next update can begin as soon as
+                     // this one has run, or has ended.
+-                    finish_rendering_update(update_start_time);
++                    {
++                        WCPerf183::Scope wc_finish_scope(WCPerf183::FINISH);
++                        finish_rendering_update(update_start_time);
++                    }
+                     return;
+                 }
+             }
+         }
+-        update_style_and_layout_for_rendering(document, m_rendering_update_serial);
++        {
++            WCPerf183::Scope wc_style_scope(WCPerf183::STYLE);
++            update_style_and_layout_for_rendering(document, m_rendering_update_serial);
++        }
+     }
+ 
+     update_the_rendering_after_style_and_layout(docs, frame_timestamp, m_rendering_update_serial);
+-    finish_rendering_update(update_start_time);
++    {
++        WCPerf183::Scope wc_finish_scope(WCPerf183::FINISH);
++        finish_rendering_update(update_start_time);
++    }
+ }
+ 
+ void EventLoop::update_whether_font_face_sets_are_pending_on_the_environment(Vector<GC::Root<DOM::Document>> const& docs, TakenLayout taken_layout)
+@@ -1271,7 +1396,10 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
+         // 1. Recalculate styles and update layout for doc.
+         // NOTE: Recalculation of styles is handled by update_layout()
+         Layout::ForcedReadScope read { document };
+-        document.update_layout(DOM::UpdateLayoutReason::HTMLEventLoopRenderingUpdate);
++        {
++            WCPerf183::Scope wc_update_layout_scope(WCPerf183::UPDATE_LAYOUT);
++            document.update_layout(DOM::UpdateLayoutReason::HTMLEventLoopRenderingUpdate);
++        }
+ 
+         // AD-HOC: Script that ran earlier in this rendering update may have spun the event loop (e.g. with a
+         //         synchronous XHR) and run tasks that stopped document from being actively rendered, for example
+@@ -1411,6 +1539,7 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
+ // Steps 17 to 23 of updating the rendering, once step 16 has laid out every doc of docs.
+ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM::Document>> const& docs, double frame_timestamp, u64 update_serial, TakenLayout taken_layout, RenderingUpdateInFlight const* update_in_flight)
+ {
++    WCPerf183::Scope wc_after_scope(WCPerf183::AFTER);
+     auto relative_frame_timestamp_for = [&](DOM::Document const& document) {
+         return max(0.0, HighResolutionTime::relative_high_resolution_time(frame_timestamp, relevant_settings_object(document)));
+     };
+@@ -1420,6 +1549,8 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+     //         tasks run at its time, and the layout of step 19 samples them from there. Left pending until the next
+     //         update, they would not run in the tasks before it, beside which the render clock ticks a document's
+     //         running animations. What the compositor may run keeps the start it is handed until then.
++    {
++        WCPerf183::Scope wc_play_tasks_scope(WCPerf183::PLAY_TASKS);
+     for (auto& document : docs) {
+         // NB: A play task resolves the animation's ready promise.
+         TemporaryExecutionContext execution_context { document->relevant_settings_object() };
+@@ -1427,7 +1558,10 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+         GC::RootVector<Animations::AnimationRef> pending_css_animations;
+         Animations::RustFFI::animations_document_run_pending_css_play_tasks(&document->document_animations(), &pending_css_animations, Animations::keep_animation_alive_in, Animations::web_animation_perform_host_effect);
+     }
++    }
+ 
++    {
++        WCPerf183::Scope wc_focus_trans_scope(WCPerf183::FOCUS_TRANS);
+     // 17. For each doc of docs, if the focused area of doc is not a focusable area, then run the focusing steps for doc's viewport, and set doc's relevant global object's navigation API's focus changed during ongoing navigation to false.
+     for (auto& document : docs) {
+         if (!document->is_fully_active())
+@@ -1447,7 +1581,10 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+     for (auto& document : docs) {
+         document->perform_pending_transition_operations();
+     }
++    }
+ 
++    {
++        WCPerf183::Scope wc_step19_scope(WCPerf183::STEP19);
+     // 19. For each doc of docs, run the update intersection observations steps for doc, passing in the relative high resolution time given now and doc's relevant global object as the timestamp. [INTERSECTIONOBSERVER]
+     for (auto& document : docs) {
+         // NB: An update whose layout flew had nothing to observe as it ended: what was observed since is the next update's.
+@@ -1469,11 +1606,14 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+         // AD-HOC: The hover and the cursor follow a style the update applied to what the pointer is over.
+         document->navigable()->event_handler().update_hover_after_rendering_update();
+     }
++    }
+ 
+     // AD-HOC: Whether a video sink is ticked depends on whether the element would be painted, which is only known once
+     //         layout is settled, so it is decided here rather than at the points that invalidate it. A page's media
+     //         elements live in any of its documents, so this waits until step 19 has laid out every one of them: a task
+     //         that ran beside a later document's frame in flight may have left an earlier document's layout stale.
++    {
++        WCPerf183::Scope wc_media_sync_scope(WCPerf183::MEDIA_SYNC);
+     GC::RootVector<GC::Ref<Page>, 1> synced_pages;
+     for (auto& document : docs) {
+         if (!document->navigable() || document->navigable()->active_document().ptr() != document.ptr())
+@@ -1483,9 +1623,12 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+         synced_pages.append(document->page());
+         document->page().sync_media_element_video_sink_ticking(docs);
+     }
++    }
+ 
+     // FIXME: 20. For each doc of docs, record rendering time for doc given unsafeStyleAndLayoutStartTime.
+ 
++    {
++        WCPerf183::Scope wc_paint_timing_scope(WCPerf183::PAINT_TIMING);
+     // 21. For each doc of docs, mark paint timing for doc.
+     for (auto& document : docs) {
+         // AD-HOC: Script that ran earlier in this rendering update may have detached document from its navigable, as
+@@ -1494,7 +1637,10 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+             continue;
+         PaintTiming::mark_paint_timing(*document);
+     }
++    }
+ 
++    {
++        WCPerf183::Scope wc_event_timing_scope(WCPerf183::EVENT_TIMING);
+     // https://w3c.github.io/event-timing/#sec-modifications-HTML
+     // For each fully active Document in docs, invoke the algorithm to dispatch pending Event Timing entries for that
+     // Document.
+@@ -1502,11 +1648,15 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+         if (document->is_fully_active())
+             EventTiming::dispatch_pending_event_timing_entries(*document);
+     }
++    }
+ 
++    {
++        WCPerf183::Scope wc_canvas_prep_scope(WCPerf183::CANVAS_PREP);
+     // AD-HOC: Flush dirty canvas contexts in documents' pages after callbacks
+     // have had a chance to update them, and before painting snapshots the frame.
+     for (auto& document : docs)
+         document->page().prepare_canvas_contexts_for_compositing();
++    }
+ 
+     // 22. For each doc of docs, update the rendering or user interface of doc and its node navigable to reflect the current state.
+     for (auto& doc : docs.in_reverse()) {
+@@ -1516,7 +1666,12 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+         auto lay_out_first = taken_layout == TakenLayout::UpToDate ? LocalNavigable::LayOutFirst::Yes : LocalNavigable::LayOutFirst::No;
+         if (Core::StatsLog::the() && navigable && !navigable->needs_repaint())
+             did_update_rendering(*doc);
+-        if (!navigable || !navigable->paint_next_frame_if_needed(DOM::UpdateLayoutReason::HTMLEventLoopRenderingUpdate, lay_out_first))
++        bool wc_painted = false;
++        {
++            WCPerf183::Scope wc_paint_scope(WCPerf183::PAINT);
++            wc_painted = navigable && navigable->paint_next_frame_if_needed(DOM::UpdateLayoutReason::HTMLEventLoopRenderingUpdate, lay_out_first);
++        }
++        if (!wc_painted)
+             continue;
+         ++m_rendering_scheduler_counters.paints;
+         note_rendering_trace_event("paint"sv);
+@@ -1524,6 +1679,8 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+             navigable->page().process_screenshot_requests();
+     }
+ 
++    {
++        WCPerf183::Scope wc_containers_scope(WCPerf183::CONTAINERS);
+     // AD-HOC: Any scroll or layout of a document between a navigable container and its local root moves the rect the
+     //         UI process routes input over the container's content navigable by. Report the rects of the containers
+     //         in docs, whose layout is up to date along with that of every document above them.
+@@ -1534,27 +1691,39 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+             container->report_content_navigable_viewport_rect(read);
+         }
+     }
++    }
+ 
++    {
++        WCPerf183::Scope wc_top_layer_scope(WCPerf183::TOP_LAYER);
+     // 23. For each doc of docs, process top layer removals given doc.
+     for (auto& document : docs) {
+         DOM::RustFFI::rust_dom_process_top_layer_removals(document.ptr());
+     }
++    }
+ 
++    {
++        WCPerf183::Scope wc_css_images_scope(WCPerf183::CSS_IMAGES);
+     // AD-HOC: The CSS image resources whose last user left before this update, and that the update gave no new user,
+     //         go now. See Document::note_css_image_resource_unused().
+     for (auto& document : docs)
+         document->remove_unused_css_image_resources();
++    }
+ 
+     // NB: Where the update's layout flew, this runs once the docs no longer read as that layout left them: a FontFaceSet
+     //     that stops being pending on the environment resolves its ready promise, whose reactions run script that may
+     //     write to the docs and read their layout.
+-    if (taken_layout == TakenLayout::UpToDate)
+-        update_whether_font_face_sets_are_pending_on_the_environment(docs, taken_layout);
++    {
++        WCPerf183::Scope wc_fontface_scope(WCPerf183::FONTFACE);
++        if (taken_layout == TakenLayout::UpToDate)
++            update_whether_font_face_sets_are_pending_on_the_environment(docs, taken_layout);
++    }
+ 
+     // AD-HOC: The lane of the frame the update presented may tick the document's running animations beside the tasks
+     //         after it, until the next of their events, which the main thread sends, and hover what is under the
+     //         pointer. Only a rendering update leaves a plan for that, and each one leaves every document it renders its
+     //         own, or none, in place of the last.
++    {
++        WCPerf183::Scope wc_clock_plan_scope(WCPerf183::CLOCK_PLAN);
+     bool const may_plan = !m_running_synchronous_rendering_update && m_spin_depth == 0 && taken_layout == TakenLayout::UpToDate;
+     for (auto& document : docs) {
+         auto* navigable = as_if<LocalNavigable>(document->navigable().ptr());
+@@ -1567,6 +1736,7 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
+         if (!m_navigables_with_clock_lanes.contains_slow(GC::Ref { *navigable }))
+             m_navigables_with_clock_lanes.append(*navigable);
+     }
++    }
+ }
+ 
+ Layout::RustFFI::FfiFlightBlocker EventLoop::style_flight_blocker(DOM::Document& document) const
+@@ -1600,6 +1770,7 @@ static void take_viewport_sizes_held_for_rendering_update_in_flight()
+ 
+ void EventLoop::resume_rendering_update_in_flight()
+ {
++    WCPerf183::Scope wc_resume_scope(WCPerf183::RESUME);
+     auto update = m_rendering_update_in_flight.release_nonnull();
+     {
+         TemporaryChange running { m_running_rendering_task, true };
+@@ -1621,6 +1792,7 @@ void EventLoop::resume_rendering_update_in_flight()
+ // the next update wrote since is that update's, which the render state takes in behind them.
+ void EventLoop::finish_ended_rendering_update_in_flight()
+ {
++    WCPerf183::Scope wc_ended_scope(WCPerf183::ENDED);
+     if (m_rendering_update_in_flight && m_rendering_update_in_flight->ended() && m_rendering_update_in_flight->layout_flew
+         && finish_ended_rendering_update_as_its_layout_flew())
+         return;

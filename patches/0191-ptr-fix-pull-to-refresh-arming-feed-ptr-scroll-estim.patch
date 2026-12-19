@@ -1,7 +1,7 @@
 From b7e0dea62b48f8b0e476fe2c5dffcfb63c5dd672 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 05:07:35 +1000
-Subject: [PATCH 191/215] =?UTF-8?q?ptr:=20fix=20pull-to-refresh=20arming?=
+Subject: [PATCH 191/235] =?UTF-8?q?ptr:=20fix=20pull-to-refresh=20arming?=
  =?UTF-8?q?=20=E2=80=94=20feed=20ptr=20scroll=20estimate=20with=20wheel=20?=
  =?UTF-8?q?delta=20(-dy)=20in=20Scroll=20and=20startFling;=20engage=20only?=
  =?UTF-8?q?=20when=20ptrAllowed=20&&=20startedAtTop=20&&=20estimate<=3D0;?=
@@ -15,7 +15,7 @@ Content-Transfer-Encoding: 8bit
  1 file changed, 42 insertions(+), 16 deletions(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index c86e2ea340..d62b3863fc 100644
+index c86e2ea340c..d62b3863fc1 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -705,9 +705,14 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -113,6 +113,3 @@ index c86e2ea340..d62b3863fc 100644
                      }
                      GestureOwner.Undecided -> {
                          // Первый шаг — проба: страница увидит touchmove и ответит, забирает ли жест.
--- 
-2.53.0
-

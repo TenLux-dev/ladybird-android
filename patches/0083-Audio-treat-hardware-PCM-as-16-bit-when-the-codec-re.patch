@@ -1,7 +1,7 @@
-From 8133b82dd7fd85b1828b369a63c336c244b2de60 Mon Sep 17 00:00:00 2001
+From e47dbd955616141287675a5218678d1eab28b0a3 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 083/114] Audio: treat hardware PCM as 16-bit when the codec
+Subject: [PATCH 083/235] Audio: treat hardware PCM as 16-bit when the codec
  reports no encoding
 
 MediaTek's AAC decoder ignores the float request and outputs 16-bit PCM
@@ -13,7 +13,7 @@ encoding, treat PCM as 16-bit (Android's default).
  1 file changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
-index d7fe9901af..559ff65f30 100644
+index d7fe9901af7..559ff65f300 100644
 --- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.cpp
 @@ -343,7 +343,11 @@ DecoderErrorOr<void> MediaCodecAudioDecoder::update_output_format()
@@ -29,6 +29,3 @@ index d7fe9901af..559ff65f30 100644
      if (has_pcm_encoding) {
          if (pcm_encoding != ENCODING_PCM_FLOAT && pcm_encoding != ENCODING_PCM_16BIT)
              return DecoderError::format(DecoderErrorCategory::NotImplemented, "MediaCodec decoder produced samples in encoding {}", pcm_encoding);
--- 
-2.53.0
-

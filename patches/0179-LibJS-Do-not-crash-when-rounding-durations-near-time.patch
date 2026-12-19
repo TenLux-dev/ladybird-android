@@ -1,7 +1,7 @@
 From 9a86946010775f9084cc34ebd40147a7705fcd9d Mon Sep 17 00:00:00 2001
 From: Shannon Booth <shannon.ml.booth@gmail.com>
 Date: Wed, 16 Dec 2026 00:34:59 +0100
-Subject: [PATCH 179/215] LibJS: Do not crash when rounding durations near time
+Subject: [PATCH 179/235] LibJS: Do not crash when rounding durations near time
  zone transitions
 
 Rounding to days or weeks looks for the two dates that the end of the
@@ -27,7 +27,7 @@ https://github.com/tc39/proposal-temporal/issues/3310
  4 files changed, 87 insertions(+), 10 deletions(-)
 
 diff --git a/Libraries/LibJS/Rust/src/runtime/error_types.rs b/Libraries/LibJS/Rust/src/runtime/error_types.rs
-index 9f76cfb16e..9a41f84798 100644
+index 9f76cfb16eb..9a41f847986 100644
 --- a/Libraries/LibJS/Rust/src/runtime/error_types.rs
 +++ b/Libraries/LibJS/Rust/src/runtime/error_types.rs
 @@ -255,6 +255,7 @@ define_error_types! {
@@ -39,7 +39,7 @@ index 9f76cfb16e..9a41f84798 100644
      ThisIsAlreadyInitialized => "|this| is already initialized",
      ToObjectNullOrUndefined => "ToObject on null or undefined",
 diff --git a/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs b/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs
-index 94a2c9b04f..869f12a715 100644
+index 94a2c9b04f7..869f12a7156 100644
 --- a/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs
 +++ b/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs
 @@ -1363,10 +1363,16 @@ pub fn compute_nudge_window(
@@ -133,7 +133,7 @@ index 94a2c9b04f..869f12a715 100644
      // 9. Let unitLength be the value in the "Length in Nanoseconds" column of the row of Table 21 whose "Value" column contains unit.
      let unit_length = temporal_unit_length_in_nanoseconds(unit);
 diff --git a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js
-index 98739d228c..ab1bbf62c8 100644
+index 98739d228cf..ab1bbf62c85 100644
 --- a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js
 +++ b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js
 @@ -136,6 +136,27 @@ describe("correct behavior", () => {
@@ -180,7 +180,7 @@ index 98739d228c..ab1bbf62c8 100644
 +    });
  });
 diff --git a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js
-index 763956df0b..5d7641fcb0 100644
+index 763956df0b5..5d7641fcb06 100644
 --- a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js
 +++ b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js
 @@ -68,6 +68,17 @@ describe("correct behavior", () => {
@@ -216,6 +216,3 @@ index 763956df0b..5d7641fcb0 100644
 +        }).toThrowWithMessage(RangeError, "Cannot round a duration this close to a time zone transition");
 +    });
  });
--- 
-2.53.0
-

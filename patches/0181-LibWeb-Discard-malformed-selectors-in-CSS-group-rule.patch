@@ -1,7 +1,7 @@
 From 94272208479b46b4bf44541ce65b36e38814d397 Mon Sep 17 00:00:00 2001
 From: sideshowbarker <mike@w3.org>
 Date: Sat, 12 Dec 2026 23:59:52 +0900
-Subject: [PATCH 181/215] LibWeb: Discard malformed selectors in CSS group
+Subject: [PATCH 181/235] LibWeb: Discard malformed selectors in CSS group
  rules
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -36,7 +36,7 @@ Fixes https://github.com/LadybirdBrowser/ladybird/issues/16929
  create mode 100644 Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html
 
 diff --git a/Libraries/LibWeb/Rust/src/css/parser/syntax_parser/structure.rs b/Libraries/LibWeb/Rust/src/css/parser/syntax_parser/structure.rs
-index 9dcd096e5a..cd8f8e17ed 100644
+index 9dcd096e5ad..cd8f8e17ed4 100644
 --- a/Libraries/LibWeb/Rust/src/css/parser/syntax_parser/structure.rs
 +++ b/Libraries/LibWeb/Rust/src/css/parser/syntax_parser/structure.rs
 @@ -632,16 +632,6 @@ pub(super) trait Sink {
@@ -176,7 +176,7 @@ index 9dcd096e5a..cd8f8e17ed 100644
          Parser::new(&source, Vec::new()).parse_stylesheet(&mut depths);
 diff --git a/Tests/LibWeb/Text/expected/css/conditional-group-selector-semicolon.txt b/Tests/LibWeb/Text/expected/css/conditional-group-selector-semicolon.txt
 new file mode 100644
-index 0000000000..880206a227
+index 00000000000..880206a2278
 --- /dev/null
 +++ b/Tests/LibWeb/Text/expected/css/conditional-group-selector-semicolon.txt
 @@ -0,0 +1,20 @@
@@ -202,7 +202,7 @@ index 0000000000..880206a227
 +style: 2, 1
 diff --git a/Tests/LibWeb/Text/expected/wpt-import/css/css-nesting/nested-error-recovery.txt b/Tests/LibWeb/Text/expected/wpt-import/css/css-nesting/nested-error-recovery.txt
 new file mode 100644
-index 0000000000..5b3cd52f0b
+index 00000000000..5b3cd52f0b5
 --- /dev/null
 +++ b/Tests/LibWeb/Text/expected/wpt-import/css/css-nesting/nested-error-recovery.txt
 @@ -0,0 +1,9 @@
@@ -218,7 +218,7 @@ index 0000000000..5b3cd52f0b
 \ No newline at end of file
 diff --git a/Tests/LibWeb/Text/input/css/conditional-group-selector-semicolon.html b/Tests/LibWeb/Text/input/css/conditional-group-selector-semicolon.html
 new file mode 100644
-index 0000000000..7385d95cc5
+index 00000000000..7385d95cc5e
 --- /dev/null
 +++ b/Tests/LibWeb/Text/input/css/conditional-group-selector-semicolon.html
 @@ -0,0 +1,45 @@
@@ -269,7 +269,7 @@ index 0000000000..7385d95cc5
 +</script>
 diff --git a/Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html b/Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html
 new file mode 100644
-index 0000000000..71d46f7f1f
+index 00000000000..71d46f7f1f0
 --- /dev/null
 +++ b/Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html
 @@ -0,0 +1,57 @@
@@ -330,6 +330,3 @@ index 0000000000..71d46f7f1f
 +    assert_equals(getComputedStyle(document.getElementById("test3")).zIndex, '5');
 +  });
 +</script>
--- 
-2.53.0
-

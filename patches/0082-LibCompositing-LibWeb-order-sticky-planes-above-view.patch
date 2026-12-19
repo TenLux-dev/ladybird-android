@@ -1,7 +1,7 @@
-From 227f67994c76836e5e8a73ff297a049da0353d83 Mon Sep 17 00:00:00 2001
+From c5fadaf360b661fa0060921c2bd8de2a6a4df729 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 12:59:38 +1000
-Subject: [PATCH 082/114] LibCompositing+LibWeb: order sticky planes above
+Subject: [PATCH 082/235] LibCompositing+LibWeb: order sticky planes above
  viewport-anchored planes, z-index to raster spaces
 
 Propagate the effective z-index from LibWeb through SpatialNode to
@@ -33,7 +33,7 @@ unless the gpu-diag.flag file is present).
  create mode 100644 Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs
 
 diff --git a/Libraries/LibCompositing/Rust/Cargo.toml b/Libraries/LibCompositing/Rust/Cargo.toml
-index d3d8ba7a49..4dd352a76f 100644
+index d3d8ba7a49c..4dd352a76f9 100644
 --- a/Libraries/LibCompositing/Rust/Cargo.toml
 +++ b/Libraries/LibCompositing/Rust/Cargo.toml
 @@ -8,6 +8,7 @@ crate-type = ["rlib", "staticlib"]
@@ -45,7 +45,7 @@ index d3d8ba7a49..4dd352a76f 100644
  
  [dependencies]
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/layers.rs b/Libraries/LibCompositing/Rust/src/display_list/layers.rs
-index 1cb5e27274..57b428bf1c 100644
+index 1cb5e272746..57b428bf1ca 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/layers.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/layers.rs
 @@ -1209,6 +1209,60 @@ impl LayerStack {
@@ -110,7 +110,7 @@ index 1cb5e27274..57b428bf1c 100644
      /// frame drawn with the stack shows past, and nothing for the other spaces.
      pub fn rect_rasters_of_space_stay_within(&self, raster_space_index: RasterSpaceIndex) -> Option<IntRect> {
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs b/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
-index db2ce9cd4b..01b61ccc08 100644
+index db2ce9cd4b0..01b61ccc081 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
 @@ -10,7 +10,9 @@ use crate::display_list::commands::{
@@ -299,7 +299,7 @@ index db2ce9cd4b..01b61ccc08 100644
 +    }
 +}
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/placement.rs b/Libraries/LibCompositing/Rust/src/display_list/placement.rs
-index 8e638739b6..5570784fd4 100644
+index 8e638739b65..5570784fd4d 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/placement.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/placement.rs
 @@ -98,6 +98,12 @@ pub struct RasterSpace {
@@ -348,7 +348,7 @@ index 8e638739b6..5570784fd4 100644
  }
  
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs b/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs
-index 53d4c8cfd2..06873d7ca8 100644
+index 53d4c8cfd26..06873d7ca8e 100644
 --- a/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/test_fixtures.rs
 @@ -113,12 +113,13 @@ pub fn tree_with_root_isolation_effect(root_opacity: f32) -> (VisualContextTree,
@@ -368,7 +368,7 @@ index 53d4c8cfd2..06873d7ca8 100644
  
 diff --git a/Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs b/Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs
 new file mode 100644
-index 0000000000..7a638c9fef
+index 00000000000..7a638c9fef6
 --- /dev/null
 +++ b/Libraries/LibCompositing/Rust/src/ladybird_math_stubs.rs
 @@ -0,0 +1,175 @@
@@ -548,7 +548,7 @@ index 0000000000..7a638c9fef
 +    x.powf(y)
 +}
 diff --git a/Libraries/LibCompositing/Rust/src/lib.rs b/Libraries/LibCompositing/Rust/src/lib.rs
-index da25bd5a12..89d82ffad9 100644
+index da25bd5a12a..89d82ffad96 100644
 --- a/Libraries/LibCompositing/Rust/src/lib.rs
 +++ b/Libraries/LibCompositing/Rust/src/lib.rs
 @@ -16,6 +16,9 @@ mod rust_panic;
@@ -562,7 +562,7 @@ index da25bd5a12..89d82ffad9 100644
  pub mod fast_hash;
  pub mod ffi;
 diff --git a/Libraries/LibCompositing/Rust/src/visual_context/mod.rs b/Libraries/LibCompositing/Rust/src/visual_context/mod.rs
-index 266c4764b8..eaf0ee861a 100644
+index 266c4764b87..eaf0ee861ae 100644
 --- a/Libraries/LibCompositing/Rust/src/visual_context/mod.rs
 +++ b/Libraries/LibCompositing/Rust/src/visual_context/mod.rs
 @@ -420,6 +420,7 @@ impl EffectNodeData {
@@ -662,7 +662,7 @@ index 266c4764b8..eaf0ee861a 100644
          ));
          tree.release_quarantined_slots_after_recording();
 diff --git a/Libraries/LibCompositing/Rust/src/visual_context/queries.rs b/Libraries/LibCompositing/Rust/src/visual_context/queries.rs
-index 70669f5c1f..94d647e85b 100644
+index 70669f5c1f7..94d647e85b2 100644
 --- a/Libraries/LibCompositing/Rust/src/visual_context/queries.rs
 +++ b/Libraries/LibCompositing/Rust/src/visual_context/queries.rs
 @@ -1510,6 +1510,7 @@ mod tests {
@@ -674,7 +674,7 @@ index 70669f5c1f..94d647e85b 100644
          }
          for (index, node) in tree.clip_nodes.iter().enumerate() {
 diff --git a/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs b/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs
-index 9c731177fb..0d6731330d 100644
+index 9c731177fb3..0d6731330d8 100644
 --- a/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs
 +++ b/Libraries/LibCompositing/Rust/src/visual_context/serialize.rs
 @@ -34,12 +34,13 @@ fn decode_nodes_reserving_their_count<T: Decode>(
@@ -715,7 +715,7 @@ index 9c731177fb..0d6731330d 100644
          assert!(VisualContextTree::from_bytes(&sticky_parent_cycle.to_bytes()).is_err());
  
 diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
-index fb1ed0dbc5..4b43ea3645 100644
+index fb1ed0dbc5e..4b43ea36459 100644
 --- a/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
 +++ b/Libraries/LibWeb/Rust/src/painting/visual_context/box_build.rs
 @@ -203,6 +203,7 @@ fn append_anchor_scroll_shift_nodes<Arena: PaintableRowsRead, Sink: VisualContex
@@ -802,7 +802,7 @@ index fb1ed0dbc5..4b43ea3645 100644
  
      assignment.accumulated_visual_context_for_descendants = state_for_descendants;
 diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs
-index 3c8ebaa63a..5dab1d6db3 100644
+index 3c8ebaa63aa..5dab1d6db3e 100644
 --- a/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs
 +++ b/Libraries/LibWeb/Rust/src/painting/visual_context/reconcile.rs
 @@ -113,13 +113,13 @@ impl<'a> BoxNodeWriter<'a> {
@@ -848,7 +848,7 @@ index 3c8ebaa63a..5dab1d6db3 100644
          assert_eq!(transformed.spatial, SpatialNodeIndex(4));
          let spatial_node = writer.spatial_node_at(transformed.spatial);
 diff --git a/Services/Compositor/Rust/Cargo.toml b/Services/Compositor/Rust/Cargo.toml
-index feb4fb089e..4c24c7673c 100644
+index feb4fb089e9..4c24c7673c9 100644
 --- a/Services/Compositor/Rust/Cargo.toml
 +++ b/Services/Compositor/Rust/Cargo.toml
 @@ -9,6 +9,7 @@ crate-type = ["staticlib"]
@@ -860,7 +860,7 @@ index feb4fb089e..4c24c7673c 100644
  
  # After changing dependencies, regenerate the Flatpak sources:
 diff --git a/Services/Compositor/Rust/src/context_scene.rs b/Services/Compositor/Rust/src/context_scene.rs
-index 9bf2cbff98..fe9a312b1e 100644
+index 9bf2cbff985..fe9a312b1e1 100644
 --- a/Services/Compositor/Rust/src/context_scene.rs
 +++ b/Services/Compositor/Rust/src/context_scene.rs
 @@ -304,6 +304,7 @@ impl ContextScene {
@@ -880,7 +880,7 @@ index 9bf2cbff98..fe9a312b1e 100644
          }
          self.take_visual_context_tree(visual_context_tree, now);
 diff --git a/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs b/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs
-index ed54fc31e5..4339137887 100644
+index ed54fc31e55..43391378874 100644
 --- a/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs
 +++ b/Services/Compositor/Rust/src/context_state/frames_and_viewport.rs
 @@ -375,6 +375,9 @@ impl ContextState {
@@ -914,7 +914,7 @@ index ed54fc31e5..4339137887 100644
      }
  
 diff --git a/Services/Compositor/Rust/src/lib.rs b/Services/Compositor/Rust/src/lib.rs
-index 2d60a187c1..c8edeb1065 100644
+index 2d60a187c1d..c8edeb10655 100644
 --- a/Services/Compositor/Rust/src/lib.rs
 +++ b/Services/Compositor/Rust/src/lib.rs
 @@ -6,6 +6,51 @@
@@ -970,7 +970,7 @@ index 2d60a187c1..c8edeb1065 100644
  extern crate ladybird_allocator;
  
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index 310574687f..e0862ce764 100644
+index 310574687f2..e0862ce7640 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -398,12 +398,28 @@ impl StackOfFrames {
@@ -1025,6 +1025,3 @@ index 310574687f..e0862ce764 100644
              .map(|layer_index| LayerCompositingInFrame {
                  presentation: presentation_by_layer[layer_index.0],
                  ..compositing_of_layer(stack, layer_index, &composite_offsets, &spaces_to_frame)
--- 
-2.53.0
-

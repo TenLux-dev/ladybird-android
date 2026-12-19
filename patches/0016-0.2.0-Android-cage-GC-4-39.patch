@@ -1,7 +1,7 @@
-From 0c22505bd430940b78350846d8e9f3de0bffa048 Mon Sep 17 00:00:00 2001
+From 940593358859c5cc0d4c4a86f32794fa95619335 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 16:27:39 +1000
-Subject: [PATCH 016/114] =?UTF-8?q?0.2.0:=20Android=20=E2=80=94=20=D1=83?=
+Subject: [PATCH 016/235] =?UTF-8?q?0.2.0:=20Android=20=E2=80=94=20=D1=83?=
  =?UTF-8?q?=D0=BC=D0=B5=D0=BD=D1=8C=D1=88=D0=B8=D1=82=D1=8C=20cage=20GC=20?=
  =?UTF-8?q?=D0=B4=D0=BE=204=20=D0=93=D0=B8=D0=91=20(39-=D0=B1=D0=B8=D1=82?=
  =?UTF-8?q?=D0=BD=D0=BE=D0=B5=20=D0=B0=D0=B4=D1=80=D0=B5=D1=81=D0=BD=D0=BE?=
@@ -21,7 +21,7 @@ reserve_address_space(4 ТиБ + 32 ГиБ). На Android пользовател
  1 file changed, 8 insertions(+)
 
 diff --git a/Libraries/LibGC/PrimitiveStorage.h b/Libraries/LibGC/PrimitiveStorage.h
-index 73bda6e4e5..b72d2e83bb 100644
+index 73bda6e4e52..b72d2e83bbe 100644
 --- a/Libraries/LibGC/PrimitiveStorage.h
 +++ b/Libraries/LibGC/PrimitiveStorage.h
 @@ -31,7 +31,15 @@ public:
@@ -40,6 +40,3 @@ index 73bda6e4e5..b72d2e83bb 100644
      static_assert(is_power_of_two(default_cage_size));
      static constexpr size_t cage_offset_mask = default_cage_size - 1;
      // NB: JIT code accesses typed array elements at a masked offset plus a
--- 
-2.53.0
-

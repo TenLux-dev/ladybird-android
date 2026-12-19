@@ -1,7 +1,7 @@
 From f3cc193cc5d5e69c9d529d08d92a3a49a317e1e6 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 12:30:10 +1000
-Subject: [PATCH 130/215] renderer v2: perf120-107 ? borrow world in
+Subject: [PATCH 130/235] renderer v2: perf120-107 ? borrow world in
  quad_rect_in_frame call (compile fix)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 130/215] renderer v2: perf120-107 ? borrow world in
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
-index a7fc478d2d..8b9ccd6260 100644
+index a7fc478d2d9..8b9ccd62606 100644
 --- a/Services/Compositor/Rust/src/presenting/layers.rs
 +++ b/Services/Compositor/Rust/src/presenting/layers.rs
 @@ -2142,7 +2142,7 @@ impl ContextPresenting {
@@ -21,6 +21,3 @@ index a7fc478d2d..8b9ccd6260 100644
                          let dst_int = full_int.intersected(raster_rect);
                          (full_int, dst_int)
                      })
--- 
-2.53.0
-

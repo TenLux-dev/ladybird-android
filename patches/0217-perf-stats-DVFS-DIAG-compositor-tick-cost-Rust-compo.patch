@@ -1,0 +1,87 @@
+From 2bcb6456c0aaa5faa3752273196bb3a5eb957132 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 20:11:28 +1000
+Subject: [PATCH 217/235] =?UTF-8?q?perf-stats:=20DVFS-DIAG=20=E2=80=94=20c?=
+ =?UTF-8?q?ompositor=20tick=20cost=20(Rust=20compositor=5Fcore=5Fvsync)=20?=
+ =?UTF-8?q?and=20PaintingSurface::flush=20breakdown=20(acquire/snapshot/dr?=
+ =?UTF-8?q?awImage/present)=20under=20perf-stats.flag?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Services/Compositor/CompositorState.cpp |  5 +++++
+ Services/Compositor/PaintingSurface.cpp | 17 +++++++++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index 9c1503c5b96..3f5d34edc8f 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <AK/Math.h>
++#include "../../UI/Android/src/main/cpp/DvfsTuning.h"
+ #include <AK/Random.h>
+ #include <AK/StdLibExtras.h>
+ #include <AK/TemporaryChange.h>
+@@ -1541,7 +1542,11 @@ VSyncScheduler& CompositorState::vsync_scheduler_for_display(Optional<u64> displ
+ {
+     return *m_vsync_schedulers_by_display.ensure(display_id, [this, display_id] {
+         return create_vsync_scheduler(display_id, [this, display_id](MonotonicTime frame_time) {
++            // DVFS-175: замер полной стоимости тика композитора (только при perf-stats.flag).
++            auto const tick_started = DvfsTuning::diag_enabled() ? MonotonicTime::now() : MonotonicTime {};
+             RustFFI::compositor_core_vsync(m_core, display_id.has_value(), display_id.value_or(0), frame_time.nanoseconds(), now_nanoseconds());
++            if (DvfsTuning::diag_enabled())
++                DvfsTuning::diag_tick((MonotonicTime::now() - tick_started).to_microseconds());
+         });
+     });
+ }
+diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
+index 20ae6260d61..ca2b063c033 100644
+--- a/Services/Compositor/PaintingSurface.cpp
++++ b/Services/Compositor/PaintingSurface.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <Compositor/CompositorCoreRustFFI.h>
++#include "../../UI/Android/src/main/cpp/DvfsTuning.h"
+ #include <Compositor/FontSkia.h>
+ #include <Compositor/PaintingSurface.h>
+ #include <Compositor/SkiaBackendContext.h>
+@@ -536,8 +537,13 @@ void PaintingSurface::flush()
+     bool const is_ahb_store = impl().ahb_store;
+     if (is_ahb_store || AndroidVulkan::shared_swapchain_surface() || impl().on_flush) {
+         if (AndroidVulkan::with_shared_swapchain_surface([this, is_ahb_store](AndroidVulkan::SwapchainSurface& shared) {
++                auto const diag_t0 = DvfsTuning::diag_enabled() ? MonotonicTime::now() : MonotonicTime {};
+                 if (!shared.begin_frame())
+                     return false;
++                auto const diag_t1 = DvfsTuning::diag_enabled() ? MonotonicTime::now() : MonotonicTime {};
++                long long diag_snapshot_microseconds = 0;
++                long long diag_draw_microseconds = 0;
++                MonotonicTime diag_draw_done { diag_t1 };
+                 if (g_video_only_frame_valid && g_video_only_frame_image) {
+                     // PiP variant A: the PiP window shows only the video. The store holds the page at the
+                     // frozen full-screen size, and its snapshot would crop to the top-left corner of the
+@@ -568,9 +574,20 @@ void PaintingSurface::flush()
+                     auto image = impl().surface->makeImageSnapshot();
+                     if (!image)
+                         return false;
++                    auto const diag_t2 = DvfsTuning::diag_enabled() ? MonotonicTime::now() : MonotonicTime {};
+                     shared.canvas().drawImage(image, 0, 0);
++                    auto const diag_t3 = DvfsTuning::diag_enabled() ? MonotonicTime::now() : MonotonicTime {};
++                    if (DvfsTuning::diag_enabled()) {
++                        diag_snapshot_microseconds = (diag_t2 - diag_t1).to_microseconds();
++                        diag_draw_microseconds = (diag_t3 - diag_t2).to_microseconds();
++                        diag_draw_done = diag_t3;
++                    }
+                 }
+                 shared.flush_and_present();
++                if (DvfsTuning::diag_enabled()) {
++                    auto const diag_t4 = MonotonicTime::now();
++                    DvfsTuning::diag_flush((diag_t4 - diag_t0).to_microseconds(), (diag_t1 - diag_t0).to_microseconds(), diag_snapshot_microseconds, diag_draw_microseconds, (diag_t4 - diag_draw_done).to_microseconds());
++                }
+                 static bool s_zero_copy_announced = false;
+                 if (is_ahb_store && !s_zero_copy_announced) {
+                     s_zero_copy_announced = true;

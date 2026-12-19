@@ -1,7 +1,7 @@
-From 194edf132c7d2fb58a02ca62f55b8aa21f1f57b0 Mon Sep 17 00:00:00 2001
+From dc9de23354934b485a4358347d6920f98ab401ba Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 17:49:05 +1000
-Subject: [PATCH 021/114] =?UTF-8?q?0.2.0:=20Android-=D0=BF=D1=80=D0=B0?=
+Subject: [PATCH 021/235] =?UTF-8?q?0.2.0:=20Android-=D0=BF=D1=80=D0=B0?=
  =?UTF-8?q?=D0=B2=D0=BA=D0=B8=20=D0=B7=D0=B0=D0=B3=D1=80=D1=83=D0=B7=D0=BA?=
  =?UTF-8?q?=D0=B8=20=D1=81=D1=82=D1=80=D0=B0=D0=BD=D0=B8=D1=86?=
 MIME-Version: 1.0
@@ -23,7 +23,7 @@ Content-Transfer-Encoding: 8bit
  4 files changed, 111 insertions(+), 58 deletions(-)
 
 diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
-index ff742dd523..4dfebda725 100644
+index ff742dd5236..4dfebda7259 100644
 --- a/Libraries/LibWebView/Application.cpp
 +++ b/Libraries/LibWebView/Application.cpp
 @@ -1275,7 +1275,8 @@ ErrorOr<void> Application::reload_site_compatibility_data()
@@ -73,7 +73,7 @@ index ff742dd523..4dfebda725 100644
      // session and can race browser shutdown while bootstrapping.
      if (browser_options().webdriver_browser_endpoint.has_value())
 diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
-index e01eb1bc71..a3d27ba77e 100644
+index e01eb1bc71f..a3d27ba77ef 100644
 --- a/Services/RequestServer/CMakeLists.txt
 +++ b/Services/RequestServer/CMakeLists.txt
 @@ -51,7 +51,7 @@ if (ANDROID)
@@ -86,7 +86,7 @@ index e01eb1bc71..a3d27ba77e 100644
          OpenSSL::Crypto OpenSSL::SSL)
  endif()
 diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
-index 4bd74d647a..78903d903a 100644
+index 4bd74d647a9..78903d903a2 100644
 --- a/Services/WebContent/ConnectionFromClient.cpp
 +++ b/Services/WebContent/ConnectionFromClient.cpp
 @@ -866,7 +866,17 @@ void ConnectionFromClient::run_descendant_unload_task(Web::PageId page_id, Web::
@@ -108,7 +108,7 @@ index 4bd74d647a..78903d903a 100644
      navigable->run_ui_descendant_unload_task(child_navigable_destruction, stop_hosting_after_unload, GC::create_function(navigable->heap(), GC::captures(make_weak_ptr<ConnectionFromClient>(), page_id, unload_id, navigable_id), [](auto& connection, auto& page_id, auto& unload_id, auto& navigable_id) {
          if (!connection)
 diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
-index 7c78147eb8..bb64101934 100644
+index 7c78147eb82..bb64101934b 100644
 --- a/UI/Android/src/main/cpp/RequestServerService.cpp
 +++ b/UI/Android/src/main/cpp/RequestServerService.cpp
 @@ -1,75 +1,104 @@
@@ -271,6 +271,3 @@ index 7c78147eb8..bb64101934 100644
 +    };
 +    return request_server_run(&options);
  }
--- 
-2.53.0
-

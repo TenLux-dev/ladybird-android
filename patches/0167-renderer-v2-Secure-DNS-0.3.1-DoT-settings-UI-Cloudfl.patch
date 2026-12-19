@@ -1,7 +1,7 @@
 From 6e927ba28114d7e1259937af48c98a32e899ea76 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 21:28:23 +1000
-Subject: [PATCH 167/215] =?UTF-8?q?renderer=20v2:=20Secure=20DNS=200.3.1?=
+Subject: [PATCH 167/235] =?UTF-8?q?renderer=20v2:=20Secure=20DNS=200.3.1?=
  =?UTF-8?q?=20=E2=80=94=20DoT=20settings=20UI=20(Cloudflare/Google/Quad9/c?=
  =?UTF-8?q?ustom),=20kill-switch=20(default),=20optional=20system-DNS=20fa?=
  =?UTF-8?q?llback=20(Settings=20dnsFallbackToSystem=20+=20RequestServer=20?=
@@ -26,7 +26,7 @@ Content-Transfer-Encoding: 8bit
  12 files changed, 352 insertions(+), 14 deletions(-)
 
 diff --git a/Libraries/LibWebView/HelperProcess.cpp b/Libraries/LibWebView/HelperProcess.cpp
-index 3a30faa948..8993b96355 100644
+index 3a30faa9484..8993b963553 100644
 --- a/Libraries/LibWebView/HelperProcess.cpp
 +++ b/Libraries/LibWebView/HelperProcess.cpp
 @@ -611,6 +611,8 @@ ErrorOr<NonnullRefPtr<WebView::CompositorClient>> launch_compositor_process(Byte
@@ -39,7 +39,7 @@ index 3a30faa948..8993b96355 100644
          [&](SystemDNS) {
              client.async_set_use_system_dns();
 diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
-index 076bbc8996..950706ea7e 100644
+index 076bbc89962..950706ea7ef 100644
 --- a/Libraries/LibWebView/Settings.cpp
 +++ b/Libraries/LibWebView/Settings.cpp
 @@ -110,6 +110,8 @@ static constexpr auto CONTENT_BLOCKER_NAME_KEY = "name"sv;
@@ -79,7 +79,7 @@ index 076bbc8996..950706ea7e 100644
      JsonObject config_variables;
      for (auto const& variable : config_variable_definitions())
 diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
-index 6f52a4b504..de68a13ba6 100644
+index 6f52a4b5047..de68a13ba6a 100644
 --- a/Libraries/LibWebView/Settings.h
 +++ b/Libraries/LibWebView/Settings.h
 @@ -265,6 +265,10 @@ struct WEBVIEW_API SettingsData {
@@ -102,7 +102,7 @@ index 6f52a4b504..de68a13ba6 100644
      JsonValue const& config_variable(ConfigVariableID) const;
      bool config_variable_as_bool(ConfigVariableID) const;
 diff --git a/Services/RequestServer/RequestServerControl.ipc b/Services/RequestServer/RequestServerControl.ipc
-index b10a796021..9349ae40fe 100644
+index b10a7960210..9349ae40fe3 100644
 --- a/Services/RequestServer/RequestServerControl.ipc
 +++ b/Services/RequestServer/RequestServerControl.ipc
 @@ -32,6 +32,8 @@ endpoint RequestServerControl
@@ -115,7 +115,7 @@ index b10a796021..9349ae40fe 100644
      set_proxy_configuration(HTTP::ProxyConfiguration proxy_configuration) =|
  
 diff --git a/Services/RequestServer/Rust/src/client.rs b/Services/RequestServer/Rust/src/client.rs
-index 7a712506bf..31bab68bb6 100644
+index 7a712506bf6..31bab68bb63 100644
 --- a/Services/RequestServer/Rust/src/client.rs
 +++ b/Services/RequestServer/Rust/src/client.rs
 @@ -322,7 +322,7 @@ impl Client {
@@ -137,7 +137,7 @@ index 7a712506bf..31bab68bb6 100644
              Err(error) => {
                  if REQUESTSERVER_DEBUG {
 diff --git a/Services/RequestServer/Rust/src/request.rs b/Services/RequestServer/Rust/src/request.rs
-index 2e059252a4..84338a7193 100644
+index 2e059252a48..84338a71939 100644
 --- a/Services/RequestServer/Rust/src/request.rs
 +++ b/Services/RequestServer/Rust/src/request.rs
 @@ -2522,10 +2522,15 @@ impl Request {
@@ -159,7 +159,7 @@ index 2e059252a4..84338a7193 100644
                  return;
              };
 diff --git a/Services/RequestServer/Rust/src/server.rs b/Services/RequestServer/Rust/src/server.rs
-index 316791ae54..f62116b374 100644
+index 316791ae545..f62116b374e 100644
 --- a/Services/RequestServer/Rust/src/server.rs
 +++ b/Services/RequestServer/Rust/src/server.rs
 @@ -15,7 +15,7 @@ use std::net::IpAddr;
@@ -258,7 +258,7 @@ index 316791ae54..f62116b374 100644
          private_resolver: RefCell::default(),
          system_resolutions: RefCell::default(),
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
-index 5e3caef17c..46b7208624 100644
+index 5e3caef17cc..46b72086240 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
 @@ -18,6 +18,19 @@ object EngineSettings {
@@ -345,7 +345,7 @@ index 5e3caef17c..46b7208624 100644
 +    }
  }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index e07c0834e2..2d8a8ce40b 100755
+index e07c0834e29..2d8a8ce40b7 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -2799,11 +2799,7 @@ class LadybirdActivity : AppCompatActivity() {
@@ -381,7 +381,7 @@ index e07c0834e2..2d8a8ce40b 100755
      }
  }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
-index e23ce6f5ba..10fad3784f 100755
+index e23ce6f5baf..10fad3784f3 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
 @@ -176,6 +176,23 @@ class SettingsActivity : Activity() {
@@ -561,7 +561,7 @@ index e23ce6f5ba..10fad3784f 100755
          LucentDialogs.confirm(
              this,
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 456bdc9394..baecd8b758 100755
+index 456bdc93942..baecd8b758a 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -318,6 +318,24 @@
@@ -590,7 +590,7 @@ index 456bdc9394..baecd8b758 100755
      <string name="fg_keepalive_channel">Работа браузера в фоне</string>
      <string name="fg_keepalive_title">Браузер работает</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index c36ef1dbac..403a8a38e7 100755
+index c36ef1dbac8..403a8a38e77 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -333,6 +333,24 @@
@@ -618,6 +618,3 @@ index c36ef1dbac..403a8a38e7 100755
      <!-- 114: foreground service «Браузер работает» -->
      <string name="fg_keepalive_channel">Browser keep-alive</string>
      <string name="fg_keepalive_title">Браузер работает</string>
--- 
-2.53.0
-

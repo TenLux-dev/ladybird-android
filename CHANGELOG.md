@@ -4,6 +4,88 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.3.4 — 2026-12-19
+
+Русская версия: [docs/release-notes-0.3.4-ru.md](release-notes-0.3.4-ru.md).
+
+120 fps presented on Moto G60s, a 3× smaller APK, async image decoding, steadier audio/video and lifecycle fixes.
+
+- **120 fps presented on Moto G60s.** The Android compositor keeps **6 backing stores** instead of 4.
+  `cssanim.html?n=600`: steady presented 119.6–120.0 fps at big cores 774–820 MHz, thermal status 0; the
+  lead's run measured 119.9 / 119.7 / 119.4 / 119.4 fps in the steady windows; 47 of 48 diagnostic windows
+  presented 120 frames with zero skipped vsyncs (only the startup window had `no_display=3`). 5 stores were
+  tested and **not shipped** (mean 116.4 fps, one window with 12 consecutive skipped frames). The compositor
+  no longer holds the next frame back while the previous frame's store is still in `Rendering` (skips 7–9 →
+  1–2 of 120, steady ~110 → 118.0–118.5 at the 4-store stage); cached rounded-rect corners are blitted in one
+  `drawAtlas` batch (600 sprites, raster ~1.5 → 1.2–1.37 ms); split-affinity is on by default (big cores
+  autodetected from `cpu_capacity`: `wc-main` → fastest big core, `comp-main` + `comp-vsync` → the other;
+  mean 103.1–104.2 versus 97.1 fps with affinity off at the 4-store stage; `dvfs-affinity-off.flag` disables,
+  an explicit `dvfs-affinity.flag` wins). rAF callbacks run at ~112–114/s while 120 frames/s are presented.
+- **Memory price.** The 4 → 6 store step costs **+29.7 MB Graphics (+19.4 MB EGL mtrack) and +27.7 MB TOTAL
+  PSS** in the Compositor process (173.5 → 201.2 MB PSS, 173.5 → 201.2 MB; one store = 1080×2285×4 = 9.87 MB).
+  0.3.3 shipped 2 stores, so 0.3.4 uses more graphics memory. No leak over a 60 s run (Graphics 150.06 →
+  150.56 MB).
+- **A 3× smaller APK: 79.7 MB instead of 236 MB.** Signed standard APK **79,688,989 bytes (76.0 MiB)** versus
+  236,025,537 bytes (225.1 MiB) — −66.2%; izzy **79,688,537 bytes (76.0 MiB)**. All Lagom libraries are now
+  shared libraries on Android (first AK and LibUnicode: 235.9 → 150.3 MB; then all: 48 `.so` files, signed
+  build 91.18 MB), unused leaf libraries `liblagom-diff/gamepad/test` are dropped (45 `.so` remain), LibWeb
+  Rust symbols are hidden (`liblagom-web.so`: 33,612 → 9,744 defined dynamic symbols, 68.88 → 61.08 MiB), and
+  ICU data is trimmed at build time to root/en/ru (+ en_US/en_GB/en_001/ru_RU): `libicudata.a` 27.69 → 5.67 MB,
+  `liblagom-unicode.so` 30.10 → 9.11 MiB. LTO was tried and reverted (no worthwhile gain).
+- **Async image decoding.** `LocalImageCodecPlugin::decode_image()` no longer decodes on the WebContent main
+  thread: it copies the encoded bytes into an owned `Vector<u8>` and runs `Gfx::ImageDecoder` on the shared
+  `Threading::ThreadPool` (4 workers); the `Core::Promise` is resolved/rejected from a deferred callback on the
+  WebContent event loop, and thread-pool completions are discarded when the agent shuts down.
+  `decode_first_frame_synchronously()`, the 32 MiB animation limit, frame shrinking and error paths are
+  unchanged. Main-thread time: local `imgdecode.html` (12 decodes) 540.9 → 19.97 ms (−96.3%, max block 105.2 →
+  4.39 ms); Kinopoisk home main WebContent 119.5 → 6.91 ms (−94.2%, max 32.2 → 1.40 ms); Kinopoisk search
+  36.1 → 2.44 ms (−93.2%); 36 awaited sequential decodes 1951.3 → 36.9 ms (−98.1%).
+- **Audio/video survive cross-origin swaps (B1/B2).** AudioServer keeps a registry of live
+  `ControlConnection`s and exits only when the last controller goes away; AudioServer and MediaServer wait
+  **15 s** before exiting when the last controller disconnects, and a new controller cancels the timer;
+  MediaServer handles a repeated bind in the same EventLoop. Verified on Moto G60s: cold start + 8 cycles
+  habr ↔ av (16 swaps) — MediaServer pid 15311 and AudioServer pid 15219 unchanged in every cycle, A/V playing
+  (`paused=0`, 1920×1080), "did not connect within 8 seconds" 0, crashes 0; exit timer cancelled 22 times
+  (MediaServer 8, AudioServer 14), grace expired 0 during the cycles.
+- **Clean exit (B4).** When the Rust request-server loop returns, the `RequestServer` process terminates
+  immediately (`Core::Process::terminate_immediately`). On the Moto RequestServer died the moment the launcher
+  was reached (`appDiedLocked` in the same second); AudioServer/MediaServer exit after their 15 s grace; no
+  `tech.tenlux.ladybird` process remained after ~20 s. FATAL / UnsatisfiedLinkError 0.
+- **Background/return lifecycle fixes (B3, B3b).** B3: `handleServiceDied()` for WebContent slots only logs
+  instead of setting `pendingBackgroundServiceDeath`/`restartBrowser`/showing the crash sheet; a hidden tab
+  whose process died is marked `needsReloadAfterProcessDeath` and silently reloaded when selected; a real
+  crash of the active page is handled as before. B3b: a fresh CONNECTING bind is no longer treated as lost in
+  `reensureBindings` — `LadybirdServiceConnection` tracks `awaitingConnection`, `isAnyBound` counts it,
+  `cancelConnectTimeout` runs from `dropConnectionsFor`, and the extra `startService` before
+  `nativeRebindHelper` is removed. Verified on the Moto: habr → Settings → Home for 48 s → return; the system
+  recreated the Activity, UI pid 20466 and all helper processes stayed the same, the article was intact,
+  "connection lost" 0, "did not connect within 8 seconds" 0, "WebContent process crashed" 0,
+  `handlePageProcessDied` 0, `restartBrowser` 0; a short 3 s background also works.
+- **Developer instrumentation (off by default).** `wc-framecost.flag` (WC-FRAMECOST: where WebContent main
+  spends each rendering update), `image-decode-stats.flag` (IMGDECODE, mutex-protected, worker tid and
+  main-thread submit/main timings), `perf-stats.flag` + `gpu-diag.flag` (DVFS-DIAG tick/flush and
+  VSYNC-SKIPS / present_frame attribution, `hover-lane-off.flag`). DvfsTuning controls (explicit affinity,
+  nice, ADPF hint, frame-rate override) stay dev-only; automatic split-affinity is on by default.
+- Verified: 120 fps on the Moto G60s; async decode numbers above; B1/B2 cold + 8 cycles; B4 exit; B3b long
+  background; Stage 3/ICU `Intl` ru/en OK with `de` → en fallback; final release build `standard` installed on
+  the Moto — `dumpsys package`: versionName 0.3.4, versionCode 28; first cold start to habr: LaunchState COLD,
+  TotalTime 1024 ms, article loaded, all helper processes up, FATAL/SIGSEGV/VERIFICATION FAILED/
+  UnsatisfiedLinkError 0; both APKs pass `apksigner verify` with the TenLux certificate SHA-256
+  `340eca920037db68cb1fedc87a27f50941f731c222525852031e21996363f917`, 45 `.so`, arm64, Android 11+
+  (minSdk 30, targetSdk 35). The lead's smoke of the same tree in a dev build: cold start 798 ms, habr OK,
+  1080p video plays, 0 errors.
+- Known limits: 6 backing stores cost +27.7 MB PSS / +29.7 MB Graphics (4 → 6) in the Compositor; 5 stores not
+  shipped; 120 fps is measured on Moto G60s with `cssanim.html?n=600`, rAF ~112–114/s; ICU data is trimmed to
+  root/en/ru (+ en_US/en_GB/en_001/ru_RU) and other locales fall back to root/English; LTO not enabled;
+  automatic split-affinity needs ≥2 big cores with readable `cpu_capacity`; the ImageDecoder service still
+  does not start on the device (its seccomp filter remains compile-checked only); unchanged from 0.3.3: password
+  manager limits, download speed limit not implemented, Failed downloads restart, pull-to-refresh estimate,
+  `Temporal.Duration.round()` RangeError near skipped-day transitions.
+- Public patch series: **235 patches** on upstream 2026.50.2 (base `d43b0f6e43`); `git am --keep-cr`
+  reproduces the renderer-v2 tree at `2193899d92` (tree `bb59d8456455008dc2f94d4fae726b378f5b80b1`).
+- APK SHA-256: `ee12ed90fc9bb1126785267c113e7354f13f46c38a5d77df8e38a55d58743ee5` (standard),
+  `1be6c7e716e08d6b8a4d914efe9af7cff9746af72b9624bf27d8a5af770221a7` (izzy).
+
 ## 0.3.3 — 2026-12-19
 
 Русская версия: [docs/release-notes-0.3.3-ru.md](release-notes-0.3.3-ru.md).

@@ -1,7 +1,7 @@
 From 496bafd2e71b334806a6d9a6d159394ed580aff5 Mon Sep 17 00:00:00 2001
 From: Shannon Booth <shannon.ml.booth@gmail.com>
 Date: Tue, 8 Dec 2026 01:20:15 +0100
-Subject: [PATCH 177/215] LibWeb: Lower the budget of discardable decoded image
+Subject: [PATCH 177/235] LibWeb: Lower the budget of discardable decoded image
  frames to 16 MiB
 
 Frames of images that are not rendered were only discarded once all
@@ -16,7 +16,7 @@ about 25 MiB instead of 50.
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp b/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp
-index c40f74cd36..ae28dde46a 100644
+index c40f74cd363..ae28dde46a2 100644
 --- a/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp
 +++ b/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp
 @@ -23,7 +23,7 @@ GC_DEFINE_ALLOCATOR(BitmapDecodedImageData);
@@ -28,6 +28,3 @@ index c40f74cd36..ae28dde46a 100644
  static constexpr AK::Duration frame_idle_time_before_discard = AK::Duration::from_seconds(5);
  // NB: Frames that something else holds may be let go of at any time, which nothing tells us about, so they are looked
  //     at again after this long.
--- 
-2.53.0
-

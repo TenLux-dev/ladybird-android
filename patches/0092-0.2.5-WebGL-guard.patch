@@ -1,7 +1,7 @@
-From bd3896dfa8ab176748cb328ab05897fc7b62016e Mon Sep 17 00:00:00 2001
+From f337f95a76afd098ad774cadd206ab945f2cebb1 Mon Sep 17 00:00:00 2001
 From: TenLux <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 20:50:42 +1000
-Subject: [PATCH 092/114] 0.2.5: WebGL-guard
+Subject: [PATCH 092/235] 0.2.5: WebGL-guard
 
 ---
  Services/Compositor/OpenGLContext.cpp | 101 +++++++++++++++++---------
@@ -9,7 +9,7 @@ Subject: [PATCH 092/114] 0.2.5: WebGL-guard
  2 files changed, 71 insertions(+), 33 deletions(-)
 
 diff --git a/Services/Compositor/OpenGLContext.cpp b/Services/Compositor/OpenGLContext.cpp
-index e043ef737a..663759dce6 100644
+index e043ef737ad..663759dce6d 100644
 --- a/Services/Compositor/OpenGLContext.cpp
 +++ b/Services/Compositor/OpenGLContext.cpp
 @@ -31,6 +31,8 @@ extern "C" {
@@ -155,7 +155,7 @@ index e043ef737a..663759dce6 100644
  }
  
 diff --git a/Services/Compositor/OpenGLContext.h b/Services/Compositor/OpenGLContext.h
-index 3f1d3bfc9a..c25f76b29a 100644
+index 3f1d3bfc9a6..c25f76b29a6 100644
 --- a/Services/Compositor/OpenGLContext.h
 +++ b/Services/Compositor/OpenGLContext.h
 @@ -41,6 +41,9 @@ public:
@@ -168,6 +168,3 @@ index 3f1d3bfc9a..c25f76b29a 100644
      static void const* address_of_function(char const* name);
  
      void allocate_painting_surface_if_needed();
--- 
-2.53.0
-

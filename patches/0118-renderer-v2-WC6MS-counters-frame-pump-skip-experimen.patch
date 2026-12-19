@@ -1,7 +1,7 @@
 From 580969985b937498a6bed8a81f07cfe12e96273b Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 06:54:32 +1000
-Subject: [PATCH 118/215] renderer v2: WC6MS counters + frame-pump skip
+Subject: [PATCH 118/235] renderer v2: WC6MS counters + frame-pump skip
  experiment (101)
 
 ---
@@ -15,7 +15,7 @@ Subject: [PATCH 118/215] renderer v2: WC6MS counters + frame-pump skip
  create mode 100644 Libraries/LibWeb/HTML/WC6MS.h
 
 diff --git a/Libraries/LibWeb/DOM/Document.cpp b/Libraries/LibWeb/DOM/Document.cpp
-index 45656f9d56..84721b3ef7 100644
+index 45656f9d562..84721b3ef70 100644
 --- a/Libraries/LibWeb/DOM/Document.cpp
 +++ b/Libraries/LibWeb/DOM/Document.cpp
 @@ -96,6 +96,7 @@
@@ -35,7 +35,7 @@ index 45656f9d56..84721b3ef7 100644
      page().client().request_frame_for(*this);
  }
 diff --git a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
-index c8ee3364dc..cf599ff053 100644
+index c8ee3364dcd..cf599ff053d 100644
 --- a/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
 +++ b/Libraries/LibWeb/HTML/EventLoop/EventLoop.cpp
 @@ -28,6 +28,51 @@
@@ -100,7 +100,7 @@ index c8ee3364dc..cf599ff053 100644
      ++m_rendering_update_serial;
  
 diff --git a/Libraries/LibWeb/HTML/LocalNavigable.cpp b/Libraries/LibWeb/HTML/LocalNavigable.cpp
-index 109fdf3e17..a66704f47b 100644
+index 109fdf3e17e..a66704f47bd 100644
 --- a/Libraries/LibWeb/HTML/LocalNavigable.cpp
 +++ b/Libraries/LibWeb/HTML/LocalNavigable.cpp
 @@ -68,6 +68,7 @@
@@ -129,7 +129,7 @@ index 109fdf3e17..a66704f47b 100644
      auto recording = document->commit_display_list_recording(read, paint_config, take_presentation(move(sealed)));
 diff --git a/Libraries/LibWeb/HTML/WC6MS.h b/Libraries/LibWeb/HTML/WC6MS.h
 new file mode 100644
-index 0000000000..65bbcf60f7
+index 00000000000..65bbcf60f79
 --- /dev/null
 +++ b/Libraries/LibWeb/HTML/WC6MS.h
 @@ -0,0 +1,34 @@
@@ -168,7 +168,7 @@ index 0000000000..65bbcf60f7
 +
 +}
 diff --git a/Libraries/LibWeb/Rust/src/animations/rendering_update.rs b/Libraries/LibWeb/Rust/src/animations/rendering_update.rs
-index 0933086b75..a6000efde2 100644
+index 0933086b75f..a6000efde2f 100644
 --- a/Libraries/LibWeb/Rust/src/animations/rendering_update.rs
 +++ b/Libraries/LibWeb/Rust/src/animations/rendering_update.rs
 @@ -10,7 +10,7 @@
@@ -238,7 +238,7 @@ index 0933086b75..a6000efde2 100644
          return FfiAnimationFramePump {
              wakeup_delay: wakeup_delay.into(),
 diff --git a/Services/WebContent/PageClient.cpp b/Services/WebContent/PageClient.cpp
-index c8b1752c6b..c14f036422 100644
+index c8b1752c6b3..c14f0364222 100644
 --- a/Services/WebContent/PageClient.cpp
 +++ b/Services/WebContent/PageClient.cpp
 @@ -38,6 +38,7 @@
@@ -257,6 +257,3 @@ index c8b1752c6b..c14f036422 100644
      Web::HTML::main_thread_event_loop().request_rendering_update();
  
      if (m_rendering_opportunity_granted)
--- 
-2.53.0
-

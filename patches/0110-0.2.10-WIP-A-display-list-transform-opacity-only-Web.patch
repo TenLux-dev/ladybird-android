@@ -1,7 +1,7 @@
-From d392801b84de633ed4bd6874bb52e77d7f200714 Mon Sep 17 00:00:00 2001
+From 82ee609cab4947e5499d398530c86bfef6793eba Mon Sep 17 00:00:00 2001
 From: TenLux <hello@tenlux.tech>
 Date: Wed, 16 Dec 2026 06:22:52 +1000
-Subject: [PATCH 110/114] =?UTF-8?q?0.2.10=20WIP=20(A):=20=D0=BF=D0=B5?=
+Subject: [PATCH 110/235] =?UTF-8?q?0.2.10=20WIP=20(A):=20=D0=BF=D0=B5?=
  =?UTF-8?q?=D1=80=D0=B5=D0=B8=D1=81=D0=BF=D0=BE=D0=BB=D1=8C=D0=B7=D0=BE?=
  =?UTF-8?q?=D0=B2=D0=B0=D0=BD=D0=B8=D0=B5=20display-list=20=D0=B4=D0=BB?=
  =?UTF-8?q?=D1=8F=20transform/opacity-only=20(WebContent=20CPU=20-33%)?=
@@ -18,7 +18,7 @@ Content-Transfer-Encoding: 8bit
  5 files changed, 54 insertions(+), 4 deletions(-)
 
 diff --git a/Libraries/LibWeb/Rust/src/css/style/mod.rs b/Libraries/LibWeb/Rust/src/css/style/mod.rs
-index 703bdd2081..4956604b16 100644
+index 703bdd20813..4956604b16d 100644
 --- a/Libraries/LibWeb/Rust/src/css/style/mod.rs
 +++ b/Libraries/LibWeb/Rust/src/css/style/mod.rs
 @@ -96,7 +96,7 @@ mod resource_contexts;
@@ -31,7 +31,7 @@ index 703bdd2081..4956604b16 100644
  mod transition_baselines;
  pub(crate) use atoms::{AtomLease, AtomLeases, ProcessAtoms, process_atoms};
 diff --git a/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs b/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
-index cdf180dbaf..1573070350 100644
+index cdf180dbaf6..15730703501 100644
 --- a/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
 +++ b/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
 @@ -33,11 +33,18 @@ const ALL_INHERITED_STYLE_GROUPS: u8 = (1 << 7) - 1;
@@ -54,7 +54,7 @@ index cdf180dbaf..1573070350 100644
  #[derive(Clone, Copy)]
  pub(crate) struct RecordMove<'a> {
 diff --git a/Libraries/LibWeb/Rust/src/layout/layout_node_arena.rs b/Libraries/LibWeb/Rust/src/layout/layout_node_arena.rs
-index 09de160640..e3fecd0e37 100644
+index 09de160640d..e3fecd0e378 100644
 --- a/Libraries/LibWeb/Rust/src/layout/layout_node_arena.rs
 +++ b/Libraries/LibWeb/Rust/src/layout/layout_node_arena.rs
 @@ -2997,7 +2997,22 @@ impl LayoutNodeArena {
@@ -82,7 +82,7 @@ index 09de160640..e3fecd0e37 100644
  
      /// Notes the visual contexts a style move with `damage`, an `FfiStyleInvalidationField` word, moves for `slot`'s
 diff --git a/Libraries/LibWeb/Rust/src/painting/record/change_ticks.rs b/Libraries/LibWeb/Rust/src/painting/record/change_ticks.rs
-index 0688029513..b365ea5b94 100644
+index 06880295132..b365ea5b943 100644
 --- a/Libraries/LibWeb/Rust/src/painting/record/change_ticks.rs
 +++ b/Libraries/LibWeb/Rust/src/painting/record/change_ticks.rs
 @@ -33,6 +33,11 @@ impl RowPaintChange {
@@ -120,7 +120,7 @@ index 0688029513..b365ea5b94 100644
          }
          self.stamp(row, |stamps, current| {
 diff --git a/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs b/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs
-index e605754588..4a8de019e1 100644
+index e605754588c..4a8de019e11 100644
 --- a/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs
 +++ b/Libraries/LibWeb/Rust/src/painting/visual_context/incremental.rs
 @@ -822,8 +822,23 @@ pub(crate) fn update_visual_context_tree<Arena: PaintableRowsWrite>(
@@ -149,6 +149,3 @@ index e605754588..4a8de019e1 100644
              }
              if assignment.record.owns_geometry_dependent_nodes && !subtree_may_own_geometry_dependent_nodes {
                  let mut ancestor = paint_order::paint_parent(&*layout_arena, slot);
--- 
-2.53.0
-

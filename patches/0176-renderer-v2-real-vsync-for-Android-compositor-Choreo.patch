@@ -1,7 +1,7 @@
 From ffbed9200406ba17bf9835413cd06a43a044dd90 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 00:18:26 +1000
-Subject: [PATCH 176/215] =?UTF-8?q?renderer=20v2:=20real=20vsync=20for=20A?=
+Subject: [PATCH 176/235] =?UTF-8?q?renderer=20v2:=20real=20vsync=20for=20A?=
  =?UTF-8?q?ndroid=20compositor=20=E2=80=94=20ChoreographerVSyncScheduler?=
  =?UTF-8?q?=20(ALooper=20thread=20+=20AChoreographer=5FpostFrameCallback64?=
  =?UTF-8?q?=20via=20dlopen,=20idle=20park,=20fallback=20to=20Timer,=20dev?=
@@ -20,7 +20,7 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 Services/Compositor/ChoreographerVSyncScheduler.h
 
 diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
-index 9469cd8fc1..e4706a95e4 100644
+index 9469cd8fc19..e4706a95e46 100644
 --- a/Services/Compositor/CMakeLists.txt
 +++ b/Services/Compositor/CMakeLists.txt
 @@ -50,6 +50,7 @@ if (ANDROID)
@@ -43,7 +43,7 @@ index 9469cd8fc1..e4706a95e4 100644
      target_sources(compositorservice PRIVATE SkiaVulkanTest.cpp SkiaVulkanMemoryAllocator.cpp
 diff --git a/Services/Compositor/ChoreographerVSyncScheduler.cpp b/Services/Compositor/ChoreographerVSyncScheduler.cpp
 new file mode 100644
-index 0000000000..c66868b50c
+index 00000000000..c66868b50cb
 --- /dev/null
 +++ b/Services/Compositor/ChoreographerVSyncScheduler.cpp
 @@ -0,0 +1,513 @@
@@ -562,7 +562,7 @@ index 0000000000..c66868b50c
 +}
 diff --git a/Services/Compositor/ChoreographerVSyncScheduler.h b/Services/Compositor/ChoreographerVSyncScheduler.h
 new file mode 100644
-index 0000000000..0822778f5d
+index 00000000000..0822778f5df
 --- /dev/null
 +++ b/Services/Compositor/ChoreographerVSyncScheduler.h
 @@ -0,0 +1,35 @@
@@ -602,7 +602,7 @@ index 0000000000..0822778f5d
 +
 +#endif
 diff --git a/Services/Compositor/VSyncScheduler.cpp b/Services/Compositor/VSyncScheduler.cpp
-index 86f5786028..d108025e21 100644
+index 86f57860283..d108025e215 100644
 --- a/Services/Compositor/VSyncScheduler.cpp
 +++ b/Services/Compositor/VSyncScheduler.cpp
 @@ -31,6 +31,8 @@
@@ -633,6 +633,3 @@ index 86f5786028..d108025e21 100644
  #else
  
  OwnPtr<VSyncScheduler> create_vsync_scheduler(Optional<u64>, Function<void(MonotonicTime)>&& tick_callback)
--- 
-2.53.0
-

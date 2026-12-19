@@ -1,7 +1,7 @@
-From 3b58650b44d2e2f8a74784ab35605f26170cee8e Mon Sep 17 00:00:00 2001
+From d999b9cdf4fd99feb15d8a6ccd651e509cde89d8 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sat, 12 Dec 2026 14:43:27 +1000
-Subject: [PATCH 013/114] =?UTF-8?q?0.2.0=20WIP:=20=D0=BA=D0=BE=D0=BC=D0=BF?=
+Subject: [PATCH 013/235] =?UTF-8?q?0.2.0=20WIP:=20=D0=BA=D0=BE=D0=BC=D0=BF?=
  =?UTF-8?q?=D0=B8=D0=BB=D1=8F=D1=86=D0=B8=D1=8F=20=D0=B4=D0=BE=D1=88=D0=BB?=
  =?UTF-8?q?=D0=B0=20=D0=B4=D0=BE=20=D0=BB=D0=B8=D0=BD=D0=BA=D0=BE=D0=B2?=
  =?UTF-8?q?=D0=BA=D0=B8=20libladybird.so?=
@@ -80,7 +80,7 @@ UI/Android/*.cpp и 9 отсутствующих платформенных си
  delete mode 100644 UI/Android/src/main/assets/ladybird-assets.zip
 
 diff --git a/.gitignore b/.gitignore
-index 820002db4b..fee46ba72f 100644
+index 820002db4b4..fee46ba72f4 100644
 --- a/.gitignore
 +++ b/.gitignore
 @@ -60,3 +60,6 @@ Meta/CMake/vcpkg/user-variables.cmake
@@ -91,7 +91,7 @@ index 820002db4b..fee46ba72f 100644
 +# Генерируемые ассеты APK
 +UI/Android/src/main/assets
 diff --git a/AK/Format.cpp b/AK/Format.cpp
-index 44fac91a07..18b66b3260 100644
+index 44fac91a076..18b66b32600 100644
 --- a/AK/Format.cpp
 +++ b/AK/Format.cpp
 @@ -1031,6 +1031,12 @@ void vout(LogLevel log_level, StringView fmtstr, TypeErasedFormatParams& params,
@@ -108,7 +108,7 @@ index 44fac91a07..18b66b3260 100644
  
  // FIXME: Deduplicate with Core::Process:get_name()
 diff --git a/AK/Format.h b/AK/Format.h
-index 431207e8c9..95c18e70f9 100644
+index 431207e8c9d..95c18e70f95 100644
 --- a/AK/Format.h
 +++ b/AK/Format.h
 @@ -640,6 +640,7 @@ enum class LogLevel {
@@ -120,7 +120,7 @@ index 431207e8c9..95c18e70f9 100644
  template<typename... Parameters>
  void out(CheckedFormatString<Parameters...>&& fmtstr, Parameters const&... parameters)
 diff --git a/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs b/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs
-index a6612406b8..7e7be54eac 100644
+index a6612406b8e..7e7be54eacc 100644
 --- a/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs
 +++ b/Libraries/LibHTTP/Rust/src/disk_cache/entry.rs
 @@ -944,7 +944,7 @@ pub fn transfer_file_through_socket(
@@ -133,7 +133,7 @@ index a6612406b8..7e7be54eac 100644
      #[cfg(target_os = "linux")]
      {
 diff --git a/Libraries/LibIPC/Rust/src/shared_memory.rs b/Libraries/LibIPC/Rust/src/shared_memory.rs
-index fb3fbaf97e..736bb8a88e 100644
+index fb3fbaf97ec..736bb8a88e7 100644
 --- a/Libraries/LibIPC/Rust/src/shared_memory.rs
 +++ b/Libraries/LibIPC/Rust/src/shared_memory.rs
 @@ -15,7 +15,7 @@ use std::io;
@@ -156,7 +156,7 @@ index fb3fbaf97e..736bb8a88e 100644
  
 diff --git a/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.cpp b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.cpp
 new file mode 100644
-index 0000000000..dfbac505f5
+index 00000000000..dfbac505f59
 --- /dev/null
 +++ b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.cpp
 @@ -0,0 +1,129 @@
@@ -291,7 +291,7 @@ index 0000000000..dfbac505f5
 +}
 diff --git a/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h
 new file mode 100644
-index 0000000000..5a83b11646
+index 00000000000..5a83b116463
 --- /dev/null
 +++ b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h
 @@ -0,0 +1,48 @@
@@ -344,7 +344,7 @@ index 0000000000..5a83b11646
 +
 +}
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
-index 85ebaac923..b9947a0060 100644
+index 85ebaac923a..b9947a00605 100644
 --- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecAudioDecoder.h
 @@ -6,6 +6,10 @@
@@ -368,7 +368,7 @@ index 85ebaac923..b9947a0060 100644
      explicit MediaCodecAudioDecoder(Audio::SampleSpecification const&);
  
 diff --git a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
-index 61d3aa4f1e..d7b76c8f5a 100644
+index 61d3aa4f1ee..d7b76c8f5a4 100644
 --- a/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 +++ b/Libraries/LibMediaCodecs/MediaCodec/MediaCodecVideoDecoder.h
 @@ -6,6 +6,10 @@
@@ -392,7 +392,7 @@ index 61d3aa4f1e..d7b76c8f5a 100644
      // Every picture the codec produces is finished by the time take_next_output() hands it out, so a decode never
      // completes behind the caller's back.
 diff --git a/Libraries/LibWasm/Engine/src/runtime/interpreter.rs b/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
-index 5d0db502c5..ebd62fc283 100644
+index 5d0db502c5b..ebd62fc283a 100644
 --- a/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
 +++ b/Libraries/LibWasm/Engine/src/runtime/interpreter.rs
 @@ -165,7 +165,8 @@ mod fault {
@@ -416,7 +416,7 @@ index 5d0db502c5..ebd62fc283 100644
          unsafe {
              let context = context.cast::<libc::ucontext_t>();
 diff --git a/Libraries/LibWasm/Engine/src/runtime/jit.rs b/Libraries/LibWasm/Engine/src/runtime/jit.rs
-index 8bd67a56c4..5fb1266127 100644
+index 8bd67a56c48..5fb1266127e 100644
 --- a/Libraries/LibWasm/Engine/src/runtime/jit.rs
 +++ b/Libraries/LibWasm/Engine/src/runtime/jit.rs
 @@ -686,6 +686,9 @@ mod native {
@@ -431,7 +431,7 @@ index 8bd67a56c4..5fb1266127 100644
          /// Where the entry trampoline's call of compiled code returns to.
 diff --git a/Libraries/LibWebView/CameraAuthorizer.h b/Libraries/LibWebView/CameraAuthorizer.h
 new file mode 100644
-index 0000000000..4e6471b03d
+index 00000000000..4e6471b03d6
 --- /dev/null
 +++ b/Libraries/LibWebView/CameraAuthorizer.h
 @@ -0,0 +1,38 @@
@@ -475,7 +475,7 @@ index 0000000000..4e6471b03d
 +}
 diff --git a/Libraries/LibWebView/MicrophoneAuthorizer.h b/Libraries/LibWebView/MicrophoneAuthorizer.h
 new file mode 100644
-index 0000000000..604293ab80
+index 00000000000..604293ab80a
 --- /dev/null
 +++ b/Libraries/LibWebView/MicrophoneAuthorizer.h
 @@ -0,0 +1,38 @@
@@ -518,7 +518,7 @@ index 0000000000..604293ab80
 +
 +}
 diff --git a/Libraries/LibWebView/Process.cpp b/Libraries/LibWebView/Process.cpp
-index 827ec6c83d..caaf82ab5f 100644
+index 827ec6c83dc..caaf82ab5f6 100644
 --- a/Libraries/LibWebView/Process.cpp
 +++ b/Libraries/LibWebView/Process.cpp
 @@ -358,8 +358,35 @@ ErrorOr<Core::Process> Process::spawn_without_transport(ProcessType type, Core::
@@ -558,7 +558,7 @@ index 827ec6c83d..caaf82ab5f 100644
      ProcessOutputCapture output_capture;
      Array<Core::Handle, 2> stdout_pipe;
 diff --git a/Libraries/LibWebView/Process.h b/Libraries/LibWebView/Process.h
-index 5e57dfba4a..3e885aa286 100644
+index 5e57dfba4aa..3e885aa286c 100644
 --- a/Libraries/LibWebView/Process.h
 +++ b/Libraries/LibWebView/Process.h
 @@ -108,6 +108,12 @@ public:
@@ -575,7 +575,7 @@ index 5e57dfba4a..3e885aa286 100644
      static ErrorOr<Core::SocketHandle> create_ipc_socket(ByteString const& socket_path);
  
 diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
-index 5f173ecc97..d8853bc2c7 100644
+index 5f173ecc97f..d8853bc2c72 100644
 --- a/Services/AudioServer/CMakeLists.txt
 +++ b/Services/AudioServer/CMakeLists.txt
 @@ -13,6 +13,7 @@ set(SOURCES
@@ -587,7 +587,7 @@ index 5f173ecc97..d8853bc2c7 100644
          ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
          ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
 diff --git a/Services/AudioServer/PlaybackStreamAAudio.cpp b/Services/AudioServer/PlaybackStreamAAudio.cpp
-index 1aae7534f0..ec12925cb2 100644
+index 1aae7534f0d..ec12925cb22 100644
 --- a/Services/AudioServer/PlaybackStreamAAudio.cpp
 +++ b/Services/AudioServer/PlaybackStreamAAudio.cpp
 @@ -74,6 +74,9 @@ public:
@@ -633,7 +633,7 @@ index 1aae7534f0..ec12925cb2 100644
  {
      m_state->set_owner(nullptr);
 diff --git a/Services/AudioServer/PlaybackStreamAAudio.h b/Services/AudioServer/PlaybackStreamAAudio.h
-index 42f60ee272..28ab72d1f9 100644
+index 42f60ee2726..28ab72d1f9b 100644
 --- a/Services/AudioServer/PlaybackStreamAAudio.h
 +++ b/Services/AudioServer/PlaybackStreamAAudio.h
 @@ -20,6 +20,9 @@ public:
@@ -647,7 +647,7 @@ index 42f60ee272..28ab72d1f9 100644
      virtual NonnullRefPtr<Core::ThreadedPromise<void>> drain_buffer_and_suspend() override;
      virtual NonnullRefPtr<Core::ThreadedPromise<void>> discard_buffer_and_suspend() override;
 diff --git a/Services/AudioServer/RecordStreamAAudio.cpp b/Services/AudioServer/RecordStreamAAudio.cpp
-index 09d9a4b5ef..24ea0a9edd 100644
+index 09d9a4b5ef4..24ea0a9edd7 100644
 --- a/Services/AudioServer/RecordStreamAAudio.cpp
 +++ b/Services/AudioServer/RecordStreamAAudio.cpp
 @@ -4,6 +4,7 @@
@@ -678,7 +678,7 @@ index 09d9a4b5ef..24ea0a9edd 100644
  
 diff --git a/Services/AudioServer/SandboxAndroid.cpp b/Services/AudioServer/SandboxAndroid.cpp
 new file mode 100644
-index 0000000000..2d5074fc53
+index 00000000000..2d5074fc530
 --- /dev/null
 +++ b/Services/AudioServer/SandboxAndroid.cpp
 @@ -0,0 +1,17 @@
@@ -700,7 +700,7 @@ index 0000000000..2d5074fc53
 +
 +}
 diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
-index ea0663b7b3..2bafe053f6 100644
+index ea0663b7b37..2bafe053f6c 100644
 --- a/Services/Compositor/CMakeLists.txt
 +++ b/Services/Compositor/CMakeLists.txt
 @@ -63,6 +63,10 @@ if (LINUX)
@@ -716,7 +716,7 @@ index ea0663b7b3..2bafe053f6 100644
  target_include_directories(compositorservice PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/../..)
 diff --git a/Services/Compositor/SandboxAndroid.cpp b/Services/Compositor/SandboxAndroid.cpp
 new file mode 100644
-index 0000000000..ce68ab52d2
+index 00000000000..ce68ab52d20
 --- /dev/null
 +++ b/Services/Compositor/SandboxAndroid.cpp
 @@ -0,0 +1,23 @@
@@ -744,7 +744,7 @@ index 0000000000..ce68ab52d2
 +
 +}
 diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
-index 128aaeeb0b..3b57af5fca 100644
+index 128aaeeb0b4..3b57af5fca5 100644
 --- a/Services/RequestServer/CMakeLists.txt
 +++ b/Services/RequestServer/CMakeLists.txt
 @@ -37,6 +37,12 @@ if (ANDROID)
@@ -762,7 +762,7 @@ index 128aaeeb0b..3b57af5fca 100644
  test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME requestserver_service
 diff --git a/Services/RequestServer/CertificateBundleAndroid.cpp b/Services/RequestServer/CertificateBundleAndroid.cpp
 new file mode 100644
-index 0000000000..0d3b1cfe54
+index 00000000000..0d3b1cfe543
 --- /dev/null
 +++ b/Services/RequestServer/CertificateBundleAndroid.cpp
 @@ -0,0 +1,17 @@
@@ -785,7 +785,7 @@ index 0000000000..0d3b1cfe54
 +}
 diff --git a/Services/RequestServer/SandboxAndroid.cpp b/Services/RequestServer/SandboxAndroid.cpp
 new file mode 100644
-index 0000000000..26bca3c60b
+index 00000000000..26bca3c60b7
 --- /dev/null
 +++ b/Services/RequestServer/SandboxAndroid.cpp
 @@ -0,0 +1,17 @@
@@ -807,7 +807,7 @@ index 0000000000..26bca3c60b
 +
 +}
 diff --git a/Services/WebContent/ConnectionFromClient.h b/Services/WebContent/ConnectionFromClient.h
-index 1c4d38c68d..de1bd1ff3e 100644
+index 1c4d38c68dd..de1bd1ff3ef 100644
 --- a/Services/WebContent/ConnectionFromClient.h
 +++ b/Services/WebContent/ConnectionFromClient.h
 @@ -53,7 +53,7 @@
@@ -820,7 +820,7 @@ index 1c4d38c68d..de1bd1ff3e 100644
      , public Web::StorageAPI::StorageAreaMirrorClient
      , public Web::IndexedDB::IndexedDBClient {
 diff --git a/Services/WebRTCClient/CMakeLists.txt b/Services/WebRTCClient/CMakeLists.txt
-index 943ee7df71..a8652e3e38 100644
+index 943ee7df71c..a8652e3e388 100644
 --- a/Services/WebRTCClient/CMakeLists.txt
 +++ b/Services/WebRTCClient/CMakeLists.txt
 @@ -1,3 +1,7 @@
@@ -833,7 +833,7 @@ index 943ee7df71..a8652e3e38 100644
  add_dependencies(webrtcclient_service-build LibWebRTCClient)
 diff --git a/Services/WebRTCClient/SandboxAndroid.cpp b/Services/WebRTCClient/SandboxAndroid.cpp
 new file mode 100644
-index 0000000000..15af2ec56f
+index 00000000000..15af2ec56f3
 --- /dev/null
 +++ b/Services/WebRTCClient/SandboxAndroid.cpp
 @@ -0,0 +1,17 @@
@@ -856,7 +856,7 @@ index 0000000000..15af2ec56f
 +}
 diff --git a/UI/Android/src/main/assets/.gitkeep b/UI/Android/src/main/assets/.gitkeep
 deleted file mode 100644
-index e69de29bb2..0000000000
+index e69de29bb2d..00000000000
 diff --git a/UI/Android/src/main/assets/ladybird-assets.zip b/UI/Android/src/main/assets/ladybird-assets.zip
 deleted file mode 100644
 index 8207462bad7aafa228d3df3161f57d49b5b64406..0000000000000000000000000000000000000000
@@ -28554,7 +28554,7 @@ zEbh;9?eBYnaW4-wGABKEOAfP5P4d!tE&k7PNYPgu`Z*A0cHOQq=$R9##BF$@J63u2
 wz8<hq%*5U+;~hiax149hg+B<+F7p0#|Ioj2U?Aqfo-X)qUIjtVIl&9`A240%fB*mh
 
 diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
-index 0a278bd8b0..c7b3ad3b62 100755
+index 0a278bd8b0f..c7b3ad3b62e 100755
 --- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 +++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 @@ -57,8 +57,8 @@ static ErrorOr<NonnullOwnPtr<IPC::Transport>> launch_helper_service(WebView::Pro
@@ -28579,7 +28579,7 @@ index 0a278bd8b0..c7b3ad3b62 100755
  
  void install_android_helper_launcher(JNIEnv* env, jobject activity, jstring resource_dir)
 diff --git a/UI/Android/src/main/cpp/AudioServerService.cpp b/UI/Android/src/main/cpp/AudioServerService.cpp
-index 0492bf8ffc..a95b6b89e6 100644
+index 0492bf8ffce..a95b6b89e6f 100644
 --- a/UI/Android/src/main/cpp/AudioServerService.cpp
 +++ b/UI/Android/src/main/cpp/AudioServerService.cpp
 @@ -30,7 +30,8 @@ ErrorOr<int> service_main(int ipc_socket)
@@ -28593,7 +28593,7 @@ index 0492bf8ffc..a95b6b89e6 100644
  
      return event_loop.exec();
 diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
-index e3f9ae348d..f2ff5bcc58 100755
+index e3f9ae348de..f2ff5bcc58b 100755
 --- a/UI/Android/src/main/cpp/CompositorService.cpp
 +++ b/UI/Android/src/main/cpp/CompositorService.cpp
 @@ -49,8 +49,9 @@ ErrorOr<int> service_main(int ipc_socket)
@@ -28608,7 +28608,7 @@ index e3f9ae348d..f2ff5bcc58 100755
          false);
  
 diff --git a/UI/Android/src/main/cpp/ImageDecoderService.cpp b/UI/Android/src/main/cpp/ImageDecoderService.cpp
-index 856abd7d59..ae1a509e1e 100644
+index 856abd7d595..ae1a509e1e8 100644
 --- a/UI/Android/src/main/cpp/ImageDecoderService.cpp
 +++ b/UI/Android/src/main/cpp/ImageDecoderService.cpp
 @@ -29,7 +29,8 @@ static Vector<RefPtr<ImageDecoder::ConnectionFromClient>>& live_connections()
@@ -28622,7 +28622,7 @@ index 856abd7d59..ae1a509e1e 100644
      auto& live = live_connections();
      live.remove_all_matching([](auto& client) { return !client->is_open(); });
 diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
-index 3176efcab6..f956b30c11 100644
+index 3176efcab69..f956b30c11b 100644
 --- a/UI/Android/src/main/cpp/MediaServerService.cpp
 +++ b/UI/Android/src/main/cpp/MediaServerService.cpp
 @@ -23,8 +23,8 @@
@@ -28656,7 +28656,7 @@ index 3176efcab6..f956b30c11 100644
      // Звук воспроизводит AudioServer, которого UI поднимает по запросу.
      Audio::ClientConnection::set_transport_factory([client] {
 diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
-index 454912c378..7c78147eb8 100644
+index 454912c3789..7c78147eb82 100644
 --- a/UI/Android/src/main/cpp/RequestServerService.cpp
 +++ b/UI/Android/src/main/cpp/RequestServerService.cpp
 @@ -64,8 +64,9 @@ ErrorOr<int> service_main(int ipc_socket)
@@ -28671,7 +28671,7 @@ index 454912c378..7c78147eb8 100644
          request_transfer_leases,
          s_disk_cache.has_value() ? Optional<HTTP::DiskCache&> { *s_disk_cache } : Optional<HTTP::DiskCache&> {});
 diff --git a/UI/Android/src/main/cpp/WebContentService.cpp b/UI/Android/src/main/cpp/WebContentService.cpp
-index 1fdd9395d3..cc1224a762 100644
+index 1fdd9395d38..cc1224a762b 100644
 --- a/UI/Android/src/main/cpp/WebContentService.cpp
 +++ b/UI/Android/src/main/cpp/WebContentService.cpp
 @@ -25,7 +25,7 @@
@@ -28694,7 +28694,7 @@ index 1fdd9395d3..cc1224a762 100644
      auto& live = live_client_connections();
      live.remove_all_matching([](auto& client) { return !client->is_open(); });
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index a89ae78db3..efbf03d8e3 100644
+index a89ae78db33..efbf03d8e3f 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -6,7 +6,6 @@
@@ -28706,7 +28706,7 @@ index a89ae78db3..efbf03d8e3 100644
  #include "JNIHelpers.h"
  #include <AK/Format.h>
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index 412087428f..9bc7f4f874 100644
+index 412087428fa..9bc7f4f8740 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -338,7 +338,7 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeLoadURL(JNIEnv* env, jobje
@@ -28718,6 +28718,3 @@ index 412087428f..9bc7f4f874 100644
  }
  
  extern "C" JNIEXPORT void JNICALL
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
 From f95f00d1d5c6b67c3326e2d2e70b814dadb472e9 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 09:25:33 +1000
-Subject: [PATCH 125/215] renderer v2: 120 Hz ? call ANativeWindow_setFrameRate
+Subject: [PATCH 125/235] renderer v2: 120 Hz ? call ANativeWindow_setFrameRate
  via dlsym (API 31+, minSdk lower)
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 125/215] renderer v2: 120 Hz ? call ANativeWindow_setFrameRate
  1 file changed, 10 insertions(+), 2 deletions(-)
 
 diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
-index 5bfe3cb794..70ff1de333 100755
+index 5bfe3cb7948..70ff1de3333 100755
 --- a/UI/Android/src/main/cpp/CompositorService.cpp
 +++ b/UI/Android/src/main/cpp/CompositorService.cpp
 @@ -8,6 +8,7 @@
@@ -38,6 +38,3 @@ index 5bfe3cb794..70ff1de333 100755
      }
  #endif
      warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
--- 
-2.53.0
-

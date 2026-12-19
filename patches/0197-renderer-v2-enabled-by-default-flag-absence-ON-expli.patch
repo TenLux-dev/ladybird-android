@@ -1,7 +1,7 @@
 From ecb20686aab960195ccd980406bee45f2cfef16d Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 06:58:42 +1000
-Subject: [PATCH 197/215] =?UTF-8?q?renderer=20v2:=20enabled=20by=20default?=
+Subject: [PATCH 197/235] =?UTF-8?q?renderer=20v2:=20enabled=20by=20default?=
  =?UTF-8?q?=20=E2=80=94=20flag=20absence=20=3D=20ON;=20explicit=20opt-out?=
  =?UTF-8?q?=20renderer-v2-off.flag=20(or=20legacy=20flag=20value=200/off/f?=
  =?UTF-8?q?alse);=20gpu-compositor-off=20semantics=20unchanged=20(rv2defau?=
@@ -16,7 +16,7 @@ Content-Transfer-Encoding: 8bit
  2 files changed, 33 insertions(+), 11 deletions(-)
 
 diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
-index 7fb546a404..dad38544a7 100755
+index 7fb546a404c..dad38544a7d 100755
 --- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 +++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
 @@ -1,4 +1,4 @@
@@ -26,7 +26,7 @@ index 7fb546a404..dad38544a7 100755
  //! For pages whose display list is simple enough -- every run is exactly one
  //! constant-color `FillRect` under an effect chain that folds to a direct alpha
 diff --git a/Libraries/LibCompositing/Rust/src/lib.rs b/Libraries/LibCompositing/Rust/src/lib.rs
-index bf2d726dae..269e6a2595 100644
+index bf2d726daee..269e6a25956 100644
 --- a/Libraries/LibCompositing/Rust/src/lib.rs
 +++ b/Libraries/LibCompositing/Rust/src/lib.rs
 @@ -15,20 +15,42 @@ mod rust_panic;
@@ -82,6 +82,3 @@ index bf2d726dae..269e6a2595 100644
          ENABLED.store(on, std::sync::atomic::Ordering::Release);
      }
      ENABLED.load(std::sync::atomic::Ordering::Acquire)
--- 
-2.53.0
-

@@ -1,7 +1,7 @@
-From b3e5b0202d92c68ba08edbee261e2d3d1106fafb Mon Sep 17 00:00:00 2001
+From e8c4bf492bb47403f63bce64142333696e7e5c4d Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 22:49:33 +1000
-Subject: [PATCH 100/114] =?UTF-8?q?0.2.7=20WIP=20(=D0=B8=D0=B7=D0=BE=D0=BB?=
+Subject: [PATCH 100/235] =?UTF-8?q?0.2.7=20WIP=20(=D0=B8=D0=B7=D0=BE=D0=BB?=
  =?UTF-8?q?=D1=8F=D1=86=D0=B8=D1=8F-1):=20=D0=BE=D1=82=D1=87=D1=91=D1=82?=
  =?UTF-8?q?=20=D0=BE=20=D0=B2=D1=8B=D1=85=D0=BE=D0=B4=D0=B5=20Android-?=
  =?UTF-8?q?=D1=85=D0=B5=D0=BB=D0=BF=D0=B5=D1=80=D0=BE=D0=B2=20=D0=B4=D0=B2?=
@@ -45,7 +45,7 @@ Content-Transfer-Encoding: 8bit
  12 files changed, 118 insertions(+), 11 deletions(-)
 
 diff --git a/Libraries/LibWebView/Process.cpp b/Libraries/LibWebView/Process.cpp
-index caaf82ab5f..2ff71e96fc 100644
+index caaf82ab5f6..2ff71e96fc9 100644
 --- a/Libraries/LibWebView/Process.cpp
 +++ b/Libraries/LibWebView/Process.cpp
 @@ -365,10 +365,21 @@ static Process::InProcessHelperLauncher& android_helper_launcher()
@@ -81,7 +81,7 @@ index caaf82ab5f..2ff71e96fc 100644
      }
  #endif
 diff --git a/Libraries/LibWebView/Process.h b/Libraries/LibWebView/Process.h
-index 3e885aa286..5fbf223347 100644
+index 3e885aa286c..5fbf2233477 100644
 --- a/Libraries/LibWebView/Process.h
 +++ b/Libraries/LibWebView/Process.h
 @@ -113,6 +113,10 @@ public:
@@ -96,7 +96,7 @@ index 3e885aa286..5fbf223347 100644
      static ErrorOr<Optional<pid_t>> get_process_pid(StringView process_name, StringView pid_path);
      static ErrorOr<Core::SocketHandle> create_ipc_socket(ByteString const& socket_path);
 diff --git a/Libraries/LibWebView/ProcessManager.cpp b/Libraries/LibWebView/ProcessManager.cpp
-index 1e1af23b2c..64705518fc 100644
+index 1e1af23b2c3..64705518fc9 100644
 --- a/Libraries/LibWebView/ProcessManager.cpp
 +++ b/Libraries/LibWebView/ProcessManager.cpp
 @@ -82,13 +82,7 @@ ProcessManager::ProcessManager()
@@ -134,7 +134,7 @@ index 1e1af23b2c..64705518fc 100644
  {
      verify_event_loop();
 diff --git a/Libraries/LibWebView/ProcessManager.h b/Libraries/LibWebView/ProcessManager.h
-index af6967612e..1b146acf92 100644
+index af6967612e7..1b146acf922 100644
 --- a/Libraries/LibWebView/ProcessManager.h
 +++ b/Libraries/LibWebView/ProcessManager.h
 @@ -46,6 +46,8 @@ public:
@@ -147,7 +147,7 @@ index af6967612e..1b146acf92 100644
  
  #if defined(AK_OS_MACH)
 diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
-index 15a2cbe542..ee22518f6e 100755
+index 15a2cbe542f..ee22518f6e0 100755
 --- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 +++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
 @@ -13,7 +13,10 @@
@@ -205,7 +205,7 @@ index 15a2cbe542..ee22518f6e 100755
  
  }
 diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
-index afccf583d3..48e3145ae9 100755
+index afccf583d36..48e3145ae90 100755
 --- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
 +++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
 @@ -37,6 +37,7 @@
@@ -250,7 +250,7 @@ index afccf583d3..48e3145ae9 100755
  Java_tech_tenlux_ladybird_LadybirdActivity_nativeOnPictureInPictureModeChanged(JNIEnv*, jobject, jboolean in_picture_in_picture)
  {
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index 26ae2fdfbb..5703c45a8d 100644
+index 26ae2fdfbbc..5703c45a8d0 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -130,6 +130,12 @@ void WebViewImplementationNative::finish_setup()
@@ -267,7 +267,7 @@ index 26ae2fdfbb..5703c45a8d 100644
      // (image/*, audio/*, .pdf, application/pdf) и флаг «можно несколько».
      on_request_file_picker = [this](Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) {
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
-index 5583cb55ff..8a8a94c4c7 100644
+index 5583cb55ff4..8a8a94c4c7b 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 @@ -132,6 +132,7 @@ public:
@@ -279,7 +279,7 @@ index 5583cb55ff..8a8a94c4c7 100644
      static jmethodID on_context_menu_method;
      // Окно закрыто страницей (window.close) — вкладку пора убрать.
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index 39e0a6c7e4..4149993c41 100644
+index 39e0a6c7e42..4149993c41d 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -41,6 +41,7 @@ jmethodID WebViewImplementationNative::on_cancel_permission_prompt_method;
@@ -303,7 +303,7 @@ index 39e0a6c7e4..4149993c41 100644
      if (!method)
          TODO();
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
-index e18cee9305..7939b3539c 100755
+index e18cee93057..7939b3539c1 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
 @@ -49,9 +49,17 @@ object HelperServiceLauncher {
@@ -328,7 +328,7 @@ index e18cee9305..7939b3539c 100755
  
          context.bindService(
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 599c3b83d2..5db9748b41 100755
+index 599c3b83d26..5db9748b41e 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -504,7 +504,11 @@ class LadybirdActivity : AppCompatActivity() {
@@ -367,7 +367,7 @@ index 599c3b83d2..5db9748b41 100755
  
      // Система закрыла PiP (X на окне, выход из PiP): уведомляем движок.
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
-index b4b432c210..6ae5bd3bb0 100644
+index b4b432c2103..6ae5bd3bb08 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -291,6 +291,11 @@ class WebViewImplementation(private val view: WebView) {
@@ -382,6 +382,3 @@ index b4b432c210..6ae5bd3bb0 100644
      /** Движок прислал данные контекстного меню. */
      fun onContextMenu(kind: Int, linkUrl: String, pageUrl: String, selectedText: String) {
          view.onContextMenu(kind, linkUrl, pageUrl, selectedText)
--- 
-2.53.0
-

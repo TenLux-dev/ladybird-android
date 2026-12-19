@@ -1,7 +1,7 @@
 From 6c9b4d686a88da5b58ca39f3cc747421dabafb44 Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 18:23:26 +1000
-Subject: [PATCH 162/215] renderer v2: background prompt as status checklist
+Subject: [PATCH 162/235] renderer v2: background prompt as status checklist
  with checkboxes (live: battery optimization, auto-revoke, Tecno power-saving
  keys) (bgstatus-120)
 
@@ -12,7 +12,7 @@ Subject: [PATCH 162/215] renderer v2: background prompt as status checklist
  3 files changed, 111 insertions(+), 15 deletions(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
-index 6f700dc0a3..f86f331afd 100644
+index 6f700dc0a31..f86f331afd6 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
 @@ -52,8 +52,12 @@ object LucentDialogs {
@@ -137,7 +137,7 @@ index 6f700dc0a3..f86f331afd 100644
              },
          )
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 60319ba7c6..a9cf8c2cbd 100755
+index 60319ba7c66..a9cf8c2cbdc 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -82,16 +82,25 @@
@@ -170,7 +170,7 @@ index 60319ba7c6..a9cf8c2cbd 100755
      <string name="download_title">Скачано</string>
      <string name="download_open">Открыть файл</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index f4a67b2702..6af4ecae83 100755
+index f4a67b27021..6af4ecae836 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -93,17 +93,26 @@
@@ -209,6 +209,3 @@ index f4a67b2702..6af4ecae83 100755
  
      <!-- Download sheet -->
      <string name="download_title">Downloaded</string>
--- 
-2.53.0
-

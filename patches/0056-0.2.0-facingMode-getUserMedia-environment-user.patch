@@ -1,7 +1,7 @@
-From 8e1665e42d9ef434b144ee5016cf54b0b3202326 Mon Sep 17 00:00:00 2001
+From 4858dc6c4d5d92a457ede2f5afd4157ee01a5784 Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 08:23:37 +1000
-Subject: [PATCH 056/114] =?UTF-8?q?0.2.0:=20=D0=B2=D1=8B=D0=B1=D0=BE=D1=80?=
+Subject: [PATCH 056/235] =?UTF-8?q?0.2.0:=20=D0=B2=D1=8B=D0=B1=D0=BE=D1=80?=
  =?UTF-8?q?=20=D0=BA=D0=B0=D0=BC=D0=B5=D1=80=D1=8B=20=D0=BF=D0=BE=20facing?=
  =?UTF-8?q?Mode=20(getUserMedia=20environment/user)?=
 MIME-Version: 1.0
@@ -24,7 +24,7 @@ Content-Transfer-Encoding: 8bit
  5 files changed, 120 insertions(+), 1 deletion(-)
 
 diff --git a/Libraries/LibCamera/DeviceInfo.cpp b/Libraries/LibCamera/DeviceInfo.cpp
-index 51060a44fa..ab5dbfd208 100644
+index 51060a44fad..ab5dbfd208d 100644
 --- a/Libraries/LibCamera/DeviceInfo.cpp
 +++ b/Libraries/LibCamera/DeviceInfo.cpp
 @@ -9,6 +9,24 @@
@@ -69,7 +69,7 @@ index 51060a44fa..ab5dbfd208 100644
  }
  
 diff --git a/Libraries/LibCamera/DeviceInfo.h b/Libraries/LibCamera/DeviceInfo.h
-index a490987e33..2d6f0aae3a 100644
+index a490987e333..2d6f0aae3ac 100644
 --- a/Libraries/LibCamera/DeviceInfo.h
 +++ b/Libraries/LibCamera/DeviceInfo.h
 @@ -12,11 +12,22 @@
@@ -96,7 +96,7 @@ index a490987e33..2d6f0aae3a 100644
  
  }
 diff --git a/Libraries/LibWeb/MediaCapture/MediaDevices.cpp b/Libraries/LibWeb/MediaCapture/MediaDevices.cpp
-index da4016ace1..95dfef1fbe 100644
+index da4016ace1e..95dfef1fbec 100644
 --- a/Libraries/LibWeb/MediaCapture/MediaDevices.cpp
 +++ b/Libraries/LibWeb/MediaCapture/MediaDevices.cpp
 @@ -57,6 +57,47 @@ static Optional<DeviceIdConstraint> extract_device_id_constraint(Optional<Constr
@@ -218,7 +218,7 @@ index da4016ace1..95dfef1fbe 100644
                          track->set_media_devices({}, *media_devices, granted_device_id);
                          track->set_video_picture_source(source);
 diff --git a/Libraries/LibWeb/MediaCapture/MediaDevices.h b/Libraries/LibWeb/MediaCapture/MediaDevices.h
-index aa8aca2eb2..b49287665d 100644
+index aa8aca2eb20..b49287665d5 100644
 --- a/Libraries/LibWeb/MediaCapture/MediaDevices.h
 +++ b/Libraries/LibWeb/MediaCapture/MediaDevices.h
 @@ -45,6 +45,10 @@ struct VideoRequest final {
@@ -233,7 +233,7 @@ index aa8aca2eb2..b49287665d 100644
  
  // https://w3c.github.io/mediacapture-main/#mediadevices
 diff --git a/Services/CameraServer/AndroidCameraBackend.cpp b/Services/CameraServer/AndroidCameraBackend.cpp
-index 70e949daf7..d4e6b1f526 100755
+index 70e949daf7b..d4e6b1f526b 100755
 --- a/Services/CameraServer/AndroidCameraBackend.cpp
 +++ b/Services/CameraServer/AndroidCameraBackend.cpp
 @@ -434,6 +434,18 @@ private:
@@ -264,6 +264,3 @@ index 70e949daf7..d4e6b1f526 100755
          }
          return devices;
      }
--- 
-2.53.0
-

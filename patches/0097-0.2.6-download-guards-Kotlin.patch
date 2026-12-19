@@ -1,7 +1,7 @@
-From c1cd15b9af56442eea1341482eee98db7fde3050 Mon Sep 17 00:00:00 2001
+From 85f08dd6726042c107816b5dd4b12ee6c4e1bb9e Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Tue, 15 Dec 2026 22:11:03 +1000
-Subject: [PATCH 097/114] =?UTF-8?q?0.2.6:=20download=20guards=20=E2=80=94?=
+Subject: [PATCH 097/235] =?UTF-8?q?0.2.6:=20download=20guards=20=E2=80=94?=
  =?UTF-8?q?=20=D0=BD=D0=B5=D0=B1=D0=BB=D0=BE=D0=BA=D0=B8=D1=80=D1=83=D1=8E?=
  =?UTF-8?q?=D1=89=D0=B8=D0=B5=20=D0=BF=D0=BE=D0=B4=D1=82=D0=B2=D0=B5=D1=80?=
  =?UTF-8?q?=D0=B6=D0=B4=D0=B5=D0=BD=D0=B8=D1=8F=20=D0=B8=20=D0=BF=D1=83?=
@@ -32,7 +32,7 @@ DL1 снова → диалог → Cancel → test1-1.txt удалён (в па
  4 files changed, 132 insertions(+), 73 deletions(-)
 
 diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
-index cc4540e0ad..afccf583d3 100755
+index cc4540e0adb..afccf583d36 100755
 --- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
 +++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
 @@ -231,15 +231,34 @@ private:
@@ -78,7 +78,7 @@ index cc4540e0ad..afccf583d3 100755
  
      // Захват устройств (микрофон/камера): системное разрешение Android спрашиваем через наш
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index e5ffc324ff..599c3b83d2 100755
+index e5ffc324ffd..599c3b83d26 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -2851,18 +2851,17 @@ class LadybirdActivity : AppCompatActivity() {
@@ -285,7 +285,7 @@ index e5ffc324ff..599c3b83d2 100755
      private fun showDownloadNotice(name: String) {
          android.util.Log.i("LadybirdDownload", "DL-NOTICE показываю плашку для $name")
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index aa31050b64..08ab1e1942 100755
+index aa31050b641..08ab1e19422 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -89,6 +89,7 @@
@@ -297,7 +297,7 @@ index aa31050b64..08ab1e1942 100755
  
      <string name="security_title">Соединение</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 852c5d46ab..700fbd7a41 100755
+index 852c5d46abf..700fbd7a412 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -102,6 +102,7 @@
@@ -308,6 +308,3 @@ index 852c5d46ab..700fbd7a41 100755
      <string name="download_install_install">Download and install</string>
  
      <!-- Connection indicator -->
--- 
-2.53.0
-

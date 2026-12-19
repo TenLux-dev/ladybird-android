@@ -1,7 +1,7 @@
-From d7f6e1ec08a81872edb819a6fb89152a7a3c0111 Mon Sep 17 00:00:00 2001
+From 1b9aae88667aa0df48f47d0c7c12ef1c5421b2fe Mon Sep 17 00:00:00 2001
 From: Andrey <cj.darklord@gmail.com>
 Date: Sun, 13 Dec 2026 14:59:49 +1000
-Subject: [PATCH 063/114] =?UTF-8?q?0.2.0:=20=D0=B8=D0=BA=D0=BE=D0=BD=D0=BA?=
+Subject: [PATCH 063/235] =?UTF-8?q?0.2.0:=20=D0=B8=D0=BA=D0=BE=D0=BD=D0=BA?=
  =?UTF-8?q?=D0=B0=20=D0=BF=D1=80=D0=B8=D0=BB=D0=BE=D0=B6=D0=B5=D0=BD=D0=B8?=
  =?UTF-8?q?=D1=8F=20Ladybird=20+=20=D1=83=D0=B1=D1=80=D0=B0=D0=BD=D1=8B=20?=
  =?UTF-8?q?=D0=BE=D1=82=D0=BB=D0=B0=D0=B4=D0=BE=D1=87=D0=BD=D1=8B=D0=B5=20?=
@@ -8001,7 +8001,7 @@ literal 0
 HcmV?d00001
 
 diff --git a/UI/Android/src/main/res/drawable/ic_launcher_background.xml b/UI/Android/src/main/res/drawable/ic_launcher_background.xml
-index 59795ee5f0..d2849909f4 100644
+index 59795ee5f08..d2849909f43 100644
 --- a/UI/Android/src/main/res/drawable/ic_launcher_background.xml
 +++ b/UI/Android/src/main/res/drawable/ic_launcher_background.xml
 @@ -1,11 +1,11 @@
@@ -8020,7 +8020,7 @@ index 59795ee5f0..d2849909f4 100644
  </vector>
 diff --git a/UI/Android/src/main/res/drawable/ic_launcher_foreground.xml b/UI/Android/src/main/res/drawable/ic_launcher_foreground.xml
 deleted file mode 100644
-index 0c16bf395f..0000000000
+index 0c16bf395f5..00000000000
 --- a/UI/Android/src/main/res/drawable/ic_launcher_foreground.xml
 +++ /dev/null
 @@ -1,18 +0,0 @@
@@ -8043,7 +8043,7 @@ index 0c16bf395f..0000000000
 -        android:pathData="M72,38 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
 -</vector>
 diff --git a/UI/Android/src/main/res/mipmap-anydpi/ic_launcher.xml b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher.xml
-index b3e26b4c60..6b78462d61 100644
+index b3e26b4c60c..6b78462d615 100644
 --- a/UI/Android/src/main/res/mipmap-anydpi/ic_launcher.xml
 +++ b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher.xml
 @@ -2,5 +2,4 @@
@@ -8053,7 +8053,7 @@ index b3e26b4c60..6b78462d61 100644
 -    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
  </adaptive-icon>
 diff --git a/UI/Android/src/main/res/mipmap-anydpi/ic_launcher_round.xml b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher_round.xml
-index b3e26b4c60..6b78462d61 100644
+index b3e26b4c60c..6b78462d615 100644
 --- a/UI/Android/src/main/res/mipmap-anydpi/ic_launcher_round.xml
 +++ b/UI/Android/src/main/res/mipmap-anydpi/ic_launcher_round.xml
 @@ -2,5 +2,4 @@
@@ -13726,7 +13726,4 @@ z_d10#i44Q*rFr<T(^i|y7FsZ?QiUH5fV)rQ^pCDAt`%;DE`N^_wDGgG|9V5D{T+0f
 zLdvJGflLYa)DxONTTEv{RtDYn&LmiVPZ7_9xNeE>8MC>*)v$EJvz``(pb{e&*6k+b
 zsMz%($|1+8hn8c2?P(l@;Rb&CsZeYoCI3?2!LqjbwPXW3z4G$Qfj=cT5Yb%vY0(AX
 oeb?AaKtwrnc|$|zzw9vfv<y6>n^aJJ!zd)XFXqqy0000001=f@-~a#s
-
--- 
-2.53.0
 

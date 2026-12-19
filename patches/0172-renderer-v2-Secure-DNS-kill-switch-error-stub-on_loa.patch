@@ -1,7 +1,7 @@
 From 9c08953dd013f7707b642df1c01fd5c8c602740b Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 22:28:44 +1000
-Subject: [PATCH 172/215] =?UTF-8?q?renderer=20v2:=20Secure=20DNS=20kill-sw?=
+Subject: [PATCH 172/235] =?UTF-8?q?renderer=20v2:=20Secure=20DNS=20kill-sw?=
  =?UTF-8?q?itch=20error=20stub=20=E2=80=94=20on=5Fload=5Ffailed=20(network?=
  =?UTF-8?q?=20error=20page=20only),=20JNI=20hooks,=20SecureDnsErrorView=20?=
  =?UTF-8?q?with=20Retry=20/=20Allow=20system=20DNS=20/=20DNS=20settings=20?=
@@ -30,7 +30,7 @@ Content-Transfer-Encoding: 8bit
  create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/SecureDnsErrorView.kt
 
 diff --git a/Libraries/LibWebView/CanonicalDocument.h b/Libraries/LibWebView/CanonicalDocument.h
-index e5edd0e56a..1f4daded7a 100644
+index e5edd0e56af..1f4daded7a5 100644
 --- a/Libraries/LibWebView/CanonicalDocument.h
 +++ b/Libraries/LibWebView/CanonicalDocument.h
 @@ -67,6 +67,10 @@ public:
@@ -53,7 +53,7 @@ index e5edd0e56a..1f4daded7a 100644
      Web::HTML::OpenerPolicy m_opener_policy;
      Web::HTML::EmbedderPolicy m_embedder_policy;
 diff --git a/Libraries/LibWebView/CanonicalNavigable.cpp b/Libraries/LibWebView/CanonicalNavigable.cpp
-index 63b7594677..20b6395aec 100644
+index 63b75946774..20b6395aec2 100644
 --- a/Libraries/LibWebView/CanonicalNavigable.cpp
 +++ b/Libraries/LibWebView/CanonicalNavigable.cpp
 @@ -1224,6 +1224,7 @@ ErrorOr<CanonicalNavigable::PlacedDocument> CanonicalNavigable::place_document(C
@@ -65,7 +65,7 @@ index 63b7594677..20b6395aec 100644
  
      // The population page hosts a child navigable's error document.
 diff --git a/Libraries/LibWebView/NavigationLoader.cpp b/Libraries/LibWebView/NavigationLoader.cpp
-index dec6c38077..4114646f91 100644
+index dec6c380770..4114646f918 100644
 --- a/Libraries/LibWebView/NavigationLoader.cpp
 +++ b/Libraries/LibWebView/NavigationLoader.cpp
 @@ -107,7 +107,9 @@ NavigationLoader::DocumentToPlace NavigationLoader::choose_the_document(Web::HTM
@@ -80,7 +80,7 @@ index dec6c38077..4114646f91 100644
  
      auto const& fetched_navigation_params = m_result->navigation_params.get<NavigationParams>();
 diff --git a/Libraries/LibWebView/NavigationLoader.h b/Libraries/LibWebView/NavigationLoader.h
-index 9268f8211c..c73ca656d8 100644
+index 9268f8211cf..c73ca656d85 100644
 --- a/Libraries/LibWebView/NavigationLoader.h
 +++ b/Libraries/LibWebView/NavigationLoader.h
 @@ -63,6 +63,8 @@ public:
@@ -93,7 +93,7 @@ index 9268f8211c..c73ca656d8 100644
      enum class IsNavigationFailure : bool {
          No,
 diff --git a/Libraries/LibWebView/ViewImplementation.h b/Libraries/LibWebView/ViewImplementation.h
-index 169c933225..6a4b2cbdf3 100644
+index 169c9332258..6a4b2cbdf39 100644
 --- a/Libraries/LibWebView/ViewImplementation.h
 +++ b/Libraries/LibWebView/ViewImplementation.h
 @@ -734,6 +734,9 @@ public:
@@ -107,7 +107,7 @@ index 169c933225..6a4b2cbdf3 100644
      Function<void()> on_top_level_navigation_commit;
      Function<void()> on_browser_history_traversal_complete;
 diff --git a/Libraries/LibWebView/WebContentPage.cpp b/Libraries/LibWebView/WebContentPage.cpp
-index 6bd3430c1a..897d468f4c 100755
+index 6bd3430c1a4..897d468f4c8 100755
 --- a/Libraries/LibWebView/WebContentPage.cpp
 +++ b/Libraries/LibWebView/WebContentPage.cpp
 @@ -3992,7 +3992,8 @@ void WebContentPage::did_finish_loading(Web::HTML::CrossProcessId navigable_id,
@@ -131,7 +131,7 @@ index 6bd3430c1a..897d468f4c 100755
              view().on_load_finish(committed_url);
  
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
-index 180abadd1b..fd878e5be0 100644
+index 180abadd1ba..fd878e5be00 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
 @@ -453,6 +453,30 @@ WebViewImplementationNative::WebViewImplementationNative(jobject thiz, Core::Ano
@@ -166,7 +166,7 @@ index 180abadd1b..fd878e5be0 100644
      on_find_in_page = [this](size_t current_match_index, Optional<size_t> const& total_match_count) {
          JavaEnvironment env(global_vm);
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
-index a17040e0ba..765764927f 100644
+index a17040e0ba0..765764927f9 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
 @@ -102,6 +102,10 @@ public:
@@ -181,7 +181,7 @@ index a17040e0ba..765764927f 100644
      static jmethodID on_loading_state_method;
      static jmethodID on_navigation_state_method;
 diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
-index da466daaeb..9ddaf377f9 100644
+index da466daaebd..9ddaf377f90 100644
 --- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 +++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
 @@ -12,6 +12,8 @@ using namespace Ladybird;
@@ -211,7 +211,7 @@ index da466daaeb..9ddaf377f9 100644
      if (!method)
          TODO();
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 2c34b8af8a..0712229cac 100755
+index 2c34b8af8ae..0712229cacc 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -104,6 +104,11 @@ class LadybirdActivity : AppCompatActivity() {
@@ -585,7 +585,7 @@ index 2c34b8af8a..0712229cac 100755
      }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SecureDnsErrorView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SecureDnsErrorView.kt
 new file mode 100644
-index 0000000000..c92ae60f92
+index 00000000000..c92ae60f923
 --- /dev/null
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SecureDnsErrorView.kt
 @@ -0,0 +1,176 @@
@@ -766,7 +766,7 @@ index 0000000000..c92ae60f92
 +        if (host.contains(':')) "[$host]:$port" else "$host:$port"
 +}
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
-index 5e2b4982fd..95b8e7e463 100644
+index 5e2b4982fd5..95b8e7e463c 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
 @@ -82,6 +82,13 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
@@ -784,7 +784,7 @@ index 5e2b4982fd..95b8e7e463 100644
      var onNavigationStateChanged: (canGoBack: Boolean, canGoForward: Boolean) -> Unit = { _, _ -> }
      /** Пришла иконка страницы (PNG) или null, если её нет. */
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
-index 512cc594f4..ba83a6363b 100644
+index 512cc594f45..ba83a6363be 100644
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
 @@ -361,6 +361,16 @@ class WebViewImplementation(private val view: WebView) {
@@ -805,7 +805,7 @@ index 512cc594f4..ba83a6363b 100644
      fun onLoadingStateChanged(isLoading: Boolean) {
          view.onLoadingStateChanged(isLoading)
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 545e983340..6d712a970d 100755
+index 545e9833407..6d712a970d3 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -336,6 +336,12 @@
@@ -822,7 +822,7 @@ index 545e983340..6d712a970d 100755
      <string name="fg_keepalive_channel">Работа браузера в фоне</string>
      <string name="fg_keepalive_title">Браузер работает</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 0e49925784..8076a46e8b 100755
+index 0e499257840..8076a46e8b8 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -351,6 +351,12 @@
@@ -838,6 +838,3 @@ index 0e49925784..8076a46e8b 100755
      <!-- 114: foreground service «Браузер работает» -->
      <string name="fg_keepalive_channel">Browser keep-alive</string>
      <string name="fg_keepalive_title">Браузер работает</string>
--- 
-2.53.0
-

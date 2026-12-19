@@ -1,7 +1,7 @@
 From 55a98cd5c5175d4a6183dae5e96088b3932f65ed Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Sat, 19 Dec 2026 19:06:38 +1000
-Subject: [PATCH 214/215] media: give MediaServer a grace period before exiting
+Subject: [PATCH 214/235] media: give MediaServer a grace period before exiting
  when the last controller goes away
 
 ---
@@ -9,7 +9,7 @@ Subject: [PATCH 214/215] media: give MediaServer a grace period before exiting
  1 file changed, 45 insertions(+), 4 deletions(-)
 
 diff --git a/Services/MediaServer/ConnectionFromClient.cpp b/Services/MediaServer/ConnectionFromClient.cpp
-index 389b4261f8..9d0ff442da 100644
+index 389b4261f88..9d0ff442da0 100644
 --- a/Services/MediaServer/ConnectionFromClient.cpp
 +++ b/Services/MediaServer/ConnectionFromClient.cpp
 @@ -9,7 +9,9 @@
@@ -91,6 +91,3 @@ index 389b4261f8..9d0ff442da 100644
  }
  
  ErrorOr<NonnullOwnPtr<IPC::Transport>> ConnectionFromClient::request_audio_server_transport()
--- 
-2.53.0
-

@@ -1,0 +1,101 @@
+From 8f263b61e454767d30e646fa6bd797239b5c67c8 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 19:59:58 +1000
+Subject: [PATCH 221/235] Android: build AK and LibUnicode as shared libraries
+ (apksize PoC-1)
+
+On Android, AK and LibUnicode are now optionally (default ON) built as plain unversioned shared libraries (liblagom-ak.so, liblagom-unicode.so) so all service libraries load one copy of AK/mimalloc and one copy of the ICU data instead of embedding them. Other platforms are unchanged.
+
+- add LADYBIRD_ANDROID_SHARED_AK_UNICODE option (ANDROID only)
+- skip VERSION/SOVERSION for Android libraries so AGP packs the plain .so
+- link Android liblog into shared AK for __android_log_write
+---
+ AK/CMakeLists.txt                   | 12 +++++++++++-
+ CMakeLists.txt                      |  7 +++++++
+ Libraries/LibUnicode/CMakeLists.txt |  7 ++++++-
+ Meta/CMake/targets.cmake            | 10 ++++++++--
+ 4 files changed, 32 insertions(+), 4 deletions(-)
+
+diff --git a/AK/CMakeLists.txt b/AK/CMakeLists.txt
+index 6975259207a..722d48babae 100644
+--- a/AK/CMakeLists.txt
++++ b/AK/CMakeLists.txt
+@@ -54,7 +54,17 @@ else()
+     )
+ endif()
+ 
+-ladybird_lib(AK ak)
++set(AK_LIBRARY_TYPE)
++if (ANDROID AND LADYBIRD_ANDROID_SHARED_AK_UNICODE)
++    # One liblagom-ak.so (with its mimalloc) shared by all Android service libraries.
++    set(AK_LIBRARY_TYPE TYPE SHARED)
++endif()
++ladybird_lib(AK ak ${AK_LIBRARY_TYPE})
++
++if (ANDROID)
++    # Format.cpp/Assertions.cpp call __android_log_write(); a shared AK must resolve it itself.
++    target_link_libraries(AK PRIVATE log)
++endif()
+ 
+ configure_file(Debug.h.in Debug.h @ONLY)
+ 
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 86db7aeb512..ff8944b9ae3 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -35,6 +35,13 @@ if (ANDROID OR IOS)
+     set(BUILD_SHARED_LIBS OFF)
+ endif()
+ 
++# Android: even though most Lagom libraries stay static, AK and LibUnicode can be
++# built as shared libraries so that the service .so files load one common copy
++# (notably one copy of the ICU data) instead of embedding their own.
++if (ANDROID)
++    option(LADYBIRD_ANDROID_SHARED_AK_UNICODE "Build AK and LibUnicode as shared libraries on Android" ON)
++endif()
++
+ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+ 
+ # Diagnostic ASan build: run the build with LB_ASAN=1. The NDK toolchain's ANDROID_SANITIZE is
+diff --git a/Libraries/LibUnicode/CMakeLists.txt b/Libraries/LibUnicode/CMakeLists.txt
+index 5504af681dc..b4129a3b1a7 100644
+--- a/Libraries/LibUnicode/CMakeLists.txt
++++ b/Libraries/LibUnicode/CMakeLists.txt
+@@ -32,7 +32,12 @@ set(SOURCES
+ 
+ set(GENERATED_SOURCES ${CURRENT_LIB_GENERATED})
+ 
+-ladybird_lib(LibUnicode unicode)
++set(LIBUNICODE_LIBRARY_TYPE)
++if (ANDROID AND LADYBIRD_ANDROID_SHARED_AK_UNICODE)
++    # One liblagom-unicode.so (with the ICU data) shared by all Android service libraries.
++    set(LIBUNICODE_LIBRARY_TYPE TYPE SHARED)
++endif()
++ladybird_lib(LibUnicode unicode ${LIBUNICODE_LIBRARY_TYPE})
+ 
+ target_link_libraries(LibUnicode PRIVATE ICU::i18n ICU::uc ICU::data)
+ 
+diff --git a/Meta/CMake/targets.cmake b/Meta/CMake/targets.cmake
+index 5130ce77485..8061f8ab8e9 100644
+--- a/Meta/CMake/targets.cmake
++++ b/Meta/CMake/targets.cmake
+@@ -164,11 +164,17 @@ function(ladybird_lib name fs_name)
+     add_library(${name} ${LADYBIRD_LIB_TYPE} ${SOURCES} ${GENERATED_SOURCES})
+     set_target_properties(
+             ${name} PROPERTIES
+-            VERSION "${PROJECT_VERSION}"
+-            SOVERSION "${PROJECT_VERSION_MAJOR}"
+             EXPORT_NAME ${library}
+             OUTPUT_NAME lagom-${fs_name}
+     )
++    # Android does not package versioned SONAMEs (liblagom-foo.so.0); keep the plain .so name.
++    if (NOT ANDROID)
++        set_target_properties(
++                ${name} PROPERTIES
++                VERSION "${PROJECT_VERSION}"
++                SOVERSION "${PROJECT_VERSION_MAJOR}"
++        )
++    endif()
+     target_link_libraries(${name} PRIVATE ${LIBS})
+     ladybird_library_setup(${name})
+ 

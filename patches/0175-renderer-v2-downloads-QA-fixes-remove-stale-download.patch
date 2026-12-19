@@ -1,7 +1,7 @@
 From cabf38475a0c853095b9a14d380c7df36dcf615f Mon Sep 17 00:00:00 2001
 From: TenLux Lead <lead@tenlux.local>
 Date: Fri, 18 Dec 2026 23:27:06 +1000
-Subject: [PATCH 175/215] =?UTF-8?q?renderer=20v2:=20downloads=20QA=20fixes?=
+Subject: [PATCH 175/235] =?UTF-8?q?renderer=20v2:=20downloads=20QA=20fixes?=
  =?UTF-8?q?=20=E2=80=94=20remove=20stale=20downloadCount=20(syncFromEngine?=
  =?UTF-8?q?AndCheckActive),=20install=20prompt=20no=20longer=20deletes=20d?=
  =?UTF-8?q?ownloaded=20file=20(text=20install/not=20now),=20fresh=20Downlo?=
@@ -20,7 +20,7 @@ Content-Transfer-Encoding: 8bit
  5 files changed, 99 insertions(+), 31 deletions(-)
 
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
-index c8db7d9a66..ae35b0b995 100755
+index c8db7d9a662..ae35b0b9955 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsActivity.kt
 @@ -53,7 +53,7 @@ class DownloadsActivity : Activity() {
@@ -58,7 +58,7 @@ index c8db7d9a66..ae35b0b995 100755
              return
          }
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
-index c569a19430..1c8c3758cc 100755
+index c569a194301..1c8c3758ccf 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/DownloadsRepo.kt
 @@ -119,6 +119,8 @@ object DownloadsRepo {
@@ -199,7 +199,7 @@ index c569a19430..1c8c3758cc 100755
  
      private fun parseEngineDownload(json: JSONObject): EngineDownload {
 diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
-index 0712229cac..f74b883e95 100755
+index 0712229cacc..f74b883e950 100755
 --- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 +++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
 @@ -1868,7 +1868,6 @@ class LadybirdActivity : AppCompatActivity() {
@@ -287,7 +287,7 @@ index 0712229cac..f74b883e95 100755
      }
  
 diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
-index 6d712a970d..96b99504ac 100755
+index 6d712a970d3..96b99504ac5 100755
 --- a/UI/Android/src/main/res/values-ru/strings.xml
 +++ b/UI/Android/src/main/res/values-ru/strings.xml
 @@ -140,9 +140,10 @@
@@ -304,7 +304,7 @@ index 6d712a970d..96b99504ac 100755
      <string name="security_title">Соединение</string>
      <string name="security_secure">Соединение защищено</string>
 diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
-index 8076a46e8b..dd46588c00 100755
+index 8076a46e8b8..dd46588c001 100755
 --- a/UI/Android/src/main/res/values/strings.xml
 +++ b/UI/Android/src/main/res/values/strings.xml
 @@ -151,9 +151,10 @@
@@ -320,6 +320,3 @@ index 8076a46e8b..dd46588c00 100755
  
      <!-- Connection indicator -->
      <string name="security_title">Connection</string>
--- 
-2.53.0
-
