@@ -1,0 +1,137 @@
+From 64e1b02f3caf953ed0e4d44e2bfff385140be473 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 12:28:46 +1000
+Subject: [PATCH 129/215] renderer v2: 120 Hz polish ? translate-only quad
+ mapping fast path + prep/draw allocation trim in draw_quad_plan (perf120-107)
+
+---
+ .../Compositor/Rust/src/presenting/layers.rs  | 66 ++++++++++++++-----
+ 1 file changed, 49 insertions(+), 17 deletions(-)
+
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index 57368e77c6..a7fc478d2d 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -695,6 +695,31 @@ fn rect_in_frame_of_space(
+     })
+ }
+ 
++/// Where a quad's draw-space rect lands in the frame, through the spatial node's draw matrix. The raster
++/// transform is identity on the quad-plan path (checked before drawing), so the node's draw matrix is the
++/// combined matrix. A translation-only matrix (the common case: an identity or offset node, as a scroll offset
++/// or an rAF transform step) maps the rect by its offset alone, which skips the four-corner 4x4 projection that
++/// `map_rect_through_matrix` does; the result is the same rect the projection produces for such a matrix.
++fn quad_rect_in_frame(world: &WorldTransformsWorkedOutAsRead, spatial: SpatialNodeIndex, rect: IntRect) -> IntRect {
++    let matrix = world.draw_matrix(spatial);
++    let is_translation = matrix.elements[0][0] == 1.0
++        && matrix.elements[0][1] == 0.0
++        && matrix.elements[1][0] == 0.0
++        && matrix.elements[1][1] == 1.0
++        && matrix.elements[0][2] == 0.0
++        && matrix.elements[1][2] == 0.0
++        && matrix.elements[2][0] == 0.0
++        && matrix.elements[2][1] == 0.0
++        && matrix.elements[2][3] == 0.0
++        && matrix.elements[3][0] == 0.0
++        && matrix.elements[3][1] == 0.0
++        && matrix.elements[3][3] == 1.0;
++    if is_translation {
++        return enclosing_int_rect(rect.to_float().translated(matrix.elements[0][3], matrix.elements[1][3]));
++    }
++    enclosing_int_rect(map_rect_through_matrix(matrix, rect.to_float(), 0.0001))
++}
++
+ fn frame_rect_in_space_unless_viewport_or_transformed(
+     raster_space_index: RasterSpaceIndex,
+     space_to_frame: SpaceToFrame,
+@@ -2066,7 +2091,7 @@ impl ContextPresenting {
+         raster.clear(&store, frame.surface_clear_color());
+         let raster_rect = self.raster_rect();
+         let draw_start = std::time::Instant::now();
+-        let mut painted: Vec<IntRect> = Vec::new();
++        let mut painted: Vec<IntRect> = Vec::with_capacity(quads.len());
+         // Each quad is a run's content in the run's spatial node's local coordinates: the node's matrix maps it to
+         // the frame (animated transforms live there). The raster transform is identity on this path (checked above).
+         let base_matrix = self.raster_transform();
+@@ -2096,6 +2121,12 @@ impl ContextPresenting {
+         );
+         // Split timers for the plan draw: prep (mapping), set_matrix, and each draw kind (?s, summed over the frame).
+         let mut split: [u64; 8] = [0; 8];
++        // The raster transform is identity on this path (checked above), so a quad's node draw matrix is the
++        // combined matrix; the mapping below skips the 4x4 multiply and, for translation-only matrices, the
++        // four-corner projection. `mapped` keeps only the rects the draw loop needs; the matrix is recomputed
++        // only for quads that actually draw (one node lookup instead of a stored 4x4 per quad).
++        let base_matrix_is_identity = base_matrix == libgfx_rust::FloatMatrix4x4::identity();
++        debug_assert!(base_matrix_is_identity);
+         raster.paint(
+             env.context_id,
+             &store,
+@@ -2104,17 +2135,16 @@ impl ContextPresenting {
+             None,
+             |painter| {
+                 let split_prep = std::time::Instant::now();
+-                // Map every quad once: the matrix of its spatial node and its rect in the frame. A quad that a later
+-                // opaque plain fill fully covers (the white viewport fill and the earlier page background under the
+-                // final body background) is invisible; skip it (saves full-viewport fills every frame).
+-                let mapped: Vec<(libgfx_rust::FloatMatrix4x4, IntRect, IntRect)> = quads
++                // Map every quad once: the rect it lands in the frame (full and clipped to the raster). A quad
++                // that a later opaque plain fill fully covers (the white viewport fill and the earlier page
++                // background under the final body background) is invisible; skip it (saves full-viewport fills
++                // every frame).
++                let mapped: Vec<(IntRect, IntRect)> = quads
+                     .iter()
+                     .map(|quad| {
+-                        let matrix = base_matrix.multiplied(world.draw_matrix(quad.spatial));
+-                        let mapped_rect = map_rect_through_matrix(matrix, quad.rect.to_float(), 0.0001);
+-                        let full_int = enclosing_int_rect(mapped_rect);
++                        let full_int = quad_rect_in_frame(world, quad.spatial, quad.rect);
+                         let dst_int = full_int.intersected(raster_rect);
+-                        (matrix, full_int, dst_int)
++                        (full_int, dst_int)
+                     })
+                     .collect();
+                 let opaque_big_fills: Vec<(usize, IntRect)> = quads
+@@ -2127,7 +2157,7 @@ impl ContextPresenting {
+                             && ((q.color >> 24) & 0xff) == 0xff
+                             && (q.rect.width as i64 * q.rect.height as i64) > 65_536
+                     })
+-                    .map(|(index, _)| (index, mapped[index].1))
++                    .map(|(index, _)| (index, mapped[index].0))
+                     .collect();
+                 split[0] = split_prep.elapsed().as_micros() as u64;
+                 // Run (z) order: accepted quads are drawn when their run comes up; a rejected run is replayed then,
+@@ -2174,22 +2204,24 @@ impl ContextPresenting {
+                         if run_replayed {
+                             continue;
+                         }
+-                        let (matrix, _, dst_int) = &mapped[index];
++                        let (full_int, dst_int) = &mapped[index];
+                         if dst_int.is_empty() {
+                             continue;
+                         }
+                         let is_covered = opaque_big_fills.iter().any(|(later, cover)| {
+-                            *later > index
+-                                && cover.x <= mapped[index].1.x
+-                                && cover.y <= mapped[index].1.y
+-                                && cover.x + cover.width >= mapped[index].1.x + mapped[index].1.width
+-                                && cover.y + cover.height >= mapped[index].1.y + mapped[index].1.height
++                            *later > index && cover.contains_rect(*full_int)
+                         });
+                         if is_covered {
+                             continue;
+                         }
+                         let split_m = std::time::Instant::now();
+-                        painter.set_matrix(matrix);
++                        // The raster transform is identity on this path; the node draw matrix is the combined one.
++                        let matrix = if base_matrix_is_identity {
++                            world.draw_matrix(quads[index].spatial)
++                        } else {
++                            base_matrix.multiplied(world.draw_matrix(quads[index].spatial))
++                        };
++                        painter.set_matrix(&matrix);
+                         split[1] += split_m.elapsed().as_micros() as u64;
+                         let color = Color(quads[index].color);
+                         let split_d = std::time::Instant::now();
+-- 
+2.53.0
+

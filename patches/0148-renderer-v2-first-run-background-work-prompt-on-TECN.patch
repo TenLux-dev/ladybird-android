@@ -1,0 +1,262 @@
+From 584dfbb6b77f5a96ca713c684612d95e86407bf8 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 16:17:55 +1000
+Subject: [PATCH 148/215] renderer v2: first-run background-work prompt on
+ TECNO/Infinix/itel (Autostart / Battery unrestricted / Not now) + settings
+ entry (bgprompt-116)
+
+---
+ UI/Android/src/main/AndroidManifest.xml       |  2 +
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 21 +++++
+ .../tech/tenlux/ladybird/LucentDialogs.kt     | 94 +++++++++++++++++++
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 10 ++
+ UI/Android/src/main/res/values-ru/strings.xml | 11 +++
+ UI/Android/src/main/res/values/strings.xml    | 11 +++
+ 6 files changed, 149 insertions(+)
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 6beb8ccf6d..9867b73d9a 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -28,6 +28,8 @@
+ 
+     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
++    <!-- 116: Tecno/Infinix/itel фоновая работа — запрос игнорирования батареи (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, нормальное, диалога в рантайме нет) -->
++    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+ 
+     <application
+         android:allowBackup="true"
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 3f492f9b8e..61d25d5512 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -506,6 +506,14 @@ class LadybirdActivity : AppCompatActivity() {
+         setContentView(binding.root)
+         // Отчёт о сбое прошлого запуска показываем после первого кадра.
+         binding.root.post { showPreviousCrashReport() }
++        // 116: на Transsion (Tecno/Infinix/itel) один раз при первом запуске после первого
++        // кадра показываем шторку «фоновая работа» — автозапуск + батарея, иначе вкладки
++        // умирают в фоне (Hiber/LMK). Флаг bg_prompt_shown_v1 — показываем один раз.
++        binding.root.postDelayed({
++            if (isFinishing || isDestroyed)
++                return@postDelayed
++            maybeShowBgPrompt()
++        }, 600L)
+         maybeRunVulkanSwapchainTest()
+         maybeOfferPresentSurface()
+         maybeRunHardwareBufferShareTest()
+@@ -2595,6 +2603,19 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    /** 116: один раз на Transsion (Tecno/Infinix/itel) показываем подсказку про фон. */
++    private fun maybeShowBgPrompt() {
++        if (isFinishing || isDestroyed)
++            return
++        val prefs = getSharedPreferences("bg_prompt", MODE_PRIVATE)
++        if (prefs.getBoolean("bg_prompt_shown_v1", false))
++            return
++        if (!LucentDialogs.isTranssion())
++            return
++        prefs.edit().putBoolean("bg_prompt_shown_v1", true).apply()
++        LucentDialogs.bgWorkSheet(this)
++    }
++
+     private fun handlePageProcessDied() {
+         if (isFinishing || isDestroyed)
+             return
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index 9e3d7b479d..2f7933b4cd 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -8,6 +8,10 @@ package tech.tenlux.ladybird
+ 
+ import android.app.Activity
+ import android.app.Dialog
++import android.content.ActivityNotFoundException
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
+ import android.graphics.Bitmap
+ import android.graphics.Color
+ import android.graphics.Typeface
+@@ -156,6 +160,7 @@ object LucentDialogs {
+         items: List<Item>,
+         onLongPick: ((Int) -> Unit)? = null,
+         onDismiss: (() -> Unit)? = null,
++        body: String? = null,
+         onPick: (Int) -> Unit,
+     ) {
+         var picked = false
+@@ -186,6 +191,14 @@ object LucentDialogs {
+                 setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 6))
+             })
+         }
++        if (body != null) {
++            root.addView(TextView(activity).apply {
++                text = body
++                setTextColor(activity.palette.text)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++                setPadding(dp(activity, 12), dp(activity, 2), dp(activity, 12), dp(activity, 10))
++            })
++        }
+ 
+         items.forEachIndexed { index, item ->
+             val row = LinearLayout(activity).apply {
+@@ -514,6 +527,87 @@ object LucentDialogs {
+     }
+ 
+ 
++    // 116: Transsion (Tecno/Infinix/itel) — один раз при первом запуске показываем шторку
++    // «фоновая работа»: автозапуск + батарея, иначе вкладки умирают в фоне.
++    fun isTranssion(): Boolean {
++        val m = android.os.Build.MANUFACTURER?.uppercase() ?: ""
++        val b = android.os.Build.BRAND?.uppercase() ?: ""
++        return m.contains("TECNO") || m.contains("INFINIX") || m.contains("ITEL") ||
++            b.contains("TECNO") || b.contains("INFINIX") || b.contains("ITEL")
++    }
++
++    private fun startActivitySafe(activity: Activity, intent: Intent) {
++        if (activity.isFinishing || activity.isDestroyed)
++            return
++        try {
++            activity.startActivity(intent)
++        } catch (error: ActivityNotFoundException) {
++            android.util.Log.w("Ladybird", "bg prompt: нет экрана для intent $intent")
++        }
++    }
++
++    /** Экран автозапуска Tecno с цепочкой запасных вариантов (проверено на Tecno KL7). */
++    fun autostartIntent(context: Context): Intent {
++        val pkg = context.packageName
++        val candidates = listOf(
++            ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity"),
++            ComponentName("com.transsion.security", "com.transsion.security.autostart.AutoStartActivity"),
++            ComponentName("com.transsion.powerkeeper", "com.transsion.powerkeeper.ui.HiddenAppsActivity"),
++        )
++        for (cn in candidates) {
++            try {
++                val intent = Intent().setComponent(cn)
++                if (intent.resolveActivity(context.packageManager) != null)
++                    return intent
++            } catch (_: Exception) {
++            }
++        }
++        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
++    }
++
++    /** Экран «работа без ограничений батареи»: REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
++     * (объявлен в манифесте — нормальное разрешение, диалога в рантайме нет), запасные
++     * варианты — общий список игнорирования батареи и экран «О приложении». */
++    fun batteryIntent(context: Context): Intent {
++        val pkg = context.packageName
++        try {
++            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$pkg"))
++            if (intent.resolveActivity(context.packageManager) != null)
++                return intent
++        } catch (_: Exception) {
++        }
++        try {
++            val intent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
++            if (intent.resolveActivity(context.packageManager) != null)
++                return intent
++        } catch (_: Exception) {
++        }
++        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
++    }
++
++    /** Шторка «фоновая работа» — тот же LucentDialogs.sheet, что и для crash sheet
++     * (handlePageProcessDied): акцентный пункт + подпись, «Не сейчас» просто закрывает. */
++    fun bgWorkSheet(activity: Activity) {
++        if (activity.isFinishing || activity.isDestroyed)
++            return
++        sheet(
++            activity,
++            activity.getString(R.string.bg_prompt_title),
++            body = activity.getString(R.string.bg_prompt_body),
++            listOf(
++                Item(title = activity.getString(R.string.bg_prompt_autostart), subtitle = activity.getString(R.string.bg_prompt_autostart_sub), accent = true),
++                Item(title = activity.getString(R.string.bg_prompt_battery), subtitle = activity.getString(R.string.bg_prompt_battery_sub)),
++                Item(title = activity.getString(R.string.bg_prompt_not_now)),
++            ),
++            onPick = { index ->
++                when (index) {
++                    0 -> startActivitySafe(activity, autostartIntent(activity))
++                    1 -> startActivitySafe(activity, batteryIntent(activity))
++                }
++            },
++        )
++    }
++
+     /**
+      * Выбор цвета в стиле Lucent: предпросмотр, ползунки R/G/B и две подписи-кнопки.
+      * Пока двигают ползунки, зовём onPreview (живой предпросмотр в движке);
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 98738f44e6..ef5e417869 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -204,6 +204,16 @@ class SettingsActivity : Activity() {
+                 subtitle = getString(R.string.settings_diagnostics_sub),
+             ) { startActivity(android.content.Intent(this, DiagnosticsActivity::class.java)) },
+         )
++        // 116: на Transsion (Tecno/Infinix/itel) — пункт «Фоновая работа»: та же шторка
++        // (автозапуск + батарея), что и при первом запуске.
++        if (LucentDialogs.isTranssion()) {
++            body.addView(
++                row(
++                    title = getString(R.string.settings_bg_work),
++                    subtitle = getString(R.string.settings_bg_work_sub),
++                ) { LucentDialogs.bgWorkSheet(this) },
++            )
++        }
+         if (!BuildConfig.IZZY_BUILD) {
+             body.addView(
+                 row(
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 5cebedb837..ba94b41b31 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -80,6 +80,17 @@
+     <string name="crash_restart_subtitle">вкладки восстановятся</string>
+     <string name="crash_stay">Остаться как есть</string>
+ 
++    <!-- 116: первичная шторка про фоновую работу на Transsion (Tecno/Infinix/itel) -->
++    <string name="bg_prompt_title">Чтобы вкладки не умирали в фоне</string>
++    <string name="bg_prompt_body">Tecno усыпляет браузер в фоне. Разреши автозапуск и работу без ограничений — тогда страница не будет падать после возврата.</string>
++    <string name="bg_prompt_autostart">Автозапуск</string>
++    <string name="bg_prompt_autostart_sub">Открыть настройки автозапуска Tecno</string>
++    <string name="bg_prompt_battery">Батарея без ограничений</string>
++    <string name="bg_prompt_battery_sub">Разрешить работу без ограничений батареи</string>
++    <string name="bg_prompt_not_now">Не сейчас</string>
++    <string name="settings_bg_work">Фоновая работа</string>
++    <string name="settings_bg_work_sub">Автозапуск и батарея для Tecno/Infinix/itel</string>
++
+     <string name="download_title">Скачано</string>
+     <string name="download_open">Открыть файл</string>
+     <string name="download_share">Поделиться файлом</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 1b97b6652f..2eea49d5d5 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -92,6 +92,17 @@
+     <string name="crash_restart_subtitle">tabs will be restored</string>
+     <string name="crash_stay">Stay as is</string>
+ 
++    <!-- 116: first-run background-work prompt on Transsion (Tecno/Infinix/itel) -->
++    <string name="bg_prompt_title">Чтобы вкладки не умирали в фоне</string>
++    <string name="bg_prompt_body">Tecno усыпляет браузер в фоне. Разреши автозапуск и работу без ограничений — тогда страница не будет падать после возврата.</string>
++    <string name="bg_prompt_autostart">Автозапуск</string>
++    <string name="bg_prompt_autostart_sub">Открыть настройки автозапуска Tecno</string>
++    <string name="bg_prompt_battery">Батарея без ограничений</string>
++    <string name="bg_prompt_battery_sub">Разрешить работу без ограничений батареи</string>
++    <string name="bg_prompt_not_now">Не сейчас</string>
++    <string name="settings_bg_work">Фоновая работа</string>
++    <string name="settings_bg_work_sub">Автозапуск и батарея для Tecno/Infinix/itel</string>
++
+     <!-- Download sheet -->
+     <string name="download_title">Downloaded</string>
+     <string name="download_open">Open file</string>
+-- 
+2.53.0
+

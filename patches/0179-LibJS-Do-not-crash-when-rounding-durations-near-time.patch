@@ -1,0 +1,221 @@
+From 9a86946010775f9084cc34ebd40147a7705fcd9d Mon Sep 17 00:00:00 2001
+From: Shannon Booth <shannon.ml.booth@gmail.com>
+Date: Wed, 16 Dec 2026 00:34:59 +0100
+Subject: [PATCH 179/215] LibJS: Do not crash when rounding durations near time
+ zone transitions
+
+Rounding to days or weeks looks for the two dates that the end of the
+duration lies between. Next to a time zone transition, the first guess
+can miss the end, and the spec then tries the same two dates again and
+asserts that they fit. For example, this crashed:
+
+    Temporal.Duration.from("-PT23H30M").round({
+        smallestUnit: "day",
+        relativeTo: "2026-03-09T02:30[America/New_York]" });
+
+Try the next two dates, as for months and years. If the time zone skips
+a whole day, both dates can be the same time. Throw a RangeError then,
+until the spec settles on a result:
+https://github.com/tc39/proposal-temporal/issues/3310
+
+(cherry picked from commit 11502224791bafa2a4099a1525422202ad4a7d89)
+---
+ .../LibJS/Rust/src/runtime/error_types.rs     |  1 +
+ .../Rust/src/runtime/temporal/duration.rs     | 44 ++++++++++++++-----
+ .../Duration/Duration.prototype.round.js      | 31 +++++++++++++
+ .../Duration/Duration.prototype.total.js      | 21 +++++++++
+ 4 files changed, 87 insertions(+), 10 deletions(-)
+
+diff --git a/Libraries/LibJS/Rust/src/runtime/error_types.rs b/Libraries/LibJS/Rust/src/runtime/error_types.rs
+index 9f76cfb16e..9a41f84798 100644
+--- a/Libraries/LibJS/Rust/src/runtime/error_types.rs
++++ b/Libraries/LibJS/Rust/src/runtime/error_types.rs
+@@ -255,6 +255,7 @@ define_error_types! {
+     TemporalMissingStartingPoint => "A starting point is required for comparing {}",
+     TemporalMissingUnits => "One or both of smallestUnit or largestUnit is required",
+     TemporalObjectMustBePartialTemporalObject => "Object must be a partial Temporal object",
++    TemporalRoundingNearTimeZoneTransition => "Cannot round a duration this close to a time zone transition",
+     ThisHasNotBeenInitialized => "|this| has not been initialized",
+     ThisIsAlreadyInitialized => "|this| is already initialized",
+     ToObjectNullOrUndefined => "ToObject on null or undefined",
+diff --git a/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs b/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs
+index 94a2c9b04f..869f12a715 100644
+--- a/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs
++++ b/Libraries/LibJS/Rust/src/runtime/temporal/duration.rs
+@@ -1363,10 +1363,16 @@ pub fn compute_nudge_window(
+         let weeks = round_number_to_increment(duration.date.weeks + until_result.weeks, increment, RoundingMode::Trunc);
+ 
+         // f. Let r1 be weeks.
+-        let r1 = weeks;
++        // FIXME: The spec ignores additionalShift here. Do what it settles on in
++        //        https://github.com/tc39/proposal-temporal/issues/3310
++        let r1 = if additional_shift {
++            weeks + signed_increment
++        } else {
++            weeks
++        };
+ 
+         // g. Let r2 be weeks + increment × sign.
+-        let r2 = weeks + signed_increment;
++        let r2 = r1 + signed_increment;
+ 
+         // h. Let startDuration be ? AdjustDateDurationRecord(duration.[[Date]], 0, r1).
+         let start_date_duration = adjust_date_duration_record(vm, &duration.date, 0.0, Some(r1), None)?;
+@@ -1384,10 +1390,16 @@ pub fn compute_nudge_window(
+         let days = round_number_to_increment(duration.date.days, increment, RoundingMode::Trunc);
+ 
+         // c. Let r1 be days.
+-        let r1 = days;
++        // FIXME: The spec ignores additionalShift here. Do what it settles on in
++        //        https://github.com/tc39/proposal-temporal/issues/3310
++        let r1 = if additional_shift {
++            days + signed_increment
++        } else {
++            days
++        };
+ 
+         // d. Let r2 be days + increment × sign.
+-        let r2 = days + signed_increment;
++        let r2 = r1 + signed_increment;
+ 
+         // e. Let startDuration be ? AdjustDateDurationRecord(duration.[[Date]], r1).
+         let start_date_duration = adjust_date_duration_record(vm, &duration.date, r1, None, None)?;
+@@ -1524,8 +1536,7 @@ pub fn nudge_to_calendar_unit(
+             nudge_window = recompute_nudge_window()?;
+ 
+             // ii. Assert: nudgeWindow.[[StartEpochNs]] ≤ destEpochNs ≤ nudgeWindow.[[EndEpochNs]].
+-            assert!(nudge_window.start_epoch_ns <= *dest_epoch_ns);
+-            assert!(*dest_epoch_ns <= nudge_window.end_epoch_ns);
++            // NB: This is checked below, as it does not always hold.
+ 
+             // iii. Set didExpandCalendarUnit to true.
+             did_expand_calendar_unit = true;
+@@ -1539,8 +1550,7 @@ pub fn nudge_to_calendar_unit(
+             nudge_window = recompute_nudge_window()?;
+ 
+             // ii. Assert: nudgeWindow.[[EndEpochNs]] ≤ destEpochNs ≤ nudgeWindow.[[StartEpochNs]].
+-            assert!(nudge_window.end_epoch_ns <= *dest_epoch_ns);
+-            assert!(*dest_epoch_ns <= nudge_window.start_epoch_ns);
++            // NB: This is checked below, as it does not always hold.
+ 
+             // iii. Set didExpandCalendarUnit to true.
+             did_expand_calendar_unit = true;
+@@ -1565,7 +1575,20 @@ pub fn nudge_to_calendar_unit(
+     let end_duration = nudge_window.end_duration;
+ 
+     // 13. Assert: startEpochNs ≠ endEpochNs.
+-    assert!(start_epoch_ns != end_epoch_ns);
++    // FIXME: Next to a day that the time zone skips, the window can be empty or miss the destination. Do what
++    //        https://github.com/tc39/proposal-temporal/issues/3310 settles on instead of throwing.
++    let window_contains_destination = if sign == 1 {
++        (&start_epoch_ns..=&end_epoch_ns).contains(&dest_epoch_ns)
++    } else {
++        (&end_epoch_ns..=&start_epoch_ns).contains(&dest_epoch_ns)
++    };
++    if !window_contains_destination || start_epoch_ns == end_epoch_ns {
++        return vm.throw_completion(
++            ErrorKind::RangeError,
++            ErrorType::TemporalRoundingNearTimeZoneTransition,
++            &[],
++        );
++    }
+ 
+     // 14. Let progress be (destEpochNs - startEpochNs) / (endEpochNs - startEpochNs).
+     let progress_numerator = dest_epoch_ns - &start_epoch_ns;
+@@ -1686,7 +1709,8 @@ pub fn nudge_to_zoned_time(
+     let day_span = time_duration_from_epoch_nanoseconds_difference(&end_epoch_ns, &start_epoch_ns);
+ 
+     // 8. Assert: TimeDurationSign(daySpan) = sign.
+-    assert!(time_duration_sign(&day_span) == sign);
++    // FIXME: The span is zero if the time zone skips endDate, so this does not assert. Do what
++    //        https://github.com/tc39/proposal-temporal/issues/3310 settles on.
+ 
+     // 9. Let unitLength be the value in the "Length in Nanoseconds" column of the row of Table 21 whose "Value" column contains unit.
+     let unit_length = temporal_unit_length_in_nanoseconds(unit);
+diff --git a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js
+index 98739d228c..ab1bbf62c8 100644
+--- a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js
++++ b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.round.js
+@@ -136,6 +136,27 @@ describe("correct behavior", () => {
+         const result = duration.round({ smallestUnit: "days", largestUnit: "weeks", relativeTo });
+         expect(result.toString()).toBe("P1W");
+     });
++
++    test("time units next to a day that the time zone skips", () => {
++        // Pacific/Apia has no 2011-12-30.
++        const relativeTo = Temporal.ZonedDateTime.from("2011-12-31T12:00[Pacific/Apia]");
++        const duration = new Temporal.Duration(0, 0, 0, -1, 0, -30);
++        const options = { largestUnit: "day", roundingMode: "ceil", relativeTo };
++
++        expect(duration.round({ ...options, smallestUnit: "hour" }).toString()).toBe("-P1D");
++        expect(duration.round({ ...options, smallestUnit: "minute" }).toString()).toBe("-P1DT30M");
++    });
++
++    test("days next to a daylight saving time transition", () => {
++        // America/New_York has no 02:30 on 2026-03-08.
++        const relativeTo = Temporal.ZonedDateTime.from("2026-03-09T02:30[America/New_York]");
++        const duration = new Temporal.Duration(0, 0, 0, 0, -23, -30);
++        expect(duration.round({ smallestUnit: "day", relativeTo }).toString()).toBe("-P1D");
++
++        const weekLater = Temporal.ZonedDateTime.from("2026-03-15T02:30[America/New_York]");
++        const weekDuration = new Temporal.Duration(0, 0, 0, 0, -167, -30);
++        expect(weekDuration.round({ smallestUnit: "week", relativeTo: weekLater }).toString()).toBe("-P1W");
++    });
+ });
+ 
+ describe("errors", () => {
+@@ -232,4 +253,14 @@ describe("errors", () => {
+             }).toThrowWithMessage(RangeError, "Invalid ISO date");
+         });
+     });
++
++    // FIXME: This should not throw, see https://github.com/tc39/proposal-temporal/issues/3310
++    test("days next to a day that the time zone skips", () => {
++        // Pacific/Apia has no 2011-12-30.
++        const relativeTo = Temporal.ZonedDateTime.from("2012-01-01T12:00[Pacific/Apia]");
++        const duration = new Temporal.Duration(0, 0, 0, -1);
++        expect(() => {
++            duration.round({ smallestUnit: "day", relativeTo });
++        }).toThrowWithMessage(RangeError, "Cannot round a duration this close to a time zone transition");
++    });
+ });
+diff --git a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js
+index 763956df0b..5d7641fcb0 100644
+--- a/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js
++++ b/Tests/LibJS/Runtime/builtins/Temporal/Duration/Duration.prototype.total.js
+@@ -68,6 +68,17 @@ describe("correct behavior", () => {
+ 
+         expect(result).toBeCloseTo(-59 / (60 * 25));
+     });
++
++    test("days next to a daylight saving time transition", () => {
++        // America/New_York has no 02:30 on 2026-03-08.
++        const relativeTo = Temporal.ZonedDateTime.from("2026-03-09T02:30[America/New_York]");
++        const duration = new Temporal.Duration(0, 0, 0, 0, -23, -30);
++        expect(duration.total({ unit: "day", relativeTo })).toBe(-1 - 0.5 / 24);
++
++        const weekLater = Temporal.ZonedDateTime.from("2026-03-15T02:30[America/New_York]");
++        const weekDuration = new Temporal.Duration(0, 0, 0, 0, -167, -30);
++        expect(weekDuration.total({ unit: "week", relativeTo: weekLater })).toBe(-1 - 0.5 / (7 * 24));
++    });
+ });
+ 
+ describe("errors", () => {
+@@ -133,4 +144,14 @@ describe("errors", () => {
+             }).toThrowWithMessage(RangeError, "Invalid ISO date");
+         });
+     });
++
++    // FIXME: This should not throw, see https://github.com/tc39/proposal-temporal/issues/3310
++    test("days next to a day that the time zone skips", () => {
++        // Pacific/Apia has no 2011-12-30.
++        const relativeTo = Temporal.ZonedDateTime.from("2012-01-01T12:00[Pacific/Apia]");
++        const duration = new Temporal.Duration(0, 0, 0, -1);
++        expect(() => {
++            duration.total({ unit: "day", relativeTo });
++        }).toThrowWithMessage(RangeError, "Cannot round a duration this close to a time zone transition");
++    });
+ });
+-- 
+2.53.0
+

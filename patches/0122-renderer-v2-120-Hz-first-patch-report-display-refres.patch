@@ -1,0 +1,289 @@
+From 5b012774d1c4b78622828be2b4ebd65de8f975a3 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 09:22:22 +1000
+Subject: [PATCH 122/215] renderer v2: 120 Hz first patch ? report display
+ refresh rate from Android UI, set frame rate on surface, fling decay from
+ real refresh (h120-103)
+
+---
+ UI/Android/src/main/cpp/CompositorService.cpp | 28 +++++++++++++++++--
+ .../main/cpp/WebViewImplementationNative.cpp  |  8 ++++++
+ .../main/cpp/WebViewImplementationNative.h    |  3 ++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 10 +++++++
+ .../tech/tenlux/ladybird/CompositorService.kt |  7 +++--
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 13 +++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 21 ++++++++++++--
+ .../tenlux/ladybird/WebViewImplementation.kt  | 11 ++++++++
+ 8 files changed, 93 insertions(+), 8 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index f2ff5bcc58..4cae893ce6 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -17,6 +17,7 @@
+ #include <Compositor/SkiaVulkanTest.h>
+ #include <android/hardware_buffer_jni.h>
+ #include <android/native_window_jni.h>
++#include <android/native_window.h>
+ #include <core/SkCanvas.h>
+ #include <core/SkSurface.h>
+ #include <gpu/ganesh/GrDirectContext.h>
+@@ -76,7 +77,7 @@ static ANativeWindow* s_present_window = nullptr;
+ static OwnPtr<AndroidVulkan::Swapchain> s_swapchain;
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface);
++Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface, jfloat frame_rate);
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_CompositorService_nativeClearPresentSurface(JNIEnv*, jobject);
+ extern "C" JNIEXPORT void JNICALL
+@@ -108,9 +109,13 @@ Java_tech_tenlux_ladybird_CompositorService_nativeShutdown(JNIEnv*, jobject)
+     warnln("SWAPCHAIN: композитор завершил работу, Vulkan-устройство уничтожено");
+ }
+ 
++static float s_native_frame_rate = 0.0f;
++
+ extern "C" JNIEXPORT jboolean JNICALL
+-Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface)
++Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface, jfloat frame_rate)
+ {
++    s_native_frame_rate = static_cast<float>(frame_rate);
++
+     // Сначала отпускаем поверхность презентации, только потом swapchain: иначе она держит
+     // указатели на изображения уничтоженного swapchain.
+     AndroidVulkan::set_shared_swapchain_surface(nullptr);
+@@ -139,6 +144,25 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+         return JNI_FALSE;
+     }
+     s_swapchain = swapchain.release_value();
++
++    // Эксперимент «120 Гц первым патчем»: просим SurfaceFlinger держать окно презентации на
++    // частоте дисплея (Moto G60s — 120 Гц). Переключатели компиляции:
++    //   H120_NATIVE_FRAME_RATE_HZ  — 0 → не запрашивать частоту (fallback 120);
++    //   H120_NATIVE_FRAME_RATE_MODE — ANATIVEWINDOW_FRAME_RATE_EXACT (жёстко) или _COMPATIBILITY.
++    // Значение из UI (передаётся JNI-параметром, см. CompositorService.kt) приоритетнее define.
++#if !defined(H120_NATIVE_FRAME_RATE_HZ)
++#    define H120_NATIVE_FRAME_RATE_HZ 120
++#endif
++#if !defined(H120_NATIVE_FRAME_RATE_MODE)
++#    define H120_NATIVE_FRAME_RATE_MODE ANATIVEWINDOW_FRAME_RATE_EXACT
++#endif
++#if H120_NATIVE_FRAME_RATE_HZ > 0
++    {
++        float const rate = s_native_frame_rate > 0.0f ? s_native_frame_rate : static_cast<float>(H120_NATIVE_FRAME_RATE_HZ);
++        ANativeWindow_setFrameRate(s_present_window, rate, H120_NATIVE_FRAME_RATE_MODE);
++        warnln("SWAPCHAIN: запрошена частота окна {} Гц (mode {})", (double)rate, H120_NATIVE_FRAME_RATE_MODE);
++    }
++#endif
+     warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
+ 
+     // Общая поверхность презентации: с этого момента композитор блитит кадры прямо в Surface.
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+index 921d3002ed..3783caec5f 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.cpp
+@@ -739,6 +739,14 @@ void WebViewImplementationNative::set_device_pixel_ratio(double device_pixel_rat
+     handle_resize();
+ }
+ 
++void WebViewImplementationNative::set_display_refresh_rate(double refresh_rate)
++{
++    // Android не сообщал движку частоту дисплея: страница и композитор оставались на 60 Гц,
++    // хотя экран (например, Moto G60s) работает в режиме 120 Гц. Значение в Гц (float).
++    if (refresh_rate > 0.0)
++        WebView::ViewImplementation::set_display_metadata({}, refresh_rate, {});
++}
++
+ void WebViewImplementationNative::set_zoom_level(double zoom_level)
+ {
+     set_zoom(zoom_level);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNative.h b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+index 7787d5a37d..f3cdb2e018 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNative.h
++++ b/UI/Android/src/main/cpp/WebViewImplementationNative.h
+@@ -38,6 +38,9 @@ public:
+     // Zero-copy: the compositor shows frames itself in its AHB swapchain; the UI need not copy them into a bitmap.
+     void set_external_presentation_active(bool active) { m_external_presentation_active = active; }
+     void set_device_pixel_ratio(double device_pixel_ratio);
++    // Частота обновления дисплея (Гц) -> движок maximum_frames_per_second и композитор display_refresh_rate.
++    // 0 - не сообщать (движок остаётся на fallback 60).
++    void set_display_refresh_rate(double refresh_rate);
+     void set_zoom_level(double zoom_level);
+ 
+     void mouse_event(Web::UIEvents::MouseButton button, bool pressed, float x, float y, float raw_x, float raw_y, int click_count = 1);
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 944796cb96..6371d8708c 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -383,6 +383,16 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDevicePixelRatio(JNIEnv
+     impl->set_device_pixel_ratio(ratio);
+ }
+ 
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDisplayRefreshRate(JNIEnv*, jobject /* thiz */, jlong instance, jfloat refresh_rate);
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeSetDisplayRefreshRate(JNIEnv*, jobject /* thiz */, jlong instance, jfloat refresh_rate)
++{
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    impl->set_display_refresh_rate(static_cast<double>(refresh_rate));
++}
++
+ static Utf16String utf16_from_jstring(JNIEnv* env, jstring value)
+ {
+     if (value == nullptr)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+index 0f342ee743..0190a074bc 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/CompositorService.kt
+@@ -26,8 +26,9 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
+         }
+         val surface = intent?.getParcelableExtra<android.view.Surface>("present_surface")
+         if (surface != null) {
+-            val ok = nativeSetPresentSurface(surface)
+-            android.util.Log.i("CompositorService", "SWAPCHAIN: поверхность принята, ok=$ok")
++            val frameRate = intent.getFloatExtra("present_surface_frame_rate", 0f)
++            val ok = nativeSetPresentSurface(surface, frameRate)
++            android.util.Log.i("CompositorService", "SWAPCHAIN: поверхность принята, ok=$ok, frame_rate=$frameRate")
+         }
+         return super.onStartCommand(intent, flags, startId)
+     }
+@@ -44,7 +45,7 @@ class CompositorService : LadybirdServiceBase("CompositorService") {
+     }
+ 
+     external fun nativeInit()
+-    external fun nativeSetPresentSurface(surface: android.view.Surface?): Boolean
++    external fun nativeSetPresentSurface(surface: android.view.Surface?, frameRate: Float): Boolean
+     external fun nativeClearPresentSurface()
+     external fun nativeShutdown()
+     external fun nativePaintIntoHardwareBuffer(buffer: android.hardware.HardwareBuffer?): Boolean
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 5db9748b41..676b47f5a4 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1681,6 +1681,10 @@ class LadybirdActivity : AppCompatActivity() {
+         // Движок должен знать, что окно в фокусе: иначе он держит getUserMedia и часть
+         // событий фокуса страницы, пока не придёт focus-событие.
+         tabs.getOrNull(activeIndex)?.webView?.setSystemFocus(hasFocus)
++        // Частота дисплея могла измениться (переключатель 60/120 Гц в настройках устройства).
++        if (hasFocus)
++            for (tab in tabs)
++                tab.webView.applySystemDisplayRefreshRate()
+     }
+ 
+     override fun onPause() {
+@@ -3277,6 +3281,13 @@ class LadybirdActivity : AppCompatActivity() {
+     private var lastPresentSurfaceWidth = 0
+     private var lastPresentSurfaceHeight = 0
+ 
++    // Частота дисплея из DisplayManager (Moto G60s: 120 Гц в 120 Гц режиме; fallback 60).
++    private fun currentDisplayRefreshRate(): Float {
++        val displayManager = getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
++        val rate = displayManager?.getDisplay(0)?.getMode()?.refreshRate ?: 0f
++        return if (rate > 0f) rate else 60f
++    }
++
+     private fun maybeOfferPresentSurface() {
+         // Отдельный флаг: swapchain-презентация ещё в разработке (падает на teardown),
+         // поэтому не включаем её вместе с рабочим GPU-режимом.
+@@ -3309,6 +3320,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 try {
+                     val intent = android.content.Intent(this@LadybirdActivity, CompositorService::class.java)
+                     intent.putExtra("present_surface", holder.surface)
++                    intent.putExtra("present_surface_frame_rate", currentDisplayRefreshRate())
+                     val frame = holder.surfaceFrame
+                     lastPresentSurfaceWidth = frame.width()
+                     lastPresentSurfaceHeight = frame.height()
+@@ -3335,6 +3347,7 @@ class LadybirdActivity : AppCompatActivity() {
+                 try {
+                     val intent = android.content.Intent(this@LadybirdActivity, CompositorService::class.java)
+                     intent.putExtra("present_surface", holder.surface)
++                    intent.putExtra("present_surface_frame_rate", currentDisplayRefreshRate())
+                     startService(intent)
+                     android.util.Log.i("Ladybird", "SWAPCHAIN: Surface обновлён под новый размер ${width}x${height}")
+                 } catch (error: Throwable) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 733b84c94a..aed1ce4f62 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -420,6 +420,21 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     // Движок ждёт дельты колеса в CSS-пикселях, а MotionEvent даёт device-пиксели.
+     private val cssPixelDensity: Float by lazy { resources.displayMetrics.density }
+ 
++    // Частота обновления дисплея (Гц): fling-затухание считает от неё, а не от жёстких 60 Гц;
++    // это же значение уходит в движок как maximum_frames_per_second (set_display_metadata).
++    private var displayRefreshRate: Float = 60f
++
++    private fun readSystemDisplayRefreshRate(): Float {
++        val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as? android.hardware.display.DisplayManager
++        val rate = displayManager?.getDisplay(0)?.getMode()?.refreshRate ?: 0f
++        return if (rate > 0f) rate else 60f
++    }
++
++    fun applySystemDisplayRefreshRate() {
++        displayRefreshRate = readSystemDisplayRefreshRate()
++        viewImpl.setDisplayRefreshRate(displayRefreshRate)
++    }
++
+     // Когда закончился жест прокрутки: тап сразу после него иначе только останавливает инерцию.
+     private var lastScrollGestureEndAt = 0L
+ 
+@@ -510,9 +525,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 invalidate()
+                 onScrollDirection(if (flingVelocityY < 0f) -1 else 1)
+                 onScrollDelta(-dy * cssPixelDensity)
+-                // Затухание инерции: 0.975 за кадр 60 Гц даёт длинный плавный хвост
+-                // (около 2.5–3 с до остановки) вместо резкого торможения.
+-                val decay = Math.pow(0.975, dtSeconds * 60.0).toFloat()
++                // Затухание инерции: 0.975 за кадр реальной частоты дисплея (120 Гц на Moto G60s
++                // в 120 Гц режиме; fallback 60 Гц, пока значение не прочитано из DisplayManager).
++                val decay = Math.pow(0.975, dtSeconds * displayRefreshRate.toDouble()).toFloat()
+                 flingVelocityX *= decay
+                 flingVelocityY *= decay
+                 if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 25f) {
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 0aa65639f2..88783c887d 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -27,6 +27,8 @@ class WebViewImplementation(private val view: WebView) {
+     fun initialize(resourceDir: String) {
+         this.resourceDir = resourceDir
+         nativeInstance = nativeObjectInit()
++        // Движок по умолчанию держит 60 Гц: сообщаем реальную частоту дисплея (Android 120 Гц).
++        view.applySystemDisplayRefreshRate()
+     }
+ 
+     /**
+@@ -35,6 +37,7 @@ class WebViewImplementation(private val view: WebView) {
+      */
+     fun initializeForPopup(traversable: Long) {
+         nativeInstance = nativeObjectInitForPopup(traversable)
++        view.applySystemDisplayRefreshRate()
+     }
+ 
+     /** Движок просит открыть вкладку под всплывающее окно; возвращаем идентификатор окна. */
+@@ -103,6 +106,13 @@ class WebViewImplementation(private val view: WebView) {
+         nativeSetDevicePixelRatio(nativeInstance, ratio)
+     }
+ 
++    // Частота дисплея (Гц) -> движок: maximum_frames_per_second и композитор display_refresh_rate.
++    fun setDisplayRefreshRate(hz: Float) {
++        if (nativeInstance == 0L)
++            return
++        nativeSetDisplayRefreshRate(nativeInstance, hz)
++    }
++
+     fun mouseEvent(eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int = 1) {
+         if (nativeInstance == 0L)
+             return
+@@ -528,6 +538,7 @@ class WebViewImplementation(private val view: WebView) {
+     private external fun nativeSetScreenRect(instance: Long, width: Int, height: Int, availableWidth: Int, availableHeight: Int)
+     private external fun nativeSetViewportGeometry(instance: Long, w: Int, h: Int)
+     private external fun nativeSetDevicePixelRatio(instance: Long, ratio: Float)
++    private external fun nativeSetDisplayRefreshRate(instance: Long, hz: Float)
+     private external fun nativeLoadURL(instance: Long, url: String)
+     private external fun nativeMouseEvent(instance: Long, eventType: Int, x: Float, y: Float, rawX: Float, rawY: Float, clickCount: Int)
+     private external fun nativeWheelEvent(instance: Long, x: Float, y: Float, deltaX: Float, deltaY: Float, gesturePhase: Int)
+-- 
+2.53.0
+

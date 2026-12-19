@@ -1,0 +1,296 @@
+From 6ce1dae4dfb8972df491a8ae24055e1e0e964429 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 06:54:26 +1000
+Subject: [PATCH 116/215] renderer v2: rasterquad2-096 multi-record attempt
+
+---
+ .../Rust/src/display_list/quad_plan.rs        | 114 ++++++++++++++----
+ Services/Compositor/DisplayListPlayerSkia.cpp |  30 +++--
+ .../Compositor/Rust/src/presenting/layers.rs  |   7 +-
+ 3 files changed, 121 insertions(+), 30 deletions(-)
+
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
+index 41bb761623..be7e5048c2 100755
+--- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
+@@ -95,6 +95,11 @@ pub struct QuadPlan {
+     /// The runs the plan did not accept as quads, in run order. The per-frame draw replays these through the plain
+     /// replay driver in run order, in the same store paint session as the quads, so z order is preserved.
+     pub rejected: Vec<RejectedRun>,
++    /// How many runs the raster path looked at, how many held more than one drawing record, and how many of those
++    /// multi-record runs it accepted as one cached raster quad (diag; see QUADPLAN-RASTER in layers.rs).
++    pub raster_runs: usize,
++    pub raster_multi_runs: usize,
++    pub raster_multi_accepted: usize,
+     /// Bumped whenever the builder rejects a list at a tree level, so a later frame replans instead of reusing
+     /// the rejected plan.
+     pub revision: u64,
+@@ -209,6 +214,9 @@ fn build_quad_plan(tree: &VisualContextTree, display_list: &DisplayListStorage)
+     }
+     let mut quads = Vec::new();
+     let mut rejected = Vec::new();
++    let mut raster_runs = 0usize;
++    let mut raster_multi_runs = 0usize;
++    let mut raster_multi_accepted = 0usize;
+     // Glyph runs are cached as rasters keyed by the whole payload: cap the number cached per frame and the total
+     // payload, rejecting (replaying) the run that would exceed them instead of aborting the whole plan.
+     let mut _accepted_glyph_runs: usize = 0;
+@@ -279,6 +287,10 @@ fn build_quad_plan(tree: &VisualContextTree, display_list: &DisplayListStorage)
+         }
+         let span = display_list.span_of_run(run_index);
+         let raster_candidate = classify_raster_run(display_list, span, opacity);
++        raster_runs += 1;
++        if raster_candidate.as_ref().is_some_and(|c| c.multi) {
++            raster_multi_runs += 1;
++        }
+         let mut valid = true;
+         for (chunk_index, begin, end) in display_list.parts_of_span(span) {
+             let chunk = display_list.chunk(chunk_index);
+@@ -480,9 +492,9 @@ fn build_quad_plan(tree: &VisualContextTree, display_list: &DisplayListStorage)
+                             valid = false;
+                             return;
+                         }
+-                        if raster_candidate.as_ref().map(|candidate| candidate.command_type) == Some(command_type) {
+-                            // The run's single record is rasterized as one cached raster quad below (after the
+-                            // parts loop) instead of rejecting the run.
++                        if raster_candidate.is_some() && command_is_raster_candidate(command_type) {
++                            // The run's record is rasterized as part of the run's cached raster quad below (after
++                            // the parts loop) instead of rejecting the run.
+                             return;
+                         }
+                         run_reason = command_reject_reason(command_type);
+@@ -563,15 +575,18 @@ fn build_quad_plan(tree: &VisualContextTree, display_list: &DisplayListStorage)
+                 } else {
+                     let mut hasher = fast_hasher();
+                     hasher.write_u8(candidate.command_type as u8);
++                    hasher.write_u8(candidate.multi as u8);
+                     hasher.write_i32(candidate.size.width);
+                     hasher.write_i32(candidate.size.height);
+                     hasher.write_usize(candidate.record_bytes.len());
+-                    let content_key = raster_content_digest(candidate.command_type, &candidate.record_bytes[HEADER_SIZE..], candidate.origin);
+-                    hasher.write_u64(content_key);
++                    hasher.write_u64(candidate.content_digest);
+                     let content_key = hasher.finish();
+                     if content_key == 0 {
+                         rejected.push(RejectedRun { run_index, reason: "raster-key" });
+                     } else {
++                        if candidate.multi {
++                            raster_multi_accepted += 1;
++                        }
+                         quads.push(QuadEntry {
+                             content_key,
+                             size: candidate.size,
+@@ -610,7 +625,7 @@ fn build_quad_plan(tree: &VisualContextTree, display_list: &DisplayListStorage)
+             // The run was already pushed to `rejected` inside the parts loop when a command rejected it.
+         }
+     }
+-    Ok(QuadPlan { quads, rejected, revision: 0 })
++    Ok(QuadPlan { quads, rejected, raster_runs, raster_multi_runs, raster_multi_accepted, revision: 0 })
+ }
+ 
+ /// A run the builder is willing to rasterize as one cached content raster, with the data the painter needs:
+@@ -621,6 +636,8 @@ struct RasterCandidate {
+     record_bytes: Vec<u8>,
+     origin: IntPoint,
+     size: IntSize,
++    multi: bool,
++    content_digest: u64,
+ }
+ 
+ /// Command kinds the raster quad path can cache as a single origin-rasterized run. These replay in place on the
+@@ -927,9 +944,12 @@ fn hash_translated_path_bytes(hasher: &mut impl Hasher, path_data: DisplayListDa
+     hasher.write(&bytes[weights_start..weights_end]);
+ }
+ 
+-/// Whether a run is a single raster-candidate command with safe inline state (no inline clips, no inline
+-/// transform — those push clip/transform state the raster replay would draw under), small enough for the
+-/// content cache, and opacity already 1 (v1 keeps effect-chain opacity on the old path).
++/// Whether a run's drawing records are all raster candidates with safe inline state (no inline clips, no inline
++/// transform — those push clip/transform state the raster replay would draw under), small enough for the content
++/// cache, and opacity already 1 (v1 keeps effect-chain opacity on the old path). A run may carry several records
++/// (a gradient run holds its Paint command and the FillPath that fills the shape with the gradient; a rounded ring
++/// or inner box shadow run holds its ring/shadow record); the whole run is rasterized as one cached raster quad,
++/// replaying every record into the origin-sized surface.
+ fn classify_raster_run(
+     display_list: &DisplayListStorage,
+     span: ListSpan,
+@@ -941,44 +961,96 @@ fn classify_raster_run(
+     if !RASTER_QUAD_ENABLED {
+         return None;
+     }
+-    let mut candidate: Option<RasterCandidate> = None;
+-    let mut command_count = 0usize;
++    struct PendingRecord {
++        command_type: DisplayListCommandType,
++        record_bytes: Vec<u8>,
++        rect: IntRect,
++    }
++    // Compositor metadata records (hit-test targets, scrollbars) draw nothing; dropping them from the raster
++    // payload cannot change the pixels, and they are not raster kinds the painter cache accepts.
++    fn record_is_run_metadata(command_type: DisplayListCommandType) -> bool {
++        command_type.is_compositor_metadata()
++    }
++
++    let mut pending: Vec<PendingRecord> = Vec::new();
+     let mut aborted = false;
+     for (chunk_index, begin, end) in display_list.parts_of_span(span) {
+         let chunk = display_list.chunk(chunk_index);
+         let records = &chunk.records()[begin as usize..end as usize];
+         for_each_command(records, |header, offset, payload| {
+-            command_count += 1;
+-            if command_count > 1 {
+-                aborted = true;
++            if record_is_run_metadata(header.command_type) {
+                 return;
+             }
+             if !command_is_raster_candidate(header.command_type) || header.inline_clip_count != 0 || header.has_inline_transform {
++                aborted = true;
+                 return;
+             }
+             let Some(rect) = command_bounding_rect_computed_from_payload(header.command_type, payload) else {
++                aborted = true;
+                 return;
+             };
+-            if rect.is_empty() || rect.width > MAX_RASTER_SIZE || rect.height > MAX_RASTER_SIZE || payload.len() > MAX_RASTER_PAYLOAD_BYTES {
++            if rect.is_empty() || rect.width > MAX_RASTER_SIZE || rect.height > MAX_RASTER_SIZE {
++                aborted = true;
+                 return;
+             }
+             let record_end = offset + HEADER_SIZE + payload.len();
+             if record_end > records.len() {
++                aborted = true;
+                 return;
+             }
+             let record_bytes = records[offset..record_end].to_vec();
+-            let origin = IntPoint { x: rect.x, y: rect.y };
+-            let size = IntSize { width: rect.width, height: rect.height };
+-            candidate = Some(RasterCandidate { command_type: header.command_type, record_bytes, origin, size });
++            pending.push(PendingRecord { command_type: header.command_type, record_bytes, rect });
+         });
+         if aborted {
+             break;
+         }
+     }
+-    if aborted && candidate.is_some() {
+-        candidate = None;
++    if aborted || pending.is_empty() {
++        return None;
++    }
++    let total_record_bytes: usize = pending.iter().map(|p| p.record_bytes.len()).sum();
++    if total_record_bytes > MAX_RASTER_PAYLOAD_BYTES {
++        return None;
++    }
++    let mut min_x = i32::MAX;
++    let mut min_y = i32::MAX;
++    let mut max_x = i32::MIN;
++    let mut max_y = i32::MIN;
++    for p in &pending {
++        min_x = min_x.min(p.rect.x);
++        min_y = min_y.min(p.rect.y);
++        max_x = max_x.max(p.rect.x + p.rect.width);
++        max_y = max_y.max(p.rect.y + p.rect.height);
++    }
++    let width = max_x - min_x;
++    let height = max_y - min_y;
++    if width <= 0 || height <= 0 || width > MAX_RASTER_SIZE || height > MAX_RASTER_SIZE {
++        return None;
++    }
++    let origin = IntPoint { x: min_x, y: min_y };
++    let size = IntSize { width, height };
++    let multi = pending.len() > 1;
++    let mut hasher = fast_hasher();
++    hasher.write_u8(multi as u8);
++    hasher.write_usize(total_record_bytes);
++    hasher.write_i32(width);
++    hasher.write_i32(height);
++    for p in &pending {
++        hasher.write_u8(p.command_type as u8);
++        hasher.write_u64(raster_content_digest(p.command_type, &p.record_bytes[HEADER_SIZE..], origin));
++    }
++    let content_digest = hasher.finish();
++    if content_digest == 0 {
++        return None;
+     }
+-    candidate
++    Some(RasterCandidate {
++        command_type: pending[0].command_type,
++        record_bytes: pending.into_iter().flat_map(|p| p.record_bytes).collect(),
++        origin,
++        size,
++        multi,
++        content_digest,
++    })
+ }
+ pub fn single_rect_fill_content_key(display_list: &DisplayListStorage, run_index: usize) -> u64 {
+     let span = display_list.span_of_run(run_index);
+diff --git a/Services/Compositor/DisplayListPlayerSkia.cpp b/Services/Compositor/DisplayListPlayerSkia.cpp
+index c4c72ac23b..d25518414c 100644
+--- a/Services/Compositor/DisplayListPlayerSkia.cpp
++++ b/Services/Compositor/DisplayListPlayerSkia.cpp
+@@ -1387,9 +1387,7 @@ bool DisplayListPlayerSkia::draw_cached_raster_run(u64 key, Gfx::IntSize size, u
+         return false;
+     if (command_type >= static_cast<u8>(DisplayListCommandType::Canvas2DFillPath))
+         return false;
+-    auto command_type_value = static_cast<DisplayListCommandType>(command_type);
+-    if (!raster_command_type_is_cacheable(command_type_value))
+-        return false;
++    // Cacheability is checked per record in the replay loop below.
+ 
+     auto cached_image = raster_cache().cached_content_image(key, size, m_skia_backend_context);
+     if (cached_image)
+@@ -1405,10 +1403,28 @@ bool DisplayListPlayerSkia::draw_cached_raster_run(u64 key, Gfx::IntSize size, u
+     // lands inside it.
+     surface->canvas().translate(-origin.x(), -origin.y());
+     m_surfaces.append(surface);
+-    // The raster path only accepts single-record runs, so one replay plays the whole payload.
+-    auto payload_bytes = record_bytes + record_header_size;
+-    auto payload_len = record_len - record_header_size;
+-    play_command_bytes(command_type_value, payload_bytes, ReadonlyBytes(payload_bytes, payload_len));
++    // A run may carry several records (a gradient run holds its Paint command and the FillPath that fills the
++    // shape with the gradient; a rounded-ring run holds its ring record); the record header's payload size tells
++    // the replay loop where each record ends, so the whole run replays into the one surface instead of only the
++    // first record. The records' geometry stays absolute in the payload so scrolling does not churn the content
++    // key; the surface is origin-sized and the replay is translated by the run's bounding-rect origin.
++    size_t offset = 0;
++    while (offset + record_header_size <= record_len) {
++        auto record_type = static_cast<DisplayListCommandType>(record_bytes[offset]);
++        if (!raster_command_type_is_cacheable(record_type))
++            return false;
++        u32 payload_size = record_bytes[offset + 4]
++            | (static_cast<u32>(record_bytes[offset + 5]) << 8)
++            | (static_cast<u32>(record_bytes[offset + 6]) << 16)
++            | (static_cast<u32>(record_bytes[offset + 7]) << 24);
++        if (payload_size > record_len - record_header_size - offset)
++            return false;
++        auto payload_bytes = record_bytes + offset + record_header_size;
++        play_command_bytes(record_type, payload_bytes, ReadonlyBytes(payload_bytes, payload_size));
++        offset += record_header_size + payload_size;
++    }
++    if (offset != record_len)
++        return false;
+     [[maybe_unused]] auto popped_surface = m_surfaces.take_last();
+     auto image = surface->sk_surface().makeImageSnapshot();
+     if (!image)
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index 97414bdd1e..dbe27aa309 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -2024,10 +2024,13 @@ impl ContextPresenting {
+         }
+         if plan_n < 6 || plan_n % 60 == 0 {
+             crate::diag_log(&format!(
+-                "QUADPLAN-PLAN: n={} quads={} rejected_runs={}",
++                "QUADPLAN-PLAN: n={} quads={} rejected_runs={} raster_runs={} raster_multi={} raster_multi_ok={}",
+                 plan_n,
+                 quads.len(),
+-                plan.rejected.len()
++                plan.rejected.len(),
++                plan.raster_runs,
++                plan.raster_multi_runs,
++                plan.raster_multi_accepted
+             ));
+         }
+         if plan_n == 2 {
+-- 
+2.53.0
+

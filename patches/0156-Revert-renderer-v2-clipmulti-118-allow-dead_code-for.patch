@@ -1,0 +1,30 @@
+From b1a31b33603166b0beb84662919502d825be1593 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 17:42:17 +1000
+Subject: [PATCH 156/215] =?UTF-8?q?Revert=20"renderer=20v2:=20clipmulti-11?=
+ =?UTF-8?q?8=20=E2=80=94=20allow(dead=5Fcode)=20for=20rect=5Fcontains=5Ffl?=
+ =?UTF-8?q?oat=20(Werror)"?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+This reverts commit 5d1036f5ce958df6e7e83b73bdd0fcba95d85a2f.
+---
+ Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
+index 492807a4a1..bf6941ab4f 100755
+--- a/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/quad_plan.rs
+@@ -1175,7 +1175,6 @@ fn simple_inline_clip_rect(header: &DisplayListCommandHeader, payload: &[u8]) ->
+ 
+ /// Whether `outer` contains `inner` (edges inclusive). A record carrying no inline clip is unbounded and is
+ /// treated as containing every rect at the call site (only `Some` clips reach this helper).
+-#[allow(dead_code)]
+ fn rect_contains_float(outer: FloatRect, inner: FloatRect) -> bool {
+     outer.x <= inner.x
+         && outer.y <= inner.y
+-- 
+2.53.0
+

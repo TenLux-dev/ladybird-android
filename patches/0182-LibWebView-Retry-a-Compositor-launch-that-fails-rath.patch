@@ -1,0 +1,162 @@
+From 1e4a8800762a8d82ad687ee03759486ea6897352 Mon Sep 17 00:00:00 2001
+From: sideshowbarker <mike@w3.org>
+Date: Wed, 9 Dec 2026 15:35:36 +0900
+Subject: [PATCH 182/215] LibWebView: Retry a Compositor launch that fails,
+ rather than crash
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Problem: The whole browser crashed with a failed VERIFY whenever a dead
+Compositor couldn’t be relaunched at once — as in an alpha report from
+Linux, where the launch failed for want of file descriptors.
+
+Cause: Application::bring_up_compositor_process() treated every failed
+launch as fatal. But such a failure can pass, since by the time the Hub
+tries again, the dead Compositor’s own descriptors may be free.
+
+Fix: Try a launch that fails again a second later, as another crash of
+the Compositor. So a launch that keeps failing uses up the same restart
+budget as a Compositor that keeps crashing: Painting falls back to the
+CPU, and after that, the browser gives up, as before. And a launch that
+fails partway now ends the Compositor it started, and ignores its death,
+rather than keep one without a presentation connection.
+
+Fixes https://github.com/LadybirdBrowser/ladybird/issues/17646
+
+(cherry picked from commit da4078b1bfb03bb04ec33e4f43f9b65f7300420c)
+---
+ Libraries/LibWebView/Application.cpp          | 21 +++++++++-
+ Libraries/LibWebView/Application.h            |  2 +
+ Tests/LibWebView/CMakeLists.txt               |  1 +
+ .../TestCompositorRelaunchFailure.cpp         | 39 +++++++++++++++++++
+ 4 files changed, 61 insertions(+), 2 deletions(-)
+ create mode 100644 Tests/LibWebView/TestCompositorRelaunchFailure.cpp
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index 7cb28dda88..6f2317aa86 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -2311,8 +2311,17 @@ ErrorOr<void> Application::launch_compositor_process()
+     if (exchange(m_compositor_gpu_painting_enabled, gpu_painting_enabled) != gpu_painting_enabled)
+         on_compositor_gpu_painting_changed();
+     m_compositor_client = TRY(WebView::launch_compositor_process(m_compositor_launched_features));
++    // A launch that fails partway ends the Compositor it started, so that another can be launched in its place.
++    ArmedScopeGuard end_compositor_on_failure = [this] {
++        m_compositor_client->on_death = nullptr;
++        m_compositor_client->shutdown();
++        m_compositor_client = nullptr;
++    };
+     ++m_compositor_generation;
+-    m_compositor_client->on_death = [this]() {
++    m_compositor_client->on_death = [this, compositor_client = m_compositor_client->make_weak_ptr<CompositorClient>()] {
++        // This runs on a later turn, by which time a launch that failed has given this Compositor up, and retries.
++        if (!compositor_client || compositor_client.ptr() != m_compositor_client.ptr())
++            return;
+         handle_compositor_process_death();
+     };
+     m_compositor_client->on_gpu_device_reported = [this](Optional<Gfx::GpuDeviceIdentity> identity, Optional<Gfx::DrmRenderNode> render_node) {
+@@ -2347,6 +2356,7 @@ ErrorOr<void> Application::launch_compositor_process()
+             m_compositor_client->shutdown();
+     };
+ 
++    end_compositor_on_failure.disarm();
+     return {};
+ }
+ 
+@@ -2500,7 +2510,14 @@ void Application::bring_up_compositor_process()
+ 
+     if (auto result = launch_compositor_process(); result.is_error()) {
+         warnln("Unable to launch Compositor process: {}", result.error());
+-        VERIFY_NOT_REACHED();
++        // The launch is tried again as a crash, so a Compositor that never launches ends as one that keeps crashing does.
++        m_compositor_relaunch_timer = Core::Timer::create_single_shot(AK::Duration::from_seconds(1), [this] {
++            m_compositor_relaunch_timer = nullptr;
++            if (!m_compositor_client)
++                relaunch_compositor_process(true);
++        });
++        m_compositor_relaunch_timer->start();
++        return;
+     }
+ 
+     Vector<NonnullRefPtr<WebContentClient>> clients;
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+index 8cfd55d121..295162e8e6 100755
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -295,6 +295,7 @@ public:
+     ErrorOr<IPC::TransportHandle> connect_new_compositor_canvas_client();
+     // Counts the Compositor processes that were launched, so that a client can tell which one it is connected to.
+     u64 compositor_generation() const { return m_compositor_generation; }
++    size_t compositor_restart_count() const { return m_compositor_restart_count; }
+     void register_compositor_context(WebContentClient&, Web::CompositorContextId, Optional<Web::PageId> page_id);
+     ErrorOr<void> try_register_compositor_context(WebContentClient&, Web::CompositorContextId, Optional<Web::PageId> page_id);
+     void update_compositor_viewport(Web::CompositorContextId, Gfx::IntSize viewport_size, double device_pixel_ratio, Compositing::WindowResizingInProgress = Compositing::WindowResizingInProgress::No);
+@@ -709,6 +710,7 @@ private:
+     size_t m_compositor_restart_count { 0 };
+     // Set when the Browser ends a Compositor to relaunch it with other features, which does not count as a crash.
+     bool m_compositor_relaunch_is_planned { false };
++    RefPtr<Core::Timer> m_compositor_relaunch_timer;
+     ByteString m_compositor_launched_features;
+     bool m_compositor_gpu_painting_enabled { true };
+ 
+diff --git a/Tests/LibWebView/CMakeLists.txt b/Tests/LibWebView/CMakeLists.txt
+index c4a47ac121..ad5fbca9b8 100644
+--- a/Tests/LibWebView/CMakeLists.txt
++++ b/Tests/LibWebView/CMakeLists.txt
+@@ -181,6 +181,7 @@ if (NOT WIN32)
+         TestBeforeUnload.cpp
+         TestBrowserHistoryTraversal.cpp
+         TestChildFrameReports.cpp
++        TestCompositorRelaunchFailure.cpp
+         TestCompositorStartup.cpp
+         TestCrashOverlay.cpp
+         TestCrashReportSubmission.cpp
+diff --git a/Tests/LibWebView/TestCompositorRelaunchFailure.cpp b/Tests/LibWebView/TestCompositorRelaunchFailure.cpp
+new file mode 100644
+index 0000000000..137d0080e9
+--- /dev/null
++++ b/Tests/LibWebView/TestCompositorRelaunchFailure.cpp
+@@ -0,0 +1,39 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include "HeadlessTest.h"
++#include <AK/LexicalPath.h>
++#include <LibCore/EventLoop.h>
++#include <LibCore/System.h>
++#include <LibTest/TestCase.h>
++#include <LibWebView/Application.h>
++#include <LibWebView/ProcessManager.h>
++#include <LibWebView/Utilities.h>
++#include <signal.h>
++
++TEST_CASE(a_compositor_that_cannot_be_relaunched_at_once_is_relaunched_later)
++{
++    Test::HeadlessTestEnvironment environment { "TestCompositorRelaunchFailure"sv };
++
++    auto app = TRY_OR_FAIL(environment.create_application());
++    Core::EventLoop::current().spin_until([&] { return app->has_compositor_process(); });
++    auto generation = app->compositor_generation();
++    auto restart_count = app->compositor_restart_count();
++
++    // With no helper binaries where the Hub looks for them, the replacement can't be launched.
++    WebView::set_helper_process_directory_for_testing(LexicalPath::join(environment.directory(), "no-helpers"sv).string());
++
++    WebView::Application::process_manager().for_each_process([](WebView::Process& process) {
++        if (process.type() == WebView::ProcessType::Compositor)
++            MUST(Core::System::kill(process.pid(), SIGKILL));
++    });
++    // The crash counts once, and the launch that failed counts again when it's tried again.
++    Core::EventLoop::current().spin_until([&] { return app->compositor_restart_count() >= restart_count + 2; });
++
++    WebView::set_helper_process_directory_for_testing({});
++    Core::EventLoop::current().spin_until([&] { return app->has_compositor_process(); });
++    EXPECT(app->compositor_generation() > generation);
++}
+-- 
+2.53.0
+

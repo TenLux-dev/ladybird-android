@@ -1,0 +1,426 @@
+From 3b0dfc081918d5cb7f208b15c10c60b32a3b2a47 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 15:51:08 +1000
+Subject: [PATCH 206/215] sandbox: fix inert WX filter (load syscall nr before
+ first rule), personality allowed, deny-list ~50 syscalls; attach WX+deny
+ filter to RequestServer/Media/Audio/ImageDecoder/Camera helpers via
+ AndroidHelperSandbox; per-service off flags (seccomp-159)
+
+---
+ Libraries/LibSandbox/Seccomp.cpp              | 124 +++++++++++++++++-
+ Libraries/LibSandbox/Seccomp.h                |   7 +-
+ Services/AudioServer/CMakeLists.txt           |   2 +
+ Services/ImageDecoder/CMakeLists.txt          |   3 +-
+ Services/MediaServer/CMakeLists.txt           |   2 +
+ Services/RequestServer/CMakeLists.txt         |   2 +-
+ .../src/main/cpp/AndroidHelperSandbox.h       |  40 ++++++
+ .../src/main/cpp/AudioServerService.cpp       |   4 +
+ .../src/main/cpp/CameraServerService.cpp      |   7 +-
+ .../src/main/cpp/ImageDecoderService.cpp      |   5 +
+ .../src/main/cpp/MediaServerService.cpp       |   6 +-
+ .../src/main/cpp/RequestServerService.cpp     |   4 +
+ 12 files changed, 194 insertions(+), 12 deletions(-)
+ create mode 100644 UI/Android/src/main/cpp/AndroidHelperSandbox.h
+
+diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
+index f6cb4d6daa..afaf0c0475 100644
+--- a/Libraries/LibSandbox/Seccomp.cpp
++++ b/Libraries/LibSandbox/Seccomp.cpp
+@@ -3267,9 +3267,10 @@ ErrorOr<void> SeccompPolicy::install()
+     return {};
+ }
+ 
+-// A W^X-only filter for a helper whose full sandbox is not available: every system call is allowed except the ones
+-// that would make memory writable and executable at once. A refused mapping gets EACCES, as SELinux gives, rather
+-// than a trap that ends the process.
++// A small filter for a helper whose full sandbox is not available. Every system call is allowed except the ones that
++// would make memory writable and executable at once, System V shared memory, READ_IMPLIES_EXEC, and a list of calls
++// that no helper needs and that would tamper with other processes or the kernel. A refused call gets an errno, as
++// SELinux gives, rather than a trap that ends the process.
+ ErrorOr<void> install_wx_filter()
+ {
+     TRY(install_no_new_privileges());
+@@ -3277,6 +3278,10 @@ ErrorOr<void> install_wx_filter()
+ 
+     Vector<sock_filter> filter;
+ 
++    // The accumulator starts at zero, so the system call number has to be loaded before the first comparison. Every
++    // rule below ends by loading it again for the next one; without this first load no rule would ever match.
++    TRY(filter.try_append(SECCOMP_LOAD_SYSCALL_NR));
++
+     // mmap() and mmap2() with PROT_WRITE|PROT_EXEC.
+     TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mmap, 0, 5)));
+     TRY(filter.try_append(SECCOMP_LOAD_ARGUMENT(2)));
+@@ -3335,15 +3340,124 @@ ErrorOr<void> install_wx_filter()
+     }
+ 
+ #ifdef __NR_personality
+-    // READ_IMPLIES_EXEC would make a writable mapping executable behind the protection checks above.
+-    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_personality, 0, 5)));
++    // READ_IMPLIES_EXEC would make a writable mapping executable behind the protection checks above. The query
++    // personality(0xffffffff), which changes nothing, stays allowed.
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_personality, 0, 6)));
+     TRY(filter.try_append(SECCOMP_LOAD_ARGUMENT(0)));
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0xffffffffu, 3, 0)));
+     TRY(filter.try_append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, READ_IMPLIES_EXEC)));
+     TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0)));
+     TRY(filter.try_append(SECCOMP_ERRNO(EPERM)));
+     TRY(filter.try_append(SECCOMP_LOAD_SYSCALL_NR));
+ #endif
+ 
++    // System calls that none of the helpers needs and that would let a compromised helper tamper with other processes,
++    // with the filesystem, or with the kernel. Android's SELinux policy already refuses most of them to an app;
++    // returning EPERM here keeps them out where it does not, and the rest of the process keeps working. Every entry is
++    // a pair of instructions, so one rule cannot shift the jump offsets of another.
++    static constexpr u32 dangerous_syscalls[] {
++#ifdef __NR_ptrace
++        __NR_ptrace,
++#endif
++#ifdef __NR_process_vm_readv
++        __NR_process_vm_readv,
++#endif
++#ifdef __NR_process_vm_writev
++        __NR_process_vm_writev,
++#endif
++#ifdef __NR_kcmp
++        __NR_kcmp,
++#endif
++#ifdef __NR_pidfd_getfd
++        __NR_pidfd_getfd,
++#endif
++#ifdef __NR_bpf
++        __NR_bpf,
++#endif
++#ifdef __NR_perf_event_open
++        __NR_perf_event_open,
++#endif
++#ifdef __NR_userfaultfd
++        __NR_userfaultfd,
++#endif
++#ifdef __NR_io_uring_setup
++        __NR_io_uring_setup,
++        __NR_io_uring_enter,
++        __NR_io_uring_register,
++#endif
++#ifdef __NR_kexec_load
++        __NR_kexec_load,
++#endif
++#ifdef __NR_kexec_file_load
++        __NR_kexec_file_load,
++#endif
++#ifdef __NR_init_module
++        __NR_init_module,
++        __NR_finit_module,
++        __NR_delete_module,
++#endif
++#ifdef __NR_reboot
++        __NR_reboot,
++#endif
++#ifdef __NR_swapon
++        __NR_swapon,
++        __NR_swapoff,
++#endif
++#ifdef __NR_mount
++        __NR_mount,
++        __NR_umount2,
++        __NR_pivot_root,
++        __NR_chroot,
++#endif
++#ifdef __NR_move_mount
++        __NR_move_mount,
++        __NR_open_tree,
++        __NR_fsopen,
++        __NR_fsconfig,
++        __NR_fsmount,
++        __NR_fspick,
++        __NR_mount_setattr,
++#endif
++#ifdef __NR_unshare
++        __NR_unshare,
++        __NR_setns,
++#endif
++#ifdef __NR_add_key
++        __NR_add_key,
++        __NR_request_key,
++        __NR_keyctl,
++#endif
++#ifdef __NR_open_by_handle_at
++        __NR_open_by_handle_at,
++        __NR_name_to_handle_at,
++#endif
++#ifdef __NR_acct
++        __NR_acct,
++        __NR_quotactl,
++#endif
++#ifdef __NR_syslog
++        __NR_syslog,
++#endif
++#ifdef __NR_vhangup
++        __NR_vhangup,
++#endif
++#ifdef __NR_lookup_dcookie
++        __NR_lookup_dcookie,
++#endif
++#ifdef __NR_ioperm
++        __NR_ioperm,
++        __NR_iopl,
++#endif
++#ifdef __NR_modify_ldt
++        __NR_modify_ldt,
++#endif
++    };
++    static_assert(sizeof(dangerous_syscalls) / sizeof(dangerous_syscalls[0]) > 0);
++    for (auto syscall_number : dangerous_syscalls) {
++        TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, syscall_number, 0, 1)));
++        TRY(filter.try_append(SECCOMP_ERRNO(EPERM)));
++    }
++
+     TRY(filter.try_append(SECCOMP_ALLOW));
+ 
+     sock_fprog program {
+diff --git a/Libraries/LibSandbox/Seccomp.h b/Libraries/LibSandbox/Seccomp.h
+index 5c738db3cb..8d7ccd8c90 100644
+--- a/Libraries/LibSandbox/Seccomp.h
++++ b/Libraries/LibSandbox/Seccomp.h
+@@ -63,9 +63,10 @@ private:
+     bool m_emulates_tkill { false };
+ };
+ 
+-// Installs a filter that refuses mappings which are writable and executable at once with EACCES, and allows every
+-// other system call. It is a W^X-only filter for a process whose full sandbox is not available yet: it cannot map
+-// memory as writable and executable, while everything else it does keeps working.
++// Installs a small filter for an Android helper process whose full sandbox is not available yet. It refuses mappings
++// which are writable and executable at once with EACCES, System V shared memory and READ_IMPLIES_EXEC, and a short
++// list of system calls that no helper needs and that would tamper with other processes or the kernel; everything
++// else keeps working.
+ [[nodiscard]] ErrorOr<void> install_wx_filter();
+ 
+ }
+diff --git a/Services/AudioServer/CMakeLists.txt b/Services/AudioServer/CMakeLists.txt
+index d8853bc2c7..e994304b76 100644
+--- a/Services/AudioServer/CMakeLists.txt
++++ b/Services/AudioServer/CMakeLists.txt
+@@ -46,6 +46,8 @@ if (ANDROID)
+     # JNI-символы сервиса и Android-цикл событий (ALooper); LibWebView нужен для s_ladybird_resource_root.
+     ladybird_generated_sources(audioserverservice)
+     target_link_libraries(audioserverservice PUBLIC LibWebView LibMain android)
++    # Android: сервис сам ставит W^X seccomp-фильтр (AudioServerService.cpp -> LibSandbox::install_wx_filter).
++    target_link_libraries(audioserverservice PRIVATE LibSandbox)
+ endif()
+ target_link_libraries(AudioServer PRIVATE LibThreading)
+ 
+diff --git a/Services/ImageDecoder/CMakeLists.txt b/Services/ImageDecoder/CMakeLists.txt
+index 58c293cc87..47cffe20ed 100644
+--- a/Services/ImageDecoder/CMakeLists.txt
++++ b/Services/ImageDecoder/CMakeLists.txt
+@@ -15,7 +15,8 @@ if (ANDROID)
+         ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
+         ${SOURCES}
+     )
+-    target_link_libraries(imagedecoderservice PRIVATE LibWebView)
++    # LibSandbox: ImageDecoderService.cpp ставит W^X seccomp-фильтр (LibSandbox::install_wx_filter).
++    target_link_libraries(imagedecoderservice PRIVATE LibWebView LibSandbox)
+ else()
+     add_library(imagedecoderservice STATIC ${SOURCES})
+ endif()
+diff --git a/Services/MediaServer/CMakeLists.txt b/Services/MediaServer/CMakeLists.txt
+index a6501ad4ac..26232e08ee 100644
+--- a/Services/MediaServer/CMakeLists.txt
++++ b/Services/MediaServer/CMakeLists.txt
+@@ -42,6 +42,8 @@ if (ANDROID)
+     # android — для ALooper_*.
+     ladybird_generated_sources(mediaserverservice)
+     target_link_libraries(mediaserverservice PUBLIC LibWebView LibMain android)
++    # Android: сервис сам ставит W^X seccomp-фильтр (MediaServerService.cpp -> LibSandbox::install_wx_filter).
++    target_link_libraries(mediaserverservice PRIVATE LibSandbox)
+ endif()
+ target_link_libraries(MediaServer PRIVATE LibThreading)
+ 
+diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
+index a3d27ba77e..a9657d20b9 100644
+--- a/Services/RequestServer/CMakeLists.txt
++++ b/Services/RequestServer/CMakeLists.txt
+@@ -51,7 +51,7 @@ if (ANDROID)
+     ladybird_generated_sources(requestserverservice)
+     target_include_directories(requestserverservice PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+     target_link_libraries(requestserverservice PUBLIC
+-        LibCore LibDNS LibHTTP LibIPC LibRequests LibWebSocket LibURL LibTextCodec
++        LibCore LibDNS LibHTTP LibIPC LibRequests LibSandbox LibWebSocket LibURL LibTextCodec
+         LibWebView requestserver_service android CURL::libcurl
+         OpenSSL::Crypto OpenSSL::SSL)
+ endif()
+diff --git a/UI/Android/src/main/cpp/AndroidHelperSandbox.h b/UI/Android/src/main/cpp/AndroidHelperSandbox.h
+new file mode 100644
+index 0000000000..541327009e
+--- /dev/null
++++ b/UI/Android/src/main/cpp/AndroidHelperSandbox.h
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <AK/ByteString.h>
++#include <AK/Format.h>
++#include <AK/StringView.h>
++#include <LibFileSystem/FileSystem.h>
++#include <LibSandbox/Seccomp.h>
++#include <stdlib.h>
++
++// Android: полноценная seccomp/Landlock-песочница для helper'ов внутри APK пока недоступна (она строится вокруг
++// отдельного исполняемого файла и Landlock/file broker). Вместо неё каждый helper получает тот же простой фильтр,
++// что и Compositor (Sandbox::install_wx_filter): запрет W+X-маппингов, System V shared memory, READ_IMPLIES_EXEC и
++// списка опасных системных вызовов. Остальные вызовы, в том числе сеть, файлы и GPU/JNI, разрешены — это сужение
++// поверхности атаки, а не полная изоляция.
++//
++// Ставится в самом начале service_main(), до старта рабочих потоков: seccomp с TSYNC действует на все потоки
++// процесса и наследуется новыми. Аварийный выключатель для отладки на устройстве — files/<off_flag_name>
++// (например, files/sandbox-requestserver-wx-off.flag); отладка отказов — files/sandbox-debug.flag
++// (LADYBIRD_SANDBOX_DEBUG: отказы пишутся в logcat как «Sandbox refusal in ...»).
++inline void install_android_helper_wx_filter(StringView service_name, StringView off_flag_name)
++{
++    auto const flag_path = ByteString::formatted("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/{}", off_flag_name);
++    if (FileSystem::exists(flag_path.view())) {
++        warnln("SANDBOX-WX: {}: disabled by {}", service_name, off_flag_name);
++        return;
++    }
++    if (FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/sandbox-debug.flag"sv))
++        setenv("LADYBIRD_SANDBOX_DEBUG", "1", 1);
++
++    if (auto result = Sandbox::install_wx_filter(); result.is_error())
++        warnln("SANDBOX-WX: apply_sandbox failed in {}: {}", service_name, result.error());
++    else
++        warnln("SANDBOX-WX: writable+executable memory refused ({})", service_name);
++}
+diff --git a/UI/Android/src/main/cpp/AudioServerService.cpp b/UI/Android/src/main/cpp/AudioServerService.cpp
+index a95b6b89e6..1d508eb481 100644
+--- a/UI/Android/src/main/cpp/AudioServerService.cpp
++++ b/UI/Android/src/main/cpp/AudioServerService.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "LadybirdServiceBase.h"
++#include "AndroidHelperSandbox.h"
+ #include <AudioServer/ControlConnection.h>
+ #include <AudioServer/PlatformAudio.h>
+ 
+@@ -19,6 +20,9 @@
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+ {
++    // Android: W^X + запрет опасных системных вызовов для процесса AudioServer (полной песочницы в APK нет).
++    install_android_helper_wx_filter("AudioServer"sv, "sandbox-audioserver-wx-off.flag"sv);
++
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+     // Перечень аудиоустройств: движку (enumerateDevices/getUserMedia) нужен список,
+diff --git a/UI/Android/src/main/cpp/CameraServerService.cpp b/UI/Android/src/main/cpp/CameraServerService.cpp
+index 78bf2975e8..39256753d0 100755
+--- a/UI/Android/src/main/cpp/CameraServerService.cpp
++++ b/UI/Android/src/main/cpp/CameraServerService.cpp
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include "LadybirdServiceBase.h"
++#include "AndroidHelperSandbox.h"
+ #include <CameraServer/CameraBackend.h>
+ #include <CameraServer/ControlConnection.h>
+ #include <CameraServer/FrameConversion.h>
+@@ -22,6 +23,10 @@
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+ {
++    // Android: W^X + запрет опасных системных вызовов для процесса CameraServer (полной песочницы в APK нет).
++    // Ставим до prepare_frame_conversion(): libyuv и камера работают штатно, W+X им не нужен.
++    install_android_helper_wx_filter("CameraServer"sv, "sandbox-cameraserver-wx-off.flag"sv);
++
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+     // libyuv и прочее для конвертации кадров грузим до того, как придут клиенты.
+@@ -36,4 +41,4 @@ ErrorOr<int> service_main(int ipc_socket)
+     CameraServer::Tabs::the().set_control_connection(*client);
+ 
+     return event_loop.exec();
+-}
+\ No newline at end of file
++}
+diff --git a/UI/Android/src/main/cpp/ImageDecoderService.cpp b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+index ae1a509e1e..4f647d4abb 100644
+--- a/UI/Android/src/main/cpp/ImageDecoderService.cpp
++++ b/UI/Android/src/main/cpp/ImageDecoderService.cpp
+@@ -7,6 +7,7 @@
+  */
+ 
+ #include "LadybirdServiceBase.h"
++#include "AndroidHelperSandbox.h"
+ #include <AK/Atomic.h>
+ #include <AK/NeverDestroyed.h>
+ #include <ImageDecoder/ConnectionFromClient.h>
+@@ -56,6 +57,10 @@ ErrorOr<int> service_main(int ipc_socket)
+     }
+ 
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
++    // Android: W^X + запрет опасных системных вызовов для процесса ImageDecoder (полной песочницы в APK нет).
++    // Ставим один раз, после early-return для повторных соединений: фильтр действует на процесс целиком.
++    install_android_helper_wx_filter("ImageDecoder"sv, "sandbox-imagedecoder-wx-off.flag"sv);
++
+     *s_loop_weak = Core::EventLoop::current_weak();
+     setup_connection(ipc_socket);
+ 
+diff --git a/UI/Android/src/main/cpp/MediaServerService.cpp b/UI/Android/src/main/cpp/MediaServerService.cpp
+index 836047fc81..1abdd7fbbc 100644
+--- a/UI/Android/src/main/cpp/MediaServerService.cpp
++++ b/UI/Android/src/main/cpp/MediaServerService.cpp
+@@ -8,6 +8,7 @@
+ #include <LibCore/Timer.h>
+ #include <LibFileSystem/FileSystem.h>
+ #include "LadybirdServiceBase.h"
++#include "AndroidHelperSandbox.h"
+ #include <LibAudio/ClientConnection.h>
+ #include <LibCore/EventLoop.h>
+ #include <LibCore/System.h>
+@@ -24,6 +25,9 @@
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+ {
++    // Android: W^X + запрет опасных системных вызовов для процесса MediaServer (полной песочницы в APK нет).
++    install_android_helper_wx_filter("MediaServer"sv, "sandbox-mediaserver-wx-off.flag"sv);
++
+     // Android: FFmpeg собран и слинкован статически, но init-вызов из main.cpp сервиса
+     // (например Services/MediaServer/main.cpp) сюда не попадает — без него
+     // FFmpegFunctions::bundled() падает с VERIFY (SIGTRAP).
+@@ -80,4 +84,4 @@ ErrorOr<int> service_main(int ipc_socket)
+     });
+ 
+     return event_loop.exec();
+-}
+\ No newline at end of file
++}
+diff --git a/UI/Android/src/main/cpp/RequestServerService.cpp b/UI/Android/src/main/cpp/RequestServerService.cpp
+index bb64101934..c2fcb9853f 100644
+--- a/UI/Android/src/main/cpp/RequestServerService.cpp
++++ b/UI/Android/src/main/cpp/RequestServerService.cpp
+@@ -10,6 +10,7 @@
+ // перенаправляет управляющий сокет в Rust через env INHERITED_HANDLES=ipc:socket:<fd>.
+ 
+ #include "LadybirdServiceBase.h"
++#include "AndroidHelperSandbox.h"
+ #include <AK/ByteString.h>
+ #include <AK/StringView.h>
+ #include <LibCore/MimeData.h>
+@@ -71,6 +72,9 @@ static RequestServerBytes guess_mime_type(RequestServerBytes path)
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+ {
++    // Android: W^X + запрет опасных системных вызовов для процесса RequestServer (полной песочницы в APK нет).
++    install_android_helper_wx_filter("RequestServer"sv, "sandbox-requestserver-wx-off.flag"sv);
++
+     // Rust берёт транспорт из env INHERITED_HANDLES=ipc:socket:<fd> (lib.rs take_over_transport,
+     // cfg(all(unix, not(target_vendor = "apple"))) — Android подходит). fd принадлежит этому
+     // процессу: Rust забирает его себе (UnixStream::from_raw_fd) и ставит CLOEXEC.
+-- 
+2.53.0
+

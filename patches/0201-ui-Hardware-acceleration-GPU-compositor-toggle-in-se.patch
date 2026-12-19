@@ -1,0 +1,111 @@
+From faf40caf19b477ed2fea17c2995dc50703a64423 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 07:57:08 +1000
+Subject: [PATCH 201/215] =?UTF-8?q?ui:=20Hardware=20acceleration=20(GPU=20?=
+ =?UTF-8?q?compositor)=20toggle=20in=20settings=20=E2=80=94=20creates/remo?=
+ =?UTF-8?q?ves=20gpu-compositor-off.flag=20and=20restarts;=20ru/en=20strin?=
+ =?UTF-8?q?gs=20(gpu-cpu-149)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 45 +++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  3 ++
+ UI/Android/src/main/res/values/strings.xml    |  3 ++
+ 3 files changed, 51 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 006efc7755..dd42f2536f 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -148,6 +148,16 @@ class SettingsActivity : Activity() {
+                 iconRes = R.drawable.ic_desktop,
+             ) { showDesktopModeSheet() }
+         )
++        // 0.3.2 (gpu-cpu-149): аппаратное ускорение — пользовательский тумблер GPU-композитора.
++        // По умолчанию включено (Skia Ganesh/Vulkan + zero-copy AHB); тап переключает
++        // gpu-compositor-off.flag и перезапускает браузер, чтобы новый режим применился.
++        body.addView(
++            row(
++                title = getString(R.string.settings_gpu_compositor),
++                subtitle = if (isGpuCompositorEnabled()) getString(R.string.settings_gpu_compositor_on) else getString(R.string.settings_gpu_compositor_off),
++                iconRes = R.drawable.ic_bolt,
++            ) { toggleGpuCompositor() },
++        )
+         // 0.3.1: выгрузка неактивных вкладок — освобождает память, при возврате вкладка перезагрузится.
+         body.addView(
+             row(
+@@ -410,6 +420,41 @@ class SettingsActivity : Activity() {
+         recreate()
+     }
+ 
++    // ------------------------------------------------------------------
++    // 0.3.2 (gpu-cpu-149): аппаратное ускорение — пользовательский тумблер GPU-композитора.
++    // Нативный выбор (SkiaVulkanTest::create_backend_context): gpu-compositor-failed.flag —
++    // всегда CPU; gpu-compositor-on.flag — GPU даже при off-флаге; gpu-compositor-off.flag —
++    // принудительный CPU; без флагов — GPU по умолчанию. Флаги читаются один раз при старте
++    // процессов, поэтому переключение перезапускает браузер целиком.
++    // ------------------------------------------------------------------
++
++    /** Включён ли GPU-композитор сейчас (та же приоритетность, что у нативного кода). */
++    private fun isGpuCompositorEnabled(): Boolean {
++        val dir = devFlagsDir()
++        val onFlag = java.io.File(dir, "gpu-compositor-on.flag").exists()
++        val offFlag = java.io.File(dir, "gpu-compositor-off.flag").exists()
++        val failedFlag = java.io.File(dir, "gpu-compositor-failed.flag").exists()
++        return !failedFlag && (onFlag || !offFlag)
++    }
++
++    /** Переключает аппаратное ускорение: пишет/убирает gpu-compositor-off.flag и перезапускает браузер. */
++    private fun toggleGpuCompositor() {
++        val dir = devFlagsDir()
++        if (isGpuCompositorEnabled()) {
++            // Выключаем: принудительный CPU-fallback. Отладочный on-флаг сильнее off-флага —
++            // убираем его, иначе тумблер не сработал бы.
++            java.io.File(dir, "gpu-compositor-on.flag").delete()
++            java.io.File(dir, "gpu-compositor-off.flag").createNewFile()
++        } else {
++            // Включаем: снимаем аварийный выключатель, on-флаг и след прошлой потери GPU-контекста.
++            java.io.File(dir, "gpu-compositor-off.flag").delete()
++            java.io.File(dir, "gpu-compositor-on.flag").delete()
++            java.io.File(dir, "gpu-compositor-failed.flag").delete()
++        }
++        // Сессия уже сохранена в LadybirdActivity.onPause, пока открыт экран настроек.
++        LadybirdActivity.restartCurrentProcess(this)
++    }
++
+     /** Мегабайты для подписи списков: 2.9 МБ, 540 КБ и т. п. */
+     private fun formatMegabytes(bytes: Long): String {
+         return if (bytes >= 1_000_000L) String.format(java.util.Locale.US, "%.1f МБ", bytes / 1_000_000.0)
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index a5fd1712f8..5c4408e598 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -232,6 +232,9 @@
+     <string name="settings_site_version">Версия сайта</string>
+     <string name="settings_site_version_full_sub">полная (как на ПК)</string>
+     <string name="settings_site_version_mobile_sub">мобильная</string>
++    <string name="settings_gpu_compositor">Аппаратное ускорение (GPU-композитор)</string>
++    <string name="settings_gpu_compositor_on">Включено</string>
++    <string name="settings_gpu_compositor_off">Выключено</string>
+     <string name="settings_mobile">Мобильная</string>
+     <string name="settings_mobile_sub">как на телефоне — по умолчанию</string>
+     <string name="settings_full">Полная (как на ПК)</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 2c3adb2dcd..4bb42d6ce8 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -246,6 +246,9 @@
+     <string name="settings_site_version">Site version</string>
+     <string name="settings_site_version_full_sub">full (desktop)</string>
+     <string name="settings_site_version_mobile_sub">mobile</string>
++    <string name="settings_gpu_compositor">Hardware acceleration (GPU compositor)</string>
++    <string name="settings_gpu_compositor_on">On</string>
++    <string name="settings_gpu_compositor_off">Off</string>
+     <string name="settings_mobile">Mobile</string>
+     <string name="settings_mobile_sub">like on a phone — default</string>
+     <string name="settings_full">Full (desktop)</string>
+-- 
+2.53.0
+

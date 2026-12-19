@@ -1,0 +1,41 @@
+From 3cc3e446d9c5f504b175a8dfbd54fa89c2874dfd Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 02:32:55 +1000
+Subject: [PATCH 184/215] renderer v2: skip per-frame procedures.update() for
+ infinite compositor-driven animations whose per-frame tick was skipped
+ (framecost-130)
+
+---
+ .../LibWeb/Rust/src/animations/timeline_host.rs  | 16 +++++++++++++++-
+ 1 file changed, 15 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibWeb/Rust/src/animations/timeline_host.rs b/Libraries/LibWeb/Rust/src/animations/timeline_host.rs
+index eda8f65bec..e7f801c6fd 100644
+--- a/Libraries/LibWeb/Rust/src/animations/timeline_host.rs
++++ b/Libraries/LibWeb/Rust/src/animations/timeline_host.rs
+@@ -140,7 +140,21 @@ fn update_associated_animations(timeline: &TimelineCell, host: &TimelineUpdateHo
+     }
+     for animation in &animations {
+         let is_associated = timeline.associated_animations().borrow().contains(animation);
+-        if is_associated {
++        // A compositor-driven effect with an infinite iteration count that the frame pump already skipped needs no
++        // main-thread update this tick: the compositor advances it, and the phase wakeups it scheduled ask for a
++        // frame on their own. Leaving it in the set of animations needing an update has a later tick update it again
++        // once it no longer skips one.
++        let runs_on_the_compositor_without_a_tick = {
++            let effect = animation.borrow().effect().cloned();
++            effect.is_some_and(|effect| {
++                let record = effect.borrow();
++                record.has_flag(EffectFlag::PerFrameAnimationTickWasSkipped)
++                    && record.timing().iteration_count.is_infinite()
++                    && (record.has_flag(EffectFlag::CompositorDriven)
++                        || record.has_flag(EffectFlag::CompositorReplaced))
++            })
++        };
++        if is_associated && !runs_on_the_compositor_without_a_tick {
+             run_procedure(animation, host.perform, |procedures| procedures.update());
+         }
+         if !is_associated || update_leaves_animation_as_it_is(animation) {
+-- 
+2.53.0
+

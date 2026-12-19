@@ -1,0 +1,80 @@
+From 86cac2823bc05d408a0c48dde9cbc024aa34763c Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 14:50:32 +1000
+Subject: [PATCH 143/215] renderer v2: pagecrash-112c ? keep 45s recovery
+ window after silent reload; retry silent recovery (max 3 attempts per
+ background cycle) when WebContent dies again; reset attempts on onPause
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 20 ++++++++++++++-----
+ 1 file changed, 15 insertions(+), 5 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 3cdc902d23..da1e874217 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -66,6 +66,8 @@ private var pendingBackgroundServiceDeath = false
+ @Volatile
+ private var suppressServiceDeathDuringRecoveryUntil = 0L
+ private var lastResumedAtMs = 0L
++private var lastRecoveryAttemptAtMs = 0L
++private var silentRecoveryAttempts = 0
+ 
+ class LadybirdActivity : AppCompatActivity() {
+ 
+@@ -1717,6 +1719,7 @@ class LadybirdActivity : AppCompatActivity() {
+     override fun onPause() {
+         isAppInForeground = false
+         lastBackgroundedAtMs = System.currentTimeMillis()
++        silentRecoveryAttempts = 0
+         saveSession()
+         // В PiP окно остаётся видимым: движок должен продолжать отдавать кадры (и звук).
+         if (!isInPictureInPictureMode) {
+@@ -2590,6 +2593,8 @@ class LadybirdActivity : AppCompatActivity() {
+         // 112: гонка — смерть пришла в первые секунды после onResume (сервис ещё не переподнялся).
+         if (System.currentTimeMillis() < suppressServiceDeathDuringRecoveryUntil) {
+             android.util.Log.i("LBSwap", "handlePageProcessDied: подавлено окном восстановления")
++            if (System.currentTimeMillis() - lastRecoveryAttemptAtMs > 2_000L && silentRecoveryAttempts < 3)
++                silentlyRecoverActiveTab("retry inside recovery window")
+             return
+         }
+         LucentDialogs.sheet(
+@@ -2628,6 +2633,8 @@ class LadybirdActivity : AppCompatActivity() {
+         // 112: гонка после возврата из фона — смерть в окне тихого восстановления ожидаема.
+         if (System.currentTimeMillis() < suppressServiceDeathDuringRecoveryUntil) {
+             android.util.Log.i("LBSwap", "handleServiceDied: подавлено окном восстановления name=" + name)
++            if (System.currentTimeMillis() - lastRecoveryAttemptAtMs > 2_000L && silentRecoveryAttempts < 3)
++                silentlyRecoverActiveTab("retry inside recovery window")
+             return
+         }
+         // Мы сами пересоздаём активити (смена темы/языка) или закрываем вкладки: смерть процесса
+@@ -2679,9 +2686,11 @@ class LadybirdActivity : AppCompatActivity() {
+         if (tabs.isEmpty())
+             return
+         val tab = tabs.getOrNull(activeIndex) ?: return
+-        // Окно восстановления: пока rebind/reload не завершились, смерть сервиса ожидаема — не
+-        // показываем шторку и не запускаем повторное восстановление (анти-петля).
+-        suppressServiceDeathDuringRecoveryUntil = System.currentTimeMillis() + 10_000L
++        lastRecoveryAttemptAtMs = System.currentTimeMillis()
++        silentRecoveryAttempts += 1
++        // Окно восстановления: держим его и после reload (сервис после заморозки может умереть ещё раз);
++        // при повторной смерти в окне — ещё одна тихая попытка, но не больше 3 за цикл фона.
++        suppressServiceDeathDuringRecoveryUntil = System.currentTimeMillis() + 45_000L
+         android.util.Log.i("LBSwap", "silentlyRecoverActiveTab: " + reason)
+         try {
+             startService(android.content.Intent(this, WebContentService::class.java))
+@@ -2694,8 +2703,9 @@ class LadybirdActivity : AppCompatActivity() {
+                 android.util.Log.i("LBSwap", "silent reload active tab: " + url)
+                 tab.webView.postDelayed({
+                     tab.webView.reload()
+-                    // reload отправлен движку — окно восстановления больше не нужно (анти-петля).
+-                    suppressServiceDeathDuringRecoveryUntil = 0L
++                    // Окно подавления оставляем открытым ~45с: если WebContent умрёт повторно после
++                    // возврата из фона, это тихо перезапустится (лимит попыток), без шторки.
++                    suppressServiceDeathDuringRecoveryUntil = System.currentTimeMillis() + 45_000L
+                 }, 500L)
+             } else {
+                 // startService сам мог спровоцировать смерть сервиса — держим окно ещё 2 с.
+-- 
+2.53.0
+

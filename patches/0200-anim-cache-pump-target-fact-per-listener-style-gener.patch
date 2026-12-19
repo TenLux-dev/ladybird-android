@@ -1,0 +1,461 @@
+From b0a0a152b69fb87cbc04e44c8aca27c4ea6ecfe5 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 07:47:25 +1000
+Subject: [PATCH 200/215] anim: cache pump target-fact per listener/style
+ generation; WeakAnimationSet replaceable candidates with early return in
+ remove_replaced_animations (framecost3-152)
+
+---
+ Libraries/LibWeb/Animations/RecordHandles.cpp | 11 ++++
+ Libraries/LibWeb/CSS/StyleComputer.h          |  3 +
+ .../LibWeb/Rust/src/animations/animation.rs   | 18 ++++++
+ .../LibWeb/Rust/src/animations/effect.rs      | 61 ++++++++++++++++++
+ Libraries/LibWeb/Rust/src/animations/ffi.rs   | 15 ++++-
+ .../LibWeb/Rust/src/animations/procedures.rs  | 25 +++-----
+ .../LibWeb/Rust/src/animations/throttling.rs  | 62 +++++++++++++++++--
+ .../LibWeb/Rust/src/animations/timeline.rs    | 27 ++++++++
+ 8 files changed, 197 insertions(+), 25 deletions(-)
+
+diff --git a/Libraries/LibWeb/Animations/RecordHandles.cpp b/Libraries/LibWeb/Animations/RecordHandles.cpp
+index 64146a2998..bfc477abe3 100644
+--- a/Libraries/LibWeb/Animations/RecordHandles.cpp
++++ b/Libraries/LibWeb/Animations/RecordHandles.cpp
+@@ -284,6 +284,17 @@ RustFFI::FfiTargetFacts web_animation_target_facts(DOM::Element* target, u32 wan
+                 .layout_node = bit_cast<FlatPtr>(target->unsafe_layout_node(read)),
+                 .target_is_connected = target->is_connected(),
+             };
++        } else if (fact == RustFFI::TARGET_FACT_CSS_ANIMATION_EVENT_HEARING_KEY) {
++            // NB: What a target hears of CSS animation events moves with its tree and its style, which these stamps
++            //     note, and with the listeners added, which the listener generation notes. The installation generation
++            //     moves as any style in the document does, which a move of an ancestor that leaves the target's own
++            //     style alone still moves. No layout is read.
++            answer.key = {
++                .target_style_generation = target->animation_style_generation(),
++                .target_subtree_style_generation = target->animation_subtree_style_generation(),
++                .layout_node = static_cast<size_t>(target->document().style_computer().style_installation_generation()),
++                .target_is_connected = target->is_connected(),
++            };
+         } else if (target_fact_holds(*target, fact)) {
+             answer.facts |= fact;
+         }
+diff --git a/Libraries/LibWeb/CSS/StyleComputer.h b/Libraries/LibWeb/CSS/StyleComputer.h
+index 00ec6d6920..bfe8ed27c2 100644
+--- a/Libraries/LibWeb/CSS/StyleComputer.h
++++ b/Libraries/LibWeb/CSS/StyleComputer.h
+@@ -127,6 +127,9 @@ public:
+     // tells the render side only of the elements whose styles the installation cleared before swapping theirs in.
+     void begin_style_installation();
+     void end_style_installation();
++    // The generation of the last style installation of the document: one per installation, so that a reader can tell
++    // whether styles moved anywhere in the document since it last read.
++    [[nodiscard]] u64 style_installation_generation() const { return m_installation_subtree_style_generation; }
+     // The generation an element and its ancestors take as a style below them moves: one per installation, so that a
+     // walk up from an element stops at the first ancestor another element's walk reached, and a fresh one otherwise.
+     [[nodiscard]] u64 subtree_style_generation_for_move();
+diff --git a/Libraries/LibWeb/Rust/src/animations/animation.rs b/Libraries/LibWeb/Rust/src/animations/animation.rs
+index 1bebe533e4..3a006031e7 100644
+--- a/Libraries/LibWeb/Rust/src/animations/animation.rs
++++ b/Libraries/LibWeb/Rust/src/animations/animation.rs
+@@ -426,6 +426,24 @@ impl AnimationRecord {
+         self.owning_pseudo_element = owning_element.and_then(|owner| owner.pseudo_element);
+     }
+ 
++    /// Whether the existence of the animation is prescribed by markup: it is a CSS animation or a CSS transition with an
++    /// owning element.
++    /// https://www.w3.org/TR/web-animations-1/#replaceable-animation
++    #[must_use]
++    pub(crate) fn is_prescribed_by_markup(&self) -> bool {
++        matches!(
++            self.kind(),
++            AnimationKind::CssAnimation(_) | AnimationKind::CssTransition(_)
++        ) && self.owning_element.is_some()
++    }
++
++    /// Whether a removal of replaced animations may ever consider the animation: its existence is not prescribed by
++    /// markup, and it is not an SVG animation element's.
++    #[must_use]
++    pub(crate) fn may_be_replaceable(&self) -> bool {
++        !matches!(self.kind(), AnimationKind::Smil { .. }) && !self.is_prescribed_by_markup()
++    }
++
+     #[must_use]
+     pub(crate) fn kind(&self) -> &AnimationKind {
+         &self.kind
+diff --git a/Libraries/LibWeb/Rust/src/animations/effect.rs b/Libraries/LibWeb/Rust/src/animations/effect.rs
+index 218eb979e7..94618f223a 100644
+--- a/Libraries/LibWeb/Rust/src/animations/effect.rs
++++ b/Libraries/LibWeb/Rust/src/animations/effect.rs
+@@ -99,6 +99,20 @@ impl RememberedPerFrameStyleUpdateSkipDecision {
+     }
+ }
+ 
++/// What an effect remembers of whether its target hears its CSS animation events, and what that was found from: the
++/// generation of CSS animation event listeners, the stamps of the target's style and subtree style, the generation of
++/// the document's last style installation, and whether the target was connected.
++#[derive(Clone, Copy)]
++struct RememberedCssAnimationEventHearing {
++    listeners_generation: u64,
++    target_style_generation: u64,
++    target_subtree_style_generation: u64,
++    style_installation_generation: u64,
++    target_is_connected: bool,
++    hears_css_animation_events: bool,
++    hears_css_animation_iteration_events: bool,
++}
++
+ /// What an effect remembers of whether a frame can skip its style update, for a key.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum PerFrameStyleUpdateSkipDecision {
+@@ -179,6 +193,9 @@ pub(crate) struct AnimationEffectRecord {
+     ignores_css_keyframes: bool,
+     /// Whether a frame can skip the style update of the effect, as the host last found it, and what from.
+     per_frame_style_update_skip_decision: Option<RememberedPerFrameStyleUpdateSkipDecision>,
++    /// Whether the target of the effect hears the CSS animation events of the animation, as the host last found it, and
++    /// what from.
++    css_animation_event_hearing: Option<RememberedCssAnimationEventHearing>,
+     /// The generation of the task in which the host last asked for an observation sample of the effect on behalf of a
+     /// read of an element.
+     observation_sample_task_generation: Option<u64>,
+@@ -209,6 +226,7 @@ impl AnimationEffectRecord {
+             flags: 0,
+             ignores_css_keyframes: false,
+             per_frame_style_update_skip_decision: None,
++            css_animation_event_hearing: None,
+             observation_sample_task_generation: None,
+             compositor_animation_state: None,
+         }
+@@ -438,6 +456,48 @@ impl AnimationEffectRecord {
+         });
+     }
+ 
++    /// Whether the target of the effect hears its CSS animation events and its iteration events, where the effect
++    /// remembers that for the listeners of generation `listeners_generation` and the stamps `key` holds: its style
++    /// and subtree style generations, the document's style installation generation in its `layout_node`, and whether
++    /// the target is connected.
++    #[must_use]
++    pub(crate) fn css_animation_event_hearing(
++        &self,
++        listeners_generation: u64,
++        key: &PerFrameStyleUpdateSkipKey,
++    ) -> Option<(bool, bool)> {
++        let remembered = self.css_animation_event_hearing.as_ref()?;
++        (remembered.listeners_generation == listeners_generation
++            && remembered.target_style_generation == key.target_style_generation
++            && remembered.target_subtree_style_generation == key.target_subtree_style_generation
++            && remembered.style_installation_generation == key.layout_node as u64
++            && remembered.target_is_connected == key.target_is_connected)
++            .then_some((
++                remembered.hears_css_animation_events,
++                remembered.hears_css_animation_iteration_events,
++            ))
++    }
++
++    /// Remembers whether the target of the effect hears its CSS animation events and its iteration events, as the host
++    /// found it from `key`, for the listeners of generation `listeners_generation`.
++    pub(crate) fn note_css_animation_event_hearing(
++        &mut self,
++        listeners_generation: u64,
++        key: PerFrameStyleUpdateSkipKey,
++        hears_css_animation_events: bool,
++        hears_css_animation_iteration_events: bool,
++    ) {
++        self.css_animation_event_hearing = Some(RememberedCssAnimationEventHearing {
++            listeners_generation,
++            target_style_generation: key.target_style_generation,
++            target_subtree_style_generation: key.target_subtree_style_generation,
++            style_installation_generation: key.layout_node as u64,
++            target_is_connected: key.target_is_connected,
++            hears_css_animation_events,
++            hears_css_animation_iteration_events,
++        });
++    }
++
+     /// Asks the next style update for an observation sample of the effect on behalf of a read of an element in the
+     /// task of generation `task_generation`, unless the effect was already asked for one in that task.
+     pub(crate) fn request_observation_sample_in_task(&mut self, task_generation: u64) -> ObservationSampleRequest {
+@@ -478,6 +538,7 @@ impl AnimationEffectRecord {
+             self.set_flag(flag, false);
+         }
+         self.per_frame_style_update_skip_decision = None;
++        self.css_animation_event_hearing = None;
+     }
+ }
+ 
+diff --git a/Libraries/LibWeb/Rust/src/animations/ffi.rs b/Libraries/LibWeb/Rust/src/animations/ffi.rs
+index dfcd1cc1de..feb1ed215b 100644
+--- a/Libraries/LibWeb/Rust/src/animations/ffi.rs
++++ b/Libraries/LibWeb/Rust/src/animations/ffi.rs
+@@ -693,13 +693,23 @@ fn keep_alive_for_host_effects(effects: &HostEffects, keep_alive: FfiKeepAlive,
+ /// what that asks of it through `perform`.
+ #[unsafe(no_mangle)]
+ pub extern "C" fn animations_remove_replaced_animations(
+-    animations: &DocumentAnimations,
++    animations: &mut DocumentAnimations,
+     document: NonNull<c_void>,
+     tree_order: FfiTreeOrder,
+     keep_alive: FfiKeepAlive,
+     context: *mut c_void,
+     perform: HostEffectPerformer,
+ ) {
++    // OPTIMIZATION: A removal of replaced animations considers only animations that are not SVG animations and whose
++    //               existence is not prescribed by markup. A CSS animation or transition with an owning element is
++    //               never replaceable, so a document of such animations alone has nothing to remove.
++    if !animations
++        .timelines
++        .iter()
++        .any(|timeline| timeline.has_replaceable_candidates())
++    {
++        return;
++    }
+     let timelines = animations.timelines.clone();
+     let effects = procedures::remove_replaced_animations(
+         timelines.iter().map(|timeline| &**timeline),
+@@ -1414,6 +1424,9 @@ pub unsafe extern "C" fn animations_document_animations_prepare_to_observe_css_a
+     animations: *mut DocumentAnimations,
+     host: &FfiObserveCssAnimationEventsHost,
+ ) {
++    // OPTIMIZATION: Adding a CSS animation event listener can make a target hear animation events it did not hear
++    //               before, which decides anew whether a frame may skip its tick.
++    super::throttling::note_css_animation_event_listener_added();
+     // SAFETY: Guaranteed by the caller, and the borrow ends before the host performs anything.
+     let effects_to_synchronize: Vec<(AnimationHandle, EffectHandle)> = unsafe { &mut *animations }
+         .set_mut(DocumentAnimationSetKind::Associated)
+diff --git a/Libraries/LibWeb/Rust/src/animations/procedures.rs b/Libraries/LibWeb/Rust/src/animations/procedures.rs
+index d5be73f7a3..ca60f1d6b2 100644
+--- a/Libraries/LibWeb/Rust/src/animations/procedures.rs
++++ b/Libraries/LibWeb/Rust/src/animations/procedures.rs
+@@ -10,7 +10,7 @@
+ //! A procedure changes the records it runs on and records what it asks the host to do as `HostEffects`, in the order
+ //! its steps ask for them, which the host performs once it has returned.
+ 
+-use super::animation::{AnimationCell, AnimationHandle, AnimationKind, AnimationRecord, CssAnimationFlag};
++use super::animation::{AnimationCell, AnimationHandle, AnimationKind, CssAnimationFlag};
+ use super::composite_order::{TreeOrder, composite_order};
+ use super::effect::{EffectFlag, EffectHandle};
+ use super::host_effects::{HostEffectKind, HostEffects, PlaybackEventType};
+@@ -1628,7 +1628,7 @@ impl Procedures<'_> {
+ 
+         // 8. Let the timeline of animation be new timeline.
+         if let Some(old_timeline) = &old_timeline {
+-            old_timeline.associated_animations().borrow_mut().remove(self.animation);
++            old_timeline.disassociate_animation(self.animation);
+             // NB: Nothing the old timeline updates is left of the animation for it to update.
+             old_timeline
+                 .animations_needing_update()
+@@ -1636,7 +1636,7 @@ impl Procedures<'_> {
+                 .remove(self.animation);
+         }
+         if let Some(new_timeline) = &new_timeline {
+-            new_timeline.associated_animations().borrow_mut().insert(self.animation);
++            new_timeline.associate_animation(self.animation);
+         }
+         self.animation.borrow_mut().replace_timeline(new_timeline);
+         let new_timeline = self.timeline;
+@@ -1903,11 +1903,10 @@ impl Procedures<'_> {
+             }
+             let timeline = self.animation.borrow().timeline().cloned();
+             if let Some(timeline) = timeline {
+-                let mut associated_animations = timeline.associated_animations().borrow_mut();
+                 if associated {
+-                    associated_animations.insert(self.animation);
++                    timeline.associate_animation(self.animation);
+                 } else {
+-                    associated_animations.remove(self.animation);
++                    timeline.disassociate_animation(self.animation);
+                 }
+             }
+         }
+@@ -1920,7 +1919,7 @@ impl Procedures<'_> {
+ 
+         // - The existence of the animation is not prescribed by markup. That is, it is not a CSS animation with an
+         //   owning element, nor a CSS transition with an owning element.
+-        if is_prescribed_by_markup(&self.animation.borrow()) {
++        if self.animation.borrow().is_prescribed_by_markup() {
+             return false;
+         }
+ 
+@@ -2095,16 +2094,6 @@ pub(crate) fn set_effect_target(effect: &EffectHandle, element: Option<NonNull<c
+     effects
+ }
+ 
+-/// Whether the existence of `animation` is prescribed by markup: it is a CSS animation or a CSS transition with an
+-/// owning element.
+-/// https://www.w3.org/TR/web-animations-1/#replaceable-animation
+-fn is_prescribed_by_markup(animation: &AnimationRecord) -> bool {
+-    matches!(
+-        animation.kind(),
+-        AnimationKind::CssAnimation(_) | AnimationKind::CssTransition(_)
+-    ) && animation.owning_element().is_some()
+-}
+-
+ /// https://www.w3.org/TR/web-animations-1/#remove-replaced-animations
+ /// For the document whose associated timelines are `timelines`, where `is_descendant_of_document` answers whether the
+ /// host's `DOM::Element` is a descendant of it, and `tree_order` compares elements in tree order. Hands back what that
+@@ -2136,7 +2125,7 @@ pub(crate) fn remove_replaced_animations<'a>(
+             }
+             // OPTIMIZATION: A CSS animation or CSS transition with an owning element is never replaceable. Rule those
+             //               out before looking up the effect target and running the full replaceability check.
+-            if is_prescribed_by_markup(&animation.borrow()) {
++            if animation.borrow().is_prescribed_by_markup() {
+                 continue;
+             }
+             let target = animation
+diff --git a/Libraries/LibWeb/Rust/src/animations/throttling.rs b/Libraries/LibWeb/Rust/src/animations/throttling.rs
+index f5ee587484..a04fa18720 100644
+--- a/Libraries/LibWeb/Rust/src/animations/throttling.rs
++++ b/Libraries/LibWeb/Rust/src/animations/throttling.rs
+@@ -17,6 +17,7 @@ use crate::css::property_metadata::property_id;
+ use std::cell::OnceCell;
+ use std::ffi::c_void;
+ use std::ptr::NonNull;
++use std::sync::atomic::{AtomicU64, Ordering};
+ 
+ // NB: What the host is asked of, or told about, an element, by bit: the facts it answers, and the counters it bumps.
+ 
+@@ -52,6 +53,26 @@ pub const TARGET_FACT_SKIP_KEY: u32 = 1 << 11;
+ pub const TARGET_FACT_UNSEEN_IN_TRANSPARENT_SUBTREE: u32 = 1 << 12;
+ /// The same, and the scrollable overflow of the element's box reaches no scroll container outside that ancestor.
+ pub const TARGET_FACT_UNSEEN_IN_TRANSPARENT_SUBTREE_WITH_CONTAINED_OVERFLOW: u32 = 1 << 13;
++/// The stamps that decide whether what the element was found to hear of its CSS animation events still holds: the
++/// generations of its style and of its subtree's style, and whether it is connected, in the fields of the key. No
++/// layout is read for them.
++pub const TARGET_FACT_CSS_ANIMATION_EVENT_HEARING_KEY: u32 = 1 << 14;
++
++/// The number of CSS animation event listeners the host has added to documents. A CSS animation event listener can
++/// make an element hear animation events it did not hear before, so what an effect remembers of what its target hears
++/// is valid only for the generation it was found at.
++static CSS_ANIMATION_EVENT_LISTENERS_GENERATION: AtomicU64 = AtomicU64::new(0);
++
++/// Notes that the host added a CSS animation event listener, which may make a target hear animation events it did not
++/// hear before.
++pub(crate) fn note_css_animation_event_listener_added() {
++    CSS_ANIMATION_EVENT_LISTENERS_GENERATION.fetch_add(1, Ordering::Relaxed);
++}
++
++/// The generation of CSS animation event listeners that what an effect remembers of what its target hears is valid for.
++fn css_animation_event_listeners_generation() -> u64 {
++    CSS_ANIMATION_EVENT_LISTENERS_GENERATION.load(Ordering::Relaxed)
++}
+ 
+ /// What the host answers of an element: the facts it was asked of that hold, and the skip key where it was asked for
+ /// one.
+@@ -305,6 +326,7 @@ pub(crate) fn can_skip_per_frame_animation_tick(effect: &AnimationEffectCell) ->
+     // NB: Starting or canceling an active animation requests an update independently of playback.
+     //     Only iteration events require future updates while a visually throttled effect runs.
+     !css_animation_events_are_heard(
++        effect,
+         animation.as_ref(),
+         animation.as_ref().map(|animation| animation.borrow().ffi_kind()),
+         target,
+@@ -312,9 +334,10 @@ pub(crate) fn can_skip_per_frame_animation_tick(effect: &AnimationEffectCell) ->
+     )
+ }
+ 
+-/// Whether a listener hears the CSS animation events of an effect targeting `target`, associated with `animation` of
++/// Whether a listener hears the CSS animation events of `effect` targeting `target`, associated with `animation` of
+ /// `kind`, that need a tick: only its iteration events if `only_iteration_events`.
+ fn css_animation_events_are_heard(
++    effect: &AnimationEffectCell,
+     animation: Option<&AnimationHandle>,
+     kind: Option<FfiAnimationKind>,
+     target: Option<NonNull<c_void>>,
+@@ -339,12 +362,39 @@ fn css_animation_events_are_heard(
+     }
+ 
+     let target = target.expect("an effect whose events are heard has a target");
+-    let fact = if only_iteration_events {
+-        TARGET_FACT_HEARS_CSS_ANIMATION_ITERATION_EVENTS
++    // OPTIMIZATION: A target hears animation events until a listener that hears them joins it, its ancestors or its
++    //               window, which bumps the listener generation, or its tree or style moves, which its style stamps
++    //               and the document's style installation generation note. Remember what the host found for both event
++    //               facts, so a frame pump that skips the ticks of many animations asks the host only for the stamps,
++    //               and not for the listeners of every ancestor.
++    let listeners_generation = css_animation_event_listeners_generation();
++    let key = target_facts(target, TARGET_FACT_CSS_ANIMATION_EVENT_HEARING_KEY).key;
++    if let Some((hears_events, hears_iteration_events)) =
++        effect.borrow().css_animation_event_hearing(listeners_generation, &key)
++    {
++        return if only_iteration_events {
++            hears_iteration_events
++        } else {
++            hears_events
++        };
++    }
++    let facts = target_facts(
++        target,
++        TARGET_FACT_HEARS_CSS_ANIMATION_EVENTS | TARGET_FACT_HEARS_CSS_ANIMATION_ITERATION_EVENTS,
++    );
++    let hears_events = facts.facts & TARGET_FACT_HEARS_CSS_ANIMATION_EVENTS != 0;
++    let hears_iteration_events = facts.facts & TARGET_FACT_HEARS_CSS_ANIMATION_ITERATION_EVENTS != 0;
++    effect.borrow_mut().note_css_animation_event_hearing(
++        listeners_generation,
++        key,
++        hears_events,
++        hears_iteration_events,
++    );
++    if only_iteration_events {
++        hears_iteration_events
+     } else {
+-        TARGET_FACT_HEARS_CSS_ANIMATION_EVENTS
+-    };
+-    target_fact_holds(target, fact)
++        hears_events
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/Libraries/LibWeb/Rust/src/animations/timeline.rs b/Libraries/LibWeb/Rust/src/animations/timeline.rs
+index 76bf022c58..cc2f5b673d 100644
+--- a/Libraries/LibWeb/Rust/src/animations/timeline.rs
++++ b/Libraries/LibWeb/Rust/src/animations/timeline.rs
+@@ -888,6 +888,10 @@ pub struct TimelineCell {
+     ///               which it keeps alive. An animation that has finished on a monotonically increasing timeline, with
+     ///               no pending task, stays as it is until a procedure runs on it, which adds it back.
+     animations_needing_update: RefCell<WeakAnimationSet>,
++    /// OPTIMIZATION: The animations associated with the timeline that a removal of replaced animations may consider:
++    ///               those that are not SVG animations and whose existence is not prescribed by markup. None of them is
++    ///               kept alive.
++    replaceable_candidates: RefCell<WeakAnimationSet>,
+     /// The cell of the object script sees of the timeline, which holds a reference to the record until it is finalized
+     /// and clears this as it does, if script has asked for it yet. Each holder of the record keeps it alive, or the
+     /// cells the record names where it has none.
+@@ -959,6 +963,28 @@ impl TimelineCell {
+         &self.animations_needing_update
+     }
+ 
++    /// Associates `animation` with the timeline, and adds it to the timeline's replaceable candidates where a removal
++    /// of replaced animations may consider it.
++    pub(crate) fn associate_animation(&self, animation: &AnimationHandle) {
++        self.associated_animations.borrow_mut().insert(animation);
++        if animation.borrow().may_be_replaceable() {
++            self.replaceable_candidates.borrow_mut().insert(animation);
++        }
++    }
++
++    /// Disassociates `animation` from the timeline, forgetting it as a replaceable candidate.
++    pub(crate) fn disassociate_animation(&self, animation: &AnimationHandle) {
++        self.associated_animations.borrow_mut().remove(animation);
++        self.replaceable_candidates.borrow_mut().remove(animation);
++    }
++
++    /// Whether any animation associated with the timeline may be replaceable, pruning the candidates that died first.
++    pub(crate) fn has_replaceable_candidates(&self) -> bool {
++        let mut candidates = self.replaceable_candidates.borrow_mut();
++        candidates.prune();
++        candidates.entry_count() != 0
++    }
++
+     /// The animations associated with the timeline that an update of its current time may change, in the order of the
+     /// animations associated with it, forgetting that the others need updates.
+     pub(crate) fn associated_animations_needing_update(&self) -> Vec<AnimationHandle> {
+@@ -1353,6 +1379,7 @@ impl TimelineHandle {
+             }),
+             associated_animations: RefCell::default(),
+             animations_needing_update: RefCell::default(),
++            replaceable_candidates: RefCell::default(),
+             object_cell: Cell::new(None),
+         }))
+     }
+-- 
+2.53.0
+

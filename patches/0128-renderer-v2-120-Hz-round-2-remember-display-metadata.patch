@@ -1,0 +1,113 @@
+From d3901e986a3b0673d2a3265ecd560a3156e1ed22 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 11:35:37 +1000
+Subject: [PATCH 128/215] renderer v2: 120 Hz round 2 ? remember display
+ metadata in compositor, apply to new presenting contexts; push UI rate at
+ prepare_page_for_navigable; re-apply when present surface created/changed
+ (h120-106)
+
+---
+ Libraries/LibWebView/ViewImplementation.cpp   |  4 +++
+ Services/Compositor/Rust/src/core/mod.rs      | 26 +++++++++++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  5 ++++
+ 3 files changed, 35 insertions(+)
+
+diff --git a/Libraries/LibWebView/ViewImplementation.cpp b/Libraries/LibWebView/ViewImplementation.cpp
+index 5862918ee0..32ce31e89c 100644
+--- a/Libraries/LibWebView/ViewImplementation.cpp
++++ b/Libraries/LibWebView/ViewImplementation.cpp
+@@ -4594,6 +4594,10 @@ void ViewImplementation::prepare_page_for_navigable(WebContentPage& page)
+     if (m_window_size.has_value())
+         page.async_set_window_size(m_window_size->to_type<Web::DevicePixels>());
+     page.async_set_maximum_frames_per_second(m_maximum_frames_per_second);
++    // Android's UI view stores the display rate (applySystemDisplayRefreshRate) before any page
++    // exists; forward it to this page's compositor context here (Hub::View already did this for
++    // the multiprocess path, the in-process UI path never did -> cold start left the pacer at 60).
++    update_compositor_display_metadata(page);
+     if (m_high_dynamic_range_headroom.has_value())
+         page.async_set_screen_shows_high_dynamic_range(true);
+     if (m_frame_rate_capped)
+diff --git a/Services/Compositor/Rust/src/core/mod.rs b/Services/Compositor/Rust/src/core/mod.rs
+index 9bebc4cd4f..bf02cd625d 100644
+--- a/Services/Compositor/Rust/src/core/mod.rs
++++ b/Services/Compositor/Rust/src/core/mod.rs
+@@ -47,6 +47,11 @@ pub struct CompositorCore {
+     window_server_may_show_high_dynamic_range: Cell<bool>,
+     present_requests: RefCell<Vec<PresentRequest>>,
+     is_entered: Cell<bool>,
++    // Last display metadata the UI pushed (display_id, refresh_rate, hdr_headroom). The compositor
++    // context may be created after this message (set_display_metadata early-returns for a missing
++    // context and cold start dropped the 120 Hz); remember it and apply it to every new presenting
++    // context so the pacer sees the real rate regardless of message/context ordering.
++    last_display_metadata: RefCell<Option<(Option<u64>, f64, Option<f32>)>>,
+     wheel_gesture_id_allocator: Rc<WheelGestureIdAllocator>,
+     scrollbars_always_shown: bool,
+     display_list_chunk_stores: RefCell<crate::display_list_chunk_stores::DisplayListChunkStores>,
+@@ -122,6 +127,7 @@ impl CompositorCore {
+             window_server_may_show_high_dynamic_range: Cell::new(true),
+             present_requests: RefCell::new(Vec::new()),
+             is_entered: Cell::new(false),
++            last_display_metadata: RefCell::new(None),
+             wheel_gesture_id_allocator: Rc::new(WheelGestureIdAllocator::default()),
+             scrollbars_always_shown,
+             display_list_chunk_stores: RefCell::default(),
+@@ -192,6 +198,12 @@ impl CompositorCore {
+         });
+         self.presenting
+             .insert(context_id, RefCell::new(ContextPresenting::new(page_id.is_some())));
++        // The UI may already have announced the display rate while this context did not exist yet
++        // (cold start: set_display_metadata ran at init with no hosting page/context). Apply the
++        // last announced rate now so the pacer's display_refresh_rate is 120 on the first tick.
++        if let Some((display_id, refresh_rate, headroom)) = *self.last_display_metadata.borrow() {
++            self.apply_display_metadata(context_id, display_id, refresh_rate, headroom, now);
++        }
+         self.resize_backing_stores_if_needed(context_id, now);
+         self.finish_entry(now);
+     }
+@@ -506,6 +518,20 @@ impl CompositorCore {
+         let _entered = self.enter();
+ 
+         assert!(refresh_rate.is_finite() && refresh_rate > 0.0);
++        // Remember the latest rate for contexts created later (see create_context).
++        *self.last_display_metadata.borrow_mut() = Some((display_id, refresh_rate, high_dynamic_range_headroom));
++        self.apply_display_metadata(context_id, display_id, refresh_rate, high_dynamic_range_headroom, now);
++    }
++
++    // Applies display metadata to one existing presenting context (caller must hold the core entry guard).
++    fn apply_display_metadata(
++        &self,
++        context_id: CompositorContextId,
++        display_id: Option<u64>,
++        refresh_rate: f64,
++        high_dynamic_range_headroom: Option<f32>,
++        now: MonotonicTime,
++    ) {
+         let Some(presenting) = self.presenting_of(context_id) else {
+             return;
+         };
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 676b47f5a4..c6a590d419 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -3325,6 +3325,9 @@ class LadybirdActivity : AppCompatActivity() {
+                     lastPresentSurfaceWidth = frame.width()
+                     lastPresentSurfaceHeight = frame.height()
+                     startService(intent)
++                    // Частота могла прийти до создания контекста композитора: применяем заново,
++                    // когда поверхность презентации (swapchain) уже существует.
++                    tabs.forEach { it.webView.applySystemDisplayRefreshRate() }
+                     android.util.Log.i("Ladybird", "SWAPCHAIN: Surface отправлен композитору")
+                 } catch (error: Throwable) {
+                     android.util.Log.w("Ladybird", "SWAPCHAIN: не удалось отдать Surface: $error")
+@@ -3349,6 +3352,8 @@ class LadybirdActivity : AppCompatActivity() {
+                     intent.putExtra("present_surface", holder.surface)
+                     intent.putExtra("present_surface_frame_rate", currentDisplayRefreshRate())
+                     startService(intent)
++                    // Повторное применение на случай, если контекст появился после прошлого раза.
++                    tabs.forEach { it.webView.applySystemDisplayRefreshRate() }
+                     android.util.Log.i("Ladybird", "SWAPCHAIN: Surface обновлён под новый размер ${width}x${height}")
+                 } catch (error: Throwable) {
+                     android.util.Log.w("Ladybird", "SWAPCHAIN: не удалось обновить Surface: $error")
+-- 
+2.53.0
+

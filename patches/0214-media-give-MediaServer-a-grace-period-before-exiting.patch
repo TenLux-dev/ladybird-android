@@ -1,0 +1,96 @@
+From 55a98cd5c5175d4a6183dae5e96088b3932f65ed Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 19:06:38 +1000
+Subject: [PATCH 214/215] media: give MediaServer a grace period before exiting
+ when the last controller goes away
+
+---
+ Services/MediaServer/ConnectionFromClient.cpp | 49 +++++++++++++++++--
+ 1 file changed, 45 insertions(+), 4 deletions(-)
+
+diff --git a/Services/MediaServer/ConnectionFromClient.cpp b/Services/MediaServer/ConnectionFromClient.cpp
+index 389b4261f8..9d0ff442da 100644
+--- a/Services/MediaServer/ConnectionFromClient.cpp
++++ b/Services/MediaServer/ConnectionFromClient.cpp
+@@ -9,7 +9,9 @@
+ #include <AK/HashMap.h>
+ #include <AK/NeverDestroyed.h>
+ #include <AK/NumericLimits.h>
++#include <AK/Time.h>
+ #include <LibCore/Process.h>
++#include <LibCore/Timer.h>
+ #include <LibMedia/DecodeAudioStream.h>
+ #include <LibMedia/IncrementallyPopulatedStream.h>
+ #include <LibMedia/MediaSourceExtensions/ByteStreamParser.h>
+@@ -30,6 +32,36 @@ namespace Commands = Media::MediaSourceExtensions::Commands;
+ static NeverDestroyed<HashMap<int, NonnullRefPtr<ConnectionFromClient>>> s_connections;
+ static int s_next_client_id { 1 };
+ 
++// Android keeps one MediaServer process across WebContent swaps. When the old WebContent goes away before the new
++// one has connected its controller (an av->habr swap), losing the last controller is not yet a reason to exit: keep
++// the process alive for a grace period so the replacement controller can take over, and exit only if none arrives.
++// The window is comfortably longer than the observed ~5.5 s gap without a MediaServer.
++static constexpr i64 s_controller_grace_period_ms = 15'000;
++static RefPtr<Core::Timer> s_controller_exit_timer;
++
++static bool cancel_controller_exit_timer()
++{
++    if (!s_controller_exit_timer)
++        return false;
++    s_controller_exit_timer->stop();
++    s_controller_exit_timer = nullptr;
++    return true;
++}
++
++static void schedule_controller_exit()
++{
++    // A timer already counting down from an earlier connection loss is left alone: a duplicate die() must not keep
++    // extending the grace period. A new controller cancels the timer before its own die() could arm a fresh one.
++    if (s_controller_exit_timer)
++        return;
++    s_controller_exit_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(s_controller_grace_period_ms), [] {
++        warnln("MediaServer: grace expired; exiting");
++        Core::Process::terminate_immediately(0);
++    });
++    s_controller_exit_timer->start();
++    warnln("MediaServer: no controller left; will exit in {} ms if none connects", s_controller_grace_period_ms);
++}
++
+ static int allocate_client_id()
+ {
+     VERIFY(s_next_client_id != NumericLimits<int>::max());
+@@ -41,6 +73,10 @@ ConnectionFromClient::ConnectionFromClient(NonnullOwnPtr<IPC::Transport> transpo
+     , m_role(role)
+ {
+     s_connections->set(client_id(), *this);
++    // A controller that connects during the grace period owns the process again: stop the pending exit and let go of
++    // the timer so it can neither fire later nor keep the process around.
++    if (m_role == Role::Controller && cancel_controller_exit_timer())
++        warnln("MediaServer: new controller; exit timer cancelled");
+ }
+ 
+ ConnectionFromClient::~ConnectionFromClient()
+@@ -59,11 +95,16 @@ void ConnectionFromClient::die()
+     // renderer's controller before the old renderer's controller has gone away. Losing one connection is not a
+     // reason to take the whole server (and the other live controller's renderers) down with it.
+     // Exit only when no controller is left to manage the process. Waiting for renderers to go as well would
+-    // race a replacement controller whose first renderer has not connected yet; a controller whose renderer
+-    // dies normally goes away with its WebContent client right after, which ends the process here.
++    // race a replacement controller whose first renderer has not connected yet. Even the last controller going
++    // away is not final on Android: during an av->habr swap the old WebContent dies before the new one connects,
++    // so arm a grace timer instead of exiting at once. A new controller cancels it; if none arrives, it fires.
+     auto a_controller_remains = any_of(*s_connections, [](auto const& entry) { return entry.value->m_role == Role::Controller; });
+-    if (!a_controller_remains)
+-        Core::Process::terminate_immediately(0);
++    if (a_controller_remains) {
++        // A live controller owns the process, so a timer armed by an earlier die() is stale.
++        cancel_controller_exit_timer();
++        return;
++    }
++    schedule_controller_exit();
+ }
+ 
+ ErrorOr<NonnullOwnPtr<IPC::Transport>> ConnectionFromClient::request_audio_server_transport()
+-- 
+2.53.0
+

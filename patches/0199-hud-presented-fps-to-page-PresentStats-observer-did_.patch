@@ -1,0 +1,430 @@
+From c5f3222f07b1e4f1c529cc8d99efa0a8d9506ba9 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 07:19:40 +1000
+Subject: [PATCH 199/215] =?UTF-8?q?hud:=20presented=20fps=20to=20page=20?=
+ =?UTF-8?q?=E2=80=94=20PresentStats=20observer=20->=20did=5Fpresented=5Fst?=
+ =?UTF-8?q?ats=20IPC=20->=20Application::presented=5Ffps=20->=20JNI=20WebV?=
+ =?UTF-8?q?iewImplementation.presentedFps/Count=20->=20Kotlin=20ticker=20e?=
+ =?UTF-8?q?valuate=20window.=5F=5FlbPresented(fps,count);=20cssanim/ugly-m?=
+ =?UTF-8?q?ixed=20HUD=20show=20rAF=20+=20presented=20(hud-148)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Libraries/LibWebView/Application.cpp          | 22 ++++++
+ Libraries/LibWebView/Application.h            | 12 ++++
+ Libraries/LibWebView/CompositorClient.cpp     |  7 ++
+ Libraries/LibWebView/CompositorClient.h       |  3 +
+ .../AndroidHardwareBufferSurface.cpp          | 12 ++++
+ .../Compositor/AndroidHardwareBufferSurface.h |  6 ++
+ .../Compositor/CompositorControlClient.ipc    |  4 ++
+ Services/Compositor/ConnectionFromClient.cpp  | 11 +++
+ .../cpp/WebViewImplementationNativeJNI.cpp    | 26 +++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 72 ++++++++++++++++++-
+ .../tenlux/ladybird/WebViewImplementation.kt  | 13 ++++
+ 11 files changed, 187 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index 45b5c07148..f50fe804aa 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -2328,6 +2328,13 @@ ErrorOr<void> Application::launch_compositor_process()
+     m_compositor_client->on_gpu_device_reported = [this](Optional<Gfx::GpuDeviceIdentity> identity, Optional<Gfx::DrmRenderNode> render_node) {
+         compositor_reported_gpu_device({ move(identity), render_node });
+     };
++    // HUD-148: presented fps (окно LBSwap) и накопленный счётчик presented-кадров для HUD.
++    m_compositor_client->on_presented_stats = [this](double fps, u64 count) {
++        m_presented_fps = fps;
++        m_presented_count = count;
++        m_last_presented_stats_time = MonotonicTime::now();
++        m_has_presented_stats = true;
++    };
+ 
+     update_compositor_high_dynamic_range_surfaces();
+ 
+@@ -2367,6 +2374,17 @@ void Application::set_compositor_video_only_mode(bool enabled)
+         m_compositor_presentation_client->set_video_only_mode(enabled);
+ }
+ 
++double Application::presented_fps() const
++{
++    if (!m_has_presented_stats)
++        return -1.0;
++    // Композитор шлёт окно примерно раз в секунду; если вестей нет дольше 1.5 с, кадры не
++    // презентуются (или композитор умер) — честный ноль, а не застывшее последнее значение.
++    if (MonotonicTime::now() - m_last_presented_stats_time > AK::Duration::from_milliseconds(1500))
++        return 0.0;
++    return m_presented_fps;
++}
++
+ void Application::compositor_reported_gpu_device(CompositorGpuDevice device)
+ {
+     auto previous_device = exchange(m_compositor_gpu_device, device);
+@@ -2414,6 +2432,10 @@ void Application::notify_compositor_gpu_presentation_unavailable()
+ void Application::handle_compositor_process_death()
+ {
+     m_compositor_client = nullptr;
++    // HUD-148: presented-статистика принадлежала умершему композитору — не показываем её как живую.
++    m_has_presented_stats = false;
++    m_presented_fps = 0.0;
++    m_presented_count = 0;
+     if (m_compositor_presentation_client) {
+         m_compositor_presentation_client->on_death = nullptr;
+         // The client can go before it hears that the connection closed, and the snapshots it waits for never come.
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+index 3b6edec617..4482414698 100755
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -420,6 +420,13 @@ public:
+     void crash_compositor_process();
+     bool has_compositor_process() const { return m_compositor_client; }
+ 
++    // HUD-148: presented fps последнего окна LBSwap из процесса композитора.
++    // -1.0 — данных ещё не было (канал недоступен/композитор не презентовал через swapchain);
++    // 0.0 — кадров не было дольше ~1.5 с; иначе fps последнего присланного окна.
++    double presented_fps() const;
++    // HUD-148: накопленный счётчик presented-кадров (count= в LBSwap).
++    u64 presented_count() const { return m_presented_count; }
++
+     FileDownloader& file_downloader() { return m_file_downloader; }
+ 
+     void apply_view_options(Badge<ViewImplementation>, ViewImplementation&, WebContentPage&);
+@@ -700,6 +707,11 @@ private:
+     OwnPtr<ImageDecoderManager> m_image_decoder_manager;
+     RefPtr<CompositorClient> m_compositor_client;
+     u64 m_compositor_generation { 0 };
++    // HUD-148: presented-статистика из композитора (did_presented_stats), только главный поток UI.
++    double m_presented_fps { 0.0 };
++    u64 m_presented_count { 0 };
++    MonotonicTime m_last_presented_stats_time {};
++    bool m_has_presented_stats { false };
+     RefPtr<CompositorPresentationClient> m_compositor_presentation_client;
+     u64 m_compositor_presentation_id { 0 };
+     // IDs are never reused, so one from before a Compositor restart names no layer of the new process.
+diff --git a/Libraries/LibWebView/CompositorClient.cpp b/Libraries/LibWebView/CompositorClient.cpp
+index 69aafcf3fc..d6228915dd 100644
+--- a/Libraries/LibWebView/CompositorClient.cpp
++++ b/Libraries/LibWebView/CompositorClient.cpp
+@@ -30,4 +30,11 @@ void CompositorClient::gpu_device_reported(Optional<Gfx::GpuDeviceIdentity> iden
+         on_gpu_device_reported(move(identity), render_node);
+ }
+ 
++// HUD-148: раз в ~секунду композитор присылает presented fps (LBSwap) и накопленный count.
++void CompositorClient::did_presented_stats(double fps, u64 count)
++{
++    if (on_presented_stats)
++        on_presented_stats(fps, count);
++}
++
+ }
+diff --git a/Libraries/LibWebView/CompositorClient.h b/Libraries/LibWebView/CompositorClient.h
+index 661a510655..2bef4ed95f 100644
+--- a/Libraries/LibWebView/CompositorClient.h
++++ b/Libraries/LibWebView/CompositorClient.h
+@@ -26,11 +26,14 @@ public:
+ 
+     Function<void()> on_death;
+     Function<void(Optional<Gfx::GpuDeviceIdentity>, Optional<Gfx::DrmRenderNode>)> on_gpu_device_reported;
++    // HUD-148: presented fps окна LBSwap и накопленный счётчик presented-кадров из композитора.
++    Function<void(double fps, u64 count)> on_presented_stats;
+ 
+ private:
+     virtual void die() override;
+ 
+     virtual void gpu_device_reported(Optional<Gfx::GpuDeviceIdentity>, Optional<Gfx::DrmRenderNode>) override;
++    virtual void did_presented_stats(double fps, u64 count) override;
+ };
+ 
+ }
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index fc8909f1f7..fc2c9885be 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -972,6 +972,10 @@ bool perf_stats_enabled()
+     return enabled;
+ }
+ 
++// HUD-148: наблюдатель за окнами LBSwap (ставит ConnectionFromClient). Живёт в процессе
++// композитора; WeakPtr внутри не даёт ему пережить соединение/процесс.
++Function<void(double, u64)> s_present_stats_observer;
++
+ // Статистика реально презентованных кадров: интервалы между present, p50/p95.
+ struct PresentStats {
+     u64 count { 0 };
+@@ -1000,6 +1004,9 @@ struct PresentStats {
+         if (window_elapsed >= 1'000'000) {
+             auto fps = static_cast<double>(window_count) * 1'000'000.0 / static_cast<double>(window_elapsed);
+             __android_log_print(ANDROID_LOG_INFO, "LBSwap", "fps=%.1f count=%llu", fps, static_cast<unsigned long long>(count));
++            // HUD-148: то же окно и тот же fps, что только что ушли в LBSwap, — в UI для HUD.
++            if (s_present_stats_observer)
++                s_present_stats_observer(fps, count);
+             window_start = now;
+             window_count = 0;
+         }
+@@ -1026,6 +1033,11 @@ PresentStats& present_stats()
+ 
+ }
+ 
++void set_present_stats_observer(PresentStatsObserver observer)
++{
++    s_present_stats_observer = move(observer);
++}
++
+ void SwapchainSurface::flush_and_present()
+ {
+     if (!m_current_surface)
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index 0a79c6bd1f..502adbdcad 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -229,6 +229,12 @@ SwapchainSurface* shared_swapchain_surface();
+ // кадр не может презентоваться в поверхность, которую в этот момент уничтожают.
+ bool with_shared_swapchain_surface(Function<bool(SwapchainSurface&)> const& job);
+ 
++// HUD-148: наблюдатель за секундными окнами PresentStats (тег LBSwap). Композитор зовёт его
++// на своём главном потоке в момент записи окна в лог — с тем же fps, что уходит в logcat,
++// и накопленным count. UI получает эти значения по IPC и отдаёт странице в HUD.
++using PresentStatsObserver = Function<void(double fps, u64 count)>;
++void set_present_stats_observer(PresentStatsObserver);
++
+ // Смоук-тест модуля: рисует 30 кадров, забирает кадр через lock+memcpy, логирует тайминги.
+ bool run_hardware_buffer_surface_smoke_test();
+ 
+diff --git a/Services/Compositor/CompositorControlClient.ipc b/Services/Compositor/CompositorControlClient.ipc
+index ddd5dabb47..d864e74a53 100644
+--- a/Services/Compositor/CompositorControlClient.ipc
++++ b/Services/Compositor/CompositorControlClient.ipc
+@@ -6,4 +6,8 @@ endpoint CompositorControlClient
+     // Sent once at startup: the GPU that decoders must output to for their frames to be shown without a copy, and the
+     // render node through which other processes reach it, where the system has them.
+     gpu_device_reported(Optional<Gfx::GpuDeviceIdentity> identity, Optional<Gfx::DrmRenderNode> render_node) =|
++
++    // HUD-148: presented fps секундного окна PresentStats (LBSwap), раз в ~секунду из процесса
++    // композитора; count — накопленный счётчик реально презентованных кадров (count= в LBSwap).
++    did_presented_stats(double fps, u64 count) =|
+ }
+diff --git a/Services/Compositor/ConnectionFromClient.cpp b/Services/Compositor/ConnectionFromClient.cpp
+index 16e8ca7699..e5df3f697c 100644
+--- a/Services/Compositor/ConnectionFromClient.cpp
++++ b/Services/Compositor/ConnectionFromClient.cpp
+@@ -6,6 +6,9 @@
+ 
+ #include <AK/IDAllocator.h>
+ #include <Compositor/ConnectionFromClient.h>
++#ifdef AK_OS_ANDROID
++#    include <Compositor/AndroidHardwareBufferSurface.h>
++#endif
+ #include <Compositor/ConnectionFromPresentation.h>
+ #include <Compositor/ConnectionFromWebContent.h>
+ #include <LibCompositing/FontServiceClient.h>
+@@ -20,6 +23,14 @@ ConnectionFromClient::ConnectionFromClient(NonnullOwnPtr<IPC::Transport> transpo
+     : IPC::ConnectionFromClient<CompositorControlClientEndpoint, CompositorControlServerEndpoint>(*this, move(transport), 1)
+     , m_compositor_state(CompositorState::create(move(skia_backend_context), scrollbars_always_shown))
+ {
++#ifdef AK_OS_ANDROID
++    // HUD-148: раз в ~секунду отдаём в UI presented fps окна LBSwap и накопленный count.
++    // Слабый указатель: после закрытия соединения колбэк молчит и ничего не шлёт в мёртвый сокет.
++    AndroidVulkan::set_present_stats_observer([weak_connection = make_weak_ptr<ConnectionFromClient>()](double fps, u64 count) {
++        if (auto connection = weak_connection.strong_ref())
++            connection->async_did_presented_stats(fps, count);
++    });
++#endif
+ }
+ 
+ void ConnectionFromClient::die()
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 77987923b8..1274441392 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -6,6 +6,7 @@
+ 
+ #include "WebViewImplementationNative.h"
+ #include <jni.h>
++#include <LibWebView/Application.h>
+ 
+ using namespace Ladybird;
+ 
+@@ -1001,3 +1002,28 @@ Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativeResetAllSit
+ {
+     return WebViewImplementationNative::reset_all_site_permissions_global() ? JNI_TRUE : JNI_FALSE;
+ }
++
++// HUD-148: presented fps (окно LBSwap из процесса композитора, приходит в UI по IPC).
++// -1.0 — данных ещё не было; 0.0 — кадров не было дольше ~1.5 с; иначе fps последнего окна.
++// Значение читает Kotlin-тикер WebView раз в секунду и отдаёт странице в window.__lbPresented.
++extern "C" JNIEXPORT jdouble JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativePresentedFps(JNIEnv*, jobject);
++
++extern "C" JNIEXPORT jlong JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativePresentedCount(JNIEnv*, jobject);
++
++extern "C" JNIEXPORT jdouble JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativePresentedFps(JNIEnv*, jobject)
++{
++    if (!WebView::Application::is_initialized())
++        return -1.0;
++    return WebView::Application::the().presented_fps();
++}
++
++extern "C" JNIEXPORT jlong JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_00024Companion_nativePresentedCount(JNIEnv*, jobject)
++{
++    if (!WebView::Application::is_initialized())
++        return 0;
++    return static_cast<jlong>(WebView::Application::the().presented_count());
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index d62b3863fc..6f2d6a3338 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -29,6 +29,7 @@ import android.view.ViewGroup
+ import android.widget.FrameLayout
+ import android.widget.ProgressBar
+ import android.widget.TextView
++import java.util.Locale
+ 
+ /**
+  * PW-138: результат `WebView.evaluateJavascript`.
+@@ -53,6 +54,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         val timeoutMs: Long,
+         val callback: (JsEvalResult) -> Unit,
+         var busyRetries: Int = 0,
++        // HUD-148: HUD-запросы не повторяются в busy-цикле — ждут следующего тика, не занимая очередь.
++        val retryWhenBusy: Boolean = true,
+     )
+     private val jsHandler = Handler(Looper.getMainLooper())
+     private val jsQueue = ArrayDeque<JsRequest>()
+@@ -60,6 +63,29 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private var jsInFlightTimeout: Runnable? = null
+     private var nextJsRequestId = 1
+ 
++    // HUD-148: presented fps (LBSwap) в HUD страницы. Раз в ~секунду отдаём в main world
++    // window.__lbPresented(fps, count); страница без этого хука получает no-op. Запрос ставим
++    // только в пустую очередь evaluateJavascript: он не задерживает PasswordBridge и не копится
++    // (одна попытка на тик; таймаут/ошибки/нестроковый результат игнорируем).
++    private companion object {
++        const val PRESENTED_HUD_INTERVAL_MS = 1_000L
++        const val PRESENTED_HUD_FIRST_DELAY_MS = 1_200L
++        const val PRESENTED_HUD_TIMEOUT_MS = 400L
++    }
++    /** true, пока Activity считает вкладку видимой (setSystemVisibility): в фоне HUD молчит. */
++    private var systemVisible = false
++    private var presentedHudPosted = false
++    private val presentedHudRunnable = object : Runnable {
++        override fun run() {
++            presentedHudPosted = false
++            if (disposed)
++                return
++            presentedHudPosted = true
++            jsHandler.postDelayed(this, PRESENTED_HUD_INTERVAL_MS)
++            injectPresentedHud()
++        }
++    }
++
+     // Состояние IME, которое сообщает движок.
+     private var imeEnabled: Boolean = false
+     // PW-138: фокус на password-поле (is_sensitive из движка).
+@@ -183,12 +209,54 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     fun initialize(resourceDir: String) {
+         viewImpl.initialize(resourceDir)
++        startPresentedHudTicker()
++    }
++
++    private fun startPresentedHudTicker() {
++        if (disposed || presentedHudPosted)
++            return
++        presentedHudPosted = true
++        jsHandler.postDelayed(presentedHudRunnable, PRESENTED_HUD_FIRST_DELAY_MS)
++    }
++
++    /** HUD-148: отдать presented fps/count в HUD страницы, если очередь evaluate свободна. */
++    private fun injectPresentedHud() {
++        if (disposed || !systemVisible || visibility != View.VISIBLE || !isAttachedToWindow || width <= 0 || height <= 0)
++            return
++        if (jsInFlight != null || jsQueue.isNotEmpty())
++            return
++        val fps = try {
++            WebViewImplementation.presentedFps()
++        } catch (_: Throwable) {
++            -1.0
++        }
++        // Нативный presented ещё не приходил (нет GPU-композитора/старый APK) — HUD оставляет n/a.
++        if (fps < 0.0)
++            return
++        val count = try {
++            WebViewImplementation.presentedCount()
++        } catch (_: Throwable) {
++            0L
++        }
++        val fpsText = String.format(Locale.US, "%.1f", fps)
++        val script = "(function(){try{if(typeof window.__lbPresented==='function'){window.__lbPresented($fpsText,$count);return '1'}return '0'}catch(e){return '0'}})()"
++        enqueuePresentedHudJavascript(script)
++    }
++
++    /** HUD-148: тот же evaluate-канал, но без busy-retry: не получилось — попробуем следующим тиком. */
++    private fun enqueuePresentedHudJavascript(script: String) {
++        if (disposed)
++            return
++        jsQueue.addLast(JsRequest(nextJsRequestId++, script, PRESENTED_HUD_TIMEOUT_MS, { _ -> }, retryWhenBusy = false))
++        pumpJavascriptQueue()
+     }
+ 
+     fun dispose() {
+         if (disposed)
+             return
+         disposed = true
++        presentedHudPosted = false
++        jsHandler.removeCallbacks(presentedHudRunnable)
+         cancelJavascriptRequests()
+         // DisplayManager держит сильную ссылку на displayChangeListener (а он — на WebView с
+         // contentBitmap). Без deregister выгруженная вкладка никогда не соберётся GC.
+@@ -329,6 +397,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     }
+ 
+     fun setSystemVisibility(visible: Boolean) {
++        systemVisible = visible
+         viewImpl.setSystemVisibility(visible)
+     }
+ 
+@@ -385,7 +454,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 // Native ещё не освободил канал: предыдущий скрипт не вернул результат
+                 // (Kotlin уже снял его по таймауту). Возвращаем запрос в начало очереди
+                 // и пробуем снова через 150 мс; native освобождает канал не позже 1.8 с.
+-                if (request.busyRetries < 15) {
++                // HUD-148: HUD-запросы сюда не попадают (retryWhenBusy=false) — им хватит следующего тика.
++                if (request.retryWhenBusy && request.busyRetries < 15) {
+                     request.busyRetries += 1
+                     jsQueue.addFirst(request)
+                     jsHandler.postDelayed({ pumpJavascriptQueue() }, 150L)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 1d1549cdef..8f2afe45c5 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -632,9 +632,22 @@ class WebViewImplementation(private val view: WebView) {
+         /** Сбросить решения, счётчики отмен и эмбарго всех сайтов обычной сессии. */
+         fun resetAllSitePermissions(): Boolean = nativeResetAllSitePermissions()
+ 
++        /**
++         * HUD-148: presented fps последнего секундного окна PresentStats (тег LBSwap) из процесса
++         * композитора, приходит в UI по IPC. -1.0 — данных ещё не было (нативный presented
++         * недоступен/композитор не презентует через swapchain); 0.0 — кадров в последнем окне нет;
++         * иначе fps, совпадающий с последней строкой `LBSwap fps=` в logcat.
++         */
++        fun presentedFps(): Double = nativePresentedFps()
++
++        /** HUD-148: накопленный счётчик presented-кадров (count= в LBSwap). */
++        fun presentedCount(): Long = nativePresentedCount()
++
+         private external fun nativeAllSitePermissionsJson(): String
+         private external fun nativeSetSitePermission(origin: String, name: String, decision: Int): Boolean
+         private external fun nativeResetAllSitePermissions(): Boolean
++        private external fun nativePresentedFps(): Double
++        private external fun nativePresentedCount(): Long
+ 
+         /*
+          * We use a static class initializer to allow the native code to cache some
+-- 
+2.53.0
+

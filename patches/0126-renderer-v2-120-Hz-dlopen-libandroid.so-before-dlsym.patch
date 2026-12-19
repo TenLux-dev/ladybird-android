@@ -1,0 +1,26 @@
+From d6b693eaa90b3372967380744653a693ce166eb3 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 10:01:19 +1000
+Subject: [PATCH 126/215] renderer v2: 120 Hz ? dlopen libandroid.so before
+ dlsym(ANativeWindow_setFrameRate)
+
+---
+ UI/Android/src/main/cpp/CompositorService.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 70ff1de333..a0623dc05a 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -162,7 +162,7 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+         float const rate = s_native_frame_rate > 0.0f ? s_native_frame_rate : static_cast<float>(H120_NATIVE_FRAME_RATE_HZ);
+         // ANativeWindow_setFrameRate появился в API 31; minSdk ниже, поэтому зовём через dlsym (на API<31 просто пропускаем).
+         using SetFrameRateFn = void (*)(ANativeWindow*, float, int8_t);
+-        auto set_frame_rate = reinterpret_cast<SetFrameRateFn>(dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
++        auto set_frame_rate = reinterpret_cast<SetFrameRateFn>(dlsym(dlopen("libandroid.so", RTLD_NOW | RTLD_LOCAL), "ANativeWindow_setFrameRate"));
+         if (set_frame_rate) {
+             set_frame_rate(s_present_window, rate, H120_NATIVE_FRAME_RATE_MODE);
+             warnln("SWAPCHAIN: запрошена частота окна {} Гц (mode {})", (double)rate, static_cast<int>(H120_NATIVE_FRAME_RATE_MODE));
+-- 
+2.53.0
+

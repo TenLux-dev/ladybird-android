@@ -1,0 +1,92 @@
+From a6c44734f7c0953cf864bdcfed63519ba298d989 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 17:13:16 +1000
+Subject: [PATCH 151/215] =?UTF-8?q?renderer=20v2:=20bg=20prompt=20?=
+ =?UTF-8?q?=E2=80=94=20add=20=C2=AB=D0=AD=D0=BD=D0=B5=D1=80=D0=B3=D0=BE?=
+ =?UTF-8?q?=D1=81=D0=B1=D0=B5=D1=80=D0=B5=D0=B6=D0=B5=D0=BD=D0=B8=D0=B5?=
+ =?UTF-8?q?=C2=BB=20button=20deep-linking=20to=20Tecno=20BatteryLab=20Tran?=
+ =?UTF-8?q?OtherPowerSaveSettingsActivity=20(toggles=20screen)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../tech/tenlux/ladybird/LucentDialogs.kt     | 20 +++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  2 ++
+ UI/Android/src/main/res/values/strings.xml    |  2 ++
+ 3 files changed, 24 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index 8cdaf59fea..6110433677 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -589,6 +589,24 @@ object LucentDialogs {
+ 
+     /** Шторка «фоновая работа» — тот же LucentDialogs.sheet, что и для crash sheet
+      * (handlePageProcessDied): акцентный пункт + подпись, «Не сейчас» просто закрывает. */
++    /** Экран с тумблерами «Другие настройки энергосбережения» (Tecno batterylab, найден на KL7). */
++    fun powersaveIntent(context: Context): Intent {
++        val pkg = context.packageName
++        val candidates = listOf(
++            ComponentName("com.transsion.batterylab", "com.android.settings.batterysave.BatteryLab$TranOtherPowerSaveSettingsActivity"),
++            ComponentName("com.transsion.batterylab", "com.android.settings.batterysave.BatteryLab$TranPowerSaveModeActivity"),
++        )
++        for (cn in candidates) {
++            try {
++                val intent = Intent().setComponent(cn)
++                if (intent.resolveActivity(context.packageManager) != null)
++                    return intent
++            } catch (_: Exception) {
++            }
++        }
++        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg"))
++    }
++
+     fun bgWorkSheet(activity: Activity) {
+         if (activity.isFinishing || activity.isDestroyed)
+             return
+@@ -598,6 +616,7 @@ object LucentDialogs {
+             listOf(
+                 Item(title = activity.getString(R.string.bg_prompt_autostart), subtitle = activity.getString(R.string.bg_prompt_autostart_sub), accent = true),
+                 Item(title = activity.getString(R.string.bg_prompt_battery), subtitle = activity.getString(R.string.bg_prompt_battery_sub)),
++                Item(title = activity.getString(R.string.bg_prompt_powersave), subtitle = activity.getString(R.string.bg_prompt_powersave_sub)),
+                 Item(title = activity.getString(R.string.bg_prompt_not_now)),
+             ),
+             body = activity.getString(R.string.bg_prompt_body),
+@@ -605,6 +624,7 @@ object LucentDialogs {
+                 when (index) {
+                     0 -> startActivitySafe(activity, autostartIntent(activity))
+                     1 -> startActivitySafe(activity, batteryIntent(activity))
++                    2 -> startActivitySafe(activity, powersaveIntent(activity))
+                 }
+             },
+         )
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index ba94b41b31..60319ba7c6 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -87,6 +87,8 @@
+     <string name="bg_prompt_autostart_sub">Открыть настройки автозапуска Tecno</string>
+     <string name="bg_prompt_battery">Батарея без ограничений</string>
+     <string name="bg_prompt_battery_sub">Разрешить работу без ограничений батареи</string>
++    <string name="bg_prompt_powersave">Энергосбережение</string>
++    <string name="bg_prompt_powersave_sub">Выключить управление энергосбережением приложений</string>
+     <string name="bg_prompt_not_now">Не сейчас</string>
+     <string name="settings_bg_work">Фоновая работа</string>
+     <string name="settings_bg_work_sub">Автозапуск и батарея для Tecno/Infinix/itel</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 2eea49d5d5..f4a67b2702 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -99,6 +99,8 @@
+     <string name="bg_prompt_autostart_sub">Открыть настройки автозапуска Tecno</string>
+     <string name="bg_prompt_battery">Батарея без ограничений</string>
+     <string name="bg_prompt_battery_sub">Разрешить работу без ограничений батареи</string>
++    <string name="bg_prompt_powersave">Power saving</string>
++    <string name="bg_prompt_powersave_sub">Turn off app power-saving management</string>
+     <string name="bg_prompt_not_now">Не сейчас</string>
+     <string name="settings_bg_work">Фоновая работа</string>
+     <string name="settings_bg_work_sub">Автозапуск и батарея для Tecno/Infinix/itel</string>
+-- 
+2.53.0
+

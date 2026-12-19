@@ -1,0 +1,94 @@
+From bc573816b55c35c2250581ad3d451bd77b1a728f Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 15:04:41 +1000
+Subject: [PATCH 145/215] renderer v2: pagecrash-112e ? after long-background
+ deaths do full restartBrowser() (fresh activity+services, tabs from session)
+ instead of silent reload in half-dead process; autoRestart guard
+
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 35 +++++++------------
+ 1 file changed, 13 insertions(+), 22 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 3a6804d4c5..82bd68c2c3 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1692,8 +1692,8 @@ class LadybirdActivity : AppCompatActivity() {
+         if (hadBackgroundDeath) {
+             pendingBackgroundServiceDeath = false
+             suppressServiceDeathDuringRecoveryUntil = System.currentTimeMillis() + 10_000L
+-            android.util.Log.i("LBSwap", "onResume: смерть сервиса в фоне, тихое восстановление вкладки")
+-            silentlyRecoverActiveTab("onResume after background death")
++            android.util.Log.i("LBSwap", "onResume: смерть сервиса в фоне -> полный restartBrowser")
++            restartBrowser()
+         }
+         // Если обновление ждало разрешения «установка из этого приложения» — продолжаем установку.
+         UpdateInstaller.retryIfReady(this)
+@@ -2586,8 +2586,8 @@ class LadybirdActivity : AppCompatActivity() {
+         // (Android/Hiber убивают сервис при возврате) — это не краш, тихо восстанавливаем вкладку.
+         val nowAfterReturn = System.currentTimeMillis()
+         if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && nowAfterReturn - lastResumedAtMs < 8_000L && lastResumedAtMs - lastBackgroundedAtMs > 8_000L) {
+-            android.util.Log.i("LBSwap", "handlePageProcessDied: смерть сразу после возврата из фона, тихое восстановление")
+-            silentlyRecoverActiveTab("death shortly after background return")
++            android.util.Log.i("LBSwap", "handlePageProcessDied: смерть сразу после возврата из фона -> полный restartBrowser")
++            restartBrowser()
+             return
+         }
+         // 112d: «эпизод восстановления» — до 2 минут после возврата из долгого фона. Tecno/Hiber может
+@@ -2595,14 +2595,8 @@ class LadybirdActivity : AppCompatActivity() {
+         // их лимит исчерпан — автоматический restartBrowser() (вкладки восстановятся из сессии).
+         val nowEp = System.currentTimeMillis()
+         if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && lastResumedAtMs - lastBackgroundedAtMs > 8_000L && nowEp - lastResumedAtMs < 120_000L) {
+-            if (nowEp - lastRecoveryAttemptAtMs > 2_500L) {
+-                if (silentRecoveryAttempts < 4) {
+-                    silentlyRecoverActiveTab("death inside background episode")
+-                } else {
+-                    android.util.Log.i("LBSwap", "handlePageProcessDied: попытки исчерпаны — автоматический restartBrowser")
+-                    restartBrowser()
+-                }
+-            }
++            android.util.Log.i("LBSwap", "handlePageProcessDied: смерть в эпизоде после фона -> полный restartBrowser")
++            restartBrowser()
+             return
+         }
+         // 112: гонка — смерть пришла в первые секунды после onResume (сервис ещё не переподнялся).
+@@ -2641,21 +2635,15 @@ class LadybirdActivity : AppCompatActivity() {
+         // 112b: смерть сервиса сразу после возврата из долгого фона — не краш, тихое восстановление.
+         val nowAfterReturn2 = System.currentTimeMillis()
+         if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && nowAfterReturn2 - lastResumedAtMs < 8_000L && lastResumedAtMs - lastBackgroundedAtMs > 8_000L) {
+-            android.util.Log.i("LBSwap", "handleServiceDied: смерть сразу после возврата из фона name=" + name + ", тихое восстановление")
+-            silentlyRecoverActiveTab("death shortly after background return")
++            android.util.Log.i("LBSwap", "handleServiceDied: смерть сразу после возврата из фона name=" + name + " -> полный restartBrowser")
++            restartBrowser()
+             return
+         }
+         // 112d: тот же «эпизод восстановления» для handleServiceDied.
+         val nowEp2 = System.currentTimeMillis()
+         if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && lastResumedAtMs - lastBackgroundedAtMs > 8_000L && nowEp2 - lastResumedAtMs < 120_000L) {
+-            if (nowEp2 - lastRecoveryAttemptAtMs > 2_500L) {
+-                if (silentRecoveryAttempts < 4) {
+-                    silentlyRecoverActiveTab("death inside background episode")
+-                } else {
+-                    android.util.Log.i("LBSwap", "handleServiceDied: попытки исчерпаны — автоматический restartBrowser name=" + name)
+-                    restartBrowser()
+-                }
+-            }
++            android.util.Log.i("LBSwap", "handleServiceDied: смерть в эпизоде после фона name=" + name + " -> полный restartBrowser")
++            restartBrowser()
+             return
+         }
+         // 112: гонка после возврата из фона — смерть в окне тихого восстановления ожидаема.
+@@ -2748,7 +2736,10 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    private var autoRestartStarted = false
+     private fun restartBrowser() {
++        if (autoRestartStarted) return
++        autoRestartStarted = true
+         saveSession()
+         val intent = Intent(this, LadybirdActivity::class.java).apply {
+             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+-- 
+2.53.0
+

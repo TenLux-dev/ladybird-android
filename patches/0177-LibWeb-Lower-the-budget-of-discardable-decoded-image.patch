@@ -1,0 +1,33 @@
+From 496bafd2e71b334806a6d9a6d159394ed580aff5 Mon Sep 17 00:00:00 2001
+From: Shannon Booth <shannon.ml.booth@gmail.com>
+Date: Tue, 8 Dec 2026 01:20:15 +0100
+Subject: [PATCH 177/215] LibWeb: Lower the budget of discardable decoded image
+ frames to 16 MiB
+
+Frames of images that are not rendered were only discarded once all
+frames together passed 128 MiB. YouTube keeps its results page hidden
+while a video plays, and its 40-50 MiB of decoded thumbnails never
+reached that. Now they are discarded, and the image process holds
+about 25 MiB instead of 50.
+
+(cherry picked from commit fd25845cec8795ab67ac386b4a6b59232776d7c8)
+---
+ Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp b/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp
+index c40f74cd36..ae28dde46a 100644
+--- a/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp
++++ b/Libraries/LibWeb/HTML/BitmapDecodedImageData.cpp
+@@ -23,7 +23,7 @@ GC_DEFINE_ALLOCATOR(BitmapDecodedImageData);
+ // NB: A page can hold on to many more images than it shows, e.g. a map that keeps the image of every tile it has
+ //     uploaded to a WebGL texture. Once the frames of images that can be decoded again add up to more than this, the
+ //     ones that have not been used for a while are discarded, least recently used first.
+-static constexpr size_t discardable_frame_budget = 128 * MiB;
++static constexpr size_t discardable_frame_budget = 16 * MiB;
+ static constexpr AK::Duration frame_idle_time_before_discard = AK::Duration::from_seconds(5);
+ // NB: Frames that something else holds may be let go of at any time, which nothing tells us about, so they are looked
+ //     at again after this long.
+-- 
+2.53.0
+

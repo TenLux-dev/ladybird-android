@@ -1,0 +1,195 @@
+From 80c20d1c96d0e414a5e42d6053c0d90f6bda7e3e Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 17:11:42 +1000
+Subject: [PATCH 210/215] =?UTF-8?q?settings:=20Feedback=20row=20in=20About?=
+ =?UTF-8?q?=20=E2=80=94=20sheet=20with=20Report=20a=20bug=20(issues=20choo?=
+ =?UTF-8?q?ser),=20Discussions,=20VK,=20Website;=20new=20icons=20ic=5Ffeed?=
+ =?UTF-8?q?back/ic=5Fbug/ic=5Fforum/ic=5Fvk;=20strings=20ru/en=20(feedback?=
+ =?UTF-8?q?-168)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 39 +++++++++++++++++++
+ UI/Android/src/main/res/drawable/ic_bug.xml   | 11 ++++++
+ .../src/main/res/drawable/ic_feedback.xml     | 11 ++++++
+ UI/Android/src/main/res/drawable/ic_forum.xml | 11 ++++++
+ UI/Android/src/main/res/drawable/ic_vk.xml    | 11 ++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  6 +++
+ UI/Android/src/main/res/values/strings.xml    |  6 +++
+ 7 files changed, 95 insertions(+)
+ create mode 100644 UI/Android/src/main/res/drawable/ic_bug.xml
+ create mode 100644 UI/Android/src/main/res/drawable/ic_feedback.xml
+ create mode 100644 UI/Android/src/main/res/drawable/ic_forum.xml
+ create mode 100644 UI/Android/src/main/res/drawable/ic_vk.xml
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index dd42f2536f..aec2bbbb52 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -301,6 +301,15 @@ class SettingsActivity : Activity() {
+                 ) { checkForUpdates() }
+             )
+         }
++        // 168: «Обратная связь» — шторка с баг-репортом, обсуждениями, ВКонтакте и сайтом.
++        // Каждый пункт открывает ссылку через openUrl() (LadybirdActivity + finish()).
++        body.addView(
++            row(
++                title = getString(R.string.settings_feedback),
++                subtitle = getString(R.string.settings_feedback_sub),
++                iconRes = R.drawable.ic_feedback,
++            ) { showFeedbackSheet() },
++        )
+         body.addView(
+             row(
+                 title = getString(R.string.settings_source_code),
+@@ -493,6 +502,11 @@ class SettingsActivity : Activity() {
+ 
+     private companion object {
+         const val REQUEST_DEFAULT_BROWSER = 1001
++        // 168: ссылки шторки «Обратная связь».
++        const val FEEDBACK_ISSUES_URL = "https://github.com/TenLux-dev/ladybird-android/issues/new/choose"
++        const val FEEDBACK_DISCUSSIONS_URL = "https://github.com/TenLux-dev/ladybird-android/discussions"
++        const val FEEDBACK_VK_URL = "https://vk.com/tenlux.tech"
++        const val FEEDBACK_SITE_URL = "https://tenlux.tech/ladybird/"
+     }
+ 
+     private fun section(title: String): TextView =
+@@ -1082,6 +1096,31 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
++    /**
++     * 168: шторка «Обратная связь». LucentDialogs.sheet сам закрывает диалог перед вызовом onPick
++     * (picked = true, поэтому onDismiss не срабатывает), а openUrl() запускает LadybirdActivity
++     * с ACTION_VIEW и вызывает finish() — настройки и шторка закрываются, «Назад» возвращает в браузер.
++     */
++    private fun showFeedbackSheet() {
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.settings_feedback),
++            listOf(
++                LucentDialogs.Item(getString(R.string.settings_feedback_bug), iconRes = R.drawable.ic_bug),
++                LucentDialogs.Item(getString(R.string.settings_feedback_discussions), iconRes = R.drawable.ic_forum),
++                LucentDialogs.Item(getString(R.string.settings_feedback_vk), iconRes = R.drawable.ic_vk),
++                LucentDialogs.Item(getString(R.string.settings_feedback_site), iconRes = R.drawable.ic_globe),
++            ),
++        ) { index ->
++            when (index) {
++                0 -> openUrl(FEEDBACK_ISSUES_URL)
++                1 -> openUrl(FEEDBACK_DISCUSSIONS_URL)
++                2 -> openUrl(FEEDBACK_VK_URL)
++                3 -> openUrl(FEEDBACK_SITE_URL)
++            }
++        }
++    }
++
+     private fun openUrl(url: String) {
+         startActivity(
+             Intent(this, LadybirdActivity::class.java)
+diff --git a/UI/Android/src/main/res/drawable/ic_bug.xml b/UI/Android/src/main/res/drawable/ic_bug.xml
+new file mode 100644
+index 0000000000..01f7bd0414
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_bug.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Сообщить о баге (Material bug_report), 24dp, цвет задаёт tint. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M20 8h-2.81c-.45-.78-1.07-1.45-1.82-1.96L17 4.41 15.59 3l-2.17 2.17C12.96 5.06 12.49 5 12 5c-.49 0-.96.06-1.41.17L8.41 3 7 4.41l1.62 1.63C7.88 6.55 7.26 7.22 6.81 8H4v2h2.09c-.05.33-.09.66-.09 1v1H4v2h2v1c0 .34.04.67.09 1H4v2h2.81c1.04 1.79 2.97 3 5.19 3s4.15-1.21 5.19-3H20v-2h-2.09c.05-.33.09-.66.09-1v-1h2v-2h-2v-1c0-.34-.04-.67-.09-1H20V8zm-6 8h-4v-2h4v2zm0-4h-4v-2h4v2z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_feedback.xml b/UI/Android/src/main/res/drawable/ic_feedback.xml
+new file mode 100644
+index 0000000000..f1835d2a58
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_feedback.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Обратная связь (Material feedback), 24dp, цвет задаёт tint. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M20 2H4c-1.1 0-1.99.9-1.99 2L2 22l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-7 12h-2v-2h2v2zm0-4h-2V6h2v4z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_forum.xml b/UI/Android/src/main/res/drawable/ic_forum.xml
+new file mode 100644
+index 0000000000..d26c202293
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_forum.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Обсуждения (Material forum), 24dp, цвет задаёт tint. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M21 6h-2v9H6v2c0 .55.45 1 1 1h11l4 4V7c0-.55-.45-1-1-1zm-4 6V3c0-.55-.45-1-1-1H3c-.55 0-1 .45-1 1v14l4-4h10c.55 0 1-.45 1-1z" />
++</vector>
+diff --git a/UI/Android/src/main/res/drawable/ic_vk.xml b/UI/Android/src/main/res/drawable/ic_vk.xml
+new file mode 100644
+index 0000000000..0d93d44b79
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_vk.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- ВКонтакте: логотип VK (Simple Icons, CC0), 24dp, цвет задаёт tint. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="m9.489.004.729-.003h3.564l.73.003.914.01.433.007.418.011.403.014.388.016.374.021.36.025.345.03.333.033c1.74.196 2.933.616 3.833 1.516.9.9 1.32 2.092 1.516 3.833l.034.333.029.346.025.36.02.373.025.588.012.41.013.644.009.915.004.98-.001 3.313-.003.73-.01.914-.007.433-.011.418-.014.403-.016.388-.021.374-.025.36-.03.345-.033.333c-.196 1.74-.616 2.933-1.516 3.833-.9.9-2.092 1.32-3.833 1.516l-.333.034-.346.029-.36.025-.373.02-.588.025-.41.012-.644.013-.915.009-.98.004-3.313-.001-.73-.003-.914-.01-.433-.007-.418-.011-.403-.014-.388-.016-.374-.021-.36-.025-.345-.03-.333-.033c-1.74-.196-2.933-.616-3.833-1.516-.9-.9-1.32-2.092-1.516-3.833l-.034-.333-.029-.346-.025-.36-.02-.373-.025-.588-.012-.41-.013-.644-.009-.915-.004-.98.001-3.313.003-.73.01-.914.007-.433.011-.418.014-.403.016-.388.021-.374.025-.36.03-.345.033-.333c.196-1.74.616-2.933 1.516-3.833.9-.9 2.092-1.32 3.833-1.516l.333-.034.346-.029.36-.025.373-.02.588-.025.41-.012.644-.013.915-.009ZM6.79 7.3H4.05c.13 6.24 3.25 9.99 8.72 9.99h.31v-3.57c2.01.2 3.53 1.67 4.14 3.57h2.84c-.78-2.84-2.83-4.41-4.11-5.01 1.28-.74 3.08-2.54 3.51-4.98h-2.58c-.56 1.98-2.22 3.78-3.8 3.95V7.3H10.5v6.92c-1.6-.4-3.62-2.34-3.71-6.92Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 11b6cef7d1..f42ee7a1e7 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -202,6 +202,12 @@
+     <string name="settings_engine_value">Ladybird с Android-портом</string>
+     <string name="settings_updates">Обновления</string>
+     <string name="settings_updates_sub">%1$s · проверить вручную</string>
++    <string name="settings_feedback">Обратная связь</string>
++    <string name="settings_feedback_sub">Сообщить о проблеме, идеи, обсуждение</string>
++    <string name="settings_feedback_bug">Сообщить о баге</string>
++    <string name="settings_feedback_discussions">Обсуждения (Discussions)</string>
++    <string name="settings_feedback_vk">ВКонтакте</string>
++    <string name="settings_feedback_site">Сайт</string>
+     <string name="settings_source_code">Исходный код Ladybird</string>
+     <string name="settings_search_engine_sheet">Поисковик по умолчанию</string>
+     <string name="settings_start_page_full">Обычная</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 1fac8c245a..3aaefc2eb3 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -216,6 +216,12 @@
+     <string name="settings_engine_value">Ladybird with an Android port</string>
+     <string name="settings_updates">Updates</string>
+     <string name="settings_updates_sub">%1$s · check manually</string>
++    <string name="settings_feedback">Feedback</string>
++    <string name="settings_feedback_sub">Report a problem, share ideas, join the discussion</string>
++    <string name="settings_feedback_bug">Report a bug</string>
++    <string name="settings_feedback_discussions">Discussions</string>
++    <string name="settings_feedback_vk">VK</string>
++    <string name="settings_feedback_site">Website</string>
+     <string name="settings_source_code">Ladybird source code</string>
+     <string name="settings_search_engine_sheet">Default search engine</string>
+     <string name="settings_start_page_full">Standard</string>
+-- 
+2.53.0
+

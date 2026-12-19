@@ -1,0 +1,44 @@
+From c861a3a8a4b24bc57d8d7c0f8148d05fff839e54 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 14:17:39 +1000
+Subject: [PATCH 138/215] renderer v2: fallback to old path when quad plan has
+ too many rejected runs (HYBRID_MAX_REJECTED_RUNS=24) ? habr feed replay cost
+ ~22 ms/frame
+
+---
+ Services/Compositor/Rust/src/presenting/mod.rs | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/Services/Compositor/Rust/src/presenting/mod.rs b/Services/Compositor/Rust/src/presenting/mod.rs
+index b2f4f8401d..0b7aee0d35 100644
+--- a/Services/Compositor/Rust/src/presenting/mod.rs
++++ b/Services/Compositor/Rust/src/presenting/mod.rs
+@@ -322,6 +322,9 @@ pub struct ContextPresenting {
+     quad_plan_for_frame: Option<Arc<libcompositing_rust::display_list::quad_plan::QuadPlan>>,
+ }
+ 
++/// Максимум rejected-ранов в кадре, при котором ещё используем hybrid (иначе old path).
++const HYBRID_MAX_REJECTED_RUNS: usize = 24;
++
+ impl ContextPresenting {
+     pub fn quantized_high_dynamic_range_headroom(&self) -> Option<f32> {
+         let headroom = self.display_high_dynamic_range_headroom?;
+@@ -939,11 +942,15 @@ impl ContextPresenting {
+         let perf_start = std::time::Instant::now();
+         // Work the quad plan out before damage: when it covers the frame (all fills, no text/clips/effects), the
+         // damage and layer bookkeeping takes the cheap one-layer path and the draw step reuses this plan.
++        // Hybrid выгоден, только пока rejected-ранов мало: каждый rejected-ран реплеится в paint
++        // (~240 мкс), и на habr-ленте 70–90 таких ранов давали ~22 мс/кадр (8–11 fps). При большом их
++        // числе отдаём кадр старому пути (tiled replay), который на таких страницах быстрее.
+         self.quad_plan_for_frame = if libcompositing_rust::renderer_v2_enabled() {
+             libcompositing_rust::display_list::quad_plan::quad_plan_for(
+                 frame_inputs.visual_context_tree.as_ref(),
+                 display_list.storage(),
+             )
++            .filter(|plan| plan.rejected.len() <= HYBRID_MAX_REJECTED_RUNS)
+         } else {
+             None
+         };
+-- 
+2.53.0
+

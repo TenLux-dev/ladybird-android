@@ -1,0 +1,33 @@
+From 8cbdf983e57be6cc1cb551318ec183e6ef34a2f9 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 22:32:28 +1000
+Subject: [PATCH 174/215] =?UTF-8?q?release:=20bump=20version=20to=200.3.1?=
+ =?UTF-8?q?=20(versionCode=2025)=20=E2=80=94=20Home=20button,=20site=20per?=
+ =?UTF-8?q?missions,=20Secure=20DNS=20+=20kill-switch=20stub,=20sessions/d?=
+ =?UTF-8?q?iscard,=20downloads?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index d673619f14..e57ecca9ad 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 24
+-        versionName = "0.3.0"
++        versionCode = 25
++        versionName = "0.3.1"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+-- 
+2.53.0
+

@@ -1,0 +1,345 @@
+From f930942857a20929e5c97c8d909eea0e70a18612 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 07:57:10 +1000
+Subject: [PATCH 202/215] =?UTF-8?q?sandbox:=20W^X=20=E2=80=94=20refuse=20w?=
+ =?UTF-8?q?ritable+executable=20mappings;=20install=20WX=20filter=20for=20?=
+ =?UTF-8?q?Compositor=20on=20Android=20(off=20flag=20sandbox-compositor-wx?=
+ =?UTF-8?q?-off.flag),=20WebContent=20loses=20pkey=5Fmprotect=20allow;=20d?=
+ =?UTF-8?q?esktop=20unchanged=20(sandbox-wx-151)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Libraries/LibSandbox/Seccomp.cpp              | 134 ++++++++++++++++++
+ Libraries/LibSandbox/Seccomp.h                |   6 +
+ Services/Compositor/CMakeLists.txt            |   3 +
+ Services/Compositor/SandboxAndroid.cpp        |   8 +-
+ Services/Compositor/SandboxLinux.cpp          |   7 +
+ Services/RendererSandboxAndroid.cpp           |  10 +-
+ Services/VideoDecoderServer/SandboxLinux.cpp  |   6 +
+ UI/Android/src/main/cpp/CompositorService.cpp |  11 ++
+ 8 files changed, 179 insertions(+), 6 deletions(-)
+
+diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
+index 9260f60f1c..f6cb4d6daa 100644
+--- a/Libraries/LibSandbox/Seccomp.cpp
++++ b/Libraries/LibSandbox/Seccomp.cpp
+@@ -17,6 +17,7 @@
+ #include <errno.h>
+ #include <linux/audit.h>
+ #include <linux/netlink.h>
++#include <linux/personality.h>
+ #include <linux/sched.h>
+ #include <linux/seccomp.h>
+ #include <linux/sockios.h>
+@@ -2765,6 +2766,44 @@ void SeccompPolicy::allow_writable_executable_memory_mappings()
+     append(SECCOMP_LOAD_SYSCALL_NR);
+ }
+ 
++// Refuses memory that is writable and executable at once with the error that SELinux gives for it, where a policy would
++// otherwise end the process. A library that can do without it, such as a GPU driver that would only start WebGL with it,
++// then fails the one thing that wanted it.
++void SeccompPolicy::refuse_writable_executable_memory_mappings()
++{
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mmap, 0, 5));
++    append(SECCOMP_LOAD_ARGUMENT(2));
++    append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC));
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1));
++    append(SECCOMP_ERRNO(EACCES));
++    append(SECCOMP_LOAD_SYSCALL_NR);
++
++#ifdef __NR_mmap2
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mmap2, 0, 5));
++    append(SECCOMP_LOAD_ARGUMENT(2));
++    append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC));
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1));
++    append(SECCOMP_ERRNO(EACCES));
++    append(SECCOMP_LOAD_SYSCALL_NR);
++#endif
++
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mprotect, 0, 5));
++    append(SECCOMP_LOAD_ARGUMENT(2));
++    append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC));
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1));
++    append(SECCOMP_ERRNO(EACCES));
++    append(SECCOMP_LOAD_SYSCALL_NR);
++
++#ifdef __NR_pkey_mprotect
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_pkey_mprotect, 0, 5));
++    append(SECCOMP_LOAD_ARGUMENT(2));
++    append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC));
++    append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1));
++    append(SECCOMP_ERRNO(EACCES));
++    append(SECCOMP_LOAD_SYSCALL_NR);
++#endif
++}
++
+ // Memory protection keys, for JIT code whose pages are writable and executable
+ // but which no thread may write unless it enables writes to the key's pages
+ // in its own register. Only pages with a key may be writable and executable.
+@@ -3228,6 +3267,101 @@ ErrorOr<void> SeccompPolicy::install()
+     return {};
+ }
+ 
++// A W^X-only filter for a helper whose full sandbox is not available: every system call is allowed except the ones
++// that would make memory writable and executable at once. A refused mapping gets EACCES, as SELinux gives, rather
++// than a trap that ends the process.
++ErrorOr<void> install_wx_filter()
++{
++    TRY(install_no_new_privileges());
++    TRY(install_sigsys_handler());
++
++    Vector<sock_filter> filter;
++
++    // mmap() and mmap2() with PROT_WRITE|PROT_EXEC.
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mmap, 0, 5)));
++    TRY(filter.try_append(SECCOMP_LOAD_ARGUMENT(2)));
++    TRY(filter.try_append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC)));
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1)));
++    TRY(filter.try_append(SECCOMP_ERRNO(EACCES)));
++    TRY(filter.try_append(SECCOMP_LOAD_SYSCALL_NR));
++
++#ifdef __NR_mmap2
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mmap2, 0, 5)));
++    TRY(filter.try_append(SECCOMP_LOAD_ARGUMENT(2)));
++    TRY(filter.try_append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC)));
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1)));
++    TRY(filter.try_append(SECCOMP_ERRNO(EACCES)));
++    TRY(filter.try_append(SECCOMP_LOAD_SYSCALL_NR));
++#endif
++
++    // mprotect() with PROT_WRITE|PROT_EXEC. Changing a mapping from writable to read+execute stays allowed.
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_mprotect, 0, 5)));
++    TRY(filter.try_append(SECCOMP_LOAD_ARGUMENT(2)));
++    TRY(filter.try_append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC)));
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1)));
++    TRY(filter.try_append(SECCOMP_ERRNO(EACCES)));
++    TRY(filter.try_append(SECCOMP_LOAD_SYSCALL_NR));
++
++#ifdef __NR_pkey_mprotect
++    // Without allow_memory_protection_keys(), pkey_mprotect() cannot make pages executable either. Refuse its
++    // writable+executable case explicitly so a driver that asks for one gets EACCES instead of a fatal trap.
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_pkey_mprotect, 0, 5)));
++    TRY(filter.try_append(SECCOMP_LOAD_ARGUMENT(2)));
++    TRY(filter.try_append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, PROT_WRITE | PROT_EXEC)));
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, PROT_WRITE | PROT_EXEC, 0, 1)));
++    TRY(filter.try_append(SECCOMP_ERRNO(EACCES)));
++    TRY(filter.try_append(SECCOMP_LOAD_SYSCALL_NR));
++#endif
++
++    // System V shared memory is not needed here, and shmat() with SHM_EXEC would map it executable without going
++    // through the checks above. Refuse it like the full policies do.
++    static constexpr Array system_v_ipc_syscalls {
++#ifdef __NR_shmget
++        __NR_shmget,
++#endif
++#ifdef __NR_shmat
++        __NR_shmat,
++#endif
++#ifdef __NR_shmdt
++        __NR_shmdt,
++#endif
++#ifdef __NR_shmctl
++        __NR_shmctl,
++#endif
++    };
++    for (auto syscall_number : system_v_ipc_syscalls) {
++        TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, static_cast<u32>(syscall_number), 0, 1)));
++        TRY(filter.try_append(SECCOMP_ERRNO(EPERM)));
++    }
++
++#ifdef __NR_personality
++    // READ_IMPLIES_EXEC would make a writable mapping executable behind the protection checks above.
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_personality, 0, 5)));
++    TRY(filter.try_append(SECCOMP_LOAD_ARGUMENT(0)));
++    TRY(filter.try_append(BPF_STMT(BPF_ALU | BPF_AND | BPF_K, READ_IMPLIES_EXEC)));
++    TRY(filter.try_append(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0)));
++    TRY(filter.try_append(SECCOMP_ERRNO(EPERM)));
++    TRY(filter.try_append(SECCOMP_LOAD_SYSCALL_NR));
++#endif
++
++    TRY(filter.try_append(SECCOMP_ALLOW));
++
++    sock_fprog program {
++        .len = static_cast<unsigned short>(filter.size()),
++        .filter = filter.data(),
++    };
++
++#ifdef __NR_seccomp
++    if (syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program) < 0)
++        return Error::from_syscall("seccomp(SECCOMP_SET_MODE_FILTER)"sv, errno);
++#else
++    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) < 0)
++        return Error::from_syscall("prctl(PR_SET_SECCOMP)"sv, errno);
++#endif
++
++    return {};
++}
++
+ namespace Detail {
+ 
+ // Every architecture numbers the system calls from 424 on alike, so these hold even where the headers predate them.
+diff --git a/Libraries/LibSandbox/Seccomp.h b/Libraries/LibSandbox/Seccomp.h
+index 6ca401b4f8..5c738db3cb 100644
+--- a/Libraries/LibSandbox/Seccomp.h
++++ b/Libraries/LibSandbox/Seccomp.h
+@@ -36,6 +36,7 @@ public:
+     void allow_memory_without_executable_mappings();
+     void allow_executable_memory_mappings();
+     void allow_writable_executable_memory_mappings();
++    void refuse_writable_executable_memory_mappings();
+     void allow_memory_protection_keys();
+     void allow_threads();
+     void allow_signals();
+@@ -62,4 +63,9 @@ private:
+     bool m_emulates_tkill { false };
+ };
+ 
++// Installs a filter that refuses mappings which are writable and executable at once with EACCES, and allows every
++// other system call. It is a W^X-only filter for a process whose full sandbox is not available yet: it cannot map
++// memory as writable and executable, while everything else it does keeps working.
++[[nodiscard]] ErrorOr<void> install_wx_filter();
++
+ }
+diff --git a/Services/Compositor/CMakeLists.txt b/Services/Compositor/CMakeLists.txt
+index e4706a95e4..b67a4d129f 100644
+--- a/Services/Compositor/CMakeLists.txt
++++ b/Services/Compositor/CMakeLists.txt
+@@ -89,6 +89,9 @@ if (ANDROID)
+     # Vsync-планировщик на AChoreographer крутит собственный ALooper-поток (LibThreading::Thread).
+     target_link_libraries(compositorservice PRIVATE LibThreading)
+ 
++    # W^X seccomp-фильтр рисующего процесса: SandboxAndroid.cpp зовёт Sandbox::install_wx_filter().
++    target_link_libraries(compositorservice PRIVATE LibSandbox)
++
+     # GPU-путь на Vulkan: Skia Ganesh поверх собственного VkDevice и общий с ним аллокатор.
+     # Флаг-файл внутри прототипа не даёт тратить GPU-время на обычном старте.
+     target_sources(compositorservice PRIVATE SkiaVulkanTest.cpp SkiaVulkanMemoryAllocator.cpp
+diff --git a/Services/Compositor/SandboxAndroid.cpp b/Services/Compositor/SandboxAndroid.cpp
+index ce68ab52d2..cf3e9e7206 100644
+--- a/Services/Compositor/SandboxAndroid.cpp
++++ b/Services/Compositor/SandboxAndroid.cpp
+@@ -5,9 +5,11 @@
+  */
+ 
+ #include <Compositor/Sandbox.h>
++#include <LibSandbox/Seccomp.h>
+ 
+-// Android: сервисы запускаются внутри APK-процесса через JNI; песочница процессов
+-// (seccomp/landlock) недоступна и не нужна — заглушки вместо SandboxLinux.cpp.
++// Android: полноценная песочница (Landlock/file broker + seccomp-allowlist, как в SandboxLinux.cpp) для
++// in-APK helper пока недоступна. Вместо неё ставим W^X-only seccomp-фильтр: рисующий процесс не может
++// создать отображение, одновременно записываемое и исполняемое; остальные системные вызовы разрешены.
+ namespace Compositor {
+ 
+ ErrorOr<void> restrict_filesystem(StringView)
+@@ -17,7 +19,7 @@ ErrorOr<void> restrict_filesystem(StringView)
+ 
+ ErrorOr<void> apply_sandbox(StringView, StringView, StringView)
+ {
+-    return {};
++    return Sandbox::install_wx_filter();
+ }
+ 
+ }
+diff --git a/Services/Compositor/SandboxLinux.cpp b/Services/Compositor/SandboxLinux.cpp
+index c92ac20a51..d2bc93fe67 100644
+--- a/Services/Compositor/SandboxLinux.cpp
++++ b/Services/Compositor/SandboxLinux.cpp
+@@ -49,9 +49,16 @@ ErrorOr<void> apply_sandbox(StringView, StringView, StringView)
+     policy.allow_gpu_device_operations();
+     policy.allow_common_runtime();
+     policy.allow_executable_memory_mappings();
++#if defined(AK_OS_ANDROID)
++    // Memory that is writable and executable at once would make code that got into the Compositor easy to run. Android's
++    // GPU drivers compile shaders into the GPU's own memory and need none, but one that asked for it, maybe only to start
++    // WebGL, gets an error rather than ending the process, which would come back with every page that uses the GPU.
++    policy.refuse_writable_executable_memory_mappings();
++#else
+     // Some GPU drivers allocate writable executable code heaps lazily after
+     // context creation, including while handling WebGL commands.
+     policy.allow_writable_executable_memory_mappings();
++#endif
+     TRY(policy.install());
+ 
+     return {};
+diff --git a/Services/RendererSandboxAndroid.cpp b/Services/RendererSandboxAndroid.cpp
+index 51a25103fe..a2bdba165f 100644
+--- a/Services/RendererSandboxAndroid.cpp
++++ b/Services/RendererSandboxAndroid.cpp
+@@ -5,8 +5,8 @@
+  */
+ 
+ // Android: 0.3 sandbox, первый шаг — seccomp-фильтр для WebContent-процесса (без Landlock/file broker:
+-// Android-процессы пока читают ресурсы по путям). Устанавливается по флагу
+-// files/sandbox-webcontent.flag (см. WebContentService.cpp), по умолчанию выключено.
++// Android-процессы пока читают ресурсы по путям). Устанавливается по умолчанию; выключается файлом
++// files/sandbox-webcontent-off.flag (см. WebContentService.cpp).
+ // Политика — консервативное подмножество десктопной RendererSandboxLinux: сеть не нужна
+ // (RequestServer-транспорт приходит по IPC). GPU-драйверы (Vulkan/GLES/gralloc) работают через
+ // ioctl: allow_gpu_device_operations() открывает тип-поле запроса (DRM/DMA-BUF/sync + Android 0xaa).
+@@ -35,8 +35,12 @@ ErrorOr<void> apply_sandbox(StringView)
+     policy.allow_clocks();
+     policy.allow_prctl();
+     policy.allow_process_metadata();
+-    policy.allow_memory_protection_keys();
++    // Android does not build LibJS's JIT (ENABLE_JS_JIT is OFF), and its protection-key path is Linux/glibc x86-64
++    // only. pkey_mprotect() could make pages writable and executable under a key, so do not allow it here; the
++    // WebAssembly JIT uses the W^X mmap()/mprotect() path below.
+     policy.allow_executable_memory_mappings();
++    // Refuse writable+executable mappings with EACCES instead of ending the process, if a GPU driver asks for them.
++    policy.refuse_writable_executable_memory_mappings();
+     // Android WebContent renders with Vulkan/GLES/gralloc: the GPU driver speaks ioctl. The GPU group
+     // allows the DRM/DMA-BUF/sync/udmabuf/NVIDIA type field and Android type 0xaa (0xc020aa00 seen in
+     // logcat) plus the 0xc0-0xc3 families; command numbers stay the driver's responsibility.
+diff --git a/Services/VideoDecoderServer/SandboxLinux.cpp b/Services/VideoDecoderServer/SandboxLinux.cpp
+index 475a05270c..6674baabef 100644
+--- a/Services/VideoDecoderServer/SandboxLinux.cpp
++++ b/Services/VideoDecoderServer/SandboxLinux.cpp
+@@ -47,7 +47,13 @@ ErrorOr<void> apply_sandbox(StringView)
+     policy.allow_filesystem_writes();
+     policy.allow_gpu_device_operations();
+     policy.allow_executable_memory_mappings();
++#if defined(AK_OS_ANDROID)
++    // Android's hardware decoders hand frames to the system codec service, which compiles shaders into the GPU's own
++    // memory and needs no writable executable pages here. Refuse them with EACCES instead of ending the process.
++    policy.refuse_writable_executable_memory_mappings();
++#else
+     policy.allow_writable_executable_memory_mappings();
++#endif
+     TRY(policy.install());
+ 
+     return {};
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index a0623dc05a..70387c5b9d 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -12,6 +12,7 @@
+ #include <AK/Time.h>
+ #include <jni.h>
+ #include <Compositor/ConnectionFromClient.h>
++#include <Compositor/Sandbox.h>
+ #include <LibCore/EventLoop.h>
+ #include <Compositor/SkiaBackendContext.h>
+ #include <Compositor/AndroidHardwareBufferSurface.h>
+@@ -31,6 +32,16 @@
+ 
+ ErrorOr<int> service_main(int ipc_socket)
+ {
++    // Android: полноценная seccomp/Landlock-песочница Compositor пока не подключена. Как минимум запрещаем
++    // W+X-маппинги: GPU-драйвер или рисующий процесс, попросивший такую память, получит EACCES, а не
++    // неограниченный RWX. Аварийный выключатель для отладки на устройстве — files/sandbox-compositor-wx-off.flag.
++    if (!FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/sandbox-compositor-wx-off.flag"sv)) {
++        if (auto result = Compositor::apply_sandbox(""sv, ""sv, ""sv); result.is_error())
++            warnln("SANDBOX-WX: apply_sandbox failed: {}", result.error());
++        else
++            warnln("SANDBOX-WX: writable+executable memory refused");
++    }
++
+     auto& event_loop = Core::EventLoop::initialize_for_current_thread();
+ 
+     // Прототип GPU-рендера (этап 2): запускается только по флаг-файлу, ошибки не фатальны.
+-- 
+2.53.0
+

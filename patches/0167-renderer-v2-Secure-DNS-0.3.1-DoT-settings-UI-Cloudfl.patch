@@ -1,0 +1,623 @@
+From 6e927ba28114d7e1259937af48c98a32e899ea76 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 21:28:23 +1000
+Subject: [PATCH 167/215] =?UTF-8?q?renderer=20v2:=20Secure=20DNS=200.3.1?=
+ =?UTF-8?q?=20=E2=80=94=20DoT=20settings=20UI=20(Cloudflare/Google/Quad9/c?=
+ =?UTF-8?q?ustom),=20kill-switch=20(default),=20optional=20system-DNS=20fa?=
+ =?UTF-8?q?llback=20(Settings=20dnsFallbackToSystem=20+=20RequestServer=20?=
+ =?UTF-8?q?retry),=20restart=20prompt=20(dns-123)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Libraries/LibWebView/HelperProcess.cpp        |   2 +
+ Libraries/LibWebView/Settings.cpp             |   8 +-
+ Libraries/LibWebView/Settings.h               |   5 +
+ .../RequestServer/RequestServerControl.ipc    |   2 +
+ Services/RequestServer/Rust/src/client.rs     |   4 +-
+ Services/RequestServer/Rust/src/request.rs    |   9 +-
+ Services/RequestServer/Rust/src/server.rs     |  48 +++++-
+ .../tech/tenlux/ladybird/EngineSettings.kt    |  71 ++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  19 +-
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 162 ++++++++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  18 ++
+ UI/Android/src/main/res/values/strings.xml    |  18 ++
+ 12 files changed, 352 insertions(+), 14 deletions(-)
+
+diff --git a/Libraries/LibWebView/HelperProcess.cpp b/Libraries/LibWebView/HelperProcess.cpp
+index 3a30faa948..8993b96355 100644
+--- a/Libraries/LibWebView/HelperProcess.cpp
++++ b/Libraries/LibWebView/HelperProcess.cpp
+@@ -611,6 +611,8 @@ ErrorOr<NonnullRefPtr<WebView::CompositorClient>> launch_compositor_process(Byte
+ 
+ void apply_dns_settings(Requests::RequestControlClient& client)
+ {
++    // 0.3.1: sent in every mode; only the custom server path consults it.
++    client.async_set_dns_fallback_to_system(Application::settings().dns_fallback_to_system());
+     Application::settings().dns_settings().visit(
+         [&](SystemDNS) {
+             client.async_set_use_system_dns();
+diff --git a/Libraries/LibWebView/Settings.cpp b/Libraries/LibWebView/Settings.cpp
+index 076bbc8996..950706ea7e 100644
+--- a/Libraries/LibWebView/Settings.cpp
++++ b/Libraries/LibWebView/Settings.cpp
+@@ -110,6 +110,8 @@ static constexpr auto CONTENT_BLOCKER_NAME_KEY = "name"sv;
+ static constexpr auto CONTENT_BLOCKER_ENABLED_KEY = "enabled"sv;
+ 
+ static constexpr auto DNS_SETTINGS_KEY = "dnsSettings"sv;
++// 0.3.1: top-level on purpose; see Settings.h.
++static constexpr auto DNS_FALLBACK_TO_SYSTEM_KEY = "dnsFallbackToSystem"sv;
+ 
+ static constexpr auto CONFIG_VARIABLES_KEY = "configVariables"sv;
+ 
+@@ -621,6 +623,9 @@ void Settings::load_from_json(JsonValue const& json_value)
+     if (auto dns_settings = json.get(DNS_SETTINGS_KEY); dns_settings.has_value())
+         m_dns_settings = parse_dns_settings(*dns_settings);
+ 
++    if (auto fallback_to_system = json.get_bool(DNS_FALLBACK_TO_SYSTEM_KEY); fallback_to_system.has_value())
++        m_dns_fallback_to_system = *fallback_to_system;
++
+     if (auto config_variables = json.get_object(CONFIG_VARIABLES_KEY); config_variables.has_value()) {
+         for (auto const& variable : config_variable_definitions()) {
+             if (auto value = config_variables->get(variable.name); value.has_value()) {
+@@ -670,7 +675,7 @@ void Settings::replace_with_json(JsonValue const& json, PersistChange persist_ch
+     auto autoplay_settings_changed = changed(AUTOPLAY_KEY);
+     auto global_privacy_control_changed = changed(GLOBAL_PRIVACY_CONTROL_KEY);
+     auto crash_report_sending_changed = changed(CRASH_REPORT_SENDING_KEY);
+-    auto dns_settings_changed = changed(DNS_SETTINGS_KEY);
++    auto dns_settings_changed = changed(DNS_SETTINGS_KEY) || changed(DNS_FALLBACK_TO_SYSTEM_KEY);
+     auto background_networking_settings_changed = changed(BACKGROUND_NETWORKING_KEY);
+     auto content_blocker_settings_changed = changed(CONTENT_BLOCKERS_KEY);
+ 
+@@ -1049,6 +1054,7 @@ JsonValue Settings::serialize_json() const
+     }
+ 
+     settings.set(DNS_SETTINGS_KEY, move(dns_settings));
++    settings.set(DNS_FALLBACK_TO_SYSTEM_KEY, m_dns_fallback_to_system);
+ 
+     JsonObject config_variables;
+     for (auto const& variable : config_variable_definitions())
+diff --git a/Libraries/LibWebView/Settings.h b/Libraries/LibWebView/Settings.h
+index 6f52a4b504..de68a13ba6 100644
+--- a/Libraries/LibWebView/Settings.h
++++ b/Libraries/LibWebView/Settings.h
+@@ -265,6 +265,10 @@ struct WEBVIEW_API SettingsData {
+     String m_custom_content_blocker_filters;
+ 
+     DNSSettings m_dns_settings { SystemDNS() };
++    // 0.3.1: when a custom DNS server fails, retry the lookup with the system resolver. Off by default: a failed
++    // custom server is then final (kill-switch). Stored at the top level of Settings.json as "dnsFallbackToSystem",
++    // because serialize_json() rebuilds the dnsSettings object from m_dns_settings and would drop unknown members.
++    bool m_dns_fallback_to_system { false };
+ 
+     Array<JsonValue, static_cast<size_t>(ConfigVariableID::Count)> m_config_variables {};
+ };
+@@ -399,6 +403,7 @@ public:
+     static DNSSettings parse_dns_settings(JsonValue const&);
+     DNSSettings const& dns_settings() const { return m_dns_settings; }
+     void set_dns_settings(DNSSettings const&, bool override_by_command_line = false);
++    bool dns_fallback_to_system() const { return m_dns_fallback_to_system; }
+ 
+     JsonValue const& config_variable(ConfigVariableID) const;
+     bool config_variable_as_bool(ConfigVariableID) const;
+diff --git a/Services/RequestServer/RequestServerControl.ipc b/Services/RequestServer/RequestServerControl.ipc
+index b10a796021..9349ae40fe 100644
+--- a/Services/RequestServer/RequestServerControl.ipc
++++ b/Services/RequestServer/RequestServerControl.ipc
+@@ -32,6 +32,8 @@ endpoint RequestServerControl
+     // use_tls: enable DNS over TLS
+     set_dns_server(ByteString host_or_address, u16 port, bool use_tls, bool validate_dnssec_locally) =|
+     set_use_system_dns() =|
++    // 0.3.1: when a lookup through the configured DNS server fails, retry it with the system resolver.
++    set_dns_fallback_to_system(bool enabled) =|
+ 
+     set_proxy_configuration(HTTP::ProxyConfiguration proxy_configuration) =|
+ 
+diff --git a/Services/RequestServer/Rust/src/client.rs b/Services/RequestServer/Rust/src/client.rs
+index 7a712506bf..31bab68bb6 100644
+--- a/Services/RequestServer/Rust/src/client.rs
++++ b/Services/RequestServer/Rust/src/client.rs
+@@ -322,7 +322,7 @@ impl Client {
+             if !proxy.as_ref().is_some_and(Proxy::resolves_hostnames) {
+                 let resolver = client.resolver.clone();
+                 drop(client);
+-                let result = resolver.lookup(&host, server.lookup_options()).await;
++                let result = server.lookup(&resolver, &host, server.lookup_options()).await;
+                 let Some(client) = this.upgrade() else {
+                     return;
+                 };
+@@ -487,7 +487,7 @@ impl Client {
+         // Resolve through our own resolver rather than letting curl do it, so the fetch honors the same DNS
+         // configuration as every other request this process makes.
+         let resolver = this.upgrade()?.resolver.clone();
+-        let result = match resolver.lookup(&host, server.lookup_options()).await {
++        let result = match server.lookup(&resolver, &host, server.lookup_options()).await {
+             Ok(result) => result,
+             Err(error) => {
+                 if REQUESTSERVER_DEBUG {
+diff --git a/Services/RequestServer/Rust/src/request.rs b/Services/RequestServer/Rust/src/request.rs
+index 2e059252a4..84338a7193 100644
+--- a/Services/RequestServer/Rust/src/request.rs
++++ b/Services/RequestServer/Rust/src/request.rs
+@@ -2522,10 +2522,15 @@ impl Request {
+ 
+         // Use our resolver so alternatives receive the same DNSSEC validation as the origin.
+         let host = self.connect_host().to_owned();
+-        let (this, resolver, options) = (self.this.clone(), self.resolver.clone(), self.server.lookup_options());
++        let (this, server, resolver, options) = (
++            self.this.clone(),
++            self.server.clone(),
++            self.resolver.clone(),
++            self.server.lookup_options(),
++        );
+         self.mark_lifecycle_event(LifecycleEvent::DnsStarted);
+         tokio::task::spawn_local(async move {
+-            let result = resolver.lookup(&host, options).await;
++            let result = server.lookup(&resolver, &host, options).await;
+             let Some(this) = this.upgrade() else {
+                 return;
+             };
+diff --git a/Services/RequestServer/Rust/src/server.rs b/Services/RequestServer/Rust/src/server.rs
+index 316791ae54..f62116b374 100644
+--- a/Services/RequestServer/Rust/src/server.rs
++++ b/Services/RequestServer/Rust/src/server.rs
+@@ -15,7 +15,7 @@ use std::net::IpAddr;
+ use std::rc::{Rc, Weak};
+ use std::sync::Arc;
+ 
+-use libdns_rust::resolver::LookupOptions;
++use libdns_rust::resolver::{LookupOptions, LookupResult};
+ use libhttp_rust::disk_cache::DiskCache;
+ use libhttp_rust::header::Header;
+ use libhttp_rust::http::{is_forbidden_method, is_header_name, is_header_value, is_method};
+@@ -199,6 +199,8 @@ pub struct Server {
+     private_client_count: Cell<usize>,
+ 
+     dns_settings: RefCell<DnsSettings>,
++    /// 0.3.1: retry a failed lookup through the configured DNS server with the system resolver. Off by default.
++    dns_fallback_to_system: Cell<bool>,
+     /// The resolvers that clients share. Private clients have their own, so that what they looked up is forgotten once
+     /// the last of them is gone.
+     default_resolver: RefCell<Weak<Resolver>>,
+@@ -641,6 +643,9 @@ impl Server {
+                 self.dns_settings.borrow_mut().server_hostname = None;
+                 self.reset_resolvers();
+             }
++            Message::SetDnsFallbackToSystem(message) => {
++                self.dns_fallback_to_system.set(message.enabled);
++            }
+             Message::ResolvedHostWithSystemResolver(resolved) => {
+                 let Some(resolution) = self.system_resolutions.borrow_mut().remove(&resolved.resolution_id) else {
+                     // The answer to a canceled lookup still arrives, and is dropped.
+@@ -848,14 +853,14 @@ impl Server {
+                 let is_proxied = !self.proxy_configuration.borrow().is_empty();
+                 // NB: The task holds the client weakly, so that a slow lookup does not keep a disconnected client and
+                 //     its multi handles alive.
+-                let (client, resolver) = (Rc::downgrade(&client), client.resolver.clone());
++                let (client, resolver, server) = (Rc::downgrade(&client), client.resolver.clone(), self.clone());
+                 tokio::task::spawn_local(async move {
+                     let host = String::from_utf8(request.host.0)
+                         .ok()
+                         .filter(|host| !is_proxied && !host.is_empty() && host.len() <= 253);
+                     let addresses = match host {
+-                        Some(host) => resolver
+-                            .lookup(&host, options)
++                        Some(host) => server
++                            .lookup(&resolver, &host, options)
+                             .await
+                             .map(|result| result.addresses())
+                             .unwrap_or_default(),
+@@ -1379,6 +1384,40 @@ impl Server {
+         }
+     }
+ 
++    /// 0.3.1: looks the name up with the resolver that honours the DNS settings. When the user configured a custom DNS
++    /// server and enabled the fallback, a failed lookup is retried with the system resolver. Without the fallback a
++    /// failed custom lookup is final — the kill-switch. System DNS mode never retries: it already uses the system.
++    pub async fn lookup(
++        self: &Rc<Self>,
++        resolver: &Rc<Resolver>,
++        host: &str,
++        options: LookupOptions,
++    ) -> Result<Arc<LookupResult>, String> {
++        let result = resolver.lookup(host, options).await;
++        if matches!(&result, Ok(result) if result.has_addresses())
++            || !self.uses_configured_dns_server()
++            || !self.dns_fallback_to_system.get()
++        {
++            return result;
++        }
++
++        ak::warnln!(
++            "RequestServer: DNS lookup for '{host}' failed with the configured DNS server, retrying with the system resolver"
++        );
++        // A fresh resolver with no configured server uses the system resolver, and keeps no cache that would outlive
++        // this lookup (so a private session's fallback lookup does not leak into another client).
++        let system_resolver = Resolver::new(self, &DnsSettings::default());
++        system_resolver
++            .lookup(
++                host,
++                LookupOptions {
++                    validate_dnssec_locally: false,
++                    ..options
++                },
++            )
++            .await
++    }
++
+     fn resolver_for(self: &Rc<Self>, is_private: bool) -> Rc<Resolver> {
+         let shared_resolver = if is_private {
+             &self.private_resolver
+@@ -1495,6 +1534,7 @@ pub async fn run(control: Transport, options: Options) {
+         alternative_services: RefCell::default(),
+         private_client_count: Cell::new(0),
+         dns_settings: RefCell::new(dns_settings),
++        dns_fallback_to_system: Cell::new(false),
+         default_resolver: RefCell::default(),
+         private_resolver: RefCell::default(),
+         system_resolutions: RefCell::default(),
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
+index 5e3caef17c..46b7208624 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
+@@ -18,6 +18,19 @@ object EngineSettings {
+     const val AUTOPLAY_ALLOW = "allow-audio-and-video"
+     const val AUTOPLAY_BLOCK_ALL = "block-audio-and-video"
+ 
++    // 0.3.1: Secure DNS. Ключи те же, что читает LibWebView::Settings (Libraries/LibWebView/Settings.cpp).
++    const val DNS_MODE_SYSTEM = "system"
++    const val DNS_MODE_CUSTOM = "custom"
++    const val DNS_TYPE_TLS = "tls"
++    const val DNS_DEFAULT_PORT = 853
++    const val DNS_CLOUDFLARE = "1.1.1.1"
++    const val DNS_GOOGLE = "dns.google"
++    const val DNS_QUAD9 = "9.9.9.9"
++    private const val KEY_DNS_SETTINGS = "dnsSettings"
++    // Top-level, а не внутри dnsSettings: движок перезаписывает объект dnsSettings из DNSSettings при каждом
++    // persist_settings() и потерял бы незнакомое поле.
++    private const val KEY_DNS_FALLBACK = "dnsFallbackToSystem"
++
+     private fun settingsFile(context: Context): File =
+         File(context.getExternalFilesDir(null)!!, "config/Ladybird/Settings.json")
+ 
+@@ -73,4 +86,62 @@ object EngineSettings {
+             root.put("autoplay", autoplay)
+         }
+     }
++
++    /** Текущие настройки DNS движка. По умолчанию (или при любом мусоре) — системный резолвер. */
++    data class DnsConfig(
++        val mode: String = EngineSettings.DNS_MODE_SYSTEM,
++        val server: String = "",
++        val port: Int = EngineSettings.DNS_DEFAULT_PORT,
++        val type: String = EngineSettings.DNS_TYPE_TLS,
++        val dnssec: Boolean = false,
++    ) {
++        val isCustom: Boolean get() = mode == EngineSettings.DNS_MODE_CUSTOM && server.isNotEmpty() && port in 1..65535
++    }
++
++    /** Читает dnsSettings: {"mode":"system"} либо {"mode":"custom","server":...,"port":...,"type":"tls"|"udp","dnssec":...}. */
++    fun dnsSettings(context: Context): DnsConfig {
++        val dns = read(context).optJSONObject(KEY_DNS_SETTINGS) ?: return DnsConfig()
++        if (dns.optString("mode", DNS_MODE_SYSTEM) != DNS_MODE_CUSTOM) return DnsConfig()
++        val server = dns.optString("server", "").trim()
++        val port = dns.optInt("port", DNS_DEFAULT_PORT)
++        if (server.isEmpty() || port !in 1..65535) return DnsConfig()
++        return DnsConfig(
++            mode = DNS_MODE_CUSTOM,
++            server = server,
++            port = port,
++            type = dns.optString("type", DNS_TYPE_TLS),
++            dnssec = dns.optBoolean("dnssec", false),
++        )
++    }
++
++    /** Custom DNS: DNS over TLS (порт 853 по умолчанию), DNSSEC локально всегда выключен. */
++    fun setCustomDns(context: Context, server: String, port: Int = DNS_DEFAULT_PORT) {
++        mutate(context) { root ->
++            val dns = JSONObject()
++            dns.put("mode", DNS_MODE_CUSTOM)
++            dns.put("server", server)
++            dns.put("port", port)
++            dns.put("type", DNS_TYPE_TLS)
++            dns.put("dnssec", false)
++            root.put(KEY_DNS_SETTINGS, dns)
++        }
++    }
++
++    /** Выкл в UI: движок резолвит имена системным резолвером. */
++    fun setSystemDns(context: Context) {
++        mutate(context) { root ->
++            root.put(KEY_DNS_SETTINGS, JSONObject().put("mode", DNS_MODE_SYSTEM))
++        }
++    }
++
++    /**
++     * Fallback на системный DNS, если настроенный сервер не ответил. По умолчанию false — это kill-switch:
++     * при недоступном custom-сервере сайты не открываются. Читает Rust RequestServer (server.rs::lookup).
++     */
++    fun isDnsFallbackEnabled(context: Context): Boolean =
++        read(context).optBoolean(KEY_DNS_FALLBACK, false)
++
++    fun setDnsFallbackEnabled(context: Context, enabled: Boolean) {
++        mutate(context) { root -> root.put(KEY_DNS_FALLBACK, enabled) }
++    }
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index e07c0834e2..2d8a8ce40b 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -2799,11 +2799,7 @@ class LadybirdActivity : AppCompatActivity() {
+         if (autoRestartStarted) return
+         autoRestartStarted = true
+         saveSession()
+-        val intent = Intent(this, LadybirdActivity::class.java).apply {
+-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+-        }
+-        startActivity(intent)
+-        android.os.Process.killProcess(android.os.Process.myPid())
++        restartCurrentProcess(this)
+     }
+ 
+     /** Полноэкранный режим видео: скрываем панель браузера и системные бары. */
+@@ -3645,5 +3641,18 @@ class LadybirdActivity : AppCompatActivity() {
+         init {
+             System.loadLibrary("Ladybird")
+         }
++
++        /**
++         * Полный перезапуск процесса: новая задача LadybirdActivity (вкладки восстановятся из сессии) и killProcess.
++         * Общий путь для restartBrowser() и для «Перезапустить сейчас» из настроек: пока открыт SettingsActivity,
++         * LadybirdActivity уже в onPause, поэтому сессия сохранена.
++         */
++        fun restartCurrentProcess(activity: android.app.Activity) {
++            val intent = Intent(activity, LadybirdActivity::class.java).apply {
++                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
++            }
++            activity.startActivity(intent)
++            android.os.Process.killProcess(android.os.Process.myPid())
++        }
+     }
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index e23ce6f5ba..10fad3784f 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -176,6 +176,23 @@ class SettingsActivity : Activity() {
+                 EngineSettings.setAutoplayPolicy(this, if (allow) EngineSettings.AUTOPLAY_ALLOW else EngineSettings.AUTOPLAY_BLOCK)
+             } },
+         )
++        // 0.3.1: Secure DNS (DNS over TLS) + fallback. Оба пишут в Settings.json, применяются после перезапуска.
++        body.addView(
++            row(
++                title = getString(R.string.settings_secure_dns),
++                subtitle = dnsSubtitle(),
++            ) { showSecureDnsSheet() },
++        )
++        body.addView(
++            row(
++                title = getString(R.string.settings_dns_fallback),
++                subtitle = if (EngineSettings.isDnsFallbackEnabled(this)) getString(R.string.settings_dns_fallback_on) else getString(R.string.settings_dns_fallback_off),
++            ) {
++                val enabled = !EngineSettings.isDnsFallbackEnabled(this)
++                EngineSettings.setDnsFallbackEnabled(this, enabled)
++                showDnsRestartPrompt(null)
++            },
++        )
+ 
+         body.addView(section(getString(R.string.settings_section_data)))
+         body.addView(
+@@ -632,6 +649,151 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
++    // ------------------------------------------------------------------
++    // 0.3.1: Secure DNS — выбор сервера (system / Cloudflare / Google / Quad9 / свой) и fallback
++    // ------------------------------------------------------------------
++
++    /** Подпись строки «Secure DNS»: «Выкл» для system, имя пресета либо «Свой сервер: host:port». */
++    private fun dnsSubtitle(): String {
++        val dns = EngineSettings.dnsSettings(this)
++        if (!dns.isCustom) return getString(R.string.settings_secure_dns_off)
++        if (dns.type == EngineSettings.DNS_TYPE_TLS && !dns.dnssec && dns.port == EngineSettings.DNS_DEFAULT_PORT) {
++            when (dns.server) {
++                EngineSettings.DNS_CLOUDFLARE -> return getString(R.string.settings_secure_dns_cloudflare)
++                EngineSettings.DNS_GOOGLE -> return getString(R.string.settings_secure_dns_google)
++                EngineSettings.DNS_QUAD9 -> return getString(R.string.settings_secure_dns_quad9)
++            }
++        }
++        return getString(R.string.settings_secure_dns_custom_sub, formatHostPort(dns.server, dns.port))
++    }
++
++    /** IPv6 в адресе сервера — в скобках, иначе host:port неоднозначен. */
++    private fun formatHostPort(host: String, port: Int): String =
++        if (host.contains(':')) "[$host]:$port" else "$host:$port"
++
++    private fun showSecureDnsSheet() {
++        val dns = EngineSettings.dnsSettings(this)
++        val preset = if (dns.type == EngineSettings.DNS_TYPE_TLS && !dns.dnssec && dns.port == EngineSettings.DNS_DEFAULT_PORT) dns.server else null
++        val custom = dns.isCustom && preset != EngineSettings.DNS_CLOUDFLARE && preset != EngineSettings.DNS_GOOGLE && preset != EngineSettings.DNS_QUAD9
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.settings_secure_dns),
++            listOf(
++                LucentDialogs.Item(getString(R.string.settings_secure_dns_off), checked = !dns.isCustom),
++                LucentDialogs.Item(getString(R.string.settings_secure_dns_cloudflare), checked = preset == EngineSettings.DNS_CLOUDFLARE),
++                LucentDialogs.Item(getString(R.string.settings_secure_dns_google), checked = preset == EngineSettings.DNS_GOOGLE),
++                LucentDialogs.Item(getString(R.string.settings_secure_dns_quad9), checked = preset == EngineSettings.DNS_QUAD9),
++                LucentDialogs.Item(
++                    getString(R.string.settings_secure_dns_custom),
++                    subtitle = if (custom) formatHostPort(dns.server, dns.port) else null,
++                    checked = custom,
++                ),
++            ),
++        ) { index ->
++            when (index) {
++                0 -> {
++                    EngineSettings.setSystemDns(this)
++                    showDnsRestartPrompt()
++                }
++                1 -> {
++                    EngineSettings.setCustomDns(this, EngineSettings.DNS_CLOUDFLARE)
++                    showDnsRestartPrompt()
++                }
++                2 -> {
++                    EngineSettings.setCustomDns(this, EngineSettings.DNS_GOOGLE)
++                    showDnsRestartPrompt()
++                }
++                3 -> {
++                    EngineSettings.setCustomDns(this, EngineSettings.DNS_QUAD9)
++                    showDnsRestartPrompt()
++                }
++                4 -> promptCustomDnsServer()
++            }
++        }
++    }
++
++    private fun promptCustomDnsServer() {
++        val current = EngineSettings.dnsSettings(this)
++        val initial = if (current.isCustom) {
++            formatHostPort(current.server, current.port)
++        } else {
++            formatHostPort(EngineSettings.DNS_CLOUDFLARE, EngineSettings.DNS_DEFAULT_PORT)
++        }
++        LucentDialogs.prompt(
++            this,
++            getString(R.string.settings_secure_dns_custom_title),
++            getString(R.string.settings_secure_dns_custom_message),
++            initial,
++        ) { value ->
++            if (value == null) {
++                rebuild()
++                return@prompt
++            }
++            val parsed = parseDnsServer(value)
++            if (parsed == null) {
++                android.widget.Toast.makeText(this, getString(R.string.settings_secure_dns_custom_invalid), android.widget.Toast.LENGTH_LONG).show()
++                promptCustomDnsServer()
++                return@prompt
++            }
++            EngineSettings.setCustomDns(this, parsed.first, parsed.second)
++            showDnsRestartPrompt()
++        }
++    }
++
++    /**
++     * Разбирает ввод «host», «host:port», «[ipv6]:port», «ipv6». Без порта — 853 (DNS over TLS).
++     * Возвращает null, если строка не похожа на адрес DNS-сервера.
++     */
++    private fun parseDnsServer(raw: String): Pair<String, Int>? {
++        val text = raw.trim()
++        if (text.isEmpty()) return null
++        var host = text
++        var port = EngineSettings.DNS_DEFAULT_PORT
++        if (text.startsWith("[")) {
++            val close = text.indexOf(']')
++            if (close <= 1) return null
++            host = text.substring(1, close)
++            val rest = text.substring(close + 1)
++            if (rest.isNotEmpty()) {
++                if (!rest.startsWith(":")) return null
++                port = rest.substring(1).toIntOrNull() ?: return null
++            }
++        } else {
++            val first = text.indexOf(':')
++            if (first > 0 && first == text.lastIndexOf(':')) {
++                host = text.substring(0, first)
++                port = text.substring(first + 1).toIntOrNull() ?: return null
++            }
++        }
++        if (host.isEmpty() || host.length > 253 || port !in 1..65535) return null
++        // Только буквы/цифры/точка/дефис/подчёркивание/двоеточие (IPv6): без схемы, пути и пробелов.
++        if (!host.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' || it == ':' }) return null
++        return host to port
++    }
++
++    /**
++     * После записи DNS-настройки: «Применится после перезапуска браузера» + «Перезапустить сейчас» / «Позже».
++     * summary — что именно выбрано (для строки-пояснения); null — не показывать.
++     */
++    private fun showDnsRestartPrompt(summary: String? = dnsSubtitle()) {
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.settings_dns_restart_title),
++            listOf(
++                LucentDialogs.Item(getString(R.string.settings_dns_restart_message), subtitle = summary),
++                LucentDialogs.Item(getString(R.string.settings_dns_restart_now), accent = true),
++                LucentDialogs.Item(getString(R.string.settings_dns_restart_later)),
++            ),
++            onDismiss = { rebuild() },
++        ) { index ->
++            when (index) {
++                // Сессия уже сохранена в LadybirdActivity.onPause, пока открыт экран настроек.
++                1 -> LadybirdActivity.restartCurrentProcess(this)
++                else -> rebuild()
++            }
++        }
++    }
++
+     private fun confirmClearVisits() {
+         LucentDialogs.confirm(
+             this,
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 456bdc9394..baecd8b758 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -318,6 +318,24 @@
+     <string name="settings_autoplay">Автозапуск видео и звука</string>
+     <string name="settings_autoplay_on">Разрешён</string>
+     <string name="settings_autoplay_off">Заблокирован</string>
++    <!-- 0.3.1: Secure DNS (DNS over TLS) -->
++    <string name="settings_secure_dns">Secure DNS</string>
++    <string name="settings_secure_dns_off">Выкл</string>
++    <string name="settings_secure_dns_cloudflare">Cloudflare 1.1.1.1</string>
++    <string name="settings_secure_dns_google">Google dns.google</string>
++    <string name="settings_secure_dns_quad9">Quad9 9.9.9.9</string>
++    <string name="settings_secure_dns_custom">Свой сервер…</string>
++    <string name="settings_secure_dns_custom_sub">Свой сервер: %1$s</string>
++    <string name="settings_secure_dns_custom_title">Свой DNS-сервер</string>
++    <string name="settings_secure_dns_custom_message">Введите сервер и порт в виде host:port. Используется DNS over TLS, порт по умолчанию — 853.</string>
++    <string name="settings_secure_dns_custom_invalid">Укажите сервер как host:port, например 1.1.1.1:853</string>
++    <string name="settings_dns_fallback">Fallback на системный DNS, если сервер недоступен</string>
++    <string name="settings_dns_fallback_on">Включён</string>
++    <string name="settings_dns_fallback_off">Выключен (kill-switch)</string>
++    <string name="settings_dns_restart_title">Перезапуск браузера</string>
++    <string name="settings_dns_restart_message">Применится после перезапуска браузера</string>
++    <string name="settings_dns_restart_now">Перезапустить сейчас</string>
++    <string name="settings_dns_restart_later">Позже</string>
+     <!-- 114: foreground service «Браузер работает» -->
+     <string name="fg_keepalive_channel">Работа браузера в фоне</string>
+     <string name="fg_keepalive_title">Браузер работает</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index c36ef1dbac..403a8a38e7 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -333,6 +333,24 @@
+     <string name="settings_autoplay">Autoplay video and sound</string>
+     <string name="settings_autoplay_on">Allowed</string>
+     <string name="settings_autoplay_off">Blocked</string>
++    <!-- 0.3.1: Secure DNS (DNS over TLS) -->
++    <string name="settings_secure_dns">Secure DNS</string>
++    <string name="settings_secure_dns_off">Off</string>
++    <string name="settings_secure_dns_cloudflare">Cloudflare 1.1.1.1</string>
++    <string name="settings_secure_dns_google">Google dns.google</string>
++    <string name="settings_secure_dns_quad9">Quad9 9.9.9.9</string>
++    <string name="settings_secure_dns_custom">Custom server…</string>
++    <string name="settings_secure_dns_custom_sub">Custom: %1$s</string>
++    <string name="settings_secure_dns_custom_title">Custom DNS server</string>
++    <string name="settings_secure_dns_custom_message">Enter the server and port as host:port. DNS over TLS is used; the default port is 853.</string>
++    <string name="settings_secure_dns_custom_invalid">Enter the server as host:port, for example 1.1.1.1:853</string>
++    <string name="settings_dns_fallback">Fall back to system DNS if the server is unavailable</string>
++    <string name="settings_dns_fallback_on">On</string>
++    <string name="settings_dns_fallback_off">Off (kill-switch)</string>
++    <string name="settings_dns_restart_title">Restart browser</string>
++    <string name="settings_dns_restart_message">Applies after restarting the browser</string>
++    <string name="settings_dns_restart_now">Restart now</string>
++    <string name="settings_dns_restart_later">Later</string>
+     <!-- 114: foreground service «Браузер работает» -->
+     <string name="fg_keepalive_channel">Browser keep-alive</string>
+     <string name="fg_keepalive_title">Браузер работает</string>
+-- 
+2.53.0
+

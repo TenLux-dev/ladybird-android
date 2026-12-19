@@ -1,0 +1,26 @@
+From 8bc5254deb67fd883994b6a00b572be3cce9e0c0 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Fri, 18 Dec 2026 09:24:22 +1000
+Subject: [PATCH 124/215] renderer v2: 120 Hz ? format frame rate mode as int
+ in warnln
+
+---
+ UI/Android/src/main/cpp/CompositorService.cpp | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 18e4546a33..5bfe3cb794 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -160,7 +160,7 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+     {
+         float const rate = s_native_frame_rate > 0.0f ? s_native_frame_rate : static_cast<float>(H120_NATIVE_FRAME_RATE_HZ);
+         ANativeWindow_setFrameRate(s_present_window, rate, H120_NATIVE_FRAME_RATE_MODE);
+-        warnln("SWAPCHAIN: запрошена частота окна {} Гц (mode {})", (double)rate, H120_NATIVE_FRAME_RATE_MODE);
++        warnln("SWAPCHAIN: запрошена частота окна {} Гц (mode {})", (double)rate, static_cast<int>(H120_NATIVE_FRAME_RATE_MODE));
+     }
+ #endif
+     warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
+-- 
+2.53.0
+

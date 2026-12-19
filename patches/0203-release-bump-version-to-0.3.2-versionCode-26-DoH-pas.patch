@@ -1,0 +1,34 @@
+From 61aec5c4079f1b0642c716d2f8d367065228cb3e Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sat, 19 Dec 2026 15:05:05 +1000
+Subject: [PATCH 203/215] =?UTF-8?q?release:=20bump=20version=20to=200.3.2?=
+ =?UTF-8?q?=20(versionCode=2026)=20=E2=80=94=20DoH,=20password=20manager?=
+ =?UTF-8?q?=20M1-M3,=20PTR=20fix,=20renderer=20v2=20default,=20icons,=20HU?=
+ =?UTF-8?q?D,=20GPU=20toggle,=20W^X,=20framecost3,=20dlfix-127,=20vsync-12?=
+ =?UTF-8?q?9,=20upstream=20picks?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index e57ecca9ad..07081c2b11 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 25
+-        versionName = "0.3.1"
++        versionCode = 26
++        versionName = "0.3.2"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+-- 
+2.53.0
+

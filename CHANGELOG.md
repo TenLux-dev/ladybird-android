@@ -49,6 +49,8 @@ Password manager M4, a working W^X filter, MediaServer/rebind stability and Feed
   unavailable 5–8 s); a `:RequestServer` process may remain after leaving; the ImageDecoder filter is not
   verified on a device (that service does not start there); the filters are a minimal mitigation, not a full
   allow-list sandbox; no frame-rate gains — `framecost3` measured 46.7% vs 44.7% WebContent main thread.
+- Public patch series: 215 patches on upstream 2026.50.2 (base d43b0f6e43); `git am` reproduces the
+  renderer-v2 tree at `ef4e41163b` (0.3.3 plus the post-release B1/B2 media fixes).
 - APK SHA-256: 67fa1aef760180c6d116807383d5fcdb93ae967c6be20965b5c6915802c9216a
 
 ## 0.3.2 — 2026-12-19
