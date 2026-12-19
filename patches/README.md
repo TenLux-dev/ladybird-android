@@ -13,10 +13,12 @@ git checkout d43b0f6e43
 git am /path/to/ladybird-android/patches/*.patch
 ```
 
-Проверено: серия из **235 патчей** применяется на `d43b0f6e43` без конфликтов (`git am --keep-cr`
-завершается успешно, 235/235). Дерево после `git am` совпадает с деревом `2193899d92` (ветка
-`renderer-v2`: релиз 0.3.4, дерево `bb59d84564…`, полный хэш `bb59d8456455008dc2f94d4fae726b378f5b80b1`). Прежние контрольные точки: 0.3.3+B1/B2 —
-дерево `7b67fab698…` (коммит `ef4e41163b`); Прежние контрольные точки: 0.2.11 — дерево `99629287a0…`
+Проверено: серия из **239 патчей** применяется на `d43b0f6e43` без конфликтов (`git am --keep-cr`
+завершается успешно, 239/239). Дерево после `git am` совпадает с деревом `591e3dbf7ac` (ветка
+`renderer-v2`: после 0.3.4 — adblock fix, JS timeout/loadHtml, Reader mode, Sandbox view; дерево
+`2e8fa183fb…`, полный хэш `2e8fa183fb24ae2b9fc117116f4cea0eddafc7c7`). Прежние контрольные точки:
+0.3.4 — дерево `bb59d8456455008dc2f94d4fae726b378f5b80b1` (коммит `2193899d92`); 0.3.3+B1/B2 — дерево
+`7b67fab698…` (коммит `ef4e41163b`); 0.2.11 — дерево `99629287a0…`
 (коммит `0a28bc08ce`; ветка релиза `release-031`, `f26366c1d3`); 0.2.10 — `2bef4efb27`,
 `3e71858616…`; 0.2.9 — `0b5adbd6f7`, `d0171b7af9…`; 0.2.8 — `afc21aac72`, `b9889ed797…`;
 0.2.7 — `57c9164cfe`, `9805ce4223…`; 0.2.6 — `711b3a2c08`, `b8a85b98cf…`; 0.2.5 — `a4d5917a0c`,
@@ -100,6 +102,10 @@ git am /path/to/ladybird-android/patches/*.patch
   (PoC-1/Stage 2), leaf-библиотеки/visibility LibWeb/ICU trim (Stage 3), B3 и B3b, батч rounded-rect
   блитов, 6 backing stores (120 fps), dev WC-FRAMECOST и бамп 0.3.4 (versionCode 28 / izzy 1024).
   Серия воспроизводит дерево `2193899d92` (`bb59d84564…`).
+* `0236`–`0239` — после 0.3.4 (4 коммита): adblock fix (RU list id collision; EasyPrivacy + AdGuard
+  Russian/Annoyances/Cookie lists; миграция настроек на старте), параметризация JS eval timeout и
+  loadHtml JNI, Reader mode (Readability.js + reader page), Sandbox in view screen (dev options:
+  процессы, seccomp/W^X статус, kill demo). Серия воспроизводит дерево `591e3dbf7ac` (`2e8fa183fb…`).
 
 ## Что в серии
 

@@ -1,0 +1,1158 @@
+From 591e3dbf7ace87becf8979e84401cc6e84cd14f9 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 01:27:17 +1000
+Subject: [PATCH 239/239] Android: add Sandbox in view screen (dev options)
+ with processes, seccomp/W^X status and kill demo
+
+Developer options -> Sandbox: processes and seccomp. New SandboxActivity shows live app processes via ActivityManager (role/slot, real PID, PSS, uptime from RunningServiceInfo), seccomp/W^X status by flags, WebContent tab/site info from engine ProcessSnapshot via SandboxBridge JNI (private tabs masked), and a SIGKILL demo for WebContent with confirmation. Deliberate demo kill bypasses the background-death path so the existing Page crashed sheet is shown; restart restores tabs from session. No violation counters yet (refusals remain in logcat).
+---
+ UI/Android/src/main/AndroidManifest.xml       |   7 +
+ .../src/main/cpp/AndroidHelperServices.cpp    |  14 +
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  63 ++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  66 +-
+ .../tech/tenlux/ladybird/SandboxActivity.kt   | 730 ++++++++++++++++++
+ .../tech/tenlux/ladybird/SandboxBridge.kt     |  19 +
+ .../tech/tenlux/ladybird/SettingsActivity.kt  |   3 +
+ UI/Android/src/main/res/values-ru/strings.xml |  39 +
+ UI/Android/src/main/res/values/strings.xml    |  39 +
+ 9 files changed, 963 insertions(+), 17 deletions(-)
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/SandboxActivity.kt
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/SandboxBridge.kt
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index c7a82de024e..daa38b8da47 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -93,6 +93,13 @@
+             android:name=".DiagnosticsActivity"
+             android:exported="false"
+             android:label="@string/diagnostics_title" />
++        <!-- 187: «Песочница на виду» — процессы/seccomp/W^X; вход только из дев-шторки настроек. -->
++        <activity
++            android:name=".SandboxActivity"
++            android:exported="false"
++            android:label="@string/sandbox_title"
++            android:theme="@style/Theme_Ladybird"
++            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density" />
+         <activity android:name=".DownloadsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+ 
+         <activity
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+index 91b2be3242f..ae0ab38ef79 100755
+--- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -44,6 +44,7 @@ static u64 s_last_launched_bind_token { 0 };
+ 
+ void notify_helper_service_exited(ByteString const& service_name, u64 bind_token);
+ void rebind_helper_service(ByteString const& service_name);
++Optional<ByteString> helper_service_name_for_pid(pid_t synthetic_pid);
+ 
+ // 0.2.7: слоты WebContent-процессов (WebContent + WebContent1..7). Занятые слоты не переиспользуем,
+ // иначе новый хелпер привязался бы к уже живому процессу (in-process second connection).
+@@ -86,6 +87,19 @@ void notify_helper_service_exited(ByteString const& service_name, u64 bind_token
+     WebView::Application::the().process_manager().report_process_exit(*pid, 0);
+ }
+ 
++// 187: синтетический pid процесса движка -> имя Android-сервиса ("WebContent1" и т.п.) для
++// экрана «Песочница на виду». Пока процесс жив, обе записи (s_pid_by_bind_token, s_name_by_bind_token) есть.
++Optional<ByteString> helper_service_name_for_pid(pid_t synthetic_pid)
++{
++    for (auto const& entry : s_pid_by_bind_token) {
++        if (entry.value != synthetic_pid)
++            continue;
++        if (auto name = s_name_by_bind_token.get(entry.key); name.has_value())
++            return *name;
++    }
++    return {};
++}
++
+ // 114: обратное отображение «имя сервиса -> тип процесса» для пересоздания хелпера после фона.
+ static Optional<WebView::ProcessType> process_type_for_service_name(ByteString const& service_name)
+ {
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index beca6435028..755d3cc6d16 100755
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -27,6 +27,8 @@
+ #include "AndroidPictureInPictureWindow.h"
+ #include <LibWebView/Application.h>
+ #include <LibWebView/PictureInPictureManager.h>
++#include <LibWebView/ProcessSnapshot.h>
++#include <LibWebView/WebContentClient.h>
+ #include <LibCore/GeolocationProvider.h>
+ #include "GeolocationProviderAndroid.h"
+ #include "NotificationBackendAndroid.h"
+@@ -41,6 +43,7 @@ namespace Ladybird {
+ void install_android_helper_launcher(JNIEnv*, jobject activity, jstring resource_dir);
+ void notify_helper_service_exited(ByteString const& service_name, u64 bind_token);
+ void rebind_helper_service(ByteString const& service_name);
++Optional<ByteString> helper_service_name_for_pid(pid_t synthetic_pid);
+ }
+ #include <jni.h>
+ #include <sys/stat.h>
+@@ -405,6 +408,9 @@ Java_tech_tenlux_ladybird_LadybirdActivity_nativeNotifyHelperExited(JNIEnv*, job
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_nativeRebindHelper(JNIEnv*, jobject, jstring);
+ 
++extern "C" JNIEXPORT jstring JNICALL
++Java_tech_tenlux_ladybird_SandboxBridge_nativeSnapshotJson(JNIEnv*, jobject);
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_nativeOnPictureInPictureModeChanged(JNIEnv*, jobject, jboolean);
+ 
+@@ -749,6 +755,63 @@ Java_tech_tenlux_ladybird_DownloadsRepo_nativeApplyDownloadSettings(JNIEnv*, job
+     return JNI_TRUE;
+ }
+ 
++// 187: снимок процессов движка для «Песочницы на виду»: какие вкладки/URL держит каждый WebContent.
++// Вызывать ТОЛЬКО с main-потока: ProcessManager::verify_event_loop() требует поток, где создан менеджер.
++extern "C" JNIEXPORT jstring JNICALL
++Java_tech_tenlux_ladybird_SandboxBridge_nativeSnapshotJson(JNIEnv*, jobject)
++{
++    if (!global_vm)
++        return nullptr;
++
++    auto json = "[]"_string;
++    if (s_initialized && s_application) {
++        JsonArray array;
++        for (auto const& snapshot : WebView::process_snapshots(WebView::Application::the().process_manager())) {
++            JsonObject object;
++            object.set("pid"sv, static_cast<i64>(snapshot.pid));
++            object.set("type"sv, static_cast<i64>(snapshot.type));
++            // Process::is_private() на Android не выставляется (set_is_private только в desktop HelperProcess.cpp),
++            // поэтому private-флаг берём у живого WebContentClient (его сессия — private).
++            bool is_private = snapshot.is_private == WebView::IsPrivate::Yes;
++            if (snapshot.type == WebView::ProcessType::WebContent) {
++                if (auto process = WebView::Application::the().process_manager().find_process(snapshot.pid); process.has_value()) {
++                    if (auto client = process->client<WebView::WebContentClient>())
++                        is_private = client->is_private() == WebView::IsPrivate::Yes;
++                }
++            }
++            object.set("isPrivate"sv, is_private);
++            if (auto name = Ladybird::helper_service_name_for_pid(snapshot.pid); name.has_value())
++                object.set("serviceName"sv, name->view());
++            if (snapshot.title.has_value())
++                object.set("title"sv, snapshot.title->to_utf8());
++            if (snapshot.site_url.has_value())
++                object.set("siteUrl"sv, StringView { snapshot.site_url->serialize() });
++            if (snapshot.page.has_value())
++                object.set("pageUrl"sv, StringView { snapshot.page->url.serialize() });
++            JsonArray tabs;
++            for (auto const& tab : snapshot.tabs) {
++                JsonObject tab_object;
++                tab_object.set("title"sv, tab.title.to_utf8());
++                tab_object.set("url"sv, StringView { tab.page.url.serialize() });
++                tabs.must_append(move(tab_object));
++            }
++            object.set("tabs"sv, move(tabs));
++            JsonArray frames;
++            for (auto const& frame : snapshot.frames) {
++                JsonObject frame_object;
++                frame_object.set("url"sv, StringView { frame.url.serialize() });
++                frame_object.set("sandboxed"sv, frame.is_sandboxed);
++                frames.must_append(move(frame_object));
++            }
++            object.set("frames"sv, move(frames));
++            array.must_append(move(object));
++        }
++        json = array.serialized();
++    }
++    Ladybird::JavaEnvironment env(global_vm);
++    return env.jstring_from_ak_string(json);
++}
++
+ // Снимок всех загрузок движка (включая восстановленные из DownloadStore после перезапуска).
+ extern "C" JNIEXPORT jstring JNICALL
+ Java_tech_tenlux_ladybird_DownloadsRepo_nativeDownloadSnapshot(JNIEnv*, jobject)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 13be61e8633..5e422286cf3 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -425,6 +425,7 @@ class LadybirdActivity : AppCompatActivity() {
+         setTheme(ThemeHelper.themeRes(this))
+         appliedThemeRevision = ThemeHelper.revision(this)
+         super.onCreate(savedInstanceState)
++        s_lastInstance = java.lang.ref.WeakReference(this)
+         // Адблок: миграция настроек content blocking (старый id RU-списка не загружался + встроенные списки).
+         ContentBlocker.migrateIfNeeded(this)
+         // Маркер GPU-презентации от прошлого запуска убираем ДО старта сервисов: композитор
+@@ -3553,32 +3554,35 @@ class LadybirdActivity : AppCompatActivity() {
+             android.util.Log.i("LBSwap", "handlePageProcessDied: умер процесс скрытой вкладки — шторку не показываем, reload при выборе")
+             return
+         }
+-        // 112: смерть WebContent, пришедшая пока приложение в фоне (LMK/Hiber), — не краш страницы.
+-        // Не будим пользователя шторкой; onResume тихо перезагрузит активную вкладку.
+-        if (!isAppInForeground && System.currentTimeMillis() - lastBackgroundedAtMs < 60_000L) {
++        // 187: намеренное демо-убийство WebContent из «Песочницы на виду» (активной вкладки):
++        // показываем шторку «Страница упала», даже если LadybirdActivity сейчас на паузе под экраном
++        // песочницы/настроек. Для скрытых вкладок ветка выше уже вернула тихий reload; spare/iframe
++        // сюда не приходят. Флаг одноразовый и живёт 15 секунд.
++        val sandboxDemoAge = android.os.SystemClock.elapsedRealtime() - sandboxDemoKillAtMs
++        if (sandboxDemoKillAtMs != 0L && sandboxDemoAge in 0L..15_000L) {
++            sandboxDemoKillAtMs = 0L
++            android.util.Log.i("LBSwap", "handlePageProcessDied: демо-убийство из песочницы -> шторка")
++        } else if (!isAppInForeground && System.currentTimeMillis() - lastBackgroundedAtMs < 60_000L) {
++            // 112: смерть WebContent, пришедшая пока приложение в фоне (LMK/Hiber), — не краш страницы.
++            // Не будим пользователя шторкой; onResume тихо перезагрузит активную вкладку.
+             pendingBackgroundServiceDeath = true
+             android.util.Log.i("LBSwap", "handlePageProcessDied: foreground=false, шторку не показываем")
+             return
+-        }
+-        // 112b: смерть пришла уже после onResume, но мы только что вернулись из долгого фона
+-        // (Android/Hiber убивают сервис при возврате) — это не краш, тихо восстанавливаем вкладку.
+-        val nowAfterReturn = System.currentTimeMillis()
+-        if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && nowAfterReturn - lastResumedAtMs < 8_000L && lastResumedAtMs - lastBackgroundedAtMs > 8_000L) {
++        } else if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && (System.currentTimeMillis() - lastResumedAtMs) < 8_000L && lastResumedAtMs - lastBackgroundedAtMs > 8_000L) {
++            // 112b: смерть пришла уже после onResume, но мы только что вернулись из долгого фона
++            // (Android/Hiber убивают сервис при возврате) — это не краш, тихо восстанавливаем вкладку.
+             android.util.Log.i("LBSwap", "handlePageProcessDied: смерть сразу после возврата из фона -> полный restartBrowser")
+             restartBrowser()
+             return
+-        }
+-        // 112d: «эпизод восстановления» — до 2 минут после возврата из долгого фона. Tecno/Hiber может
+-        // убивать WebContent повторно; сколько бы раз ни умер — не шторка: тихие попытки reload, а если
+-        // их лимит исчерпан — автоматический restartBrowser() (вкладки восстановятся из сессии).
+-        val nowEp = System.currentTimeMillis()
+-        if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && lastResumedAtMs - lastBackgroundedAtMs > 8_000L && nowEp - lastResumedAtMs < 120_000L) {
++        } else if (lastBackgroundedAtMs > 0L && lastResumedAtMs > lastBackgroundedAtMs && lastResumedAtMs - lastBackgroundedAtMs > 8_000L && (System.currentTimeMillis() - lastResumedAtMs) < 120_000L) {
++            // 112d: «эпизод восстановления» — до 2 минут после возврата из долгого фона. Tecno/Hiber может
++            // убивать WebContent повторно; сколько бы раз ни умер — не шторка: тихие попытки reload, а если
++            // их лимит исчерпан — автоматический restartBrowser() (вкладки восстановятся из сессии).
+             android.util.Log.i("LBSwap", "handlePageProcessDied: смерть в эпизоде после фона -> полный restartBrowser")
+             restartBrowser()
+             return
+-        }
+-        // 112: гонка — смерть пришла в первые секунды после onResume (сервис ещё не переподнялся).
+-        if (System.currentTimeMillis() < suppressServiceDeathDuringRecoveryUntil) {
++        } else if (System.currentTimeMillis() < suppressServiceDeathDuringRecoveryUntil) {
++            // 112: гонка — смерть пришла в первые секунды после onResume (сервис ещё не переподнялся).
+             android.util.Log.i("LBSwap", "handlePageProcessDied: подавлено окном восстановления")
+             if (System.currentTimeMillis() - lastRecoveryAttemptAtMs > 2_000L && silentRecoveryAttempts < 3)
+                 silentlyRecoverActiveTab("retry inside recovery window")
+@@ -4577,6 +4581,34 @@ class LadybirdActivity : AppCompatActivity() {
+     private external fun execMainEventLoop()
+ 
+     companion object {
++        /** 187: когда из «Песочницы на виду» убили WebContent (демо); 0 — не было. */
++        @Volatile
++        var sandboxDemoKillAtMs: Long = 0L
++
++        /** 187: живой экземпляр LadybirdActivity — для запроса private-вкладок экраном «Песочница на виду». */
++        @Volatile
++        private var s_lastInstance: java.lang.ref.WeakReference<LadybirdActivity>? = null
++
++        /**
++         * 187: URL private-вкладок (Kotlin-флаг isPrivate; engine-сессия на Android пока не private).
++         * «Песочница на виду» маскирует процессы, чьи вкладки совпали с этими URL. Вызывать с main-потока.
++         */
++        fun sandboxPrivateTabUrls(): Set<String> {
++            val activity = s_lastInstance?.get() ?: return emptySet()
++            if (activity.isFinishing || activity.isDestroyed)
++                return emptySet()
++            val urls = HashSet<String>()
++            for (tab in activity.tabs) {
++                if (!tab.isPrivate)
++                    continue
++                if (tab.lastCommittedUrl.isNotEmpty())
++                    urls.add(tab.lastCommittedUrl)
++                if (tab.lastNavigatedUrl.isNotEmpty())
++                    urls.add(tab.lastNavigatedUrl)
++            }
++            return urls
++        }
++
+         // PromptOutcome движка: 0 AllowAlways, 2 Block, 3 Dismissed.
+         const val OUTCOME_ALLOW = 0
+         const val OUTCOME_BLOCK = 2
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SandboxActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SandboxActivity.kt
+new file mode 100644
+index 00000000000..df3fabb569c
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SandboxActivity.kt
+@@ -0,0 +1,730 @@
++/*
++ * «Песочница на виду»: экран для опытных — какие процессы браузера живы, как они защищены
++ * (seccomp / W^X по флагам), сколько памяти и времени работает каждый, и демо-кнопка «Убить»
++ * у WebContent-процессов. Только Kotlin + ActivityManager: без нативных изменений.
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.app.ActivityManager
++import android.content.Context
++import android.graphics.Typeface
++import android.graphics.drawable.GradientDrawable
++import android.os.Bundle
++import android.os.Handler
++import android.os.Looper
++import android.os.SystemClock
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.TextView
++import android.widget.Toast
++import java.io.File
++import java.util.Locale
++import java.util.concurrent.Executors
++import java.util.concurrent.atomic.AtomicBoolean
++
++class SandboxActivity : Activity() {
++
++    private enum class Role { UI, WEB_CONTENT, COMPOSITOR, REQUEST_SERVER, IMAGE_DECODER, MEDIA_SERVER, AUDIO_SERVER, CAMERA_SERVER, OTHER }
++
++    private data class EngineTabInfo(val title: String, val url: String)
++
++    /** Сведения движка о процессе (из ProcessSnapshot через JNI): вкладки/URL/private. */
++    private data class EngineInfo(
++        val serviceName: String,
++        val isPrivate: Boolean,
++        val tabs: List<EngineTabInfo>,
++        val frames: List<String>,
++    )
++
++    private data class ProcRow(
++        val pid: Int,
++        val processName: String,
++        val slotName: String,
++        val role: Role,
++        val pssKb: Int,
++        val uptimeSeconds: Long?,
++        val engine: EngineInfo? = null,
++    )
++
++    private val colorBg by lazy { ThemeHelper.palette(this).bg }
++    private val colorCard by lazy { ThemeHelper.palette(this).sheet }
++    private val colorLine by lazy { ThemeHelper.palette(this).line }
++    private val colorText by lazy { ThemeHelper.palette(this).text }
++    private val colorDim by lazy { ThemeHelper.palette(this).dim }
++    private val colorAccent by lazy { ThemeHelper.palette(this).accent }
++    private val colorAccentSoft by lazy { ThemeHelper.palette(this).accentSoft }
++
++    private lateinit var summaryContainer: LinearLayout
++    private lateinit var processesContainer: LinearLayout
++    private lateinit var emptyText: TextView
++
++    private val handler = Handler(Looper.getMainLooper())
++    private val refreshExecutor = Executors.newSingleThreadExecutor()
++    private val refreshRunning = AtomicBoolean(false)
++    private var started = false
++
++    /** Когда экран впервые увидел pid — запасной uptime, если /proc недоступен. */
++    private val seenAt = HashMap<Int, Long>()
++    private val cards = HashMap<Int, ProcessCard>()
++    private var currentRows: List<ProcRow> = emptyList()
++
++    private val refreshRunnable = object : Runnable {
++        override fun run() {
++            refreshProcesses()
++            if (started)
++                handler.postDelayed(this, REFRESH_INTERVAL_MS)
++        }
++    }
++
++    private inner class ProcessCard(val pid: Int) {
++        val root: LinearLayout = card()
++        val title: TextView = TextView(this@SandboxActivity).apply {
++            setTextColor(colorText)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        }
++        val badge: TextView = TextView(this@SandboxActivity).apply {
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        }
++        val meta: TextView = TextView(this@SandboxActivity).apply {
++            setTextColor(colorDim)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++            setPadding(0, dp(4), 0, 0)
++        }
++        val tabs: TextView = TextView(this@SandboxActivity).apply {
++            setTextColor(colorText)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++            setPadding(0, dp(6), 0, 0)
++            setLineSpacing(0f, 1.15f)
++            visibility = View.GONE
++        }
++        val kill: TextView = TextView(this@SandboxActivity).apply {
++            setTextColor(colorAccent)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            setPadding(dp(14), dp(8), dp(14), dp(8))
++            background = GradientDrawable().apply {
++                cornerRadius = dp(14).toFloat()
++                setColor(colorAccentSoft)
++                setStroke(dp(1), colorAccent)
++            }
++            isClickable = true
++            isFocusable = true
++        }
++
++        init {
++            val header = LinearLayout(this@SandboxActivity).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = Gravity.CENTER_VERTICAL
++            }
++            header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++            header.addView(
++                badge,
++                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
++                    marginStart = dp(8)
++                },
++            )
++            root.addView(header)
++            root.addView(meta)
++            root.addView(tabs)
++            root.addView(
++                kill,
++                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
++                    topMargin = dp(10)
++                },
++            )
++        }
++    }
++
++    override fun attachBaseContext(newBase: Context) {
++        super.attachBaseContext(ThemeHelper.wrap(LocaleHelper.wrap(newBase)))
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        setTheme(ThemeHelper.themeRes(this))
++        super.onCreate(savedInstanceState)
++        ThemeHelper.applySystemBars(this)
++        window.statusBarColor = colorBg
++        window.navigationBarColor = colorBg
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(colorBg)
++        }
++        root.addView(buildTopBar())
++
++        val body = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(16), dp(4), dp(16), dp(28))
++        }
++        val scroll = ScrollView(this).apply { addView(body) }
++        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
++
++        body.addView(
++            TextView(this).apply {
++                text = getString(R.string.sandbox_hint)
++                setTextColor(colorDim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++                setPadding(dp(6), dp(4), dp(6), dp(8))
++                setLineSpacing(0f, 1.15f)
++            },
++        )
++
++        body.addView(section(getString(R.string.sandbox_section_protection)))
++        summaryContainer = card()
++        body.addView(summaryContainer)
++
++        body.addView(section(getString(R.string.sandbox_section_processes)))
++        processesContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++        body.addView(processesContainer)
++
++        emptyText = TextView(this).apply {
++            text = getString(R.string.sandbox_empty)
++            setTextColor(colorDim)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++            setPadding(dp(6), dp(4), dp(6), dp(8))
++            visibility = View.GONE
++        }
++        body.addView(emptyText)
++
++        setContentView(root)
++        rebuildSummary()
++    }
++
++    override fun onStart() {
++        super.onStart()
++        started = true
++        handler.removeCallbacks(refreshRunnable)
++        handler.post(refreshRunnable)
++    }
++
++    override fun onStop() {
++        started = false
++        handler.removeCallbacks(refreshRunnable)
++        super.onStop()
++    }
++
++    override fun onDestroy() {
++        handler.removeCallbacks(refreshRunnable)
++        refreshExecutor.shutdownNow()
++        super.onDestroy()
++    }
++
++    private fun buildTopBar(): LinearLayout {
++        val bar = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(8), dp(12), dp(16), dp(8))
++            setBackgroundColor(colorBg)
++        }
++        val back = ImageView(this).apply {
++            setImageResource(R.drawable.ic_arrow_back)
++            setColorFilter(colorText)
++            setPadding(dp(12), dp(12), dp(12), dp(12))
++            alpha = 0.9f
++            contentDescription = getString(R.string.settings_back)
++            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
++            setOnClickListener { finish() }
++        }
++        bar.addView(back)
++        bar.addView(
++            TextView(this).apply {
++                text = getString(R.string.sandbox_title)
++                setTextColor(colorText)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            },
++        )
++        return bar
++    }
++
++    private fun section(title: String): TextView = TextView(this).apply {
++        text = title.uppercase(Locale.getDefault())
++        setTextColor(colorDim)
++        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++        letterSpacing = 0.06f
++        setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        setPadding(dp(6), dp(18), dp(6), dp(8))
++    }
++
++    private fun card(): LinearLayout = LinearLayout(this).apply {
++        orientation = LinearLayout.VERTICAL
++        background = GradientDrawable().apply {
++            cornerRadius = dp(16).toFloat()
++            setColor(colorCard)
++            setStroke(dp(1), colorLine)
++        }
++        setPadding(dp(16), dp(14), dp(16), dp(14))
++        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
++            bottomMargin = dp(10)
++        }
++    }
++
++    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
++
++    private fun flagsDir(): File = getExternalFilesDir(null) ?: filesDir
++
++    private fun rebuildSummary() {
++        summaryContainer.removeAllViews()
++        val dir = flagsDir()
++        val webContentOn = !File(dir, WEB_CONTENT_OFF_FLAG).exists()
++        addSummaryLine(
++            if (webContentOn) getString(R.string.sandbox_summary_webcontent_on) else getString(R.string.sandbox_summary_webcontent_off),
++            if (webContentOn) colorText else colorDim,
++        )
++        for ((name, flag) in WX_SERVICES) {
++            val on = !File(dir, flag).exists()
++            val line = if (on)
++                getString(R.string.sandbox_summary_wx_on, name)
++            else
++                getString(R.string.sandbox_summary_wx_off, name, flag)
++            addSummaryLine(line, if (on) colorText else colorDim)
++        }
++        addSummaryLine(getString(R.string.sandbox_summary_note), colorDim, topPadding = 10, sizeSp = 12.5f)
++        addSummaryLine(getString(R.string.sandbox_counts_note), colorDim, topPadding = 6, sizeSp = 12.5f)
++    }
++
++    private fun addSummaryLine(text: String, color: Int, topPadding: Int = 0, sizeSp: Float = 14f) {
++        summaryContainer.addView(
++            TextView(this).apply {
++                this.text = text
++                setTextColor(color)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
++                setPadding(0, dp(topPadding), 0, 0)
++                setLineSpacing(0f, 1.15f)
++            },
++        )
++    }
++
++    private fun refreshProcesses() {
++        if (!refreshRunning.compareAndSet(false, true))
++            return
++        // JNI-снимок движка (вкладки/URL) — ТОЛЬКО с main-потока: там живёт event loop ProcessManager
++        // (ProcessManager::verify_event_loop). Сам обход view/процессов быстрый.
++        val snapshotJson = try {
++            SandboxBridge.nativeSnapshotJson()
++        } catch (_: Throwable) {
++            "[]"
++        }
++        // Private-вкладки в этом порте — только Kotlin-флаг (engine-сессия не private): берём их URL
++        // у LadybirdActivity (main-поток), чтобы замаскировать карточки таких процессов.
++        val privateUrls = try {
++            LadybirdActivity.sandboxPrivateTabUrls()
++        } catch (_: Throwable) {
++            emptySet()
++        }
++        refreshExecutor.execute {
++            val rows = try {
++                collectProcesses(snapshotJson, privateUrls)
++            } catch (_: Throwable) {
++                emptyList()
++            }
++            handler.post {
++                refreshRunning.set(false)
++                if (!isFinishing && !isDestroyed)
++                    render(rows)
++            }
++        }
++    }
++
++    /** JSON от SandboxBridge.nativeSnapshotJson(): [{serviceName, isPrivate, tabs:[{title,url}], frames:[{url}]}]. */
++    private fun parseEngineSnapshot(snapshotJson: String): HashMap<String, EngineInfo> {
++        val result = HashMap<String, EngineInfo>()
++        try {
++            val array = org.json.JSONArray(snapshotJson)
++            for (i in 0 until array.length()) {
++                val obj = array.optJSONObject(i) ?: continue
++                val serviceName = obj.optString("serviceName", "")
++                if (serviceName.isEmpty())
++                    continue
++                val tabs = ArrayList<EngineTabInfo>()
++                obj.optJSONArray("tabs")?.let { tabsArray ->
++                    for (j in 0 until tabsArray.length()) {
++                        val tab = tabsArray.optJSONObject(j) ?: continue
++                        tabs.add(EngineTabInfo(tab.optString("title", ""), tab.optString("url", "")))
++                    }
++                }
++                val frames = ArrayList<String>()
++                obj.optJSONArray("frames")?.let { framesArray ->
++                    for (j in 0 until framesArray.length()) {
++                        val frame = framesArray.optJSONObject(j) ?: continue
++                        val url = frame.optString("url", "")
++                        if (url.isNotEmpty())
++                            frames.add(url)
++                    }
++                }
++                result[serviceName] = EngineInfo(
++                    serviceName = serviceName,
++                    isPrivate = obj.optBoolean("isPrivate", false),
++                    tabs = tabs,
++                    frames = frames,
++                )
++            }
++        } catch (_: Throwable) {
++        }
++        return result
++    }
++
++    private fun collectProcesses(snapshotJson: String, privateUrls: Set<String>): List<ProcRow> {
++        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return emptyList()
++        val infos = try {
++            am.getRunningAppProcesses()
++        } catch (_: Throwable) {
++            null
++        } ?: return emptyList()
++        val pids = infos.map { it.pid }.toIntArray()
++        val memInfos = if (pids.isNotEmpty()) {
++            try {
++                am.getProcessMemoryInfo(pids)
++            } catch (_: Throwable) {
++                null
++            }
++        } else {
++            null
++        }
++        val serviceSince = HashMap<String, Long>()
++        try {
++            for (service in am.getRunningServices(Int.MAX_VALUE)) {
++                val procName = service.process ?: continue
++                val since = service.activeSince
++                if (since > 0L) {
++                    val prev = serviceSince[procName]
++                    if (prev == null || since < prev)
++                        serviceSince[procName] = since
++                }
++            }
++        } catch (_: Throwable) {
++        }
++        val nowMs = SystemClock.elapsedRealtime()
++        val hz = try {
++            android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK)
++        } catch (_: Throwable) {
++            100L
++        }
++        val engineByService = parseEngineSnapshot(snapshotJson)
++        if (privateUrls.isNotEmpty()) {
++            for ((name, info) in engineByService) {
++                if (info.isPrivate)
++                    continue
++                if (info.tabs.any { it.url in privateUrls })
++                    engineByService[name] = info.copy(isPrivate = true)
++            }
++        }
++        val alive = pids.toSet()
++        seenAt.keys.retainAll(alive)
++        val rows = ArrayList<ProcRow>(infos.size)
++        infos.forEachIndexed { index, info ->
++            val slot = slotNameOf(info.processName)
++            val role = roleForSlot(slot)
++            val pssKb = memInfos?.getOrNull(index)?.totalPss ?: -1
++            val seen = seenAt.getOrPut(info.pid) { nowMs }
++            // /proc/<pid>/stat другого pid приложению на Android 12 не читается (hidepid):
++            // для helper-процессов uptime берём из RunningServiceInfo.activeSince (elapsedRealtime).
++            val since = serviceSince[info.processName]
++            val uptime = when {
++                since != null && nowMs >= since -> (nowMs - since) / 1000L
++                else -> readProcUptimeSeconds(info.pid, nowMs, hz) ?: ((nowMs - seen) / 1000L)
++            }
++            val engine = if (slot.isEmpty()) null else engineByService[slot]
++            rows.add(ProcRow(info.pid, info.processName, slot, role, pssKb, uptime, engine))
++        }
++        return rows.sortedWith(
++            compareBy(
++                { ROLE_ORDER[it.role] ?: 50 },
++                { if (it.role == Role.WEB_CONTENT) (it.slotName.removePrefix("WebContent").toIntOrNull() ?: 0) else 0 },
++                { it.pid },
++            ),
++        )
++    }
++
++    /** starttime (поле 22) из /proc/<pid>/stat, вычитая из uptime системы. null — если /proc недоступен. */
++    private fun readProcUptimeSeconds(pid: Int, nowMs: Long, hz: Long): Long? {
++        return try {
++            val stat = File("/proc/$pid/stat").readText()
++            val close = stat.lastIndexOf(')')
++            if (close < 0)
++                return null
++            val fields = stat.substring(close + 2).trim().split(' ')
++            val startTicks = fields.getOrNull(19)?.toLongOrNull() ?: return null
++            val startSeconds = startTicks.toDouble() / (if (hz > 0L) hz else 100L).toDouble()
++            val uptime = nowMs / 1000.0 - startSeconds
++            if (uptime < 0) 0L else uptime.toLong()
++        } catch (_: Throwable) {
++            null
++        }
++    }
++
++    private fun render(rows: List<ProcRow>) {
++        currentRows = rows
++        rebuildSummary()
++
++        val livePids = rows.map { it.pid }.toSet()
++        val iterator = cards.entries.iterator()
++        while (iterator.hasNext()) {
++            val entry = iterator.next()
++            if (entry.key !in livePids) {
++                processesContainer.removeView(entry.value.root)
++                iterator.remove()
++            }
++        }
++
++        emptyText.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
++
++        for (row in rows) {
++            val card = cards.getOrPut(row.pid) { ProcessCard(row.pid) }
++            bindCard(card, row)
++            if (card.root.parent == null)
++                processesContainer.addView(card.root)
++        }
++
++        for (i in rows.indices) {
++            val card = cards.getValue(rows[i].pid)
++            if (processesContainer.getChildAt(i) !== card.root) {
++                processesContainer.removeAllViews()
++                for (r in rows)
++                    processesContainer.addView(cards.getValue(r.pid).root)
++                break
++            }
++        }
++        while (processesContainer.childCount > rows.size)
++            processesContainer.removeViewAt(processesContainer.childCount - 1)
++    }
++
++    private fun bindCard(card: ProcessCard, row: ProcRow) {
++        val name = displayNameFor(row)
++        card.title.text = name
++
++        val dir = flagsDir()
++        val wxFlag = wxFlagFor(row.role)
++        val badgeText: String
++        val badgeAccent: Boolean
++        when {
++            row.role == Role.WEB_CONTENT -> {
++                val on = !File(dir, WEB_CONTENT_OFF_FLAG).exists()
++                badgeText = getString(if (on) R.string.sandbox_badge_seccomp_on else R.string.sandbox_badge_seccomp_off)
++                badgeAccent = on
++            }
++            wxFlag != null -> {
++                val on = !File(dir, wxFlag).exists()
++                badgeText = getString(if (on) R.string.sandbox_badge_wx_on else R.string.sandbox_badge_wx_off)
++                badgeAccent = on
++            }
++            else -> {
++                badgeText = getString(R.string.sandbox_badge_none)
++                badgeAccent = false
++            }
++        }
++        card.badge.text = badgeText
++        card.badge.setTextColor(if (badgeAccent) colorAccent else colorDim)
++
++        card.meta.text = getString(
++            R.string.sandbox_process_meta,
++            row.pid,
++            memoryText(row.pssKb),
++            uptimeText(row.uptimeSeconds),
++        )
++
++        val engine = row.engine
++        if (row.role == Role.WEB_CONTENT && engine != null) {
++            card.tabs.visibility = View.VISIBLE
++            card.tabs.text = engineTabsText(engine)
++        } else {
++            card.tabs.visibility = View.GONE
++            card.tabs.text = ""
++        }
++
++        val canKill = row.role == Role.WEB_CONTENT
++        card.kill.visibility = if (canKill) View.VISIBLE else View.GONE
++        if (canKill) {
++            card.kill.text = getString(R.string.sandbox_kill)
++            card.kill.contentDescription = getString(R.string.sandbox_kill_content_desc, name)
++            card.kill.setOnClickListener { confirmKill(row.pid, name) }
++        } else {
++            card.kill.setOnClickListener(null)
++        }
++    }
++
++    /** Текст «какая вкладка/сайт в процессе» для карточки WebContent. Private не раскрываем. */
++    private fun engineTabsText(engine: EngineInfo): String {
++        if (engine.isPrivate)
++            return getString(R.string.sandbox_private_tab)
++        val lines = ArrayList<String>()
++        val shown = engine.tabs.take(3)
++        for (tab in shown) {
++            val host = hostOf(tab.url)
++            val title = tab.title.trim().ifEmpty { host.ifEmpty { tab.url } }
++            lines.add(if (host.isNotEmpty() && title != host) getString(R.string.sandbox_tab_line, title, host) else title)
++        }
++        if (engine.tabs.size > shown.size)
++            lines.add(getString(R.string.sandbox_more_tabs, engine.tabs.size - shown.size))
++        if (lines.isEmpty() && engine.frames.isNotEmpty()) {
++            val hosts = engine.frames.map { hostOf(it).ifEmpty { it } }.distinct().take(3)
++            lines.add(getString(R.string.sandbox_frames_line, hosts.joinToString(", ")))
++        }
++        if (lines.isEmpty())
++            lines.add(getString(R.string.sandbox_spare))
++        return lines.joinToString("\n")
++    }
++
++    private fun hostOf(url: String): String {
++        if (url.isEmpty())
++            return ""
++        val scheme = url.indexOf("://")
++        val start = if (scheme >= 0) scheme + 3 else 0
++        var end = url.length
++        for (sep in charArrayOf('/', '?', '#')) {
++            val at = url.indexOf(sep, start)
++            if (at in start until end)
++                end = at
++        }
++        var host = url.substring(start, end)
++        val at = host.lastIndexOf('@')
++        if (at >= 0)
++            host = host.substring(at + 1)
++        if (host.startsWith("www."))
++            host = host.removePrefix("www.")
++        return host
++    }
++
++    private fun slotNameOf(processName: String): String =
++        if (processName == packageName) "" else processName.substringAfter(':', missingDelimiterValue = processName)
++
++    private fun roleForSlot(slot: String): Role {
++        if (slot.isEmpty())
++            return Role.UI
++        if (slot == "WebContent" || (slot.startsWith("WebContent") && slot.length > "WebContent".length && slot.substring("WebContent".length).all { it.isDigit() }))
++            return Role.WEB_CONTENT
++        return when (slot) {
++            "Compositor" -> Role.COMPOSITOR
++            "RequestServer" -> Role.REQUEST_SERVER
++            "ImageDecoder" -> Role.IMAGE_DECODER
++            "MediaServer" -> Role.MEDIA_SERVER
++            "AudioServer" -> Role.AUDIO_SERVER
++            "CameraServer" -> Role.CAMERA_SERVER
++            else -> Role.OTHER
++        }
++    }
++
++    private fun roleForProcessName(processName: String): Role = roleForSlot(slotNameOf(processName))
++
++    private fun displayNameFor(row: ProcRow): String = when (row.role) {
++        Role.UI -> getString(R.string.sandbox_role_ui)
++        Role.WEB_CONTENT -> if (row.slotName == "WebContent") "WebContent" else "WebContent " + row.slotName.removePrefix("WebContent")
++        else -> row.slotName
++    }
++
++    private fun wxFlagFor(role: Role): String? = when (role) {
++        Role.COMPOSITOR -> "sandbox-compositor-wx-off.flag"
++        Role.REQUEST_SERVER -> "sandbox-requestserver-wx-off.flag"
++        Role.IMAGE_DECODER -> "sandbox-imagedecoder-wx-off.flag"
++        Role.MEDIA_SERVER -> "sandbox-mediaserver-wx-off.flag"
++        Role.AUDIO_SERVER -> "sandbox-audioserver-wx-off.flag"
++        Role.CAMERA_SERVER -> "sandbox-cameraserver-wx-off.flag"
++        else -> null
++    }
++
++    private fun memoryText(pssKb: Int): String {
++        if (pssKb <= 0)
++            return getString(R.string.sandbox_value_unknown)
++        val mb = pssKb / 1024.0
++        return if (mb >= 1024.0)
++            getString(R.string.sandbox_memory_gb, String.format(Locale.getDefault(), "%.1f", mb / 1024.0))
++        else
++            getString(R.string.sandbox_memory_mb, Math.round(mb).toInt().coerceAtLeast(1))
++    }
++
++    private fun uptimeText(seconds: Long?): String {
++        val total = seconds?.coerceAtLeast(0L) ?: return getString(R.string.sandbox_value_unknown)
++        return when {
++            total < 60L -> getString(R.string.sandbox_uptime_sec, total.toInt())
++            total < 3600L -> getString(R.string.sandbox_uptime_min, (total / 60L).toInt())
++            else -> getString(R.string.sandbox_uptime_hm, (total / 3600L).toInt(), ((total % 3600L) / 60L).toInt())
++        }
++    }
++
++    private fun confirmKill(pid: Int, displayName: String) {
++        val row = currentRows.firstOrNull { it.pid == pid } ?: return
++        if (row.role != Role.WEB_CONTENT || pid == android.os.Process.myPid())
++            return
++        LucentDialogs.confirm(
++            this,
++            getString(R.string.sandbox_kill_confirm_title, displayName),
++            getString(R.string.sandbox_kill_confirm_message),
++            getString(R.string.sandbox_kill_confirm_positive),
++        ) { killWebContent(pid, displayName, row.processName) }
++    }
++
++    private fun killWebContent(pid: Int, displayName: String, expectedProcessName: String) {
++        if (pid == android.os.Process.myPid())
++            return
++        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
++        // Перечитываем список прямо перед kill: pid мог умереть или переиспользоваться.
++        val live = try {
++            am.getRunningAppProcesses()
++        } catch (_: Throwable) {
++            null
++        } ?: return
++        val info = live.firstOrNull { it.pid == pid }
++        if (info == null || info.processName != expectedProcessName || roleForProcessName(info.processName) != Role.WEB_CONTENT) {
++            Toast.makeText(this, getString(R.string.sandbox_kill_failed_toast, displayName), Toast.LENGTH_SHORT).show()
++            return
++        }
++        try {
++            android.os.Process.sendSignal(pid, android.system.OsConstants.SIGKILL)
++            // 187: это демо для опытных — LadybirdActivity покажет шторку «Страница упала»,
++            // даже если она сейчас на паузе под экраном песочницы (а не тихий фоновый путь).
++            LadybirdActivity.sandboxDemoKillAtMs = SystemClock.elapsedRealtime()
++            Toast.makeText(this, getString(R.string.sandbox_killed_toast, displayName), Toast.LENGTH_SHORT).show()
++        } catch (_: Throwable) {
++            Toast.makeText(this, getString(R.string.sandbox_kill_failed_toast, displayName), Toast.LENGTH_SHORT).show()
++        }
++        handler.postDelayed({ if (started) refreshProcesses() }, 300L)
++        // Вернуть браузер на передний план: если умер процесс активной вкладки, там уже шторка;
++        // если резервный/скрытый — просто браузер, как и было (тихо).
++        handler.postDelayed({ bringBrowserToFront() }, 700L)
++    }
++
++    private fun bringBrowserToFront() {
++        if (isFinishing || isDestroyed)
++            return
++        try {
++            val intent = android.content.Intent(this, LadybirdActivity::class.java).apply {
++                addFlags(android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
++            }
++            startActivity(intent)
++        } catch (_: Throwable) {
++        }
++    }
++
++    private companion object {
++        const val REFRESH_INTERVAL_MS = 1500L
++        const val WEB_CONTENT_OFF_FLAG = "sandbox-webcontent-off.flag"
++        val WX_SERVICES = listOf(
++            "Compositor" to "sandbox-compositor-wx-off.flag",
++            "RequestServer" to "sandbox-requestserver-wx-off.flag",
++            "ImageDecoder" to "sandbox-imagedecoder-wx-off.flag",
++            "MediaServer" to "sandbox-mediaserver-wx-off.flag",
++            "AudioServer" to "sandbox-audioserver-wx-off.flag",
++            "CameraServer" to "sandbox-cameraserver-wx-off.flag",
++        )
++        val ROLE_ORDER = mapOf(
++            Role.UI to 0,
++            Role.WEB_CONTENT to 1,
++            Role.COMPOSITOR to 20,
++            Role.REQUEST_SERVER to 21,
++            Role.IMAGE_DECODER to 22,
++            Role.MEDIA_SERVER to 23,
++            Role.AUDIO_SERVER to 24,
++            Role.CAMERA_SERVER to 25,
++            Role.OTHER to 40,
++        )
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SandboxBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SandboxBridge.kt
+new file mode 100644
+index 00000000000..5a2197678ab
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SandboxBridge.kt
+@@ -0,0 +1,19 @@
++/*
++ * 187: JNI-мост для экрана «Песочница на виду» — снимок процессов движка (какие вкладки/URL
++ * держит каждый WebContent). Только чтение ProcessManager/ProcessSnapshot; вызывать с main-потока
++ * (там живёт event loop ProcessManager).
++ */
++
++package tech.tenlux.ladybird
++
++object SandboxBridge {
++    init {
++        System.loadLibrary("Ladybird")
++    }
++
++    /**
++     * JSON-массив от WebView::process_snapshots(): pid (синтетический), type, isPrivate, serviceName
++     * (имя слота из AndroidHelperServices), title, siteUrl, pageUrl, tabs[{title,url}], frames[{url}].
++     */
++    external fun nativeSnapshotJson(): String
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index aec2bbbb52a..e255b5b1ce6 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -336,6 +336,8 @@ class SettingsActivity : Activity() {
+                 LucentDialogs.Item(getString(if (gpuOff) R.string.settings_dev_gpu_off else R.string.settings_dev_gpu_on), iconRes = R.drawable.ic_memory),
+                 LucentDialogs.Item(getString(if (sandboxOn) R.string.settings_dev_sandbox_on else R.string.settings_dev_sandbox_off), iconRes = R.drawable.ic_shield),
+                 LucentDialogs.Item(getString(R.string.settings_dev_gpu_reset), iconRes = R.drawable.ic_refresh),
++                // 187: «Песочница на виду» — только для опытных, вход из дев-шторки.
++                LucentDialogs.Item(getString(R.string.settings_dev_sandbox_panel), iconRes = R.drawable.ic_pulse),
+                 LucentDialogs.Item(getString(R.string.settings_dev_close), iconRes = R.drawable.ic_close),
+             ),
+         ) { index ->
+@@ -372,6 +374,7 @@ class SettingsActivity : Activity() {
+                     toastRestartHint()
+                     showDeveloperSheet()
+                 }
++                4 -> startActivity(android.content.Intent(this, SandboxActivity::class.java))
+             }
+         }
+     }
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 2f48167de24..2ac517d5c98 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -208,6 +208,7 @@
+     <string name="settings_dev_sandbox_off">Песочница WebContent (seccomp): выкл</string>
+     <string name="settings_dev_restart_hint">Применится после перезапуска браузера</string>
+     <string name="settings_dev_close">Закрыть</string>
++    <string name="settings_dev_sandbox_panel">Песочница: процессы и seccomp</string>
+     <string name="settings_version">Версия</string>
+     <string name="settings_package">Пакет</string>
+     <string name="settings_engine">Движок</string>
+@@ -547,4 +548,42 @@
+     <string name="password_generate_done">Готово</string>
+     <string name="password_generate_copied">Пароль скопирован</string>
+     <string name="password_generate_copy_failed">Не удалось скопировать пароль</string>
++
++    <!-- 187: «Песочница на виду» (вход из экрана «Для разработчиков») -->
++    <string name="sandbox_title">Песочница на виду</string>
++    <string name="sandbox_hint">Что изолировано в браузере и какие процессы сейчас работают.</string>
++    <string name="sandbox_section_protection">Защита</string>
++    <string name="sandbox_section_processes">Процессы</string>
++    <string name="sandbox_summary_webcontent_on">WebContent — seccomp allowlist: вкл</string>
++    <string name="sandbox_summary_webcontent_off">WebContent — seccomp allowlist: выкл (sandbox-webcontent-off.flag)</string>
++    <string name="sandbox_summary_wx_on">%1$s — W^X + deny-list: вкл</string>
++    <string name="sandbox_summary_wx_off">%1$s — W^X + deny-list: выкл (%2$s)</string>
++    <string name="sandbox_summary_note">Landlock и file broker на Android не активны: фильтр ограничивает системные вызовы, но не пути файлов.</string>
++    <string name="sandbox_counts_note">Счётчиков нарушений пока нет. Отказы видны в logcat: SANDBOX VIOLATION (фатальные) и Sandbox refusal (при sandbox-debug.flag).</string>
++    <string name="sandbox_role_ui">Интерфейс браузера</string>
++    <string name="sandbox_badge_seccomp_on">seccomp: вкл</string>
++    <string name="sandbox_badge_seccomp_off">seccomp: выкл (флаг)</string>
++    <string name="sandbox_badge_wx_on">W^X: вкл</string>
++    <string name="sandbox_badge_wx_off">W^X: выкл (флаг)</string>
++    <string name="sandbox_badge_none">без seccomp</string>
++    <string name="sandbox_process_meta">PID %1$d · %2$s · %3$s</string>
++    <string name="sandbox_value_unknown">—</string>
++    <string name="sandbox_memory_mb">%1$d МБ</string>
++    <string name="sandbox_memory_gb">%1$s ГБ</string>
++    <string name="sandbox_uptime_sec">%1$d с</string>
++    <string name="sandbox_uptime_min">%1$d мин</string>
++    <string name="sandbox_uptime_hm">%1$d ч %2$d мин</string>
++    <string name="sandbox_kill">Убить процесс</string>
++    <string name="sandbox_kill_content_desc">Убить процесс %1$s</string>
++    <string name="sandbox_kill_confirm_title">Убить %1$s?</string>
++    <string name="sandbox_kill_confirm_message">Процесс будет завершён (SIGKILL). Вкладка упадёт, и покажется шторка «Страница упала» с перезапуском браузера. Если процесс резервный или скрытой вкладки, всё пройдёт тихо.</string>
++    <string name="sandbox_kill_confirm_positive">Убить</string>
++    <string name="sandbox_killed_toast">%1$s убит</string>
++    <string name="sandbox_kill_failed_toast">Не удалось убить %1$s</string>
++    <string name="sandbox_empty">Живых процессов не найдено</string>
++    <string name="sandbox_private_tab">Приватная вкладка (данные скрыты)</string>
++    <string name="sandbox_tab_line">%1$s — %2$s</string>
++    <string name="sandbox_more_tabs">ещё вкладок: %1$d</string>
++    <string name="sandbox_frames_line">фреймы: %1$s</string>
++    <string name="sandbox_spare">резервный процесс (spare)</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 5b5a5c62ad2..ae224b76df2 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -222,6 +222,7 @@
+     <string name="settings_dev_sandbox_off">WebContent sandbox (seccomp): off</string>
+     <string name="settings_dev_restart_hint">Applies after restarting the browser</string>
+     <string name="settings_dev_close">Close</string>
++    <string name="settings_dev_sandbox_panel">Sandbox: processes and seccomp</string>
+     <string name="settings_version">Version</string>
+     <string name="settings_package">Package</string>
+     <string name="settings_engine">Engine</string>
+@@ -562,4 +563,42 @@
+     <string name="password_generate_done">Done</string>
+     <string name="password_generate_copied">Password copied</string>
+     <string name="password_generate_copy_failed">Could not copy the password</string>
++
++    <!-- 187: «Песочница на виду» (вход из экрана «Для разработчиков») -->
++    <string name="sandbox_title">Sandbox in view</string>
++    <string name="sandbox_hint">What is isolated in the browser and which processes are running right now.</string>
++    <string name="sandbox_section_protection">Protection</string>
++    <string name="sandbox_section_processes">Processes</string>
++    <string name="sandbox_summary_webcontent_on">WebContent — seccomp allowlist: on</string>
++    <string name="sandbox_summary_webcontent_off">WebContent — seccomp allowlist: off (sandbox-webcontent-off.flag)</string>
++    <string name="sandbox_summary_wx_on">%1$s — W^X + deny-list: on</string>
++    <string name="sandbox_summary_wx_off">%1$s — W^X + deny-list: off (%2$s)</string>
++    <string name="sandbox_summary_note">Landlock and the file broker are not active on Android: the filter restricts system calls, not file paths.</string>
++    <string name="sandbox_counts_note">Violation counters are not available yet. Refusals are visible in logcat: SANDBOX VIOLATION (fatal) and Sandbox refusal (with sandbox-debug.flag).</string>
++    <string name="sandbox_role_ui">Browser UI</string>
++    <string name="sandbox_badge_seccomp_on">seccomp: on</string>
++    <string name="sandbox_badge_seccomp_off">seccomp: off (flag)</string>
++    <string name="sandbox_badge_wx_on">W^X: on</string>
++    <string name="sandbox_badge_wx_off">W^X: off (flag)</string>
++    <string name="sandbox_badge_none">no seccomp</string>
++    <string name="sandbox_process_meta">PID %1$d · %2$s · %3$s</string>
++    <string name="sandbox_value_unknown">—</string>
++    <string name="sandbox_memory_mb">%1$d MB</string>
++    <string name="sandbox_memory_gb">%1$s GB</string>
++    <string name="sandbox_uptime_sec">%1$d s</string>
++    <string name="sandbox_uptime_min">%1$d min</string>
++    <string name="sandbox_uptime_hm">%1$d h %2$d min</string>
++    <string name="sandbox_kill">Kill process</string>
++    <string name="sandbox_kill_content_desc">Kill %1$s process</string>
++    <string name="sandbox_kill_confirm_title">Kill %1$s?</string>
++    <string name="sandbox_kill_confirm_message">The process will be terminated (SIGKILL). The tab will crash and the Page crashed sheet with a browser restart will appear. If this is a spare process or a hidden tab, nothing will be shown.</string>
++    <string name="sandbox_kill_confirm_positive">Kill</string>
++    <string name="sandbox_killed_toast">%1$s killed</string>
++    <string name="sandbox_kill_failed_toast">Could not kill %1$s</string>
++    <string name="sandbox_empty">No live processes found</string>
++    <string name="sandbox_private_tab">Private tab (details hidden)</string>
++    <string name="sandbox_tab_line">%1$s — %2$s</string>
++    <string name="sandbox_more_tabs">more tabs: %1$d</string>
++    <string name="sandbox_frames_line">frames: %1$s</string>
++    <string name="sandbox_spare">spare process</string>
+ </resources>
