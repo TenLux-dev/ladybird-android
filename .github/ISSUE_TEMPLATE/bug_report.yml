@@ -1,116 +1,116 @@
 name: Bug report
-description: Сообщить о баге в Ladybird для Android
+description: Report a bug in Ladybird for Android
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Спасибо, что помогаете сделать Ladybird для Android лучше!
+        Thanks for helping make Ladybird for Android better!
 
-        ⚠️ **Не прикладывайте пароли, токены, Cookie и другие личные данные.** Перед отправкой просмотрите текст, скриншоты и логи и удалите всё приватное. Лучше приложить только нужный фрагмент лога, а не весь дамп.
+        ⚠️ **Do not attach passwords, tokens, cookies or any other personal data.** Before submitting, review the text, screenshots and logs and remove anything private. It is better to attach only the relevant excerpt of the log rather than the whole dump.
   - type: input
     id: device
     attributes:
-      label: Устройство и SoC
-      description: "Модель телефона и процессор (SoC). Можно посмотреть в «О телефоне» или через `adb shell getprop ro.product.model` и `adb shell getprop ro.soc.model`."
+      label: Device/SoC
+      description: "Phone model and processor (SoC). You can find them in Settings → About phone, or with `adb shell getprop ro.product.model` and `adb shell getprop ro.soc.model`."
       placeholder: "Motorola G60s, MediaTek Helio G85"
     validations:
       required: true
   - type: input
     id: android_version
     attributes:
-      label: Версия Android
-      description: "Версия Android и, если знаете, уровень API. Например: Android 12 (API 31)."
+      label: Android version
+      description: "Android version and, if you know it, the API level. For example: Android 12 (API 31)."
       placeholder: "Android 12 (API 31)"
     validations:
       required: true
   - type: input
     id: ladybird_version
     attributes:
-      label: Версия Ladybird
-      description: "Настройки → О браузере → Версия (versionName). versionCode можно узнать командой `adb shell dumpsys package tech.tenlux.ladybird | grep -E 'versionName|versionCode'`."
-      placeholder: "0.3.2 (versionCode 23) или 0.3.2-izzy (versionCode 1023)"
+      label: Ladybird version
+      description: "Settings → About browser → Version (versionName). You can get versionCode with `adb shell dumpsys package tech.tenlux.ladybird | grep -E 'versionName|versionCode'`."
+      placeholder: "0.3.2 (versionCode 23) or 0.3.2-izzy (versionCode 1023)"
     validations:
       required: true
   - type: dropdown
     id: source
     attributes:
-      label: Источник сборки
-      description: Откуда установлено приложение?
+      label: Build source
+      description: Where did you install the app from?
       options:
-        - standard — сайт tenlux.tech или GitHub Releases
+        - standard — tenlux.tech website or GitHub Releases
         - izzy — F-Droid / IzzyOnDroid
-        - другое — собрано из исходников
+        - built from source
     validations:
       required: true
   - type: input
     id: where
     attributes:
-      label: Где проявляется
-      description: "Адрес страницы (URL) или раздел приложения, если баг не на сайте. Сюда же можно добавить ссылку на скриншот или запись экрана."
-      placeholder: "https://example.com/page или Настройки → ..."
+      label: Where it happens (URL, optional)
+      description: "Page address (URL) or the app section if the bug is not on a website. You can also add a link to a screenshot or screen recording here."
+      placeholder: "https://example.com/page or Settings → ..."
     validations:
       required: false
   - type: textarea
     id: steps
     attributes:
-      label: Шаги воспроизведения
-      description: "Что нажать и в каком порядке, чтобы повторить проблему. Если баг на сайте — с какого момента он начинается."
+      label: Steps to reproduce
+      description: "What to tap and in what order to reproduce the issue. If the bug is on a website, from which point it starts."
       placeholder: |
-        1. Открыть ...
-        2. Нажать ...
-        3. Подождать ...
+        1. Open ...
+        2. Tap ...
+        3. Wait ...
     validations:
       required: true
   - type: textarea
     id: expected
     attributes:
-      label: Ожидаемое поведение
-      description: Что должно было произойти?
+      label: Expected behavior
+      description: What should have happened?
     validations:
       required: true
   - type: textarea
     id: actual
     attributes:
-      label: Фактическое поведение
-      description: Что произошло на самом деле? При необходимости приложите скриншот или запись экрана.
+      label: Actual behavior
+      description: What actually happened? If needed, attach a screenshot or a screen recording.
     validations:
       required: true
   - type: dropdown
     id: frequency
     attributes:
-      label: Частота
-      description: Как часто удаётся воспроизвести проблему?
+      label: Frequency
+      description: How often can you reproduce the issue?
       options:
-        - Всегда
-        - Часто
-        - Иногда
-        - Редко
-        - Один раз
-        - Не знаю
+        - Always
+        - Often
+        - Sometimes
+        - Rarely
+        - Once
+        - Not sure
     validations:
       required: true
   - type: textarea
     id: logs
     attributes:
-      label: Логи logcat
+      label: Logs (optional)
       description: |
-        Если есть возможность, приложите строки Ladybird из logcat. На компьютере с подключённым по USB телефоном:
+        If possible, attach the Ladybird lines from logcat. On a computer with the phone connected via USB:
 
         ```sh
         adb logcat -d | grep -E 'Ladybird|SANDBOX|LBSwap'
         ```
 
-        Этого обычно достаточно. Полный `adb logcat -d` тоже подойдёт, если в нём нет личных данных. Логи не обязательны, но сильно помогают в диагностике.
-      placeholder: "Вставьте сюда вывод команды adb logcat -d | grep -E 'Ladybird|SANDBOX|LBSwap'"
+        This is usually enough. A full `adb logcat -d` also works if it contains no personal data. Logs are optional, but they help a lot with diagnosis.
+      placeholder: "Paste the output of `adb logcat -d | grep -E 'Ladybird|SANDBOX|LBSwap'` here"
       render: shell
     validations:
       required: false
   - type: checkboxes
     id: privacy
     attributes:
-      label: Проверка перед отправкой
+      label: Pre-submission check
       options:
-        - label: В тексте, скриншотах и логах нет паролей, токенов, Cookie и других личных данных.
+        - label: The text, screenshots and logs contain no passwords, tokens, cookies or other personal data.
           required: true
