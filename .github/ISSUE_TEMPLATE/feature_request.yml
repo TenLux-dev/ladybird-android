@@ -1,41 +1,41 @@
 name: Feature request
-description: Предложить идею или улучшение для Ladybird для Android
+description: Suggest an idea or improvement for Ladybird for Android
 title: "[Feature]: "
 labels: ["enhancement"]
 body:
   - type: markdown
     attributes:
       value: |
-        Спасибо за идею! Расскажите, что хотите получить и зачем — это помогает понять, что делать дальше.
+        Thanks for the idea! Tell us what you would like to see and why — it helps us understand what to do next.
 
-        Для общих вопросов, советов и обсуждений лучше подойдёт [Discussions](https://github.com/TenLux-dev/ladybird-android/discussions). А если что-то сломалось — откройте [Bug report](https://github.com/TenLux-dev/ladybird-android/issues/new?template=bug_report.yml).
+        For general questions, advice and discussions, [Discussions](https://github.com/TenLux-dev/ladybird-android/discussions) is a better fit. And if something is broken, open a [Bug report](https://github.com/TenLux-dev/ladybird-android/issues/new?template=bug_report.yml).
   - type: textarea
     id: problem
     attributes:
-      label: Проблема или потребность
-      description: "Что сейчас неудобно или чего не хватает? Опишите ситуацию, в которой это важно."
-      placeholder: "Например: при открытии ... приходится ..."
+      label: Problem or need
+      description: "What is inconvenient or missing right now? Describe the situation where it matters."
+      placeholder: "For example: when opening ... I have to ..."
     validations:
       required: true
   - type: textarea
     id: solution
     attributes:
-      label: Предлагаемое решение
-      description: "Как вы видите новую возможность? Что и где должно появиться в приложении?"
-      placeholder: "Например: добавить в настройки ... чтобы ..."
+      label: Proposed solution
+      description: "How do you envision the new feature? What should appear in the app, and where?"
+      placeholder: "For example: add ... to the settings so that ..."
     validations:
       required: true
   - type: textarea
     id: alternatives
     attributes:
-      label: Альтернативы
-      description: "Другие варианты или обходные пути, которые вы рассматривали. Что в них не устраивает?"
+      label: Alternatives
+      description: "Other options or workarounds you have considered. What do you dislike about them?"
     validations:
       required: false
   - type: textarea
     id: context
     attributes:
-      label: Дополнительный контекст
-      description: "Ссылки, примеры сайтов, скриншоты, как это сделано в других браузерах. Приложите всё, что поможет понять идею."
+      label: Additional context
+      description: "Links, example websites, screenshots, or how other browsers do it. Attach anything that helps explain the idea."
     validations:
       required: false
