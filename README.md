@@ -14,6 +14,12 @@ an official Ladybird project and we do not speak for the Ladybird developers.
 * Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
+## Feedback
+
+Нашли баг или есть идея? Откройте [Issue](https://github.com/TenLux-dev/ladybird-android/issues/new/choose) — шаблоны помогут собрать нужные детали — или начните [Discussion](https://github.com/TenLux-dev/ladybird-android/discussions): это лучший способ повлиять на разработку. Для срочного — [VK](https://vk.com/tenlux.tech) или [сайт](https://tenlux.tech/ladybird/).
+
+Found a bug or have an idea? [Open an issue](https://github.com/TenLux-dev/ladybird-android/issues/new/choose) — the templates will guide you — or [start a discussion](https://github.com/TenLux-dev/ladybird-android/discussions): it is the best way to influence development. For anything urgent, use [VK](https://vk.com/tenlux.tech) or the [website](https://tenlux.tech/ladybird/).
+
 ## CI
 
 Every push runs the [patch series workflow](.github/workflows/patch-series.yml): it clones the
@@ -365,7 +371,7 @@ Building with the address sanitizer is possible for diagnostics: prefix the Grad
 
 ## Reporting bugs
 
-Open an issue with: the URL, device model and Android version, what you expected and what happened.
+Open an [issue](https://github.com/TenLux-dev/ladybird-android/issues/new/choose) with: the URL, device model and Android version, what you expected and what happened.
 Screenshots are welcome. The port is young, so site-specific issues are the bulk of what is left.
 
 ## Credits
