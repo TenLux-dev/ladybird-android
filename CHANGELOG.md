@@ -4,6 +4,140 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.3.3 — 2026-12-19
+
+Русская версия: [docs/release-notes-0.3.3-ru.md](release-notes-0.3.3-ru.md).
+
+Password manager M4, a working W^X filter, MediaServer/rebind stability and Feedback.
+
+- **Password manager M4.** Tapping a vault card opens "Login details": origin, login, the password masked with
+  Show / Hide, created and updated dates, Edit and Delete. Edit changes login and password behind the mask;
+  Delete confirms first. The vault gained a "Never offer for sites" section with a Remove button for each
+  saved origin.
+- **Encrypted export and import.** Export as "Encrypted JSON": PBKDF2-HMAC-SHA256 (210,000 iterations) →
+  AES-256-GCM, `ladybird-passwords` v1 envelope; the passphrase is entered twice and never stored. Plain
+  JSON v1 and CSV remain behind a separate confirmation. Import reads encrypted JSON (a wrong passphrase
+  shows an inline error and leaves the vault untouched) and plain JSON/CSV; decryption runs on a background
+  thread. `TenVaultBackend` is a contract stub (`BackendNotImplemented`).
+- **Password dialogs and idle lock.** All password dialogs are opaque rounded Lucent cards with a dimmed
+  background and scrolling; the password mask is fixed in every field (including the old-password field).
+  Idle lock is 60 s from the last touch or input, taps extend it, dialogs/sheets/SAF/BiometricPrompt hold
+  the session, `onStop` locks only on a real leave; the pill and sheets no longer flicker.
+- **`font-width` `@font-face` fixed.** The crash on `@font-face { font-width: 75% 125% }` is gone:
+  `FontWidthRange` + `compute_width_descriptor()` clamp the `wdth` axis into the face's [75, 125] range in
+  both font resolution paths; an auto weight no longer skips the clamp.
+- **Working W^X and a seccomp deny-list.** The Compositor W^X filter shipped in 0.3.2 was inert (the syscall
+  number was never loaded) — fixed. It now also refuses about 50 dangerous syscalls (`ptrace`, `bpf`,
+  `perf_event_open`, `io_uring_*`, `mount`, `unshare`, `keyctl`, …) with `EPERM`. The same filter is
+  installed in RequestServer, MediaServer, AudioServer, ImageDecoder and CameraServer; each service has its
+  own `sandbox-<service>-wx-off.flag` emergency switch.
+- **MediaServer re-bind and crash reporting.** MediaServer handles a second bind in the same process (the
+  socket joins the existing EventLoop; `die()` exits only without controllers); the helper pid map is keyed
+  by bind token and no longer produces the false "WebContent process crashed!" report; the crash sheet is
+  shown only when the process that died was still displaying the current page.
+- **JNI rebind fix.** `nativeRebindHelper` is now `public external`; returning from the background or
+  Settings re-binds the helper services instead of running `restartBrowser` with `CLEAR_TASK` and losing
+  the back stack and URL.
+- **Feedback.** Settings → About → Feedback opens a sheet with Report a bug (GitHub issue template chooser),
+  Discussions, VK and Website; new icons `ic_feedback`, `ic_bug`, `ic_forum`, `ic_vk`.
+- Verified: passwords M4 on Tecno KL7 (details, Show/Hide, edit, delete, never-offer list, encrypted export/
+  import, wrong passphrase inline error); seccomp on Moto G60s (filters applied in RequestServer, Compositor,
+  WebContent ×2, AudioServer, MediaServer, CameraServer; audio, video, camera, images and a 90 s background
+  run — no violations, no SIGSYS, no exit 159); MediaServer re-bind (habr ↔ av A/V OK, no false crash);
+  JNI rebind after HOME.
+- Known limits: on habr ↔ av the MediaServer (av → habr) and AudioServer still restart (audio/video
+  unavailable 5–8 s); a `:RequestServer` process may remain after leaving; the ImageDecoder filter is not
+  verified on a device (that service does not start there); the filters are a minimal mitigation, not a full
+  allow-list sandbox; no frame-rate gains — `framecost3` measured 46.7% vs 44.7% WebContent main thread.
+- APK SHA-256: 67fa1aef760180c6d116807383d5fcdb93ae967c6be20965b5c6915802c9216a
+
+## 0.3.2 — 2026-12-19
+
+Русская версия: [docs/release-notes-0.3.2-ru.md](release-notes-0.3.2-ru.md).
+
+Password manager (M1–M3), DNS-over-HTTPS, renderer v2 on by default, real vsync, cheaper animation frames.
+
+- **Password manager (M1–M3).** Settings → Passwords: a local AES-256-GCM vault, key in Android Keystore,
+  unlocked through BiometricPrompt (fingerprint, or device PIN/pattern/password); FLAG_SECURE screen; atomic
+  writes with `vault.bak`; excluded from Android backup/transfer. In HTTPS pages: "Save password?" /
+  "Update password?" sheets with "Not now" and "Never for this site"; a password pill fills saved logins
+  without submitting; private tabs never save or offer. 18-character generator (all four classes, no
+  look-alikes) with Another / Copy / Done. Export as plain JSON v1 or CSV after a warning; import JSON/CSV
+  reports added / updated / skipped.
+- **DNS-over-HTTPS.** Secure DNS gained Cloudflare DoH (`cloudflare-dns.com`), Google DoH (`dns.google`) and
+  Quad9 DoH (`dns.quad9.net`) next to the DoT presets and a custom DoT server; RFC 8484 POST to
+  `https://…/dns-query`. Kill-switch, optional system-DNS fallback and the "Secure DNS is unavailable"
+  screen apply to DoH too.
+- **Renderer v2 by default.** The fast path (QuadPlan cache, content cache, one-layer/damage path) is on
+  including fresh installs; opt out with `renderer-v2-off.flag`.
+- **Real vsync and cheaper animation frames.** `ChoreographerVSyncScheduler` gets ticks from `AChoreographer`
+  on a dedicated `ALooper` thread (timer fallback). Main-thread timeline, `procedures.update()` and CSS event
+  passes are skipped for skipped compositor-driven and paused animations, with the skip flag reset on
+  play/pause/seek/cancel/reverse/updateTiming. QuadPlan cache hits on animating pages
+  (`copy_without_animation_samples`), cached run→quad CSR/big-fill candidates, reused scratch buffers,
+  nanosecond timers. Moto G60s at 120 Hz, `cssanim.html?n=600`: WebContent main 56.6% → 44.7%, FRAME-COST
+  p50 2.4 → 1.4–1.6 ms, present p50 ~2.1 → 1.1–1.3 ms.
+- **GPU compositor toggle.** Settings → View → Hardware acceleration (GPU compositor) On/Off (restarts);
+  `gpu-compositor-off.flag` forces the CPU path. Moto: `cssanim?n=600` 61–62 vs ~29 presented fps;
+  `ugly-mixed` 120 vs ~79–80.
+- **Compositor W^X policy.** `:Compositor` installs a W^X filter at startup; W+X mappings, SysV shared memory
+  and `READ_IMPLIES_EXEC` are refused; WebContent drops pkey-based W+X. (`sandbox-compositor-wx-off.flag`.)
+  The filter turned out to be inert; fixed in 0.3.3.
+- **Downloads.** The false "A download is already in progress" sheet is gone; the install prompt no longer
+  deletes the file on "Not now"; Downloads refresh immediately; engine events go to logcat as `LBDownload`.
+- **Memory and stability.** Decoded image budget 16 MiB instead of 128 MiB (RSS 394 → 227 MB on a 24-image
+  feed); `Temporal.Duration.round()` no longer crashes near zone transitions (16/16); async generators
+  resumable after stack overflow (1500/1500); malformed CSS selectors in group rules are discarded (36/36);
+  a failed Compositor launch is retried after one second; the crash-loop counter resets after 60 s of uptime.
+- **Icons, PTR and test HUD.** 46 new vector icons, a hand-drawn incognito icon; pull-to-refresh only at the
+  top and on a downward gesture; `presented: <fps>` next to `rAF: <fps>` on the test pages.
+- APK SHA-256: e17a8f8030f75ec6787bda34de333a9c9b261478736092374c2a0eb2acfc5626
+
+## 0.3.1 — 2026-12-18
+
+Русская версия: [docs/release-notes-0.3.1-ru.md](release-notes-0.3.1-ru.md).
+
+Site permissions, Secure DNS (DoT), tab discarding, downloads and a Home button.
+
+- **Site permissions.** Settings → Site permissions: searchable list of sites with saved decisions; camera,
+  geolocation, microphone and notifications per site Ask / Allow / Block; revoking one permission no longer
+  resets the others; Reset all clears every decision.
+- **Secure DNS (DNS-over-TLS).** Cloudflare 1.1.1.1, Google dns.google, Quad9 9.9.9.9 or a custom `host:port`
+  (port 853 by default); kill-switch on by default; optional "Fallback to system DNS if server is unreachable";
+  a "Secure DNS is unavailable" screen with Retry / Allow system DNS / Secure DNS settings.
+- **Sessions and tab discarding.** Atomic session store (URLs, titles, active tab, tab order; private tabs
+  never written); lazy restore; inactive tabs discarded on memory pressure or after a timeout
+  (Off / 30 min / 2 h / 24 h), LRU first; the active tab, audio, dialogs and permission prompts are protected.
+- **Downloads.** Download threads 1 / 2 / 4 / Auto, applied without a restart; the Downloads screen shows
+  progress, speed, connections and status with Pause / Continue / Cancel / Dismiss; paused downloads survive
+  a restart.
+- **Home button.** A Home button next to Reload returns the current tab to the start page.
+- APK SHA-256: 6576b562bf4ab8ff7999b72692d336dab0e7b358bcc84bec133cdbe224befcb4
+
+## 0.3.0 — 2026-12-18
+
+Русская версия: [docs/release-notes-0.3.0-ru.md](release-notes-0.3.0-ru.md).
+
+120 Hz rendering, renderer v2, smoother scrolling and pull-to-refresh.
+
+- **120 Hz rendering.** The compositor reads the display refresh rate from Android and requests up to 120 Hz
+  for the browser window. Verified on Motorola G60s (116–118 fps on `cssanim` x600) and TECNO KL7
+  (118–121 fps).
+- **Renderer v2** — a hybrid quad plan: RasterQuad for solid fills, rounded rects and clipped gradients;
+  glyphs and images keep the old path. A safe fallback sends frames with more than 24 unsupported runs
+  through the old tiled path, so heavy real-world pages stay fast.
+- **Smoother scrolling.** 1200 CSS-transform elements at 120 Hz: 60 fps; at 90 Hz: 84–87 fps; at 60 Hz:
+  60.0 fps (TECNO KL7; Firefox 94.9 / 88.7 / 59.6; Chrome 31.2 / 30.8 / 30.7). Legacy 0.2.2 at 600 elements:
+  15.5 / 21.0 fps.
+- **Pull-to-refresh**, like Chrome: drag down at the top of the page, release past the threshold.
+- **Background stability on TECNO/HiOS.** Fixed the false "Page crashed" sheet after returning from the
+  background: silent recovery, foreground keep-alive service (dataSync), helper re-bind on resume, and a
+  first-run background-work prompt with live statuses where the system API allows.
+- **Seccomp for WebContent** is on by default again, with a GPU ioctl allow-list (type 0xaa + aarch64
+  0xc0–0xc3) so the renderer no longer exits with code 159 after ~32 s
+  (`files/sandbox-webcontent-off.flag` opts out).
+- APK SHA-256: 34f1a5610ee104e037605b859f9d36b69a57cfd5f773f82f645c8f9ba9d179ce
+
 ## 0.2.11 — 2026-12-16
 
 Русская версия: [docs/release-notes-0.2.11-ru.md](release-notes-0.2.11-ru.md).

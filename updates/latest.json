@@ -1,24 +1,28 @@
 {
-  "version": "0.2.11",
-  "versionCode": 23,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.11/ladybird-0.2.11-arm64.apk",
-  "sha256": "ecf488a37ce0d0b34c20fc612f41e988250f780ffcfa9bc8750b335205410006",
-  "notes": "0.2.11: тёмная тема для сайтов (Force Dark), Global Privacy Control (GPC) и автозапуск видео и звука; плюс скорость 2D из 0.2.10; ядро 2026.50.2.",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.2.11/changelog.json",
+  "version": "0.3.3",
+  "versionCode": 27,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.3.3/ladybird-0.3.3-arm64.apk",
+  "sha256": "67fa1aef760180c6d116807383d5fcdb93ae967c6be20965b5c6915802c9216a",
+  "notes": "0.3.3: пароли M4 (данные входа, редактирование, зашифрованный экспорт/импорт, список «Никогда для сайта»), непрозрачные диалоги и idle-lock 60 с, фикс font-width, рабочий W^X/seccomp для Compositor и helper-сервисов, стабильные MediaServer и JNI rebind, Feedback.",
+  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.3.3/changelog.json",
   "changelog": {
     "ru": [
-      "Тёмная тема для сайтов (Force Dark): движок перекрашивает светлые страницы в тёмные — Настройки → «Тёмная тема для сайтов». Работает через движковый force dark; проверено на example.com (обычно белый — теперь тёмный).",
-      "Global Privacy Control (GPC): браузер сообщает сайтам сигнал «не продавайте/не делитесь моими данными» — Настройки → «Global Privacy Control (GPC)»; сайт видит navigator.globalPrivacyControl = true, уходит заголовок Sec-GPC.",
-      "Автозапуск видео и звука: Настройки → «Автозапуск видео и звука» — по умолчанию звук заблокирован (block-audio), можно разрешить (allow-audio-and-video).",
-      "Все три настройки пишутся в Settings.json движка и применяются после перезапуска браузера (в настройках есть подсказка).",
-      "Скорость 2D из 0.2.10 входит: CSS-анимации с opacity 57–60 FPS вместо 22–24, WebContent CPU −33% на transform/opacity-only."
+      "font-width @font-face: добавлен FontWidthRange и compute_width_descriptor; ось wdth зажимается в диапазон [75,125] в обоих путях подбора шрифта (точный поиск и перебор кандидатов), auto-вес больше не отключает clamp. Краш на «@font-face { font-width: 75% 125% }» исправлен.",
+      "Пароли M4: тап по карточке открывает «Данные входа» — логин, пароль по умолчанию под маской с кнопкой «Показать» / «Скрыть», даты создания и изменения, «Редактировать» (логин и пароль, маска + «Показать» / «Скрыть»), «Удалить». В хранилище появилась секция «Никогда не предлагать для сайтов» с кнопкой «Убрать» у каждого сайта.",
+      "Пароли M4: экспорт «Зашифрованный JSON» — PBKDF2-HMAC-SHA256 210 000 итераций → AES-256-GCM, конверт ladybird-passwords v1; обычные JSON v1 и CSV остались, но только после отдельного подтверждения. Импорт понимает зашифрованный JSON (диалог пароля, inline-ошибка при неверном, хранилище не меняется) и открытые JSON/CSV. TenVaultBackend — заглушка-контракт (BackendNotImplemented).",
+      "Пароли: все диалоги (детали, редактирование, новая запись, пароли экспорта и импорта) — непрозрачные скруглённые Lucent-карточки с затемнением и прокруткой вместо прозрачных AlertDialog; маска пароля исправлена и работает во всех полях. Idle-lock — 60 с от последнего касания или ввода, тап продлевает, диалоги/шторки/SAF/BiometricPrompt удерживают сессию, onStop блокирует только при реальном уходе; пилюля и шторки больше не мигают.",
+      "Безопасность: исправлен инертный W^X-фильтр Compositor (не загружался номер syscall) — теперь фильтр реально работает. В него добавлен deny-list ~50 опасных syscall (ptrace, bpf, perf_event_open, io_uring, mount, unshare, keyctl и др.) → EPERM; W+X mmap/mprotect/pkey → EACCES, SysV shared memory → EPERM. Такой же фильтр получили RequestServer, MediaServer, AudioServer, ImageDecoder и CameraServer; у каждого свой off-флаг sandbox-<service>-wx-off.flag.",
+      "Стабильность: MediaServer умеет повторный bind в том же процессе (сокет — в существующий EventLoop, die() выходит только без контроллеров), pid-карта по bind-токену убирает ложный «WebContent process crashed!», шторка краша показывается только для текущей страницы. nativeRebindHelper стал public external — возврат из фона/настроек больше не приводит к принудительному restartBrowser с CLEAR_TASK и потерей стека/URL.",
+      "Обратная связь: в Настройках → «О браузере» появилась строка «Обратная связь» — шторка «Сообщить о баге» (выбор шаблона GitHub issues), «Обсуждения (Discussions)», «ВКонтакте», «Сайт»; новые иконки ic_feedback, ic_bug, ic_forum, ic_vk."
     ],
     "en": [
-      "Force dark websites: the engine recolours light pages dark — Settings → 'Force dark websites' (engine force dark; verified on example.com, normally white, now dark).",
-      "Global Privacy Control (GPC): the browser tells sites not to sell or share data — Settings → 'Global Privacy Control (GPC)'; the page sees navigator.globalPrivacyControl = true and a Sec-GPC header is sent.",
-      "Autoplay video and sound: Settings → 'Autoplay video and sound' — audio is blocked by default (block-audio), can be allowed (allow-audio-and-video).",
-      "All three write to the engine's Settings.json and apply after restarting the browser (a hint is shown in Settings).",
-      "Includes the 2D speed work from 0.2.10: CSS animations with opacity 57–60 FPS instead of 22–24, WebContent CPU −33% on transform/opacity-only changes."
+      "font-width @font-face: added FontWidthRange and compute_width_descriptor; the wdth axis is clamped into the [75,125] range in both font resolution paths (exact lookup and candidate matching), and an auto weight no longer disables the width clamp. The crash on “@font-face { font-width: 75% 125% }” is fixed.",
+      "Passwords M4: tapping a card opens “Login details” — login, password masked by default with a Show / Hide button, created and updated dates, Edit (login and password, masked with Show / Hide) and Delete. The vault now has a “Never offer for sites” section with a Remove button for each site.",
+      "Passwords M4: export as “Encrypted JSON” — PBKDF2-HMAC-SHA256 210,000 iterations → AES-256-GCM, ladybird-passwords v1 envelope; plain JSON v1 and CSV remain but only after a separate confirmation. Import reads encrypted JSON (passphrase dialog, inline error on a wrong password, the vault is not changed) as well as plain JSON/CSV. TenVaultBackend is a contract stub (BackendNotImplemented).",
+      "Passwords: all dialogs (details, edit, new entry, export and import passphrases) are now opaque rounded Lucent cards with a dimmed background and scrolling instead of transparent AlertDialogs; the password mask is fixed and works in every password field. Idle lock: 60 s from the last touch or input, a tap extends it, dialogs/sheets/SAF/BiometricPrompt hold the session, onStop locks only on a real leave; the pill and sheets no longer flicker.",
+      "Security: fixed the inert W^X filter of the Compositor (the syscall number was never loaded) — the filter now actually works. It also carries a deny-list of about 50 dangerous syscalls (ptrace, bpf, perf_event_open, io_uring, mount, unshare, keyctl, etc.) → EPERM; W+X mmap/mprotect/pkey → EACCES, SysV shared memory → EPERM. RequestServer, MediaServer, AudioServer, ImageDecoder and CameraServer got the same filter, each with its own off switch, sandbox-<service>-wx-off.flag.",
+      "Stability: MediaServer handles a repeated bind in the same process (the socket joins the existing EventLoop, die() exits only without controllers); the bind-token-keyed pid map removes the false “WebContent process crashed!”, and the crash sheet is shown only for the current page. nativeRebindHelper is now public external — returning from the background or settings no longer triggers a forced restartBrowser with CLEAR_TASK that lost the back stack and URL.",
+      "Feedback: Settings → About now has a Feedback row — a sheet with Report a bug (GitHub issue template chooser), Discussions, VK and Website; new icons ic_feedback, ic_bug, ic_forum, ic_vk."
     ]
   }
 }

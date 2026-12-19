@@ -7,11 +7,11 @@ This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Kh
 an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Latest release: **0.3.2** (19 December 2026) — [release v0.3.2](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.2).
-  Standard APK `ladybird-0.3.2-arm64.apk`: 235,840,992 bytes, SHA-256 `e17a8f8030f75ec6787bda34de333a9c9b261478736092374c2a0eb2acfc5626`;
-  the izzy/F-Droid flavour (`0.3.2-izzy`) is versionCode 1023 (235,840,992 bytes), SHA-256 `c0a1ee20f987f5cb745e36adb89ba7c9fe8729d0c964479d97c5a9ef0ff86ce7`.
+* Latest release: **0.3.3** (19 December 2026) — [release v0.3.3](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.3).
+  Standard APK `ladybird-0.3.3-arm64.apk`: 236,025,537 bytes, SHA-256 `67fa1aef760180c6d116807383d5fcdb93ae967c6be20965b5c6915802c9216a`;
+  the izzy/F-Droid flavour (`0.3.3-izzy`) is versionCode 1023 (236,025,537 bytes), SHA-256 `d39a06796459b31328396d366266ee3485b8af6a6d2586611e14a9280cb8f870`.
 * Product page and APK: <https://tenlux.tech/ladybird/> (English: <https://tenlux.tech/ladybird/en/>)
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
 
 ## Feedback
@@ -32,8 +32,10 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 * Bookmarks, a private tab mode (no history, favicons or session), and ad/tracker blocking with EasyList.
 * Password manager: a local vault encrypted with AES-256-GCM, the key held in the Android Keystore and
   unlocked by biometrics or the device PIN/pattern/password; save/update prompts, a password pill that fills
-  saved logins, "Never for this site", a password generator, and JSON/CSV export and import. Private tabs
-  never save or offer passwords.
+  saved logins, "Never for this site" with a management list in the vault, a password generator, editing and
+  deleting entries, encrypted JSON export/import (PBKDF2-HMAC-SHA256 + AES-256-GCM) plus plain JSON/CSV,
+  and a TenVault backend contract stub. Private tabs never save or offer passwords.
+* A feedback row in Settings → About: report a bug (GitHub issues), Discussions, VK and the website.
 * Secure DNS with DNS-over-TLS to Cloudflare, Google, Quad9 or a custom `host:port` server, or DNS-over-HTTPS
   to Cloudflare, Google or Quad9; the kill-switch is on by default, falling back to the system DNS is optional,
   and a failed load under the kill-switch shows a "Secure DNS is unavailable" screen.
@@ -67,6 +69,43 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   SHA-256-checked APK, installed through the system installer.
 
 ## What's new in 0.3.x
+
+**0.3.3** (19 December 2026, [release v0.3.3](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.3)):
+
+* **Password manager M4.** Tapping a vault card opens **Login details** (origin, login, the password masked
+  with Show / Hide, created and updated dates, Edit and Delete); **Edit** changes the login and password
+  behind the same mask, **Delete** asks for confirmation. A new **Never offer for sites** section lists the
+  origins saved with "Never for this site" and can remove them without clearing app data.
+* **Encrypted password export and import.** Export as **Encrypted JSON**: PBKDF2-HMAC-SHA256 (210,000
+  iterations) → AES-256-GCM, envelope `ladybird-passwords` v1; the passphrase is entered twice and never
+  stored. Plain JSON v1 and CSV remain behind a separate warning. Import accepts the encrypted JSON (a wrong
+  passphrase shows an inline error and leaves the vault untouched) as well as plain JSON/CSV; decryption
+  runs in the background. `TenVaultBackend` is a contract stub (`BackendNotImplemented`).
+* **Password dialogs and idle lock.** All password dialogs are opaque rounded Lucent cards with a dimmed
+  background and scrolling instead of transparent AlertDialogs; the password mask is fixed in every field
+  (including the old-password field). The idle lock counts 60 s from the last touch or input, taps extend
+  it, dialogs/sheets/SAF/BiometricPrompt hold the session, `onStop` locks only on a real leave, and the
+  pill and sheets no longer flicker.
+* **`font-width` `@font-face` fixed.** The 0.3.2 crash on `@font-face { font-width: 75% 125% }` is gone:
+  `FontWidthRange` + `compute_width_descriptor()` clamp the `wdth` axis into the face's [75, 125] range in
+  both font resolution paths, and an auto weight no longer skips the clamp.
+* **Working W^X and a seccomp deny-list.** The Compositor W^X filter shipped in 0.3.2 was inert (the
+  syscall number was never loaded) — fixed. It now also refuses about 50 dangerous syscalls (`ptrace`,
+  `bpf`, `perf_event_open`, `io_uring_*`, `mount`, `unshare`, `keyctl`, …) with `EPERM`. The same filter
+  is installed in RequestServer, MediaServer, AudioServer, ImageDecoder and CameraServer; each service has
+  its own `sandbox-<service>-wx-off.flag` emergency switch.
+* **MediaServer re-bind and crash reporting.** MediaServer handles a second bind in the same process (the
+  socket joins the existing EventLoop; `die()` exits only without controllers); the helper pid map is keyed
+  by bind token, which removes the false "WebContent process crashed!" report; the crash sheet is shown
+  only when the process that died was still displaying the current page.
+* **JNI rebind fix.** `nativeRebindHelper` is now `public external`; returning from the background or
+  Settings re-binds the helper services instead of running `restartBrowser` with `CLEAR_TASK` and losing
+  the back stack and URL.
+* **Feedback.** Settings → About → **Feedback** opens a sheet with **Report a bug** (GitHub issue template
+  chooser), **Discussions**, **VK** and **Website**.
+* **No new frame-rate gains.** `framecost3` (listener-generation cache and replaceable-animation candidate
+  set) showed no measurable improvement: WebContent main thread 46.7% vs 44.7% on `cssanim.html?n=600`.
+  The 0.3.2 figures remain the reference.
 
 **0.3.2** (19 December 2026, [release v0.3.2](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.2)):
 
@@ -187,24 +226,26 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 ## Known limitations
 
 * **No DRM.** Widevine needs a licensed CDM, so Netflix and subscription Kinopoisk do not play.
-* **`@font-face` with a `font-width` range still crashes the engine in 0.3.2.** The upstream fix did not
-  build in this tree and was reverted; the fix is going into 0.3.3.
-* **Password manager is an M1–M3 MVP; M4 is still ahead.** Entries cannot be edited in the vault screen
-  (updating a password goes through the browser's "Update password?" flow or import); export is plain-text
-  JSON/CSV only, with no encrypted export; the TenVault backend is not implemented; without a secure lock
-  screen (biometrics or PIN/pattern/password) saving is impossible; "Never for this site" has no management
-  UI yet (clear app data to reset it); detection covers top-level HTTPS documents and the first
-  login/registration form per page, not iframes or Shadow DOM, and login success is inferred from a URL
-  change or the form disappearing.
+* **Password manager limitations.** The TenVault backend is only a contract stub (`BackendNotImplemented`);
+  without a secure lock screen (biometrics or PIN/pattern/password) saving is impossible; detection covers
+  top-level HTTPS documents and the first login/registration form per page, not iframes or Shadow DOM, and
+  login success is inferred from a URL change or the form disappearing; "Never for this site" is per exact
+  origin and is managed from the vault screen.
+* **Cross-origin transitions still restart some helpers.** On habr ↔ av the MediaServer (on av → habr) and
+  the AudioServer are restarted: audio and video are unavailable for about 5–8 s and then work on the new
+  page. After leaving the browser a `:RequestServer` process may remain running.
 * **DNS-over-HTTPS is preset-only in the UI.** Auto/DDR transport detection and CNAME resolution are not
   included; a custom DoH host/path can only be set by editing `Settings.json`.
 * **GPU acceleration is on, with a CPU fallback.** Skia rasterizes on the GPU (Vulkan) and frames
   are presented zero-copy through a swapchain; if Vulkan is unavailable the browser falls back to
   the CPU path. Settings → View → Hardware acceleration (GPU compositor) switches it Off/On (restarting the
   browser), and `gpu-compositor-off.flag` in the app's `files` directory forces the CPU path if a device
-  misbehaves. The `:Compositor` W^X filter is a minimal seccomp policy, not a full Android sandbox; if a GPU
-  driver needs writable+executable memory, `files/sandbox-compositor-wx-off.flag` turns it off.
-* **Large APK (235,840,992 bytes / ~224.9 MiB for 0.3.2).** Every Android service statically links the
+  misbehaves. The W^X + deny-list seccomp filters installed in the `:Compositor` and in RequestServer,
+  MediaServer, AudioServer, ImageDecoder and CameraServer are a minimal mitigation, not a full allow-list
+  sandbox; if a GPU driver needs writable+executable memory, `files/sandbox-compositor-wx-off.flag` turns
+  that filter off (each service has its own `sandbox-<service>-wx-off.flag`). The ImageDecoder filter is not
+  verified on a device: that service does not start there and images are decoded inside WebContent.
+* **Large APK (236,025,537 bytes / ~225.1 MiB for 0.3.3).** Every Android service statically links the
   engine. Shared libraries would shrink it a lot; that work is pending.
 * **120 fps is not stable on the Moto G60s without touch input.** With the screen untouched the first ~26 s
   show 97–112 fps, then the big cores drop to 835 MHz and presented fps returns to 60–61; touching the
@@ -223,7 +264,8 @@ The event loop is an `ALooper`-based implementation of LibCore's event loop; tim
 rasterized by Skia on the GPU and presented zero-copy through a Vulkan swapchain (the CPU path,
 which copies the frame to the UI process and draws it with `Canvas.drawBitmap`, remains as a
 fallback). Frame ticks come from `AChoreographer` on a dedicated `ALooper` thread (with the timer
-scheduler as a fallback), and the `:Compositor` process installs a W^X-only seccomp filter at startup.
+scheduler as a fallback); the `:Compositor`, RequestServer, MediaServer, AudioServer, ImageDecoder and
+CameraServer install W^X + deny-list seccomp filters at startup.
 Media decoding goes straight to `MediaCodec` through the NDK (`AMediaCodec`), with FFmpeg kept as a
 fallback for the codecs the device may not decode at all and for streams a hardware decoder refuses;
 audio output is an AAudio `PlaybackStream` backend. See [our own MediaCodec client](#our-own-mediacodec-client).
@@ -319,6 +361,9 @@ GPU compositor vs CPU fallback on the Moto G60s: `cssanim.html?n=600` 61–62 vs
 120 fps on the Moto G60s is not stable without touch input: with the screen untouched the first ~26 s show
 97–112 fps, then the big cores drop to 835 MHz and presented fps returns to 60–61; touch input triggers
 MediaTek touch boost (2050 MHz) and the same page goes back to 114–120 fps.
+
+0.3.3 adds no new frame-rate gains: the extra frame-pump work (`framecost3`) measured 46.7% WebContent main
+thread vs 44.7% without it, so the 0.3.2 figures above remain the reference.
 
 ## Repository layout
 
