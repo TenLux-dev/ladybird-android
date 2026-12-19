@@ -7,8 +7,9 @@ This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Kh
 an official Ladybird project and we do not speak for the Ladybird developers.
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Latest release: **0.3.1** (18 December 2026) — [release v0.3.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.1).
-  Standard APK: 235,400,082 bytes; the izzy/F-Droid flavour (`0.3.1-izzy`) is versionCode 1023 (235,387,794 bytes).
+* Latest release: **0.3.2** (19 December 2026) — [release v0.3.2](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.2).
+  Standard APK `ladybird-0.3.2-arm64.apk`: 235,840,992 bytes, SHA-256 `e17a8f8030f75ec6787bda34de333a9c9b261478736092374c2a0eb2acfc5626`;
+  the izzy/F-Droid flavour (`0.3.2-izzy`) is versionCode 1023 (235,840,992 bytes), SHA-256 `c0a1ee20f987f5cb745e36adb89ba7c9fe8729d0c964479d97c5a9ef0ff86ce7`.
 * Product page and APK: <https://tenlux.tech/ladybird/> (English: <https://tenlux.tech/ladybird/en/>)
 * Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause (same as Ladybird)
@@ -23,10 +24,13 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 
 * Modern websites: GitHub, Wikipedia, Habr, Ozon, Avito, Kinopoisk, and most others we tried.
 * Bookmarks, a private tab mode (no history, favicons or session), and ad/tracker blocking with EasyList.
-* Secure DNS with DNS-over-TLS to Cloudflare, Google, Quad9 or a custom `host:port` server; the kill-switch is
-  on by default, falling back to the system DNS is optional, and a failed load under the kill-switch shows a
-  "Secure DNS is unavailable" screen. DNS-over-HTTPS presets for Cloudflare, Google and Quad9 are in the
-  0.3.2 candidate (see [What's new in 0.3.x](#whats-new-in-03x)).
+* Password manager: a local vault encrypted with AES-256-GCM, the key held in the Android Keystore and
+  unlocked by biometrics or the device PIN/pattern/password; save/update prompts, a password pill that fills
+  saved logins, "Never for this site", a password generator, and JSON/CSV export and import. Private tabs
+  never save or offer passwords.
+* Secure DNS with DNS-over-TLS to Cloudflare, Google, Quad9 or a custom `host:port` server, or DNS-over-HTTPS
+  to Cloudflare, Google or Quad9; the kill-switch is on by default, falling back to the system DNS is optional,
+  and a failed load under the kill-switch shows a "Secure DNS is unavailable" screen.
 * Site permissions (Settings → Site permissions, Russian UI «Права сайтов»): a searchable list of sites with
   saved decisions; camera, geolocation, microphone and notifications are set per site to Ask, Allow or Block.
 * A diagnostics screen with the last crash reports, and stuck-tab recovery.
@@ -45,8 +49,8 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   (Off / 30 min / 2 h / 24 h) and reload from their URL when revisited.
 * Downloads with 1 / 2 / 4 / Auto download threads and progress, speed and connection count; active downloads
   can be paused, continued, cancelled or dismissed, and paused downloads survive a restart.
-* A Home button on the bottom bar next to Reload, and pull-to-refresh at the top of the page (the 0.3.2
-  candidate fixes a pull-up-after-scrolling-down misfire).
+* A Home button on the bottom bar next to Reload, and pull-to-refresh at the top of the page (0.3.2 fixes a
+  pull-up-after-scrolling-down misfire).
 * Dark Lucent UI, English and Russian localization with an in-app language switch.
 * A changelog window: the app reads `changelog.json` from the release before installing and shows a
   one-time "what's new" window after an update.
@@ -57,6 +61,100 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   SHA-256-checked APK, installed through the system installer.
 
 ## What's new in 0.3.x
+
+**0.3.2** (19 December 2026, [release v0.3.2](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.2)):
+
+* **Secure DNS — DNS-over-HTTPS.** The Secure DNS sheet now offers eight choices: Off, Cloudflare DoH
+  (`cloudflare-dns.com`), Google DoH (`dns.google`), Quad9 DoH (`dns.quad9.net`), the three DoT presets and a
+  custom DoT `host:port` server. DoH is RFC 8484: a POST with `application/dns-message` over HTTPS via libcurl
+  on port 443 at `/dns-query`. The kill-switch, the optional system-DNS fallback and the "Secure DNS is
+  unavailable" screen with Retry / Allow system DNS / Secure DNS settings apply to DoH as well.
+* **Password manager (M1–M3).** Settings → Passwords opens a local vault for logins and passwords. Entries
+  are encrypted with AES-256-GCM; the key is generated and kept in the Android Keystore and unlocked through
+  the system BiometricPrompt — fingerprint when strong biometrics are available, otherwise the device
+  PIN/pattern/password. The vault (`FLAG_SECURE` screen, atomic writes with a `vault.bak` generation, excluded
+  from Android cloud backup and device transfer) lists, searches, adds, deletes, locks, exports and imports entries.
+  In HTTPS pages, after login or registration the sheet offers **Save password?** (or **Update password?** for
+  a known login), with **Not now** and **Never for this site**. The password pill on a focused password field
+  lists saved logins for the exact origin and fills login and password without submitting the form; private
+  tabs never show the pill, never offer to save and store nothing. Export is plain-text JSON v1 or CSV
+  (RFC 4180) after an explicit warning; import accepts JSON/CSV and reports added / updated / skipped. M1–M3
+  are in this release; M4 is still ahead.
+* **Password generator.** On registration and new-password forms the pill reads **Generate password**. It
+  makes an 18-character password with at least one uppercase letter, lowercase letter, digit and symbol,
+  excluding look-alikes `0 O o 1 l I`, and fills the new-password and confirmation fields (the current-password
+  field is left alone). The monospace sheet offers **Another** / **Copy** / **Done**; Another replaces it in
+  the fields, and Copy marks the clip as sensitive on Android 13+. The generated password is then saved
+  through the normal save/update prompt.
+* **Renderer v2 by default.** The fast rendering path (QuadPlan cache, content cache, one-layer/damage path)
+  is on by default, including on a clean install with no flag files. To opt out, create `renderer-v2-off.flag`
+  in the app's `files/` directory (or set a legacy `renderer-v2.flag` to `0`/`off`/`false`) and fully restart
+  the browser. The 0.3.1 build shipped with the fast path off by default; deleting `renderer-v2.flag` no longer
+  turns it off.
+* **Real vsync.** The Android compositor now takes its ticks from `AChoreographer`
+  (`AChoreographer_postFrameCallback64`, resolved via `dlopen`) on a dedicated `ALooper` thread through a new
+  `ChoreographerVSyncScheduler` instead of the fixed timer; the vsync thread parks while idle. If Choreographer
+  is unavailable, the first probe does not arrive or a developer switch is set, it falls back to the previous
+  `TimerVSyncScheduler`. On the Moto G60s at 120 Hz the log shows `VSYNC: Choreographer scheduler started`,
+  `request_vsync refresh_rate=120` and `VSYNC-TICK delta_ns≈8.32 ms`. `vsync-choreographer-off.flag` (or
+  `LADYBIRD_VSYNC=timer`) forces the timer; `vsync-trace.flag` (or `LADYBIRD_VSYNC_TRACE=1`) logs per-tick
+  deltas. Real vsync delivers ticks at the display rate; it is not a frame-rate fix by itself.
+* **Cheaper animation frames (framecost3).** Main-thread work is skipped for infinite compositor-driven
+  animations whose per-frame tick was already skipped and for stably paused animations — the timeline update,
+  per-frame `procedures.update()` and CSS animation event bookkeeping. The skip flag is reset by play, pause,
+  seek, cancel, reverse and updateTiming and when observation or listeners are set up, so animation events,
+  `getComputedStyle()` sampling, pause/play/seek and finite animations keep working. The per-frame pump also
+  caches the "does this target hear CSS animation events" decision by listener generation and skips the
+  replaced-animation scan when there are no candidates. The QuadPlan cache now hits on animating pages: the
+  key uses the copy without animation samples, the run→quad CSR and opaque big-fill candidates are built once
+  per plan, and scratch buffers are reused. Measured on the Moto G60s at 120 Hz with `cssanim.html?n=600`:
+  WebContent main-thread CPU 56.6% → 44.7%, FRAME-COST p50 2.4 → 1.4–1.6 ms, present p50 ~2.1 → 1.1–1.3 ms.
+* **GPU compositor toggle.** GPU compositing (Skia Ganesh on Vulkan with zero-copy AHB presentation) remains
+  on by default. Settings → View → **Hardware acceleration (GPU compositor)** shows **On** / **Off**; switching
+  restarts the browser. Off creates `gpu-compositor-off.flag` and uses the CPU bitmap path; switching back on
+  removes the off/on/failed flags and retries the GPU (`gpu-compositor-active.flag` is a status marker, not a
+  switch). Measured on the Moto G60s, GPU vs CPU fallback: `cssanim.html?n=600` 61–62 vs ~29 presented fps
+  (about 2.1×); `ugly-mixed.html` 120 vs ~79–80 fps. On the CPU path the test HUD shows `presented: n/a`
+  (there is no swapchain statistics there).
+* **Compositor W^X policy.** The Android `:Compositor` process now installs a W^X-only seccomp filter at
+  startup: `mmap`, `mmap2`, `mprotect` and `pkey_mprotect` with both `PROT_WRITE` and `PROT_EXEC` fail with
+  `EACCES`; SysV shared memory (`shmget`/`shmat`/`shmdt`/`shmctl`) and `personality(READ_IMPLIES_EXEC)` are
+  refused. The normal `mprotect(W) → mprotect(RX)` transition used by wasm stays allowed. The WebContent
+  sandbox no longer allows pkey-based W+X mappings and refuses W+X the same way. Expected logcat line:
+  `SANDBOX-WX: writable+executable memory refused`; emergency off switch:
+  `files/sandbox-compositor-wx-off.flag`. This is a minimal filter for the Compositor, not a full Android
+  sandbox.
+* **Download fixes.** The false "A download is already in progress" sheet is gone: the stale download counter
+  was removed and the check now uses the engine's actual download state (InProgress / Paused). The install
+  prompt for an already downloaded file now reads **"The file has already been downloaded. Install the app?"**
+  with **Install** / **Not now**; "Not now", dismissing the sheet and Back only close the prompt and no longer
+  delete the downloaded file. The Downloads screen refreshes immediately after a download is removed,
+  cancelled or reaches a terminal state, and engine events are written to logcat under the `LBDownload` tag.
+* **Pull-to-refresh fix.** Pulling up right after scrolling down could start a refresh instead of scrolling
+  the page; the scroll estimate used the finger delta with the wrong sign and now uses the wheel delta, and a
+  pull only engages at the top and on a downward gesture; pulling to the top within one gesture re-arms the
+  refresh. The top-of-page position is still an estimate based on scroll deltas, not a scroll offset read from
+  the engine.
+* **Icons and incognito.** 46 new vector icons replace the letter-avatar placeholders in menus, sheets and
+  settings (bookmark, paste, find-in-page, desktop, DNS, palette, theme, key, shield, battery, etc.); the
+  selected item uses a check icon instead of a dot, background-work statuses use check/cancel/help icons
+  instead of text glyphs, DNS entries carry Cloudflare / Google / Quad9 marks, and tabs or frequent sites
+  without a favicon show a globe. The incognito icon is a hand-drawn fedora, glasses and trench-coat
+  silhouette, used for the private-tab row in the tab switcher, the tabs button and the "New private tab" menu
+  item; the password pill and sheets use vector icons instead of the key emoji.
+* **Test HUD: presented FPS.** On test pages `cssanim.html` and `ugly-mixed.html` the HUD now shows a second
+  line, `presented: <fps>`, next to `rAF: <fps>`. Values come from the compositor's real swapchain presents
+  over the control IPC once per second; the HUD shows `n/a` on the CPU path or when no statistics have
+  arrived, and falls back to `n/a` if updates stop for 3 s.
+* **Memory and stability.** Decoded image frames that are not rendered get a 16 MiB discardable budget
+  instead of 128 MiB: on a 24-image feed, RSS after hiding the feed dropped from 394 MB to 227 MB and all 24
+  images loaded again after re-showing. `Temporal.Duration.round()` no longer crashes near time zone
+  transitions (it rounds correctly or throws `RangeError` when a time zone skips a whole day); async
+  generators are resumable after a stack overflow; malformed CSS selectors in group rules (`@media`,
+  `@supports`, `@layer`, `@container`, nested rules) are discarded instead of corrupting the following rules.
+  A failed Compositor launch is retried after one second instead of crashing, and the crash-loop counter
+  resets after 60 s of stable uptime. (The retry and the crash-loop counter change were not verified on a
+  device.)
 
 **0.3.1** (18 December 2026, [release v0.3.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.1)):
 
@@ -80,33 +178,31 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   Dismiss; paused downloads are restored after a restart.
 * **Home button.** A Home button on the bottom bar, next to Reload, returns the current tab to the start page.
 
-**Not released yet — 0.3.2 candidate.** These changes are in the development tree for the next build and are **not**
-in the 0.3.1 APK:
-
-* **Secure DNS — DNS-over-HTTPS.** The Secure DNS sheet adds Cloudflare DoH (`cloudflare-dns.com`), Google DoH
-  (`dns.google`) and Quad9 DoH (`dns.quad9.net`) on port 443 at `/dns-query`, alongside the DoT presets; the custom
-  server entry stays DoT. The kill-switch, the optional system-DNS fallback and the "Secure DNS is unavailable"
-  screen apply to DoH as well.
-* **Renderer v2 by default.** The fast rendering path is on by default, including on a clean install. Create
-  `renderer-v2-off.flag` in the app's `files` directory and fully restart the app to opt out. The 0.3.1 build
-  shipped with the fast path off by default (it had to be enabled with `renderer-v2.flag`), so a clean 0.3.1
-  install takes the old path.
-* **Pull-to-refresh fix.** Pulling up right after scrolling down could start a refresh instead of scrolling the
-  page; the scroll estimate now has the correct sign, and a pull only engages at the very top.
-* **Password manager (in progress).** A local vault encrypted with AES-256-GCM, the key held in the Android
-  Keystore and gated by biometrics (or the device credential); biometric unlock; save and fill prompts; a built-in
-  generator (18 characters, no look-alike characters, with Another / Copy / Done). Still work in progress: the full
-  manager screen, encrypted export and the remaining QA are ahead. It is not in 0.3.1 and not in the released APK.
-
 ## Known limitations
 
 * **No DRM.** Widevine needs a licensed CDM, so Netflix and subscription Kinopoisk do not play.
+* **`@font-face` with a `font-width` range still crashes the engine in 0.3.2.** The upstream fix did not
+  build in this tree and was reverted; the fix is going into 0.3.3.
+* **Password manager is an M1–M3 MVP; M4 is still ahead.** Entries cannot be edited in the vault screen
+  (updating a password goes through the browser's "Update password?" flow or import); export is plain-text
+  JSON/CSV only, with no encrypted export; the TenVault backend is not implemented; without a secure lock
+  screen (biometrics or PIN/pattern/password) saving is impossible; "Never for this site" has no management
+  UI yet (clear app data to reset it); detection covers top-level HTTPS documents and the first
+  login/registration form per page, not iframes or Shadow DOM, and login success is inferred from a URL
+  change or the form disappearing.
+* **DNS-over-HTTPS is preset-only in the UI.** Auto/DDR transport detection and CNAME resolution are not
+  included; a custom DoH host/path can only be set by editing `Settings.json`.
 * **GPU acceleration is on, with a CPU fallback.** Skia rasterizes on the GPU (Vulkan) and frames
   are presented zero-copy through a swapchain; if Vulkan is unavailable the browser falls back to
-  the CPU path. A `gpu-compositor-off.flag` file in the app's files directory forces the CPU path
-  if a device misbehaves.
-* **Large APK (235,400,082 bytes / ~224.5 MiB for 0.3.1).** Every Android service statically links the
+  the CPU path. Settings → View → Hardware acceleration (GPU compositor) switches it Off/On (restarting the
+  browser), and `gpu-compositor-off.flag` in the app's `files` directory forces the CPU path if a device
+  misbehaves. The `:Compositor` W^X filter is a minimal seccomp policy, not a full Android sandbox; if a GPU
+  driver needs writable+executable memory, `files/sandbox-compositor-wx-off.flag` turns it off.
+* **Large APK (235,840,992 bytes / ~224.9 MiB for 0.3.2).** Every Android service statically links the
   engine. Shared libraries would shrink it a lot; that work is pending.
+* **120 fps is not stable on the Moto G60s without touch input.** With the screen untouched the first ~26 s
+  show 97–112 fps, then the big cores drop to 835 MHz and presented fps returns to 60–61; touching the
+  screen triggers MediaTek touch boost and brings it back to 114–120 fps.
 * No Play Store listing — the app updates itself from the project site.
 
 ## How it is built
@@ -120,7 +216,8 @@ The event loop is an `ALooper`-based implementation of LibCore's event loop; tim
 `ScheduledExecutorService` and core timer events carry the receiver's generation number. Frames are
 rasterized by Skia on the GPU and presented zero-copy through a Vulkan swapchain (the CPU path,
 which copies the frame to the UI process and draws it with `Canvas.drawBitmap`, remains as a
-fallback).
+fallback). Frame ticks come from `AChoreographer` on a dedicated `ALooper` thread (with the timer
+scheduler as a fallback), and the `:Compositor` process installs a W^X-only seccomp filter at startup.
 Media decoding goes straight to `MediaCodec` through the NDK (`AMediaCodec`), with FFmpeg kept as a
 fallback for the codecs the device may not decode at all and for streams a hardware decoder refuses;
 audio output is an AAudio `PlaybackStream` backend. See [our own MediaCodec client](#our-own-mediacodec-client).
@@ -192,8 +289,30 @@ The wide sample of 11 browsers (FPS on both phones, battery drain on the TECNO, 
 [`tests/bench/`](tests/bench/README.md).
 
 Note on the renderer v2 figures: the 0.3.0 measurements above were taken with the renderer v2 fast path
-enabled through `renderer-v2.flag`. The published 0.3.1 build has it off by default, so a clean 0.3.1 install
-takes the old path; the 0.3.2 candidate turns it on by default (opt out with `renderer-v2-off.flag`).
+enabled through `renderer-v2.flag`. The published 0.3.1 build had it off by default, so a clean 0.3.1 install
+took the old path; 0.3.2 turns it on by default (opt out with `renderer-v2-off.flag`).
+
+### 0.3.2 — cheaper animation frames, real vsync
+
+Measured on the Moto G60s (120 Hz, `cssanim.html?n=600`, renderer v2 on):
+
+| Metric | Before | 0.3.2 |
+|---|---|---|
+| WebContent main-thread CPU | 56.6% | 44.7% |
+| FRAME-COST p50 | 2.4 ms | 1.4–1.6 ms |
+| present p50 | ~2.1 ms | 1.1–1.3 ms |
+
+The gain comes from skipping the main-thread timeline, `procedures.update()` and CSS animation event passes
+for skipped compositor-driven and paused animations, plus the QuadPlan cache no longer missing on every
+animation sample (cached run-CSR/big-fill candidates, reused scratch buffers, nanosecond split timers). Real
+vsync delivers ticks at the display rate (120 Hz on the Moto), but it is not a frame-rate fix by itself.
+
+GPU compositor vs CPU fallback on the Moto G60s: `cssanim.html?n=600` 61–62 vs ~29 presented fps (about 2.1×);
+`ugly-mixed.html` 120 vs ~79–80 fps. On the CPU path the test HUD shows `presented: n/a`.
+
+120 fps on the Moto G60s is not stable without touch input: with the screen untouched the first ~26 s show
+97–112 fps, then the big cores drop to 835 MHz and presented fps returns to 60–61; touch input triggers
+MediaTek touch boost (2050 MHz) and the same page goes back to 114–120 fps.
 
 ## Repository layout
 
