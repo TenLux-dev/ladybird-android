@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 💬 Discussions — вопросы, идеи и обсуждения
+  - name: 💬 Discussions — questions, ideas and community talk with the developers
     url: https://github.com/TenLux-dev/ladybird-android/discussions
-    about: Начните обсуждение с сообществом и разработчиком — вопросы, идеи, отзывы и советы по Ladybird для Android.
-  - name: 📦 Releases — Ladybird для Android 0.3.2
+    about: Start a discussion with the community and the developer — questions, ideas, feedback and tips for Ladybird for Android.
+  - name: 📦 Releases — Ladybird for Android 0.3.2
     url: https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.2
-    about: Скачать APK 0.3.2 и прочитать список изменений.
-  - name: 🌐 Сайт Ladybird для Android
+    about: Download the APK and read the changelog.
+  - name: 🌐 Ladybird for Android website
     url: https://tenlux.tech/ladybird/
-    about: Страница продукта, загрузка APK, новости и ответы на частые вопросы.
+    about: Product page, APK download, news and FAQ.
