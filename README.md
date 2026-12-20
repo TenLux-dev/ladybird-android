@@ -14,7 +14,7 @@ and the [brand book](docs/brandbook.md).
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Latest release: **Limes 0.4.0** (20 December 2026) — [release v0.4.0](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.0).
   Standard APK `limes-0.4.0-arm64.apk`: 82,760,534 bytes (78.9 MiB), versionCode 30, versionName 0.4.0, SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`.
-  The izzy/F-Droid flavour is not shipped in 0.4.0 (only the standard TenLux-signed APK is released).
+  The izzy/F-Droid flavour: `limes-0.4.0-izzy-arm64.apk` — 81,156,203 bytes (77.4 MiB), versionCode 1026, versionName 0.4.0-izzy, SHA-256 `dca452c4a34cbb143116827701d2ca0812e2cc0cfa04ddc289f21603452bbf81`; separate build without the built-in updater, updates via F-Droid.
 * Product page and APK: <https://tenlux.tech/limes/> (English: <https://tenlux.tech/limes/en/>). The old
   <https://tenlux.tech/ladybird/> and <https://tenlux.tech/ladybird/en/> redirect (301) to the new pages;
   old release notes and downloads remain under `/ladybird/release-0.3.x/` and `/ladybird/download/`.
@@ -119,7 +119,7 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   on screen; usually they disappear on the next touch or scroll. Please send steps, URL, device model and a
   screenshot to the GitHub issues.
 * APK: `limes-0.4.0-arm64.apk`, 82,760,534 bytes (78.9 MiB), versionCode 30, versionName 0.4.0,
-  SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`; izzy is not shipped in 0.4.0.
+  SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`; izzy `limes-0.4.0-izzy-arm64.apk` 81,156,203 bytes (77.4 MiB), versionCode 1026 / versionName 0.4.0-izzy, SHA-256 `dca452c4a34cbb143116827701d2ca0812e2cc0cfa04ddc289f21603452bbf81`.
 * Public patch series: **9 reassembled patches** against upstream **release/2026.51** base `6ba5e96cb7`
   (replaces the 244-patch series that was against 2026.50.2); `git am` reproduces the 0.4.0 tree at
   `ee185f5ba5b` (tree `a5e42a7eaa…`). See `patches/README.md`.
@@ -430,8 +430,9 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   rendering opportunities). Other pages, other devices or sustained loads may be slower — this is not
   a general 120 Hz guarantee. Automatic split-affinity needs at least two big cores with readable
   `cpu_capacity`, otherwise it pins nothing.
-* **APK size.** Limes 0.4.0 standard is 82,760,534 bytes (78.9 MiB); the izzy flavour is not shipped in
-  0.4.0. The engine jump to release/2026.51 and the Rust media stack keep the APK around 80 MB.
+* **APK size.** Limes 0.4.0 standard is 82,760,534 bytes (78.9 MiB); izzy is 81,156,203 bytes (77.4 MiB),
+  versionCode 1026, versionName 0.4.0-izzy (separate build, updates via F-Droid). The engine jump to
+  release/2026.51 and the Rust media stack keep the APK around 80 MB.
 * **Widevine/DRM is not supported.** Netflix and the paid tier of Kinopoisk will not play. **MediaCodec
   covers H.264/H.265/VP9 video and AAC audio**; everything else (MP3, AV1, …) goes through the FFmpeg
   fallback. An audio output-error fallback (`write_next_block`) was not added. **Extensions and plugins

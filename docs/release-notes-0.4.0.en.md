@@ -106,7 +106,7 @@ The bottom sheet is gone: navigation lives in a **right-side drawer** — groups
 ## Checksums
 
 - `limes-0.4.0-arm64.apk` — 82 760 534 bytes, versionCode 30, versionName 0.4.0, SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`.
-- izzy build: **not shipped in 0.4.0** — only the standard TenLux-signed APK is released. The source of the izzy flavour is unchanged; it can be built from the public patch series separately.
+- izzy build: **`limes-0.4.0-izzy-arm64.apk`** — 81,156,203 bytes (77.4 MiB), versionName 0.4.0-izzy, versionCode 1026, SHA-256 `dca452c4a34cbb143116827701d2ca0812e2cc0cfa04ddc289f21603452bbf81`; separate build without the built-in updater (`IZZY_BUILD=true`), updates via F-Droid; same TenLux certificate, native libraries identical to the standard build. Built from the 0.4.0 release tree (native build reused from the standard 0.4.0 RC; only the izzy flavour configuration differs, izzy versionCode 1026).
 
 ## Credits / Disclaimers
 
