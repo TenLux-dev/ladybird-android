@@ -4,6 +4,30 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.4.3 — 2026-12-21
+
+Русская версия: [docs/release-notes-0.4.3-ru.md](release-notes-0.4.3-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Limes 0.4.3 — an extensions-polish release on top of 0.4.2: AMO catalog links, unsigned-extension developer toggle, icons and descriptions from XPI manifests.
+
+- **Extension catalog: addons.mozilla.org.** The Extensions screen now has a card/link **“Extension catalog — addons.mozilla.org”** (`https://addons.mozilla.org/ru/firefox/extensions/`), a link **“uBlock Origin on addons.mozilla.org”**, and a hint: *choose an add-on → download the `.xpi` → come back → Install from file…*. A warning reminds that only signed Mozilla XPI add-ons are supported and Chrome Web Store / CRX is not. AMO opens in a new Limes tab via `EXTRA_OPEN_URL_NEW_TAB` (`onNewIntent` / `onCreate`).
+- **Developer toggle: allow unsigned extensions.** New toggle **“Allow unsigned extensions (for developers)”** with an `AlertDialog` warning; JNI `isAllowUnsigned` / `setAllowUnsigned` → Settings `extensions.allow_unsigned` persisted and `registry.set_allow_unsigned`. **Off by default.** With the toggle enabled, an unsigned `lbpilot.xpi` installs, works and survives a restart; with it disabled, an unsigned XPI is rejected. Signed uBlock Origin 1.77.4 installs as before.
+- **Icons and descriptions from `manifest.json`.** For installed XPI add-ons the Extensions screen reads the icon and description from `manifest.json` inside the ZIP: `__MSG_key__` strings are resolved via `_locales/messages.json`, raster icons are preferred over SVG, and the fallback is a letter in a circle. Broken ZIP/manifest files do not crash the UI. uBlock Origin shows its red shield and the description “Finally, an efficient blocker…”.
+- **Regression checks:** the VK modal passes (~24 s), example.com is OK, the uBlock toggle on/off works, and FATAL/ANR/SIGTRAP/VERIFICATION counts are 0.
+- **WebExtensions on Android:** Settings → Extensions → **Install from file** (SAF) installs a signed Mozilla `.xpi`; enable / disable / remove / restart; real **uBlock Origin 1.77.4** blocks script, image and subdocument requests through `webRequest` / EasyList; **16 WebContent slots** (was 8) so background extension pages do not take the visible tab's slot; extension prompts from pages are routed to `ExtensionsActivity`; pending XPI files are cleaned up.
+- **Russian TLS:** Russian Trusted Root CA and Russian Trusted Sub CA 2024 in `Base/res/certs/cacert.pem`.
+- **Rendering:** first-quad guard (no stale-frame mosaic or noisy bands on Google AI Mode); Skia swapchain surfaces created/destroyed only on the frame thread and presentation swapchain replacement on the frame thread (no Skia SIGTRAP under IME resize, no “image shrinks / disappears after focus”); batched rounded blits flushed before rejected quad-plan runs (visible VK modal).
+- **Input:** OTP digits with Yandex Keyboard and Gboard — digits inserted as typed input, cumulative digit preedit and Backspace one digit at a time, committed prefix kept when letters and digits alternate.
+- **Stability and media:** stale ALooper notifier callbacks after unregister are ignored (no crash after VK login/redirect); audio output-error fallback in MediaServer; sticky/z-order reorder in the actual tree planning with restored planning tests.
+- **Content blocker:** Yandex Market exception for the `adSystem` scriptlet — market.yandex.ru loads completely.
+- Verified on the Moto G60s (clean profile): extension catalog card opens AMO in a new Limes tab; unsigned developer toggle off/on behaviour; unsigned `lbpilot.xpi` installs, works and persists across restart when enabled and is rejected when disabled; signed uBlock Origin 1.77.4 installs as before; uBlock icon (red shield) and description rendered from manifest; VK modal PASS (~24 s), example.com OK, uBlock toggle on/off, FATAL/ANR/SIGTRAP/VERIFICATION 0.
+- Known limitations: only signed Mozilla XPI by default (unsigned only with the developer toggle, off by default, warning dialog); Chrome Web Store/CRX unsupported; permission prompt live flow, `can_review`/review, pending cleanup not verified instrumentally; Ozon antibot placeholder remains a known limitation (separate anti-bot/fingerprint task); orphan WebContent1 after a long SAF DocumentsUI session (~200 MB, separate LBSwap onResume bug, not fixed); RuStore 0.1.2 still in moderation; H.264/H.265/VP9/AAC codec work and the decoder prototype are not part of 0.4.3; the rest unchanged from 0.4.2.
+- APK: `limes-0.4.3-arm64.apk` — 82,740,455 bytes (78.9 MiB), versionCode 33, versionName 0.4.3, SHA-256 `b830c1d32f431e4855e054717e8866d3c0dc2b983ec05b37d078f33ad28cd94f`; izzy `limes-0.4.3-izzy-arm64.apk` — 82,740,003 bytes (78.9 MiB), versionCode 1029, versionName 0.4.3-izzy, SHA-256 `d437a757d3bd83698603f22b86a439e051adee34b4b14d3ea90d2675859fb970`; same TenLux certificate; installs over 0.4.2 with data kept.
+- Updater manifests `https://tenlux.tech/limes/latest.json` and `https://tenlux.tech/ladybird/latest.json` point to 0.4.3 (versionCode 33).
+- Public patch series: **32 patches** on upstream release/2026.51 base `6ba5e96cb7` — 0001–0009 (0.4.0 reassembled), 0010–0026 (0.4.1 stepwise), 0027–0030 (0.4.2 WebExtensions), 0031–0032 (0.4.3 extensions polish); `git am --keep-cr` reproduces the 0.4.3 tree at `3cade931fd9` (tree `d6a097c7a3ac77349fbb0aac303388adb87d3d4c`).
+
 ## 0.4.2 — 2026-12-21
 
 Русская версия: [docs/release-notes-0.4.2-ru.md](release-notes-0.4.2-ru.md).

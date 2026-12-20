@@ -1,0 +1,636 @@
+From b39b68a98fc7cb3c1408e15055cf0194b9cf4910 Mon Sep 17 00:00:00 2001
+From: lb225 <lb225@local>
+Date: Mon, 21 Dec 2026 01:47:38 +1000
+Subject: [PATCH 31/32] =?UTF-8?q?lb225:=200.4.3=20extension=20polish=20?=
+ =?UTF-8?q?=E2=80=94=20AMO=20catalog=20card,=20unsigned=20dev=20toggle,=20?=
+ =?UTF-8?q?icons/descriptions,=20open=20AMO=20in=20new=20tab?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts                   |   6 +-
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  21 ++
+ .../tenlux/ladybird/ExtensionsActivity.kt     | 295 +++++++++++++++++-
+ .../tech/tenlux/ladybird/ExtensionsBridge.kt  |   6 +
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  18 +-
+ UI/Android/src/main/res/values-ru/strings.xml |   9 +
+ UI/Android/src/main/res/values/strings.xml    |   9 +
+ 7 files changed, 347 insertions(+), 17 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 9b99b14a18c..c734320df7d 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 32
+-        versionName = "0.4.2"
++        versionCode = 33
++        versionName = "0.4.3"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+@@ -70,7 +70,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1028
++            versionCode = 1029
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 80cb1a81c76..8133178f8bb 100755
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -740,6 +740,8 @@ extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_ans
+ extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_setEnabled(JNIEnv*, jclass, jstring, jboolean);
+ extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_remove(JNIEnv*, jclass, jstring);
+ extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_review(JNIEnv*, jclass, jstring);
++extern "C" JNIEXPORT jboolean JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_isAllowUnsigned(JNIEnv*, jclass);
++extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_setAllowUnsigned(JNIEnv*, jclass, jboolean);
+ 
+ static bool extension_path_from_jstring(JNIEnv* env, jstring jpath, ByteString& out)
+ {
+@@ -847,6 +849,25 @@ Java_tech_tenlux_ladybird_ExtensionsBridge_review(JNIEnv* env, jclass, jstring j
+     WebView::Application::the().begin_extension_install(id, WebView::Application::ExtensionInstallSource::Installed);
+ }
+ 
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_isAllowUnsigned(JNIEnv*, jclass)
++{
++    if (!s_initialized || !s_application)
++        return JNI_FALSE;
++    return WebView::Application::settings().config_variable_as_bool(WebView::ConfigVariableID::AllowUnsignedExtensions) ? JNI_TRUE : JNI_FALSE;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_setAllowUnsigned(JNIEnv*, jclass, jboolean allow)
++{
++    if (!s_initialized || !s_application)
++        return;
++    auto value = allow == JNI_TRUE;
++    WebView::Application::settings().set_config_variable(WebView::ConfigVariableID::AllowUnsignedExtensions, JsonValue { value }, WebView::Settings::PersistChange::Yes);
++    WebView::Application::the().extension_registry().set_allow_unsigned(value);
++    warnln("EXT_BRIDGE: set_allow_unsigned({})", value);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+index 345467e0c18..4f0ce9fbb8d 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+@@ -9,7 +9,10 @@ package tech.tenlux.ladybird
+ import android.app.Activity
+ import android.app.AlertDialog
+ import android.content.Intent
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
+ import android.graphics.Typeface
++import android.graphics.drawable.BitmapDrawable
+ import android.graphics.drawable.GradientDrawable
+ import android.net.Uri
+ import android.os.Bundle
+@@ -27,16 +30,20 @@ import org.json.JSONArray
+ import org.json.JSONObject
+ import java.io.File
+ import java.io.FileOutputStream
++import java.util.zip.ZipFile
+ 
+ /**
+- * 0.4.1+ (lb224): управление расширениями WebExtensions.
++ * 0.4.3 (lb225): управление расширениями WebExtensions.
+  *
+  * Список, вкл/выкл, удаление и установка XPI идут через [ExtensionsBridge] (JNI к
+  * WebView::Application::extension_registry()). Движок сам присылает промпты установки,
+  * опциональных разрешений и notice — [ExtensionsBridge.onEvent] доставляет их сюда.
++ * Иконки/описания читаются из установленных XPI в userdata/Ladybird/Extensions/Installed.
+  */
+ class ExtensionsActivity : Activity() {
+     private lateinit var listContainer: LinearLayout
++    private var devSwitch: Switch? = null
++    private var syncingDevSwitch = false
+     private val palette by lazy { ThemeHelper.palette(this) }
+ 
+     private var installDialog: AlertDialog? = null
+@@ -47,6 +54,8 @@ class ExtensionsActivity : Activity() {
+     private var initialEventRequestId: Long = -1
+     private var initialEventPayload: String? = null
+ 
++    private data class ManifestInfo(val description: String, val icon: Bitmap?)
++
+     private data class Ext(
+         val id: String,
+         val name: String,
+@@ -58,6 +67,8 @@ class ExtensionsActivity : Activity() {
+         val updatePending: Boolean,
+         val removed: Boolean,
+         val removalPending: Boolean,
++        val description: String = "",
++        val icon: Bitmap? = null,
+     )
+ 
+     override fun attachBaseContext(newBase: android.content.Context) {
+@@ -85,9 +96,10 @@ class ExtensionsActivity : Activity() {
+                 layoutParams = LinearLayout.LayoutParams(
+                     LinearLayout.LayoutParams.MATCH_PARENT,
+                     LinearLayout.LayoutParams.WRAP_CONTENT,
+-                ).apply { setMargins(dp(16), dp(4), dp(16), dp(8)) }
++                ).apply { setMargins(dp(16), dp(4), dp(16), dp(4)) }
+             },
+         )
++        root.addView(buildCatalogCard())
+         val scroll = ScrollView(this).apply {
+             layoutParams = LinearLayout.LayoutParams(
+                 LinearLayout.LayoutParams.MATCH_PARENT,
+@@ -97,10 +109,11 @@ class ExtensionsActivity : Activity() {
+         }
+         listContainer = LinearLayout(this).apply {
+             orientation = LinearLayout.VERTICAL
+-            setPadding(dp(12), dp(4), dp(12), dp(24))
++            setPadding(dp(12), dp(2), dp(12), dp(16))
+         }
+         scroll.addView(listContainer)
+         root.addView(scroll)
++        root.addView(buildDevSection())
+         setContentView(root)
+         if (intent?.hasExtra(EXTRA_EVENT_TYPE) == true) {
+             initialEventType = intent.getStringExtra(EXTRA_EVENT_TYPE)
+@@ -112,6 +125,7 @@ class ExtensionsActivity : Activity() {
+     override fun onResume() {
+         super.onResume()
+         ExtensionsBridge.setListener { type, requestId, payload -> handleEvent(type, requestId, payload) }
++        syncDevSwitch()
+         refreshList()
+         val initialType = initialEventType
+         if (initialType != null) {
+@@ -186,10 +200,217 @@ class ExtensionsActivity : Activity() {
+         return bar
+     }
+ 
++    /** 0.4.3: каталог AMO + короткая инструкция и предупреждение про формат XPI. */
++    private fun buildCatalogCard(): View {
++        val card = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(14), dp(8), dp(14), dp(8))
++            background = GradientDrawable().apply {
++                cornerRadius = dp(14).toFloat()
++                setColor(palette.surface)
++                setStroke(dp(1), palette.line)
++            }
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT,
++            ).apply { setMargins(dp(16), dp(4), dp(16), dp(6)) }
++        }
++        card.addView(
++            TextView(this).apply {
++                text = getString(R.string.extensions_catalog)
++                setTextColor(palette.accent)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++                setPadding(0, dp(6), 0, dp(4))
++                setOnClickListener { openInLimesNewTab(CATALOG_URL) }
++            },
++        )
++        card.addView(
++            TextView(this).apply {
++                text = getString(R.string.extensions_catalog_hint)
++                setTextColor(palette.text)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++                setPadding(0, 0, 0, dp(4))
++            },
++        )
++        card.addView(
++            TextView(this).apply {
++                text = getString(R.string.extensions_catalog_warning)
++                setTextColor(palette.dim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++                setPadding(0, 0, 0, dp(4))
++            },
++        )
++        card.addView(
++            TextView(this).apply {
++                text = getString(R.string.extensions_ublock_link)
++                setTextColor(palette.accent)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++                setPadding(0, dp(2), 0, dp(6))
++                setOnClickListener { openInLimesNewTab(UBLOCK_URL) }
++            },
++        )
++        return card
++    }
++
++    /** 0.4.3: dev-режим — разрешить неподписанные XPI (extensions.allow_unsigned, default false). */
++    private fun buildDevSection(): View {
++        val box = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(16), dp(4), dp(16), dp(16))
++            setBackgroundColor(palette.bg)
++        }
++        val toggle = Switch(this).apply {
++            text = getString(R.string.extensions_dev_unsigned)
++            setTextColor(palette.text)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
++            setOnCheckedChangeListener { _, checked ->
++                if (syncingDevSwitch)
++                    return@setOnCheckedChangeListener
++                if (!checked) {
++                    ExtensionsBridge.setAllowUnsigned(false)
++                    return@setOnCheckedChangeListener
++                }
++                AlertDialog.Builder(this@ExtensionsActivity)
++                    .setTitle(R.string.extensions_dev_unsigned)
++                    .setMessage(R.string.extensions_dev_unsigned_warning)
++                    .setPositiveButton(android.R.string.ok) { _, _ -> ExtensionsBridge.setAllowUnsigned(true) }
++                    .setNegativeButton(R.string.action_cancel) { _, _ -> syncDevSwitch() }
++                    .setOnCancelListener { syncDevSwitch() }
++                    .show()
++            }
++        }
++        devSwitch = toggle
++        box.addView(toggle)
++        box.addView(
++            TextView(this).apply {
++                text = getString(R.string.extensions_dev_unsigned_hint)
++                setTextColor(palette.dim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++                setPadding(0, dp(2), 0, 0)
++            },
++        )
++        return box
++    }
++
++    private fun syncDevSwitch() {
++        val sw = devSwitch ?: return
++        val value = runCatching { ExtensionsBridge.isAllowUnsigned() }.getOrDefault(false)
++        syncingDevSwitch = true
++        sw.isChecked = value
++        syncingDevSwitch = false
++    }
++
++    private fun openInLimesNewTab(url: String) {
++        try {
++            startActivity(
++                Intent(this, LadybirdActivity::class.java).apply {
++                    action = Intent.ACTION_VIEW
++                    data = Uri.parse(url)
++                    putExtra(LadybirdActivity.EXTRA_OPEN_URL_NEW_TAB, true)
++                    addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
++                },
++            )
++            finish()
++        } catch (e: Exception) {
++            Toast.makeText(this, getString(R.string.extensions_install_failed), Toast.LENGTH_SHORT).show()
++        }
++    }
++
++    // ------------------------------------------------------------------
++    // Icons and descriptions: read manifest.json from installed XPIs.
++    // ------------------------------------------------------------------
++
++    private fun loadManifests(): Map<String, ManifestInfo> {
++        val result = HashMap<String, ManifestInfo>()
++        val base = getExternalFilesDir(null) ?: return result
++        val dir = File(base, "userdata/Ladybird/Extensions/Installed")
++        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".xpi", ignoreCase = true) } ?: return result
++        for (file in files) {
++            try {
++                ZipFile(file).use { zip ->
++                    val entry = zip.getEntry("manifest.json") ?: return@use
++                    if (entry.size > 2 * 1024 * 1024) return@use
++                    val manifest = JSONObject(zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) })
++                    val name = manifest.optString("name")
++                    val version = manifest.optString("version")
++                    if (name.isEmpty()) return@use
++                    val description = manifestDescription(manifest)
++                    val icon = loadIcon(zip, manifest)
++                    result["$name|$version"] = ManifestInfo(description, icon)
++                }
++            } catch (_: Throwable) {
++                // Broken XPI/zip/manifest: just fall back to no icon/description for this entry.
++            }
++        }
++        return result
++    }
++
++    private fun manifestDescription(manifest: JSONObject): String {
++        return try {
++            when (val raw = manifest.opt("description")) {
++                is String -> raw
++                is JSONObject -> {
++                    val locale = manifest.optString("default_locale")
++                    raw.optString(locale).ifEmpty { raw.optString("en") }.ifEmpty { raw.optString("en-US") }
++                }
++                else -> ""
++            }
++        } catch (_: Throwable) {
++            ""
++        }
++    }
++
++    private fun bestIconPath(manifest: JSONObject): String? {
++        fun fromValue(value: Any?): String? {
++            return when (value) {
++                is String -> value.takeIf { it.isNotEmpty() }
++                is JSONObject -> {
++                    var bestSize = -1
++                    var bestPath: String? = null
++                    for (key in value.keys()) {
++                        val size = key.toIntOrNull() ?: continue
++                        val path = value.optString(key)
++                        if (size > bestSize && path.isNotEmpty()) {
++                            bestSize = size
++                            bestPath = path
++                        }
++                    }
++                    bestPath
++                }
++                else -> null
++            }
++        }
++        fromValue(manifest.optJSONObject("icons"))?.let { return it }
++        val action = manifest.optJSONObject("browser_action")
++            ?: manifest.optJSONObject("action")
++            ?: manifest.optJSONObject("page_action")
++        if (action != null)
++            fromValue(action.opt("default_icon"))?.let { return it }
++        return null
++    }
++
++    private fun loadIcon(zip: ZipFile, manifest: JSONObject): Bitmap? {
++        return try {
++            val path = bestIconPath(manifest)?.trimStart('/') ?: return null
++            val entry = zip.getEntry(path) ?: zip.getEntry(path.removePrefix("./")) ?: return null
++            if (entry.size > 1024 * 1024) return null
++            val bytes = zip.getInputStream(entry).use { it.readBytes() }
++            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
++        } catch (_: Throwable) {
++            null
++        }
++    }
++
++    // ------------------------------------------------------------------
++    // List
++    // ------------------------------------------------------------------
++
+     private fun refreshList() {
+         if (!::listContainer.isInitialized)
+             return
+-        val items = runCatching { parseInstalled() }.getOrElse { e ->
++        val manifests = runCatching { loadManifests() }.getOrDefault(emptyMap())
++        val items = runCatching { parseInstalled(manifests) }.getOrElse { e ->
+             android.util.Log.w("LadybirdExt", "installedJson failed: $e")
+             emptyList()
+         }
+@@ -200,7 +421,7 @@ class ExtensionsActivity : Activity() {
+                     text = getString(R.string.extensions_empty)
+                     setTextColor(palette.dim)
+                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+-                    setPadding(dp(8), dp(16), dp(8), dp(8))
++                    setPadding(dp(8), dp(12), dp(8), dp(8))
+                 },
+             )
+             return
+@@ -209,17 +430,20 @@ class ExtensionsActivity : Activity() {
+             listContainer.addView(buildRow(ext))
+     }
+ 
+-    private fun parseInstalled(): List<Ext> {
++    private fun parseInstalled(manifests: Map<String, ManifestInfo>): List<Ext> {
+         val raw = ExtensionsBridge.installedJson() ?: return emptyList()
+         val array = JSONArray(raw)
+         val result = ArrayList<Ext>(array.length())
+         for (i in 0 until array.length()) {
+             val o = array.optJSONObject(i) ?: continue
++            val name = o.optString("name")
++            val version = o.optString("version")
++            val info = manifests["$name|$version"]
+             result.add(
+                 Ext(
+                     id = o.optString("id"),
+-                    name = o.optString("name"),
+-                    version = o.optString("version"),
++                    name = name,
++                    version = version,
+                     enabled = o.optBoolean("enabled"),
+                     loaded = o.optBoolean("loaded"),
+                     loadError = if (o.has("load_error") && !o.isNull("load_error")) o.optString("load_error") else null,
+@@ -227,6 +451,8 @@ class ExtensionsActivity : Activity() {
+                     updatePending = o.optBoolean("update_pending"),
+                     removed = o.optBoolean("removed"),
+                     removalPending = o.optBoolean("removal_pending"),
++                    description = info?.description ?: "",
++                    icon = info?.icon,
+                 ),
+             )
+         }
+@@ -247,7 +473,37 @@ class ExtensionsActivity : Activity() {
+                 LinearLayout.LayoutParams.WRAP_CONTENT,
+             ).apply { setMargins(0, dp(4), 0, dp(6)) }
+         }
+-        card.addView(
++        val head = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        val iconSize = dp(48)
++        val iconView: View = if (ext.icon != null) {
++            ImageView(this).apply {
++                setImageDrawable(BitmapDrawable(resources, ext.icon))
++                scaleType = ImageView.ScaleType.FIT_CENTER
++                layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply { setMargins(0, 0, dp(12), 0) }
++            }
++        } else {
++            TextView(this).apply {
++                text = ext.name.trim().take(1).uppercase().ifEmpty { "?" }
++                gravity = Gravity.CENTER
++                setTextColor(palette.onAccent)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++                background = GradientDrawable().apply {
++                    shape = GradientDrawable.OVAL
++                    setColor(palette.accent)
++                }
++                layoutParams = LinearLayout.LayoutParams(iconSize, iconSize).apply { setMargins(0, 0, dp(12), 0) }
++            }
++        }
++        head.addView(iconView)
++        val titles = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
++        }
++        titles.addView(
+             TextView(this).apply {
+                 text = if (ext.version.isEmpty()) ext.name else "${ext.name} ${ext.version}"
+                 setTextColor(palette.text)
+@@ -255,6 +511,17 @@ class ExtensionsActivity : Activity() {
+                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+             },
+         )
++        if (ext.description.isNotEmpty()) {
++            titles.addView(
++                TextView(this).apply {
++                    text = ext.description
++                    setTextColor(palette.dim)
++                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++                    maxLines = 3
++                    setPadding(0, dp(2), 0, 0)
++                },
++            )
++        }
+         val status = StringBuilder()
+         status.append(getString(if (ext.enabled) R.string.extensions_enabled else R.string.extensions_disabled))
+         if (ext.enabled)
+@@ -265,14 +532,16 @@ class ExtensionsActivity : Activity() {
+             status.append(" · ").append(getString(R.string.extensions_removal_pending))
+         if (!ext.loadError.isNullOrEmpty())
+             status.append("\n").append(getString(R.string.extensions_load_error, ext.loadError))
+-        card.addView(
++        titles.addView(
+             TextView(this).apply {
+                 text = status.toString()
+                 setTextColor(if (!ext.loadError.isNullOrEmpty()) 0xFFD05050.toInt() else palette.dim)
+                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+-                setPadding(0, dp(2), 0, dp(2))
++                setPadding(0, dp(2), 0, 0)
+             },
+         )
++        head.addView(titles)
++        card.addView(head)
+         val controls = LinearLayout(this).apply {
+             orientation = LinearLayout.HORIZONTAL
+             gravity = Gravity.CENTER_VERTICAL
+@@ -363,6 +632,7 @@ class ExtensionsActivity : Activity() {
+             runOnUiThread {
+                 if (copied == null || copied <= 0) {
+                     Toast.makeText(this, getString(R.string.extensions_install_failed), Toast.LENGTH_SHORT).show()
++                    cleanupPendingFiles()
+                     return@runOnUiThread
+                 }
+                 android.util.Log.i("LadybirdExt", "install ${target.absolutePath} ($copied bytes)")
+@@ -380,6 +650,7 @@ class ExtensionsActivity : Activity() {
+             "changed" -> refreshList()
+             "notice" -> {
+                 cleanupPendingFiles()
++                syncDevSwitch()
+                 showNotice(payload)
+             }
+             "install_prompt" -> showInstallPrompt(JSONObject(payload), requestId)
+@@ -502,5 +773,7 @@ class ExtensionsActivity : Activity() {
+         const val EXTRA_EVENT_TYPE = "ext_event_type"
+         const val EXTRA_EVENT_REQUEST_ID = "ext_event_request_id"
+         const val EXTRA_EVENT_PAYLOAD = "ext_event_payload"
++        const val CATALOG_URL = "https://addons.mozilla.org/ru/firefox/extensions/"
++        const val UBLOCK_URL = "https://addons.mozilla.org/ru/firefox/addon/ublock-origin/"
+     }
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
+index 00d79c0aad4..48f78d77e8e 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
+@@ -38,6 +38,12 @@ object ExtensionsBridge {
+     /** Повторно показать промпт для установленного, но заблокированного пакета (can_review). */
+     @JvmStatic external fun review(id: String)
+ 
++    /** Разрешены ли неподписанные XPI (extensions.allow_unsigned, по умолчанию false). */
++    @JvmStatic external fun isAllowUnsigned(): Boolean
++
++    /** Сохранить в профиле extensions.allow_unsigned и сразу применить к реестру. */
++    @JvmStatic external fun setAllowUnsigned(allow: Boolean)
++
+     @JvmStatic fun prewarm(): Boolean = true
+ 
+     private val mainHandler = Handler(Looper.getMainLooper())
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 3bac91be451..a4c53838f79 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -744,7 +744,8 @@ class LadybirdActivity : AppCompatActivity() {
+ 
+         // 0.3.1: вкладки всегда создаём из tab_webview, а не из статического WebView в разметке:
+         // после dispose на выгруженную вкладку не должно оставаться сильной ссылки из binding.
+-        val startUrl = intent.dataString ?: ""
++        val openUrlInNewTab = intent?.getBooleanExtra(EXTRA_OPEN_URL_NEW_TAB, false) == true
++        val startUrl = if (openUrlInNewTab) "" else intent.dataString ?: ""
+         if (startUrl.isNotEmpty()) {
+             bindTab(TabState(newTabWebView()), startUrl, isFirst = true)
+         } else if (!restoreSession()) {
+@@ -755,6 +756,10 @@ class LadybirdActivity : AppCompatActivity() {
+         startTabDiscardTimer()
+         // onCreate тоже сохраняет снимок (стартовая вкладка / восстановленная сессия).
+         saveSession()
++        // lb225: «открыть в новой вкладке» из экрана расширений (в т.ч. холодный старт процесса).
++        if (openUrlInNewTab) {
++            intent?.dataString?.takeIf { it.isNotEmpty() }?.let { openNewTab(resolveUserInput(it)) }
++        }
+     }
+ 
+     // ------------------------------------------------------------------
+@@ -2419,9 +2424,13 @@ class LadybirdActivity : AppCompatActivity() {
+             }
+         }
+         setIntent(intent)
+-        // Ссылка из другого приложения открывается в активной вкладке.
++        // Ссылка из другого приложения открывается в активной вкладке;
++        // lb225: с EXTRA_OPEN_URL_NEW_TAB (каталог AMO из экрана расширений) — в новой вкладке.
+         val url = resolveUserInput(intent.dataString ?: return)
+-        navigateToUserInput(url)
++        if (intent.getBooleanExtra(EXTRA_OPEN_URL_NEW_TAB, false))
++            openNewTab(url)
++        else
++            navigateToUserInput(url)
+     }
+ 
+     override fun onResume() {
+@@ -4809,6 +4818,9 @@ class LadybirdActivity : AppCompatActivity() {
+     private external fun execMainEventLoop()
+ 
+     companion object {
++        /** lb225: ACTION_VIEW-интент с этим extra открывает URL в новой вкладке (а не в активной). */
++        const val EXTRA_OPEN_URL_NEW_TAB = "tech.tenlux.ladybird.extra.OPEN_URL_NEW_TAB"
++
+         /** 187: когда из «Песочницы на виду» убили WebContent (демо); 0 — не было. */
+         @Volatile
+         var sandboxDemoKillAtMs: Long = 0L
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index f9d8cfd3b41..b34a5ca35e9 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -647,4 +647,13 @@
+     <string name="extensions_update_pending">Обновление после перезапуска</string>
+     <string name="extensions_removal_pending">Будет удалено после перезапуска</string>
+     <string name="extensions_install_failed">Не удалось прочитать файл расширения</string>
++
++    <!-- lb225: WebExtensions polish (0.4.3) -->
++    <string name="extensions_catalog">Каталог расширений — addons.mozilla.org</string>
++    <string name="extensions_catalog_hint">Выберите расширение → скачайте .xpi → вернитесь в Настройки → Расширения → Установить из файла…</string>
++    <string name="extensions_catalog_warning">Подойдут только расширения, подписанные Mozilla (XPI с addons.mozilla.org). Chrome Web Store / CRX не поддерживается.</string>
++    <string name="extensions_ublock_link">uBlock Origin на addons.mozilla.org</string>
++    <string name="extensions_dev_unsigned">Разрешить неподписанные расширения (для разработчиков)</string>
++    <string name="extensions_dev_unsigned_hint">Только для собственных XPI. Неподписанные пакеты не проверены Mozilla.</string>
++    <string name="extensions_dev_unsigned_warning">Разрешить установку расширений без подписи Mozilla? Ставьте только собственные XPI или те, которым доверяете.</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 2bf09b2e161..6f54aa5b899 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -662,4 +662,13 @@
+     <string name="extensions_update_pending">Update on restart</string>
+     <string name="extensions_removal_pending">Will be removed on restart</string>
+     <string name="extensions_install_failed">Couldn’t read the extension file</string>
++
++    <!-- lb225: WebExtensions polish (0.4.3) -->
++    <string name="extensions_catalog">Extension catalog — addons.mozilla.org</string>
++    <string name="extensions_catalog_hint">Choose an extension → download the .xpi → return to Settings → Extensions → Install from file…</string>
++    <string name="extensions_catalog_warning">Only add-ons signed by Mozilla work (XPI from addons.mozilla.org). Chrome Web Store / CRX is not supported.</string>
++    <string name="extensions_ublock_link">uBlock Origin on addons.mozilla.org</string>
++    <string name="extensions_dev_unsigned">Allow unsigned extensions (for developers)</string>
++    <string name="extensions_dev_unsigned_hint">Only for your own XPIs. Unsigned packages are not verified by Mozilla.</string>
++    <string name="extensions_dev_unsigned_warning">Allow installing extensions that are not signed by Mozilla? Only install your own XPIs or ones you trust.</string>
+ </resources>

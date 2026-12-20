@@ -1,0 +1,139 @@
+From 3cade931fd9de6eae91a16e45535f84e5247248d Mon Sep 17 00:00:00 2001
+From: lb225 <lb225@local>
+Date: Mon, 21 Dec 2026 02:00:12 +1000
+Subject: [PATCH 32/32] lb225: resolve __MSG__ extension descriptions and
+ prefer raster icons (uBO icon/description)
+
+---
+ .../tenlux/ladybird/ExtensionsActivity.kt     | 86 ++++++++++++-------
+ 1 file changed, 56 insertions(+), 30 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+index 4f0ce9fbb8d..efd303330bb 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+@@ -335,7 +335,7 @@ class ExtensionsActivity : Activity() {
+                     val name = manifest.optString("name")
+                     val version = manifest.optString("version")
+                     if (name.isEmpty()) return@use
+-                    val description = manifestDescription(manifest)
++                    val description = manifestDescription(zip, manifest)
+                     val icon = loadIcon(zip, manifest)
+                     result["$name|$version"] = ManifestInfo(description, icon)
+                 }
+@@ -346,60 +346,86 @@ class ExtensionsActivity : Activity() {
+         return result
+     }
+ 
+-    private fun manifestDescription(manifest: JSONObject): String {
++    private fun manifestDescription(zip: ZipFile, manifest: JSONObject): String {
+         return try {
+-            when (val raw = manifest.opt("description")) {
+-                is String -> raw
++            val raw = when (val value = manifest.opt("description")) {
++                is String -> value
+                 is JSONObject -> {
+                     val locale = manifest.optString("default_locale")
+-                    raw.optString(locale).ifEmpty { raw.optString("en") }.ifEmpty { raw.optString("en-US") }
++                    value.optString(locale).ifEmpty { value.optString("en") }.ifEmpty { value.optString("en-US") }
+                 }
+                 else -> ""
+             }
++            resolveManifestString(zip, manifest, raw)
+         } catch (_: Throwable) {
+             ""
+         }
+     }
+ 
+-    private fun bestIconPath(manifest: JSONObject): String? {
+-        fun fromValue(value: Any?): String? {
+-            return when (value) {
+-                is String -> value.takeIf { it.isNotEmpty() }
++    /** Resolves __MSG_key__ placeholders from _locales/<default_locale>/messages.json (e.g. uBlock Origin's description). */
++    private fun resolveManifestString(zip: ZipFile, manifest: JSONObject, raw: String): String {
++        val match = Regex("^__MSG_(.+)__$").matchEntire(raw) ?: return raw
++        val key = match.groupValues[1]
++        val locale = manifest.optString("default_locale").ifEmpty { "en" }
++        val entry = zip.getEntry("_locales/$locale/messages.json")
++            ?: zip.getEntry("_locales/${locale.lowercase()}/messages.json")
++            ?: zip.getEntry("_locales/en/messages.json")
++        if (entry != null && entry.size <= 2 * 1024 * 1024) {
++            val messages = JSONObject(zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) })
++            for (candidate in messages.keys()) {
++                if (candidate.equals(key, ignoreCase = true)) {
++                    val message = messages.optJSONObject(candidate)?.optString("message")
++                    if (!message.isNullOrEmpty())
++                        return message
++                }
++            }
++        }
++        return key
++    }
++
++    /** Icon paths in preference order: raster icons first (largest), then the toolbar/action default_icon. */
++    private fun iconPaths(manifest: JSONObject): List<String> {
++        val candidates = ArrayList<String>()
++        fun addFrom(value: Any?) {
++            when (value) {
++                is String -> if (value.isNotEmpty()) candidates.add(value)
+                 is JSONObject -> {
+-                    var bestSize = -1
+-                    var bestPath: String? = null
+-                    for (key in value.keys()) {
+-                        val size = key.toIntOrNull() ?: continue
++                    val keys = value.keys().asSequence().toList().sortedByDescending { it.toIntOrNull() ?: -1 }
++                    for (key in keys) {
+                         val path = value.optString(key)
+-                        if (size > bestSize && path.isNotEmpty()) {
+-                            bestSize = size
+-                            bestPath = path
+-                        }
++                        if (path.isNotEmpty()) candidates.add(path)
+                     }
+-                    bestPath
+                 }
+-                else -> null
+             }
+         }
+-        fromValue(manifest.optJSONObject("icons"))?.let { return it }
++        addFrom(manifest.optJSONObject("icons"))
+         val action = manifest.optJSONObject("browser_action")
+             ?: manifest.optJSONObject("action")
+             ?: manifest.optJSONObject("page_action")
+         if (action != null)
+-            fromValue(action.opt("default_icon"))?.let { return it }
+-        return null
++            addFrom(action.opt("default_icon"))
++        // SVG entries cannot be decoded by BitmapFactory; try them only after all raster candidates.
++        return candidates.sortedBy { if (it.endsWith(".svg", ignoreCase = true)) 1 else 0 }
+     }
+ 
+     private fun loadIcon(zip: ZipFile, manifest: JSONObject): Bitmap? {
+-        return try {
+-            val path = bestIconPath(manifest)?.trimStart('/') ?: return null
+-            val entry = zip.getEntry(path) ?: zip.getEntry(path.removePrefix("./")) ?: return null
+-            if (entry.size > 1024 * 1024) return null
+-            val bytes = zip.getInputStream(entry).use { it.readBytes() }
+-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+-        } catch (_: Throwable) {
+-            null
++        for (rawPath in iconPaths(manifest)) {
++            try {
++                if (rawPath.endsWith(".svg", ignoreCase = true))
++                    continue
++                val path = rawPath.trimStart('/')
++                val entry = zip.getEntry(path) ?: zip.getEntry(path.removePrefix("./")) ?: continue
++                if (entry.size > 1024 * 1024)
++                    continue
++                val bytes = zip.getInputStream(entry).use { it.readBytes() }
++                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
++                if (bitmap != null)
++                    return bitmap
++            } catch (_: Throwable) {
++                // try the next candidate
++            }
+         }
++        return null
+     }
+ 
+     // ------------------------------------------------------------------
