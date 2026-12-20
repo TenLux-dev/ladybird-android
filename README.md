@@ -1,19 +1,26 @@
-# Ladybird for Android
+# Limes (formerly Ladybird for Android)
 
-An Android port of the [Ladybird](https://ladybird.org) browser engine — the independent engine
-with its own HTML/CSS (LibWeb) and JavaScript (LibJS) implementations, not Chromium and not WebKit.
+**Limes** (TenLux Limes) is an independent browser from [TenLux](https://tenlux.tech), built on the
+[Ladybird](https://ladybird.org) engine — the independent engine with its own HTML/CSS (LibWeb) and
+JavaScript (LibJS) implementations, not Chromium and not WebKit. The product was called
+**Ladybird for Android** up to 0.3.5; 0.4.0 introduces the new name and the globe-and-orbit icon.
+The engine stays truthfully described as the Ladybird engine (BSD-2-Clause).
 
 **Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.**
 This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Khabarovsk. It is not
-an official Ladybird project and we do not speak for the Ladybird developers. See [NOTICE](NOTICE).
+an official Ladybird project and we do not speak for the Ladybird developers. See [NOTICE](NOTICE)
+and the [brand book](docs/brandbook.md).
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Latest release: **0.3.5** (20 December 2026) — [release v0.3.5](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.5).
-  Standard APK `ladybird-0.3.5-arm64.apk`: 79,908,588 bytes (76.2 MiB), versionCode 29, versionName 0.3.5, SHA-256 `b0bf6ffa7382006071d164d1581b41bce9030044494ad8b2cf965107c9ae4442`;
-  the izzy/F-Droid flavour (`0.3.5-izzy`) is versionCode 1025 (79,908,136 bytes / 76.2 MiB), SHA-256 `6471b02328a96f5de7ba973d79a5b2a87378434dc1f7e283ffe300f02c45ae14`.
-* Product page and APK: <https://tenlux.tech/ladybird/> (English: <https://tenlux.tech/ladybird/en/>)
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md); Russian notes are separate files: [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md) (GitHub prerelease), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
-* License: BSD-2-Clause (same as Ladybird) — see [NOTICE](NOTICE) for attribution
+* Latest release: **Limes 0.4.0** (20 December 2026) — [release v0.4.0](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.0).
+  Standard APK `limes-0.4.0-arm64.apk`: 82,760,534 bytes (78.9 MiB), versionCode 30, versionName 0.4.0, SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`.
+  The izzy/F-Droid flavour is not shipped in 0.4.0 (only the standard TenLux-signed APK is released).
+* Product page and APK: <https://tenlux.tech/limes/> (English: <https://tenlux.tech/limes/en/>). The old
+  <https://tenlux.tech/ladybird/> and <https://tenlux.tech/ladybird/en/> redirect (301) to the new pages;
+  old release notes and downloads remain under `/ladybird/release-0.3.x/` and `/ladybird/download/`.
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md) and [release-notes-0.4.0.en.md](docs/release-notes-0.4.0.en.md);
+  Russian notes are separate files: [0.4.0](docs/release-notes-0.4.0-ru.md), [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* License: BSD-2-Clause for the engine and our patches to it; the Limes name, icon, UI and site are TenLux originals — see [NOTICE](NOTICE)
 
 ## Feedback
 
@@ -70,6 +77,52 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   SHA-256-checked APK, installed through the system installer.
 
 ## What's new in 0.3.x
+
+**Limes 0.4.0** (20 December 2026, [release v0.4.0](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.0)):
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+* **New name: Limes (TenLux Limes).** "Ladybird for Android" is retired as a product name; the engine is still
+  truthfully described as based on the Ladybird engine (BSD-2-Clause). New globe-and-orbit icon: dark-green
+  squircle, cream continents in a cream ring, lime orbit (far arc behind the globe, near arc in front). The
+  package id `tech.tenlux.ladybird` and the signing key are unchanged — 0.4.0 installs over 0.3.5 with data kept.
+* **New engine: release/2026.51.** Upstream Ladybird moved from the 7 December snapshot to **release/2026.51**
+  (tip `6ba5e96cb7`, 18 December 2026, ~2572 upstream commits). The Android integration and renderer-v2 were
+  ported to the new compositor architecture; the build is green and the Moto G60s regression is clean.
+  Not brought: Widevine/DRM, extensions/plugins.
+* **MediaCodec on Rust.** The hardware media stack — video H.264/H.265/VP9 (synchronous ByteBuffer, CSD,
+  VP9-lazy, MediaTek NAL fragmentation, flush/recreate, I420/semi-planar copy into VideoFramePool, timings,
+  colour tracker, Drop) and audio AAC LC/SBR/PS (ASC/csd-0, float PCM with 16-bit fallback, EOS/drain,
+  rebuild on ASC change, PCM→planar f32 AudioBlock) — is rewritten from C++ to Rust. MediaServer gains a
+  15 s grace, multiple controllers and rebind. On the Moto: H.264 plays through `c2.mtk.avc.decoder`, AAC
+  through `c2.android.aac.decoder`, MP3 via FFmpeg — no crashes.
+* **Decoder blacklist and fallback.** `LibMedia` classifies decoder errors; MediaServer blacklists a failing
+  video/audio decoder for the process lifetime and recreates a replacement (next decoder or FFmpeg) outside
+  the lock, keeping the last coded frame and codec configuration. Verified by fault injection on the Moto
+  (`video-receive`, `video-output`, `audio-receive`): after the error MediaCodec is released and playback
+  continues through FFmpeg, no crashes or ANR.
+* **120 Hz survives the engine jump.** renderer-v2 (quad-plan, 6 backing stores, direct-alpha) ported to the
+  new compositor; `cssanim.html?n=600` on the Moto G60s presents **118.9–119.9 fps** (LBSwap 117.9–120.3,
+  rAF ~98). Compositor fix: `SkiaPainter::draw_cached_raster_run` passes only the command payload to
+  `play_command_bytes`, without the 8-byte record header (otherwise cached raster records hit
+  `VERIFICATION FAILED` and ANR); MediaServer keeps strong references to its controllers again.
+* **Side drawer is now the default.** The bottom sheet is replaced by a right-side drawer: Tabs / Navigation /
+  Data / Site / Settings, all 17 actions, Forward, themes, ru/en. A tab's history after Reader mode shows the
+  article's original URL instead of `about:srcdoc`.
+* **From 0.3.5, in the box:** fixed ad blocker (`ruAdListLocal` AdGuard Russian + EasyPrivacy + AdGuard
+  Annoyances/Cookie Notices next to EasyList); first-party TenLux BSD-2-Clause scriptlet library for
+  `##+js(...)` (22 scriptlets, 13 aliases, 5199/5270 rules = 98.65%); Reader mode on Mozilla Readability
+  0.6.0 that survives restarts with font/theme settings; "Sandbox in view" with opt-in violation counters;
+  the official disclaimer row in About (RU/EN); parametrized JS timeout and `loadHtml` JNI.
+* **Known issue in 0.4.0: a rare visual glitch.** During fast scrolling or a fling on some pages (seen on
+  about.instagram.com and Google AI Mode) parts of the previous frame or noisy background bands can remain
+  on screen; usually they disappear on the next touch or scroll. Please send steps, URL, device model and a
+  screenshot to the GitHub issues.
+* APK: `limes-0.4.0-arm64.apk`, 82,760,534 bytes (78.9 MiB), versionCode 30, versionName 0.4.0,
+  SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`; izzy is not shipped in 0.4.0.
+* Public patch series: **9 reassembled patches** against upstream **release/2026.51** base `6ba5e96cb7`
+  (replaces the 244-patch series that was against 2026.50.2); `git am` reproduces the 0.4.0 tree at
+  `ee185f5ba5b` (tree `a5e42a7eaa…`). See `patches/README.md`.
 
 **0.3.5** (20 December 2026, [release v0.3.5](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.3.5)):
 
@@ -377,9 +430,16 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   rendering opportunities). Other pages, other devices or sustained loads may be slower — this is not
   a general 120 Hz guarantee. Automatic split-affinity needs at least two big cores with readable
   `cpu_capacity`, otherwise it pins nothing.
-* **APK size.** 0.3.5 standard is 79,908,588 bytes (76.2 MiB), izzy is 79,908,136 bytes (76.2 MiB) — down
-  from 236,025,537 bytes in 0.3.3 thanks to shared Lagom libraries, dropped leaf libraries, hidden
-  LibWeb Rust symbols and trimmed ICU data (LTO gave no gain and is not enabled).
+* **APK size.** Limes 0.4.0 standard is 82,760,534 bytes (78.9 MiB); the izzy flavour is not shipped in
+  0.4.0. The engine jump to release/2026.51 and the Rust media stack keep the APK around 80 MB.
+* **Widevine/DRM is not supported.** Netflix and the paid tier of Kinopoisk will not play. **MediaCodec
+  covers H.264/H.265/VP9 video and AAC audio**; everything else (MP3, AV1, …) goes through the FFmpeg
+  fallback. An audio output-error fallback (`write_next_block`) was not added. **Extensions and plugins
+  (uBO and the like) are not wired up.**
+* **Known issue: a rare visual glitch.** During fast scrolling or a fling on some pages (seen on
+  about.instagram.com and Google AI Mode) parts of the previous frame or noisy background bands can remain
+  on screen; usually they disappear after the next touch or scroll. If it repeats, send the steps to
+  reproduce, the page URL, device model and a screenshot to the GitHub issues.
 * **Scriptlet coverage is 98.65%, not 100%.** 5199 of 5270 `##+js(...)` rules in the enabled lists
   resolve to a scriptlet; the remaining 71 rules are skipped because no matching resource exists.
 * **Reader mode is heuristic.** Offered for `http(s)` pages only (not the start page); Readability may
@@ -519,6 +579,10 @@ Compositor (173.5 → 201.2 MB PSS); 5 stores were tested and not shipped. See
 0.3.5 adds no frame-rate changes: the 0.3.4 performance figures remain the reference. The release is
 about ad blocking with our own scriptlets, Reader mode, Sandbox in view and the JS bridge.
 
+0.4.0 (Limes): the engine moved to release/2026.51 and renderer-v2 was ported to the new compositor;
+`cssanim.html?n=600` on the Moto G60s presents 118.9–119.9 fps (LBSwap 117.9–120.3, rAF ~98).
+The 0.3.4 figures remain the historical reference; see [CHANGELOG.md](CHANGELOG.md).
+
 ## Repository layout
 
 * `tests/` — device smoke test, the GPU glitch regression kit (`tests/glitch-regress/`) and the browser benchmark page (`tests/bench/`).
@@ -579,7 +643,8 @@ The engine is [Ladybird](https://github.com/LadybirdBrowser/ladybird) by the Lad
 contributors (BSD-2-Clause). The Android port adds the process/services integration, the ALooper
 event loop, the media stack, the Android UI and the update mechanism.
 
-Ladybird for Android is an unofficial build based on the Ladybird engine. Not affiliated with the
-Ladybird Browser Initiative; not an official Ladybird release. See [NOTICE](NOTICE) for the
-attribution notice: Portions © 2026 TenLux. Ladybird engine © 2018-present the Ladybird
-developers, BSD-2-Clause.
+Limes (formerly Ladybird for Android) is an unofficial build based on the Ladybird engine. Not affiliated
+with the Ladybird Browser Initiative; not an official Ladybird release. The Limes name, the
+globe-and-orbit icon, the Android shell, the UI, the skins and the site are TenLux originals
+(© 2026 TenLux). See [NOTICE](NOTICE): Portions © 2026 TenLux. Ladybird engine © 2018-present the
+Ladybird developers, BSD-2-Clause.

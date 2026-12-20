@@ -4,6 +4,40 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.4.0 (Limes) — 2026-12-20
+
+Русская версия: [docs/release-notes-0.4.0-ru.md](release-notes-0.4.0-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Limes 0.4.0 — the product is now **Limes** (formerly Ladybird for Android), the engine moves to Ladybird **release/2026.51**, the hardware media stack is rewritten from C++ to Rust with decoder blacklist/fallback, and 120 Hz renderer-v2 survives the compositor rework.
+
+## Changed
+
+- **Name and branding** — Limes everywhere: app label, icon, About/NTP, site, GitHub avatar and Releases, RuStore card, socials. Old URLs redirect; the old name is kept in "formerly known as" for two or three releases, not forever.
+- **Engine** — release/2026.51 (see above).
+- **Media stack** — MediaCodec video/audio on Rust, MediaServer grace/rebind (see above).
+- **Navigation** — the right-side drawer replaces the bottom sheet: groups Tabs / Navigation / Data / Site / Settings, all 17 actions, "Forward", themes, ru/en.
+- **History fix** — after Reader mode, a tab's history shows the article's original URL, not `about:srcdoc`.
+- **120 Hz** — renderer-v2 (quad-plan, 6 backing stores, direct-alpha) ported to the new compositor; 118.9–119.9 fps presented (LBSwap 117.9–120.3) on the Moto G60s (`cssanim.html?n=600`), rAF ~98.
+- **From 0.3.5, restated for completeness:** ad blocker with the fixed RU list and the first-party scriptlet library (22 scriptlets, 13 aliases, ~98.65% coverage); Reader mode with restart survival and font/theme settings; "Sandbox in view" with opt-in violation counters; the About disclaimer row in both languages; the JS-bridge timeout is parametric and `loadHtml` is exposed to Kotlin.
+
+## Fixes
+
+- Engine rebased onto release/2026.51 (~2572 upstream commits) with the Android integration and renderer-v2 ported; build green, basic Moto regression clean.
+- **Media on 2026.51:** the MediaServer lifecycle registry holds strong references to controllers again (like upstream's thread-local `CONTROLLER`) — without it the controller connection was closed immediately and video/audio never started.
+- **Compositor on 2026.51:** `SkiaPainter::draw_cached_raster_run` passes only the command payload to `play_command_bytes`, without the 8-byte record header — otherwise drawing cached raster records (for example on Habr) hit `VERIFICATION FAILED` and then ANR.
+- Hardware media path rewritten to Rust (MediaCodec video H.264/H.265/VP9, audio AAC; MediaServer grace 15 s / multiple controllers / rebind); MP3 via FFmpeg fallback; no crashes on the device.
+- 120 Hz renderer-v2 carried over to the new compositor architecture (presented 118.9–119.9 fps, LBSwap 117.9–120.3 on the Moto G60s).
+- Drawer navigation: bottom sheet replaced, all 17 actions present, "Forward", themes, ru/en.
+- Tab history after Reader mode shows the original article URL, not `about:srcdoc`.
+- Carried from 0.3.5: RU adblock list id fix (`ruAdListLocal`) and list migration on startup; scriptlet injection into the main world; Reader restart survival and session caps; sandbox stats screen and opt-in counters; parametric JS-bridge timeout + `loadHtml` JNI; the unofficial-build disclaimer row in both languages.
+
+- Verified on the Moto G60s release candidate: cold start ~1.4 s, Habr loads; drawer and Reader work; tab history shows the article's original URL (not `about:srcdoc`); 120 Hz presented 118.9–119.9 fps (LBSwap 117.9–120.3, rAF ~98); scriptlets PASS; Sandbox in view — 7 protections on, processes/violations screen works (0 violations); About: Limes label, tagline, disclaimer and engine row in place, Limes found in the launcher with the new icon; Media — H.264 1920×1080 via `c2.mtk.avc.decoder`, AAC via `c2.android.aac.decoder`, fault injection `video-receive`/`video-output`/`audio-receive` PASS (fallback to FFmpeg, no crashes); final log 2411 lines — 0 FATAL / 0 SIGSEGV / 0 SIGABRT / 0 ANR / 0 VERIFICATION FAILED. APK `limes-0.4.0-arm64.apk`, 82,760,534 bytes (78.9 MiB), versionCode 30, versionName 0.4.0, SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`, TenLux certificate (same key as 0.3.5), 45 `.so`, arm64, Android 11+. The izzy flavour is not shipped in 0.4.0.
+- Known issue: a rare visual glitch during fast scrolling/fling on some pages (about.instagram.com, Google AI Mode) — parts of the previous frame or noisy bands stay until the next touch/scroll; report steps, URL, device model and a screenshot to the GitHub issues.
+- Public patch series: **9 reassembled patches** against upstream **release/2026.51** base `6ba5e96cb7` (replaces the 244-patch series against 2026.50.2); `git am --keep-cr` reproduces the 0.4.0 tree at `ee185f5ba5b` (tree `a5e42a7eaa2fdb9940287cf333b54dd561635f51`).
+- APK SHA-256: `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`.
+
 ## 0.3.5 — 2026-12-20
 
 Русская версия: [docs/release-notes-0.3.5-ru.md](release-notes-0.3.5-ru.md).

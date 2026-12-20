@@ -1,0 +1,4299 @@
+From 2fa35d29061755fbf71c34d09ca06107b7cf36d5 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 16:58:25 +1000
+Subject: [PATCH 5/9] =?UTF-8?q?Limes=200.4.0:=20media=20libraries=20?=
+ =?UTF-8?q?=E2=80=94=20Rust=20MediaCodec=20decoders=20and=20decoder=20blac?=
+ =?UTF-8?q?klist/fallback?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Reassembled public-series group against release/2026.51 base 6ba5e96cb7 (squashed from the renderer-v2 history; the previous 244-patch series was against 2026.50.2).
+---
+ Libraries/LibCamera/DeviceInfo.cpp            |  20 +
+ Libraries/LibCamera/DeviceInfo.h              |  11 +
+ Libraries/LibMedia/Rust/src/codecs/h264.rs    |  13 +
+ Libraries/LibMedia/Rust/src/decoder_error.rs  |  55 ++
+ Libraries/LibMedia/Rust/src/video_surface.rs  |   2 +
+ Libraries/LibMediaCodecs/CMakeLists.txt       |  19 +-
+ .../HighDynamicRangeMetadataTracker.cpp       | 129 +++
+ .../Codecs/HighDynamicRangeMetadataTracker.h  |  48 ++
+ Libraries/LibMediaCodecs/DecoderError.h       |  17 +
+ .../FFmpeg/SystemFFmpegAndroid.cpp            |  52 ++
+ Libraries/LibMediaCodecs/Rust/Cargo.toml      |   3 +
+ .../Rust/src/decoder_registrations.rs         |  16 +
+ Libraries/LibMediaCodecs/Rust/src/lib.rs      |   2 +
+ .../Rust/src/mediacodec/audio_decoder.rs      | 540 +++++++++++++
+ .../Rust/src/mediacodec/audio_pcm.rs          | 404 ++++++++++
+ .../Rust/src/mediacodec/fault_injection.rs    | 137 ++++
+ .../LibMediaCodecs/Rust/src/mediacodec/ffi.rs | 759 ++++++++++++++++++
+ .../LibMediaCodecs/Rust/src/mediacodec/mod.rs |  46 ++
+ .../Rust/src/mediacodec/video_config.rs       | 457 +++++++++++
+ .../Rust/src/mediacodec/video_decoder.rs      | 667 +++++++++++++++
+ .../Rust/src/mediacodec/video_pixels.rs       | 611 ++++++++++++++
+ Libraries/LibMediaCodecs/VideoFramePool.h     |   6 +
+ 22 files changed, 4003 insertions(+), 11 deletions(-)
+ create mode 100644 Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.cpp
+ create mode 100644 Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h
+ create mode 100644 Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+ create mode 100644 Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs
+ create mode 100644 Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_pcm.rs
+ create mode 100755 Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs
+ create mode 100644 Libraries/LibMediaCodecs/Rust/src/mediacodec/ffi.rs
+ create mode 100644 Libraries/LibMediaCodecs/Rust/src/mediacodec/mod.rs
+ create mode 100644 Libraries/LibMediaCodecs/Rust/src/mediacodec/video_config.rs
+ create mode 100644 Libraries/LibMediaCodecs/Rust/src/mediacodec/video_decoder.rs
+ create mode 100644 Libraries/LibMediaCodecs/Rust/src/mediacodec/video_pixels.rs
+
+diff --git a/Libraries/LibCamera/DeviceInfo.cpp b/Libraries/LibCamera/DeviceInfo.cpp
+index 51060a44fad..ab5dbfd208d 100644
+--- a/Libraries/LibCamera/DeviceInfo.cpp
++++ b/Libraries/LibCamera/DeviceInfo.cpp
+@@ -9,6 +9,24 @@
+ #include <LibIPC/Decoder.h>
+ #include <LibIPC/Encoder.h>
+ 
++namespace Camera {
++
++ByteString facing_name(DeviceFacing facing)
++{
++    switch (facing) {
++    case DeviceFacing::Front:
++        return "user";
++    case DeviceFacing::Back:
++        return "environment";
++    case DeviceFacing::External:
++        return "external";
++    default:
++        return {};
++    }
++}
++
++}
++
+ namespace IPC {
+ 
+ template<>
+@@ -18,6 +36,7 @@ ErrorOr<void> encode(Encoder& encoder, Camera::DeviceInfo const& device)
+     TRY(encoder.encode(device.label));
+     TRY(encoder.encode(device.group_id));
+     TRY(encoder.encode(device.is_default));
++    TRY(encoder.encode(static_cast<u8>(device.facing)));
+     return {};
+ }
+ 
+@@ -29,6 +48,7 @@ ErrorOr<Camera::DeviceInfo> decode(Decoder& decoder)
+     device.label = TRY(decoder.decode<ByteString>());
+     device.group_id = TRY(decoder.decode<ByteString>());
+     device.is_default = TRY(decoder.decode<bool>());
++    device.facing = static_cast<Camera::DeviceFacing>(TRY(decoder.decode<u8>()));
+     return device;
+ }
+ 
+diff --git a/Libraries/LibCamera/DeviceInfo.h b/Libraries/LibCamera/DeviceInfo.h
+index a490987e333..2d6f0aae3ac 100644
+--- a/Libraries/LibCamera/DeviceInfo.h
++++ b/Libraries/LibCamera/DeviceInfo.h
+@@ -12,11 +12,22 @@
+ 
+ namespace Camera {
+ 
++enum class DeviceFacing : u8 {
++    Front,
++    Back,
++    External,
++    Unknown,
++};
++
++// The name a page's facingMode constraint uses for the facing, or an empty string when the facing is not known.
++ByteString facing_name(DeviceFacing facing);
++
+ struct DeviceInfo {
+     ByteString dom_device_id;
+     ByteString label;
+     ByteString group_id;
+     bool is_default { false };
++    DeviceFacing facing { DeviceFacing::Unknown };
+ };
+ 
+ }
+diff --git a/Libraries/LibMedia/Rust/src/codecs/h264.rs b/Libraries/LibMedia/Rust/src/codecs/h264.rs
+index 794267e5bca..eecc6e415b3 100644
+--- a/Libraries/LibMedia/Rust/src/codecs/h264.rs
++++ b/Libraries/LibMedia/Rust/src/codecs/h264.rs
+@@ -164,6 +164,9 @@ pub struct SequenceParameterSet {
+     // The size of the decoded frames, after cropping.
+     pub width: u32,
+     pub height: u32,
++    // The decoded frame size before cropping, which a MediaCodec decoder is configured with.
++    pub coded_width: u32,
++    pub coded_height: u32,
+ }
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -555,6 +558,16 @@ pub fn parse_sequence_parameter_set(nal_unit: &[u8]) -> Option<SequenceParameter
+         } else {
+             0
+         },
++        coded_width: if uncropped_width <= u64::from(u32::MAX) {
++            uncropped_width as u32
++        } else {
++            0
++        },
++        coded_height: if uncropped_height <= u64::from(u32::MAX) {
++            uncropped_height as u32
++        } else {
++            0
++        },
+     };
+     if let Some(stated_count) = stated_count {
+         parameter_set.max_num_reorder_frames = stated_count.min(u32::from(MAXIMUM_REORDER_FRAME_COUNT)) as u8;
+diff --git a/Libraries/LibMedia/Rust/src/decoder_error.rs b/Libraries/LibMedia/Rust/src/decoder_error.rs
+index 799c963aa5a..a00c3689aad 100644
+--- a/Libraries/LibMedia/Rust/src/decoder_error.rs
++++ b/Libraries/LibMedia/Rust/src/decoder_error.rs
+@@ -44,6 +44,21 @@ pub const fn is_stream_control_flow(category: DecoderErrorCategory) -> bool {
+     false
+ }
+ 
++// True for errors that indicate a genuinely broken decoder worth blacklisting for the rest of the process, not for
++// ordinary stream events such as the end of the stream, a benign flush, a decoder that needs resubmission, or
++// flow-control statuses. Matches the C++ classification in LibMediaCodecs/DecoderError.h.
++pub const fn is_decoder_error_blacklistable(category: DecoderErrorCategory) -> bool {
++    !matches!(
++        category,
++        DecoderErrorCategory::Aborted
++            | DecoderErrorCategory::PermanentlyUnavailable
++            | DecoderErrorCategory::EndOfStream
++            | DecoderErrorCategory::NeedsMoreInput
++            | DecoderErrorCategory::TryAgain
++            | DecoderErrorCategory::NeedsResubmission
++    )
++}
++
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub struct DecoderError {
+     category: DecoderErrorCategory,
+@@ -272,6 +287,46 @@ mod tests {
+         assert!(!is_stream_control_flow(DecoderErrorCategory::EndOfStream));
+     }
+ 
++    #[test]
++    fn blacklistable_categories_match_the_cpp_classification() {
++        use DecoderErrorCategory::*;
++
++        // Every category of DecoderErrorCategory, with whether a decoder error of that category means the decoder
++        // itself is broken. Stream events and flow-control statuses must not get a decoder blacklisted.
++        const CASES: [(DecoderErrorCategory, bool); 13] = [
++            (Aborted, false),
++            (PermanentlyUnavailable, false),
++            (Unknown, true),
++            (IO, true),
++            (NeedsMoreInput, false),
++            (TryAgain, false),
++            (EndOfStream, false),
++            (Memory, true),
++            (Corrupted, true),
++            (Invalid, true),
++            (NotImplemented, true),
++            (UnrecognizedFormat, true),
++            (NeedsResubmission, false),
++        ];
++        for (category, expected) in CASES {
++            assert_eq!(
++                is_decoder_error_blacklistable(category),
++                expected,
++                "is_decoder_error_blacklistable({category})"
++            );
++        }
++        // The table names every category exactly once, so adding a category to the enum has to be reflected here.
++        let mut names: Vec<&str> = CASES
++            .iter()
++            .map(|(category, _)| decoder_error_category_to_string(*category))
++            .collect();
++        let total = names.len();
++        names.sort_unstable();
++        names.dedup();
++        assert_eq!(names.len(), total);
++        assert_eq!(total, 13);
++    }
++
+     #[test]
+     fn errors_go_as_their_category_and_description() {
+         let error = DecoderError::with_description(DecoderErrorCategory::EndOfStream, "done");
+diff --git a/Libraries/LibMedia/Rust/src/video_surface.rs b/Libraries/LibMedia/Rust/src/video_surface.rs
+index dc498517e57..c8a181e7a01 100644
+--- a/Libraries/LibMedia/Rust/src/video_surface.rs
++++ b/Libraries/LibMedia/Rust/src/video_surface.rs
+@@ -6,6 +6,8 @@
+ 
+ use crate::gfx::IntSize;
+ use crate::subsampling::Subsampling;
++// ErrorOr is only named by the IOSurface, dma-buf and shared-texture constructors below.
++#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+ use ak::error::ErrorOr;
+ use libipc_rust::wire::{Decode, DecodeError, Decoder, Encode, EncodeError, Encoder};
+ 
+diff --git a/Libraries/LibMediaCodecs/CMakeLists.txt b/Libraries/LibMediaCodecs/CMakeLists.txt
+index 4d630060399..036e0d13a0d 100644
+--- a/Libraries/LibMediaCodecs/CMakeLists.txt
++++ b/Libraries/LibMediaCodecs/CMakeLists.txt
+@@ -58,6 +58,11 @@ if (WIN32)
+     )
+ endif()
+ 
++# [merge-203, TEMP until media port] C++ MediaCodec decoders are disabled: MediaCodec/*.{cpp,h} include
++# C++ LibMediaCodecs headers that upstream 2026.51 removed (AudioDecoder.h, VideoDecoder.h,
++# Audio/VideoDecoderRegistry.h, CodecParameters.h, CodecCapabilities.h, Codecs/*.h).
++# The files stay in the tree as a reference for the port; pre-merge versions: 89bed8706bb.
++
+ if (USE_VULKAN_DMABUF_IMAGES)
+     list(APPEND SOURCES
+         FFmpeg/FFmpegHardwareDecoderSession.cpp
+@@ -120,17 +125,9 @@ add_dependencies(libmediadecoders_rust-test LibCore LibIPC LibMediaCodecs)
+ if (ANDROID)
+     target_include_directories(LibMediaCodecs PRIVATE ${FFMPEG_INCLUDE_DIRS})
+     target_link_directories(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARY_DIRS})
+-    target_link_libraries(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARIES})
+-elseif (LINUX)
+-    # A system FFmpeg may be loaded beside the bundled one, so the bundled one is loaded with RTLD_LOCAL rather than
+-    # linked, which keeps its symbols from taking the place of the system one's.
+-    ladybird_use_bundled_ffmpeg_headers(LibMediaCodecs)
+-    target_compile_definitions(LibMediaCodecs PRIVATE
+-        LADYBIRD_BUNDLED_LIBAVCODEC="${LADYBIRD_BUNDLED_AVCODEC_SONAME}"
+-        LADYBIRD_BUNDLED_LIBSWRESAMPLE="${LADYBIRD_BUNDLED_LIBSWRESAMPLE_SONAME}"
+-    )
+-else()
+-    target_link_libraries(LibMediaCodecs PRIVATE PkgConfig::AVCODEC PkgConfig::AVUTIL PkgConfig::LIBSWRESAMPLE)
++    target_link_libraries(LibMediaCodecs PRIVATE ${FFMPEG_LIBRARIES} mediandk)
++    # Android: заглушка SystemFFmpeg::load() (см. FFmpeg/SystemFFmpegAndroid.cpp). // Android:
++    target_sources(LibMediaCodecs PRIVATE FFmpeg/SystemFFmpegAndroid.cpp)
+ endif()
+ 
+ if (LINUX)
+diff --git a/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.cpp b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.cpp
+new file mode 100644
+index 00000000000..dfbac505f59
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.cpp
+@@ -0,0 +1,129 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <LibMediaCodecs/Codecs/AV1.h>
++#include <LibMediaCodecs/Codecs/H264.h>
++#include <LibMediaCodecs/Codecs/H265.h>
++#include <LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h>
++#include <LibMediaCodecs/Codecs/NALUnit.h>
++#include <LibMediaCodecs/CodedFrame.h>
++
++namespace Media::Codecs {
++
++HighDynamicRangeMetadataTracker::HighDynamicRangeMetadataTracker(CodecID codec_id, ReadonlyBytes configuration)
++    : m_codec_id(codec_id)
++{
++    apply_configuration(configuration);
++}
++
++void HighDynamicRangeMetadataTracker::apply_configuration(ReadonlyBytes configuration)
++{
++    if (configuration.is_empty())
++        return;
++    forget_stream();
++
++    switch (m_codec_id) {
++    case CodecID::H264:
++        if (auto sets = H264::parse_parameter_sets_from_configuration_record(configuration); sets.has_value())
++            m_nal_unit_length_size = sets->nal_unit_length_size;
++        break;
++    case CodecID::H265:
++        if (auto sets = H265::parse_parameter_sets_from_configuration_record(configuration); sets.has_value())
++            m_nal_unit_length_size = sets->nal_unit_length_size;
++        break;
++    default:
++        break;
++    }
++}
++
++ColorMetadata const& HighDynamicRangeMetadataTracker::apply_coded_frame(CodedFrame const& coded_frame)
++{
++    if (auto configuration = coded_frame.new_codec_configuration(); configuration.has_value())
++        apply_configuration(*configuration);
++    begin_frame(coded_frame);
++
++    switch (m_codec_id) {
++    case CodecID::H264:
++    case CodecID::H265: {
++        NALUnitIterator iterator { coded_frame.data(), m_nal_unit_length_size };
++        for (auto nal_unit = iterator.next(); nal_unit.has_value(); nal_unit = iterator.next())
++            apply_nal_unit(*nal_unit);
++        break;
++    }
++    case CodecID::AV1:
++        take_bitstream_metadata(AV1::high_dynamic_range_metadata_of_obus(coded_frame.data()));
++        break;
++    default:
++        break;
++    }
++    return m_metadata;
++}
++
++void HighDynamicRangeMetadataTracker::forget_stream()
++{
++    m_metadata = {};
++    m_next_picture_begins_coded_video_sequence = false;
++}
++
++// A message replaces the one before it, so a level it leaves unknown does not fall back to the earlier message's.
++void HighDynamicRangeMetadataTracker::take_bitstream_metadata(ColorMetadata const& metadata)
++{
++    if (metadata.mastering_display_color_volume.has_value())
++        m_metadata.mastering_display_color_volume = metadata.mastering_display_color_volume;
++    if (metadata.content_light_level_information.has_value())
++        m_metadata.content_light_level_information = metadata.content_light_level_information;
++    if (metadata.maximum_scene_luminance.has_value())
++        m_metadata.maximum_scene_luminance = metadata.maximum_scene_luminance;
++}
++
++void HighDynamicRangeMetadataTracker::begin_frame(CodedFrame const& coded_frame)
++{
++    m_metadata.maximum_scene_luminance = coded_frame.maximum_scene_luminance();
++    m_frame_gave_mastering_display_color_volume = false;
++    m_frame_gave_content_light_level_information = false;
++}
++
++void HighDynamicRangeMetadataTracker::apply_nal_unit(ReadonlyBytes nal_unit)
++{
++    if (nal_unit.is_empty())
++        return;
++
++    ColorMetadata nal_unit_metadata;
++    auto begins_coded_video_sequence = false;
++    if (m_codec_id == CodecID::H264) {
++        nal_unit_metadata = H264::high_dynamic_range_metadata_of_nal_unit(nal_unit);
++        begins_coded_video_sequence = H264::begins_coded_video_sequence(nal_unit[0]);
++    } else if (m_codec_id == CodecID::H265) {
++        auto header = H265::parse_nal_unit_header(nal_unit);
++        if (!header.has_value())
++            return;
++        if (H265::ends_coded_video_sequence(header.value())) {
++            m_next_picture_begins_coded_video_sequence = true;
++            return;
++        }
++        nal_unit_metadata = H265::high_dynamic_range_metadata_of_nal_unit(nal_unit);
++        begins_coded_video_sequence = H265::begins_coded_video_sequence(header.value());
++        if (H265::is_coded_slice(header.value()) && header->nuh_layer_id == 0)
++            begins_coded_video_sequence |= exchange(m_next_picture_begins_coded_video_sequence, false);
++    } else {
++        return;
++    }
++
++    m_frame_gave_mastering_display_color_volume |= nal_unit_metadata.mastering_display_color_volume.has_value();
++    m_frame_gave_content_light_level_information |= nal_unit_metadata.content_light_level_information.has_value();
++    take_bitstream_metadata(nal_unit_metadata);
++
++    // ITU-T H.265 (07/2024), D.3.28 and D.3.35: the messages only describe the coded video sequence they are part of.
++    // They are prefix SEI messages, so any that the sequence's first picture carries came before this slice.
++    if (begins_coded_video_sequence) {
++        if (!m_frame_gave_mastering_display_color_volume)
++            m_metadata.mastering_display_color_volume = {};
++        if (!m_frame_gave_content_light_level_information)
++            m_metadata.content_light_level_information = {};
++    }
++}
++
++}
+diff --git a/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h
+new file mode 100644
+index 00000000000..5a83b116463
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Codecs/HighDynamicRangeMetadataTracker.h
+@@ -0,0 +1,48 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#pragma once
++
++#include <AK/Span.h>
++#include <LibMediaCodecs/CodecID.h>
++#include <LibMediaCodecs/Color/ColorMetadata.h>
++#include <LibMediaCodecs/Export.h>
++#include <LibMediaCodecs/Forward.h>
++
++namespace Media::Codecs {
++
++// Follows the HDR metadata a video bitstream carries alongside its pictures. The scene peak is each frame's own, while
++// the rest carries over to the frames that follow until the bitstream changes it or a new configuration starts over.
++class MEDIACODECS_API HighDynamicRangeMetadataTracker {
++public:
++    HighDynamicRangeMetadataTracker(CodecID, ReadonlyBytes configuration);
++
++    // Takes the frame's new configuration if it has one, then gives back the metadata of the frame.
++    ColorMetadata const& apply_coded_frame(CodedFrame const&);
++
++    // For a decoder that walks the NAL units of H.264 and H.265 frames itself. A new configuration calls for
++    // forget_stream(), and each frame for begin_frame() before its NAL units are applied. The frame starts from the
++    // scene peak its container gave it, which the bitstream may replace.
++    void forget_stream();
++    void begin_frame(CodedFrame const&);
++    void apply_nal_unit(ReadonlyBytes);
++
++    ColorMetadata const& metadata() const { return m_metadata; }
++
++private:
++    void apply_configuration(ReadonlyBytes);
++    void take_bitstream_metadata(ColorMetadata const&);
++
++    CodecID m_codec_id;
++    u8 m_nal_unit_length_size { 4 };
++    ColorMetadata m_metadata;
++    // A frame that starts a coded video sequence keeps only the values its own SEI messages gave.
++    bool m_frame_gave_mastering_display_color_volume { false };
++    bool m_frame_gave_content_light_level_information { false };
++    bool m_next_picture_begins_coded_video_sequence { false };
++};
++
++}
+diff --git a/Libraries/LibMediaCodecs/DecoderError.h b/Libraries/LibMediaCodecs/DecoderError.h
+index d99041a28ca..5ce9de9914e 100644
+--- a/Libraries/LibMediaCodecs/DecoderError.h
++++ b/Libraries/LibMediaCodecs/DecoderError.h
+@@ -49,6 +49,23 @@ inline bool is_stream_control_flow(DecoderErrorCategory category)
+     return false;
+ }
+ 
++// True for errors that indicate a genuinely broken/blacklist-worthy decoder (not ordinary stream events
++// such as end-of-stream, a benign flush, a decoder needing resubmission, or flow-control statuses).
++inline bool is_decoder_error_blacklistable(DecoderErrorCategory category)
++{
++    switch (category) {
++    case DecoderErrorCategory::Aborted:
++    case DecoderErrorCategory::PermanentlyUnavailable:
++    case DecoderErrorCategory::EndOfStream:
++    case DecoderErrorCategory::NeedsMoreInput:
++    case DecoderErrorCategory::TryAgain:
++    case DecoderErrorCategory::NeedsResubmission:
++        return false;
++    default:
++        return true;
++    }
++}
++
+ class DecoderError {
+ public:
+     AK_ALLOC_WITH_KMALLOC;
+diff --git a/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp b/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+new file mode 100644
+index 00000000000..eda29d0a6e3
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+@@ -0,0 +1,52 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++// Android: системный FFmpeg (dlopen «ffmpeg из системы») на Android не используется и не загружается.
++// Заглушка под API upstream 2026.51: load() — no-op, the() всегда null, try_load() всегда ошибка
++// NotImplemented. В Android-сборку LibMediaCodecs входит только этот файл (FFmpeg/SystemFFmpeg.cpp
++// собирается лишь при LINUX), поэтому конфликта символов с upstream-реализацией нет.
++
++#include <AK/StringView.h>
++#include <LibMediaCodecs/DecoderError.h>
++#include <LibMediaCodecs/FFmpeg/FFmpegFunctions.h>
++#include <LibMediaCodecs/FFmpeg/SystemFFmpeg.h>
++
++namespace Media::FFmpeg {
++
++void SystemFFmpeg::load()
++{
++}
++
++SystemFFmpeg const* SystemFFmpeg::the()
++{
++    return nullptr;
++}
++
++DecoderErrorOr<NonnullOwnPtr<SystemFFmpeg>> SystemFFmpeg::try_load(ByteString const&)
++{
++    return DecoderError::with_description(DecoderErrorCategory::NotImplemented, "System FFmpeg is not available on Android"sv);
++}
++
++SystemFFmpeg::SystemFFmpeg(void* library_handle, NonnullOwnPtr<FFmpegFunctions> functions, unsigned major)
++    : m_library_handle(library_handle)
++    , m_functions(move(functions))
++    , m_major(major)
++{
++}
++
++SystemFFmpeg::~SystemFFmpeg() = default;
++
++bool SystemFFmpeg::has_decoder(CodecID) const
++{
++    return false;
++}
++
++bool SystemFFmpeg::provides_decoder_missing_from_bundle() const
++{
++    return false;
++}
++
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/Cargo.toml b/Libraries/LibMediaCodecs/Rust/Cargo.toml
+index 964dac1474e..9a5ef7dedad 100644
+--- a/Libraries/LibMediaCodecs/Rust/Cargo.toml
++++ b/Libraries/LibMediaCodecs/Rust/Cargo.toml
+@@ -19,6 +19,9 @@ libcore_rust = { path = "../../LibCore/Rust" }
+ libipc_rust = { path = "../../LibIPC/Rust" }
+ libmedia_rust = { path = "../../LibMedia/Rust" }
+ 
++[target.'cfg(target_os = "android")'.dependencies]
++ndk-sys = { version = "0.5.0", features = ["media"] }
++
+ [target.'cfg(windows)'.dependencies]
+ windows = { version = "0.62", features = [
+     "Win32_Foundation",
+diff --git a/Libraries/LibMediaCodecs/Rust/src/decoder_registrations.rs b/Libraries/LibMediaCodecs/Rust/src/decoder_registrations.rs
+index a7c1953adbc..647cd89d000 100644
+--- a/Libraries/LibMediaCodecs/Rust/src/decoder_registrations.rs
++++ b/Libraries/LibMediaCodecs/Rust/src/decoder_registrations.rs
+@@ -13,6 +13,8 @@ use crate::ffmpeg::ffmpeg_video_decoder::FFmpegVideoDecoder;
+ use crate::ffmpeg::ffmpeg_vulkan_video_decoder::FFmpegVulkanVideoDecoder;
+ #[cfg(target_os = "linux")]
+ use crate::ffmpeg::system_ffmpeg_decoders;
++#[cfg(target_os = "android")]
++use crate::mediacodec::video_decoder::MediaCodecVideoDecoder;
+ #[cfg(target_os = "macos")]
+ use crate::video_toolbox::video_toolbox_video_decoder::VideoToolboxVideoDecoder;
+ #[cfg(windows)]
+@@ -80,9 +82,23 @@ pub fn ffmpeg_video_decoders() -> &'static [VideoDecoderRegistration] {
+     DECODERS
+ }
+ 
++#[cfg(target_os = "android")]
++pub fn media_codec_video_decoders() -> &'static [VideoDecoderRegistration] {
++    static DECODERS: &[VideoDecoderRegistration] = &[VideoDecoderRegistration::Functions {
++        capabilities: MediaCodecVideoDecoder::capabilities,
++        create: MediaCodecVideoDecoder::try_create,
++    }];
++    DECODERS
++}
++
+ // The hardware decoders of this crate, which a decoder server hosts.
+ pub fn hardware_video_decoders() -> &'static [VideoDecoderRegistration] {
+     static DECODERS: &[VideoDecoderRegistration] = &[
++        #[cfg(target_os = "android")]
++        VideoDecoderRegistration::Functions {
++            capabilities: MediaCodecVideoDecoder::capabilities,
++            create: MediaCodecVideoDecoder::try_create,
++        },
+         #[cfg(target_os = "macos")]
+         VideoDecoderRegistration::Functions {
+             capabilities: VideoToolboxVideoDecoder::capabilities,
+diff --git a/Libraries/LibMediaCodecs/Rust/src/lib.rs b/Libraries/LibMediaCodecs/Rust/src/lib.rs
+index af42563898b..e52410a1568 100644
+--- a/Libraries/LibMediaCodecs/Rust/src/lib.rs
++++ b/Libraries/LibMediaCodecs/Rust/src/lib.rs
+@@ -22,6 +22,8 @@ pub mod ffi;
+ pub mod ffmpeg;
+ #[cfg(all(feature = "platform-decoders", windows))]
+ pub mod gpu_device_failure;
++#[cfg(feature = "platform-decoders")]
++pub mod mediacodec;
+ #[cfg(all(feature = "platform-decoders", any(windows, target_os = "linux")))]
+ pub mod platform_features;
+ #[cfg(any(test, feature = "test-support"))]
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs
+new file mode 100644
+index 00000000000..2d98f14bb96
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs
+@@ -0,0 +1,540 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! Android MediaCodec AAC audio decoder using the synchronous ByteBuffer API.
++//!
++//! The decoder follows the legacy C++ MediaCodecAudioDecoder: it configures an `audio/mp4a-latm` decoder with the
++//! AudioSpecificConfig as `csd-0`, asks for float PCM first and falls back to a fresh codec configured for 16-bit PCM
++//! if the platform refuses float output. The actual output format is always read back from the codec because some
++//! MTK decoders accept the float request but emit 16-bit samples without reporting `pcm-encoding`.
++
++use crate::mediacodec::audio_pcm::{
++    AudioTimeline, ENCODING_PCM_FLOAT, PcmBuffer, PcmEncoding, channel_map_for_channel_count,
++};
++use crate::mediacodec::fault_injection::{FaultInjectionPoint, consume_fault};
++use crate::mediacodec::ffi::{
++    BUFFER_FLAG_CODEC_CONFIG, BUFFER_FLAG_END_OF_STREAM, Codec, Format, OutputEvent, decoder_is_available,
++};
++use crate::mediacodec::{MIME_AAC, audio_mime_for_codec};
++use ak::time::Duration;
++use libaudio_rust::channel_map::ChannelMap;
++use libaudio_rust::limits::audio_sample_rate_is_outside_limits;
++use libaudio_rust::sample_specification::SampleSpecification;
++use libmedia_rust::audio_block::AudioBlock;
++use libmedia_rust::audio_decoder::AudioDecoder;
++use libmedia_rust::codec_id::CodecID;
++use libmedia_rust::codec_parameters::ParsedCodec;
++use libmedia_rust::codecs::aac;
++use libmedia_rust::coded_frame::CodedFrame;
++use libmedia_rust::decoder_capabilities::DecoderCapabilities;
++use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
++use libmedia_rust::limits::MAX_CODEC_CONFIGURATION_SIZE;
++
++pub const MEDIA_CODEC_DECODER_NAME: &str = "MediaCodec (Android)";
++
++const INPUT_WAIT_TIMEOUT_US: i64 = 5_000;
++const INPUT_QUEUE_ATTEMPTS: u32 = 200;
++const OUTPUT_WAIT_TIMEOUT_US: i64 = 10_000;
++const OUTPUT_WAIT_ATTEMPTS: u32 = 200;
++
++pub struct MediaCodecAudioDecoder {
++    codec: Option<Codec>,
++    codec_id: CodecID,
++    name: String,
++    container_sample_specification: SampleSpecification,
++    codec_specific_data: Vec<u8>,
++    requested_float_samples: bool,
++    codec_specific_data_should_be_resubmitted: bool,
++    output_sample_specification: Option<SampleSpecification>,
++    pcm: PcmBuffer,
++    timeline: AudioTimeline,
++    end_of_stream_pending: bool,
++    end_of_stream_queued: bool,
++    drained: bool,
++}
++
++fn unsupported(description: &'static str) -> DecoderError {
++    DecoderError::with_description(DecoderErrorCategory::NotImplemented, description)
++}
++
++fn invalid(description: &'static str) -> DecoderError {
++    DecoderError::with_description(DecoderErrorCategory::Invalid, description)
++}
++
++fn channel_map_for_output_channel_count(
++    channel_count: i32,
++    container_sample_specification: &SampleSpecification,
++) -> DecoderErrorOr<ChannelMap> {
++    if channel_count <= 0 || usize::try_from(channel_count).is_ok_and(|count| count > ChannelMap::capacity()) {
++        return Err(DecoderError::format(
++            DecoderErrorCategory::NotImplemented,
++            format_args!("MediaCodec decoder produced samples in {channel_count} channels"),
++        ));
++    }
++    let Ok(channel_count_u8) = u8::try_from(channel_count) else {
++        unreachable!("checked against ChannelMap::capacity above");
++    };
++    channel_map_for_channel_count(channel_count_u8, container_sample_specification.channel_map()).ok_or_else(|| {
++        DecoderError::format(
++            DecoderErrorCategory::NotImplemented,
++            format_args!(
++                "MediaCodec decoder produced samples with an unsupported channel layout of {channel_count} channels"
++            ),
++        )
++    })
++}
++
++fn parse_audio_output_format(
++    format: &Format,
++    container_sample_specification: &SampleSpecification,
++) -> DecoderErrorOr<(SampleSpecification, PcmEncoding)> {
++    let sample_rate = format.get_i32("sample-rate").unwrap_or(0);
++    let channel_count = format.get_i32("channel-count").unwrap_or(0);
++    let pcm_encoding = format.get_i32("pcm-encoding");
++
++    if sample_rate <= 0 || audio_sample_rate_is_outside_limits(sample_rate as u64) {
++        return Err(DecoderError::format(
++            DecoderErrorCategory::NotImplemented,
++            format_args!(
++                "MediaCodec decoder produced samples at {sample_rate} Hz, which is outside the rates we handle"
++            ),
++        ));
++    }
++    let channel_map = channel_map_for_output_channel_count(channel_count, container_sample_specification)?;
++    // Android's default PCM encoding is 16-bit. Only an explicit report from the codec can say that the samples are
++    // float: some decoders (MTK AAC on Moto) accept the float request but output 16-bit PCM and omit pcm-encoding.
++    let encoding = match pcm_encoding {
++        Some(value) => PcmEncoding::from_raw(value).ok_or_else(|| {
++            DecoderError::format(
++                DecoderErrorCategory::NotImplemented,
++                format_args!("MediaCodec decoder produced samples in encoding {value}"),
++            )
++        })?,
++        None => PcmEncoding::Int16,
++    };
++    Ok((SampleSpecification::new(sample_rate as u32, channel_map), encoding))
++}
++
++impl MediaCodecAudioDecoder {
++    pub fn capabilities(codec: &ParsedCodec) -> Option<DecoderCapabilities> {
++        if codec.codec_id() != CodecID::AAC {
++            return None;
++        }
++        if let Some(parameters) = codec.aac_parameters()
++            && parameters.object_type_indication == aac::MPEG4_AUDIO_OBJECT_TYPE_INDICATION
++            && let Some(audio_object_type) = parameters.audio_object_type
++            && !matches!(
++                audio_object_type,
++                aac::LOW_COMPLEXITY_AUDIO_OBJECT_TYPE
++                    | aac::SPECTRAL_BAND_REPLICATION_AUDIO_OBJECT_TYPE
++                    | aac::PARAMETRIC_STEREO_AUDIO_OBJECT_TYPE
++            )
++        {
++            return None;
++        }
++        if !decoder_is_available(MIME_AAC) {
++            return None;
++        }
++        Some(DecoderCapabilities {
++            smooth: true,
++            power_efficient: true,
++        })
++    }
++
++    fn start_new_codec(&self, request_float_samples: bool) -> DecoderErrorOr<Codec> {
++        let mut codec = Codec::create_decoder(MIME_AAC)?;
++        let mut format = Format::new()?;
++        format.set_mime(MIME_AAC)?;
++        let sample_rate = i32::try_from(self.container_sample_specification.sample_rate())
++            .map_err(|_| invalid("Sample rate does not fit MediaFormat"))?;
++        format.set_i32("sample-rate", sample_rate);
++        format.set_i32(
++            "channel-count",
++            i32::from(self.container_sample_specification.channel_count()),
++        );
++        if request_float_samples {
++            format.set_i32("pcm-encoding", ENCODING_PCM_FLOAT);
++        }
++        if self.codec_specific_data.len() > i32::MAX as usize {
++            return Err(invalid("Codec configuration is too large for MediaFormat"));
++        }
++        // MediaCodec takes the Audio Specific Config as csd-0 for AAC; NDK copies the bytes.
++        format.set_csd(0, &self.codec_specific_data)?;
++        codec.configure(&format)?;
++        codec.start()?;
++        Ok(codec)
++    }
++
++    fn create_codec(&mut self) -> DecoderErrorOr<()> {
++        // A configured codec cannot be reconfigured; the float attempt owns its own codec so a refused request can
++        // be retried from scratch with a 16-bit configuration.
++        self.codec = None;
++        match self.start_new_codec(true) {
++            Ok(codec) => {
++                self.codec = Some(codec);
++                self.requested_float_samples = true;
++                Ok(())
++            }
++            Err(_) => {
++                let codec = self.start_new_codec(false)?;
++                self.codec = Some(codec);
++                self.requested_float_samples = false;
++                ak::warnln!("MediaCodecAudioDecoder: the decoder refused float PCM; using 16-bit PCM");
++                Ok(())
++            }
++        }
++    }
++
++    fn try_create_decoder(
++        codec_id: CodecID,
++        sample_specification: &SampleSpecification,
++        codec_initialization_data: &[u8],
++    ) -> DecoderErrorOr<Self> {
++        if codec_id != CodecID::AAC {
++            return Err(DecoderError::format(
++                DecoderErrorCategory::NotImplemented,
++                format_args!("MediaCodec has no audio decoder for codec {codec_id:?}"),
++            ));
++        }
++        if audio_mime_for_codec(codec_id).is_none() {
++            return Err(unsupported("MediaCodec has no AAC decoder"));
++        }
++        // MediaCodec is told the stream's Audio Specific Config as its codec-specific data and has no way to start
++        // without one the way an ADTS parser would.
++        if codec_initialization_data.is_empty() {
++            return Err(unsupported(
++                "MediaCodec cannot decode AAC without an Audio Specific Config",
++            ));
++        }
++        if codec_initialization_data.len() > MAX_CODEC_CONFIGURATION_SIZE {
++            return Err(invalid("Codec configuration is too large for MediaCodec"));
++        }
++        if !sample_specification.is_valid() {
++            return Err(invalid(
++                "AAC needs a valid sample specification to be decoded by MediaCodec",
++            ));
++        }
++        let mut codec_specific_data = Vec::new();
++        codec_specific_data
++            .try_reserve_exact(codec_initialization_data.len())
++            .map_err(|_| {
++                DecoderError::with_description(
++                    DecoderErrorCategory::Memory,
++                    "Failed to allocate the AAC Audio Specific Config",
++                )
++            })?;
++        codec_specific_data.extend_from_slice(codec_initialization_data);
++        let mut decoder = Self {
++            codec: None,
++            codec_id,
++            name: MEDIA_CODEC_DECODER_NAME.to_owned(),
++            container_sample_specification: *sample_specification,
++            codec_specific_data,
++            requested_float_samples: false,
++            codec_specific_data_should_be_resubmitted: false,
++            output_sample_specification: None,
++            pcm: PcmBuffer::new(),
++            timeline: AudioTimeline::default(),
++            end_of_stream_pending: false,
++            end_of_stream_queued: false,
++            drained: false,
++        };
++        decoder.create_codec()?;
++        Ok(decoder)
++    }
++
++    pub fn try_create(
++        codec_id: CodecID,
++        sample_specification: &SampleSpecification,
++        codec_initialization_data: &[u8],
++    ) -> DecoderErrorOr<Box<dyn AudioDecoder>> {
++        Ok(Box::new(Self::try_create_decoder(
++            codec_id,
++            sample_specification,
++            codec_initialization_data,
++        )?))
++    }
++
++    fn reset_stream_state(&mut self) {
++        self.pcm.reset();
++        self.timeline.clear();
++        self.output_sample_specification = None;
++        self.codec_specific_data_should_be_resubmitted = false;
++        self.end_of_stream_pending = false;
++        self.end_of_stream_queued = false;
++        self.drained = false;
++    }
++
++    fn rebuild_codec(&mut self, codec_configuration: &[u8]) -> DecoderErrorOr<()> {
++        if codec_configuration.len() > MAX_CODEC_CONFIGURATION_SIZE {
++            return Err(invalid("Codec configuration is too large for MediaCodec"));
++        }
++        let mut replacement = Vec::new();
++        replacement.try_reserve_exact(codec_configuration.len()).map_err(|_| {
++            DecoderError::with_description(
++                DecoderErrorCategory::Memory,
++                "Failed to allocate the AAC Audio Specific Config",
++            )
++        })?;
++        replacement.extend_from_slice(codec_configuration);
++
++        // A started codec cannot be given new codec-specific data through the NDK, so a changed configuration
++        // calls for a new codec. Whatever the old one had not handed out yet is gone with it.
++        self.codec = None;
++        self.codec_specific_data = replacement;
++        self.reset_stream_state();
++        self.create_codec()
++    }
++
++    fn queue_input_buffer(
++        &mut self,
++        data: &[u8],
++        presentation_timestamp: Duration,
++        buffer_flags: u32,
++    ) -> DecoderErrorOr<()> {
++        let presentation_time_us = u64::try_from(presentation_timestamp.to_microseconds()).unwrap_or(0);
++        for attempt in 0..INPUT_QUEUE_ATTEMPTS {
++            let timeout_us = if attempt == 0 { 0 } else { INPUT_WAIT_TIMEOUT_US };
++            {
++                let Some(codec) = self.codec.as_mut() else {
++                    return Err(invalid("MediaCodec audio decoder is not configured"));
++                };
++                if let Some(buffer) = codec.dequeue_input_buffer(timeout_us).map_err(DecoderError::from)? {
++                    if buffer.capacity() < data.len() {
++                        let capacity = buffer.capacity();
++                        // The buffer has already been taken from the codec; return it empty instead of draining
++                        // the input queue and making every following frame wait for the full retry period.
++                        let _ = buffer.cancel();
++                        return Err(DecoderError::format(
++                            DecoderErrorCategory::NotImplemented,
++                            format_args!(
++                                "A coded frame of {} bytes does not fit the {} byte input buffer MediaCodec offers",
++                                data.len(),
++                                capacity
++                            ),
++                        ));
++                    }
++                    return buffer
++                        .queue_data(data, presentation_time_us, buffer_flags)
++                        .map_err(DecoderError::from);
++                }
++            }
++            // A synchronous codec hands input buffers back as it consumes them. When it has none, it is holding
++            // decoded samples that have to be taken first, which is done by collecting outputs.
++            self.collect_outputs(false)?;
++        }
++        Err(DecoderError::with_description(
++            DecoderErrorCategory::Unknown,
++            "MediaCodec decoder stopped accepting input",
++        ))
++    }
++
++    fn queue_end_of_stream(&mut self) -> DecoderErrorOr<()> {
++        self.queue_input_buffer(&[], Duration::zero(), BUFFER_FLAG_END_OF_STREAM)?;
++        self.end_of_stream_pending = false;
++        self.end_of_stream_queued = true;
++        Ok(())
++    }
++
++    fn resubmit_codec_specific_data_if_needed(&mut self) -> DecoderErrorOr<()> {
++        if !self.codec_specific_data_should_be_resubmitted {
++            return Ok(());
++        }
++        self.codec_specific_data_should_be_resubmitted = false;
++        let data = self.codec_specific_data.clone();
++        // A flush can drop the codec-specific data a codec was configured with; the only way to put it back is as a
++        // codec configuration input buffer.
++        self.queue_input_buffer(&data, Duration::zero(), BUFFER_FLAG_CODEC_CONFIG)
++    }
++
++    fn collect_outputs(&mut self, wait_for_end_of_stream: bool) -> DecoderErrorOr<()> {
++        let Self {
++            codec,
++            pcm,
++            timeline,
++            output_sample_specification,
++            container_sample_specification,
++            requested_float_samples,
++            drained,
++            ..
++        } = self;
++        let Some(codec) = codec.as_mut() else {
++            return Ok(());
++        };
++        let mut attempt = 0u32;
++        loop {
++            // The codec states its output format before the first buffer, and states it again when the stream
++            // changes it. Parse it before dequeuing so the buffer guard never has to release a buffer just to ask
++            // the codec for its format.
++            if output_sample_specification.is_none() {
++                let format = codec.output_format().map_err(DecoderError::from)?;
++                let (sample_specification, encoding) =
++                    parse_audio_output_format(&format, container_sample_specification)?;
++                *output_sample_specification = Some(sample_specification);
++                ak::dbgln!(
++                    "MediaCodecAudioDecoder: output {} Hz, {} channels, pcm_encoding={:?}",
++                    sample_specification.sample_rate(),
++                    sample_specification.channel_count(),
++                    encoding
++                );
++                if *requested_float_samples && encoding == PcmEncoding::Int16 {
++                    ak::dbgln!(
++                        "MediaCodecAudioDecoder: the decoder reports 16-bit PCM after a float request; using 16-bit samples"
++                    );
++                }
++                pcm.set_output_format(sample_specification, encoding);
++            }
++
++            let should_wait = wait_for_end_of_stream && !*drained && attempt < OUTPUT_WAIT_ATTEMPTS;
++            let timeout_us = if should_wait { OUTPUT_WAIT_TIMEOUT_US } else { 0 };
++            let event = codec.dequeue_output_buffer(timeout_us).map_err(DecoderError::from)?;
++            match event {
++                OutputEvent::TryAgain => {
++                    if should_wait && attempt.wrapping_add(1) >= OUTPUT_WAIT_ATTEMPTS {
++                        ak::dbgln!(
++                            "MediaCodecAudioDecoder: The decoder never marked the end of the stream, taking it as drained"
++                        );
++                        *drained = true;
++                    }
++                    return Ok(());
++                }
++                OutputEvent::OutputFormatChanged => {
++                    // Parse the new format at the top of the next iteration, before dequeuing another buffer.
++                    *output_sample_specification = None;
++                    attempt = attempt.wrapping_add(1);
++                    continue;
++                }
++                OutputEvent::OutputBuffersChanged => {
++                    attempt = attempt.wrapping_add(1);
++                    continue;
++                }
++                OutputEvent::Buffer(buffer) => {
++                    let info = buffer.info();
++                    let presentation_time_us = info.presentation_time_us();
++                    if info.is_end_of_stream() {
++                        *drained = true;
++                    }
++                    if info.size() > 0 {
++                        if info.offset() < 0 {
++                            let _ = buffer.release(false);
++                            return Err(DecoderError::corrupted(
++                                "MediaCodec decoder produced an output buffer with an invalid offset",
++                            ));
++                        }
++                        let process_result = (|| -> DecoderErrorOr<()> {
++                            timeline.process_output(presentation_time_us)?;
++                            pcm.append(buffer.data())
++                        })();
++                        // Release the NDK output buffer even when processing failed; the guard's Drop is a fallback,
++                        // but this makes the release status explicit on the normal path.
++                        let release_result = buffer.release(false).map_err(DecoderError::from);
++                        process_result?;
++                        release_result?;
++                    } else {
++                        buffer.release(false).map_err(DecoderError::from)?;
++                    }
++                    if *drained {
++                        return Ok(());
++                    }
++                    attempt = attempt.wrapping_add(1);
++                }
++            }
++        }
++    }
++
++    fn has_unwritten_samples(&self) -> bool {
++        self.pcm.has_unwritten_frames()
++    }
++}
++
++impl AudioDecoder for MediaCodecAudioDecoder {
++    fn receive_coded_data(&mut self, coded_frame: &CodedFrame) -> DecoderErrorOr<()> {
++        if consume_fault(FaultInjectionPoint::AudioReceiveCodedData, self.codec_id) {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Unknown,
++                "Injected MediaCodec audio receive failure (debug fault injection)",
++            ));
++        }
++        if self.end_of_stream_pending || self.end_of_stream_queued {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::EndOfStream,
++                "MediaCodec decoder has been drained",
++            ));
++        }
++        if coded_frame.codec_id() != self.codec_id {
++            return Err(invalid("Coded frame codec does not match the MediaCodec decoder"));
++        }
++
++        if let Some(configuration) = coded_frame.new_codec_configuration()
++            && !configuration.is_empty()
++            && configuration != self.codec_specific_data.as_slice()
++        {
++            // A started codec cannot be given new codec-specific data through the NDK, so a changed configuration
++            // calls for a new codec.
++            self.rebuild_codec(configuration)?;
++        }
++
++        self.resubmit_codec_specific_data_if_needed()?;
++        self.queue_input_buffer(coded_frame.data(), coded_frame.decoded_start_timestamp(), 0)?;
++        self.timeline
++            .push_coded_frame_timestamp(coded_frame.decoded_start_timestamp());
++        Ok(())
++    }
++
++    fn signal_end_of_stream(&mut self) {
++        if self.end_of_stream_pending || self.end_of_stream_queued {
++            return;
++        }
++        // The codec is told once it takes input again, which is when the caller next asks for a block.
++        self.end_of_stream_pending = true;
++    }
++
++    fn write_next_block(&mut self, block: &mut AudioBlock) -> DecoderErrorOr<()> {
++        if self.end_of_stream_pending {
++            self.queue_end_of_stream()?;
++        }
++        loop {
++            if self.has_unwritten_samples() {
++                return self.pcm.write_into_block(block, &mut self.timeline);
++            }
++            self.collect_outputs(self.end_of_stream_queued)?;
++            if self.has_unwritten_samples() {
++                continue;
++            }
++            if self.drained {
++                return Err(DecoderError::with_description(
++                    DecoderErrorCategory::EndOfStream,
++                    "MediaCodec decoder has been drained",
++                ));
++            }
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::NeedsMoreInput,
++                "MediaCodec decoder has no samples to hand out",
++            ));
++        }
++    }
++
++    fn flush(&mut self) {
++        if self.codec.is_none() {
++            return;
++        }
++        // The flush releases every buffer the codec handed out and takes back the ones it was given, so the samples
++        // and frames still on their way are gone with them. The output format it stated still describes its samples.
++        if let Some(codec) = self.codec.as_mut() {
++            let _ = codec.flush();
++        }
++        self.pcm.clear_samples();
++        self.timeline.clear();
++        self.end_of_stream_pending = false;
++        self.end_of_stream_queued = false;
++        self.drained = false;
++        self.codec_specific_data_should_be_resubmitted = !self.codec_specific_data.is_empty();
++    }
++
++    fn name(&self) -> String {
++        self.name.clone()
++    }
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_pcm.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_pcm.rs
+new file mode 100644
+index 00000000000..56e6905f687
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_pcm.rs
+@@ -0,0 +1,404 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! PCM conversion and output timeline bookkeeping for the Android MediaCodec audio decoder.
++//!
++//! MediaCodec hands out interleaved 16-bit or float samples, possibly split in the middle of a sample frame. This module
++//! keeps the byte tail between blocks, converts to planar `f32` into an `AudioBlock`, and maps decoded samples onto the
++//! timestamps of the coded frames that produced them. It has no NDK dependency and is unit-tested on the host.
++
++use ak::time::Duration;
++use libaudio_rust::channel_map::ChannelMap;
++use libaudio_rust::sample_specification::SampleSpecification;
++use libmedia_rust::audio_block::AudioBlock;
++use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
++use std::collections::VecDeque;
++
++// Android AudioFormat sample encodings. `pcm-encoding` on MediaFormat arrived in API level 28; our minimum is 30.
++pub const ENCODING_PCM_16BIT: i32 = 2;
++pub const ENCODING_PCM_FLOAT: i32 = 4;
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum PcmEncoding {
++    #[default]
++    Int16,
++    Float32,
++}
++
++impl PcmEncoding {
++    pub const fn from_raw(value: i32) -> Option<Self> {
++        match value {
++            ENCODING_PCM_16BIT => Some(Self::Int16),
++            ENCODING_PCM_FLOAT => Some(Self::Float32),
++            _ => None,
++        }
++    }
++
++    pub const fn sample_size(self) -> usize {
++        match self {
++            Self::Int16 => size_of::<i16>(),
++            Self::Float32 => size_of::<f32>(),
++        }
++    }
++}
++
++pub fn channel_map_for_channel_count(channel_count: u8, container_channel_map: &ChannelMap) -> Option<ChannelMap> {
++    // The container knows where its channels go when its own channel count agrees. The decoder's channel count can
++    // differ from the container's for parametric stereo.
++    if container_channel_map.channel_count() == channel_count {
++        return Some(*container_channel_map);
++    }
++    match channel_count {
++        1 => Some(ChannelMap::mono()),
++        2 => Some(ChannelMap::stereo()),
++        6 => Some(ChannelMap::surround_5_1()),
++        8 => Some(ChannelMap::surround_7_1()),
++        _ => None,
++    }
++}
++
++/// Tracks decoded sample time across output buffers. A codec may mark samples with the timestamp of the coded frame
++/// they came from, or leave the timestamp to count on from the last matched frame.
++#[derive(Default)]
++pub struct AudioTimeline {
++    pending_coded_frame_timestamps: VecDeque<Duration>,
++    output_timeline_start: Option<Duration>,
++    frames_output_on_timeline: i64,
++}
++
++impl AudioTimeline {
++    pub fn push_coded_frame_timestamp(&mut self, timestamp: Duration) {
++        self.pending_coded_frame_timestamps.push_back(timestamp);
++    }
++
++    /// Consumes the frame times that the output buffer's timestamp has reached, or starts from the oldest pending
++    /// coded frame if the codec stated no time. Further output then continues from that frame's time.
++    pub fn process_output(&mut self, presentation_time_us: i64) -> DecoderErrorOr<()> {
++        if presentation_time_us >= 0 {
++            let presentation_timestamp = Duration::from_microseconds(presentation_time_us);
++            while let Some(first) = self.pending_coded_frame_timestamps.front().copied() {
++                if first > presentation_timestamp {
++                    break;
++                }
++                self.output_timeline_start = self.pending_coded_frame_timestamps.pop_front();
++                self.frames_output_on_timeline = 0;
++            }
++        }
++        if self.output_timeline_start.is_none() {
++            let Some(first) = self.pending_coded_frame_timestamps.pop_front() else {
++                return Err(DecoderError::with_description(
++                    DecoderErrorCategory::Corrupted,
++                    "MediaCodec decoder produced samples that belong to no frame",
++                ));
++            };
++            self.output_timeline_start = Some(first);
++            self.frames_output_on_timeline = 0;
++        }
++        Ok(())
++    }
++
++    /// Returns the timestamp of the next block and advances the timeline by `frame_count` samples.
++    pub fn next_block_timestamp_and_advance(
++        &mut self,
++        frame_count: usize,
++        sample_rate: u32,
++    ) -> DecoderErrorOr<Duration> {
++        let Some(start) = self.output_timeline_start else {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Corrupted,
++                "MediaCodec decoder produced samples without a time",
++            ));
++        };
++        let offset = Duration::from_time_units(self.frames_output_on_timeline, 1, sample_rate);
++        let timestamp = start + offset;
++        self.frames_output_on_timeline = self.frames_output_on_timeline.wrapping_add(frame_count as i64);
++        Ok(timestamp)
++    }
++
++    pub fn clear(&mut self) {
++        self.pending_coded_frame_timestamps.clear();
++        self.output_timeline_start = None;
++        self.frames_output_on_timeline = 0;
++    }
++}
++
++/// Buffers interleaved decoded PCM bytes and writes whole sample frames into `AudioBlock`s in planar `f32`.
++#[derive(Default)]
++pub struct PcmBuffer {
++    bytes: Vec<u8>,
++    read_offset: usize,
++    sample_specification: Option<SampleSpecification>,
++    encoding: PcmEncoding,
++}
++
++impl PcmBuffer {
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    pub fn set_output_format(&mut self, sample_specification: SampleSpecification, encoding: PcmEncoding) {
++        self.sample_specification = Some(sample_specification);
++        self.encoding = encoding;
++    }
++
++    /// Forgets the output format as well as the samples; used when a new codec instance is created.
++    pub fn reset(&mut self) {
++        self.bytes.clear();
++        self.read_offset = 0;
++        self.sample_specification = None;
++        self.encoding = PcmEncoding::Int16;
++    }
++
++    /// Drops samples in flight but keeps the output format the codec stated, as a flush does.
++    pub fn clear_samples(&mut self) {
++        self.bytes.clear();
++        self.read_offset = 0;
++    }
++
++    pub fn append(&mut self, data: &[u8]) -> DecoderErrorOr<()> {
++        if data.is_empty() {
++            return Ok(());
++        }
++        self.bytes.try_reserve(data.len()).map_err(|_| {
++            DecoderError::with_description(DecoderErrorCategory::Memory, "Failed to buffer decoded audio samples")
++        })?;
++        self.bytes.extend_from_slice(data);
++        Ok(())
++    }
++
++    fn frame_byte_count(&self) -> Option<usize> {
++        let specification = self.sample_specification?;
++        self.encoding
++            .sample_size()
++            .checked_mul(usize::from(specification.channel_count()))
++    }
++
++    pub fn has_unwritten_frames(&self) -> bool {
++        let Some(frame_byte_count) = self.frame_byte_count() else {
++            return false;
++        };
++        if frame_byte_count == 0 {
++            return false;
++        }
++        self.bytes.len().saturating_sub(self.read_offset) >= frame_byte_count
++    }
++
++    pub fn write_into_block(&mut self, block: &mut AudioBlock, timeline: &mut AudioTimeline) -> DecoderErrorOr<()> {
++        let Some(specification) = self.sample_specification else {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::NeedsMoreInput,
++                "MediaCodec decoder has no output sample format yet",
++            ));
++        };
++        let channel_count = usize::from(specification.channel_count());
++        let sample_size = self.encoding.sample_size();
++        let Some(frame_byte_count) = sample_size.checked_mul(channel_count) else {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Corrupted,
++                "MediaCodec output frame size overflowed",
++            ));
++        };
++        if frame_byte_count == 0 {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Corrupted,
++                "MediaCodec output has no channels",
++            ));
++        }
++        let remaining = self.bytes.len().saturating_sub(self.read_offset);
++        let available_frame_count = remaining.checked_div(frame_byte_count).unwrap_or(0);
++        let frame_count = available_frame_count.min(AudioBlock::max_frame_count(channel_count));
++        if frame_count == 0 {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::NeedsMoreInput,
++                "MediaCodec decoder has no whole frame of samples yet",
++            ));
++        }
++
++        let timestamp = timeline.next_block_timestamp_and_advance(frame_count, specification.sample_rate())?;
++        block.initialize_at_media_time(specification, timestamp, frame_count);
++        let source = &self.bytes[self.read_offset..];
++        for channel in 0..channel_count {
++            let channel_data = block.channel_data_mut(channel);
++            for (frame, destination) in channel_data.iter_mut().enumerate() {
++                let byte_offset = frame
++                    .wrapping_mul(channel_count)
++                    .wrapping_add(channel)
++                    .wrapping_mul(sample_size);
++                let byte_end = byte_offset.wrapping_add(sample_size);
++                let sample = &source[byte_offset..byte_end];
++                *destination = match self.encoding {
++                    PcmEncoding::Float32 => f32::from_ne_bytes(sample.try_into().expect("four bytes")),
++                    PcmEncoding::Int16 => {
++                        f32::from(i16::from_ne_bytes(sample.try_into().expect("two bytes"))) / 32768.0
++                    }
++                };
++            }
++        }
++
++        self.read_offset = self
++            .read_offset
++            .wrapping_add(frame_count.wrapping_mul(frame_byte_count));
++        if self.read_offset >= self.bytes.len() {
++            self.bytes.clear();
++            self.read_offset = 0;
++        } else if self.read_offset > 64 * 1024 {
++            self.bytes.drain(..self.read_offset);
++            self.read_offset = 0;
++        }
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn stereo(sample_rate: u32) -> SampleSpecification {
++        SampleSpecification::new(sample_rate, ChannelMap::stereo())
++    }
++
++    #[test]
++    fn pcm_encodings_have_android_values_and_sample_sizes() {
++        assert_eq!(PcmEncoding::from_raw(2), Some(PcmEncoding::Int16));
++        assert_eq!(PcmEncoding::from_raw(4), Some(PcmEncoding::Float32));
++        assert_eq!(PcmEncoding::from_raw(1), None);
++        assert_eq!(PcmEncoding::Int16.sample_size(), 2);
++        assert_eq!(PcmEncoding::Float32.sample_size(), 4);
++    }
++
++    #[test]
++    fn channel_maps_follow_the_container_then_standard_layouts() {
++        let container = ChannelMap::stereo();
++        let map = channel_map_for_channel_count(2, &container).unwrap();
++        assert_eq!(map.channel_count(), 2);
++        assert_eq!(map.channel_at(0), container.channel_at(0));
++        assert_eq!(channel_map_for_channel_count(1, &container).unwrap().channel_count(), 1);
++        assert_eq!(channel_map_for_channel_count(6, &container).unwrap().channel_count(), 6);
++        assert_eq!(channel_map_for_channel_count(8, &container).unwrap().channel_count(), 8);
++        assert!(channel_map_for_channel_count(3, &container).is_none());
++
++        let quad = ChannelMap::quadrophonic();
++        let map = channel_map_for_channel_count(4, &quad).unwrap();
++        assert_eq!(map.channel_count(), 4);
++        assert_eq!(map.channel_at(1), quad.channel_at(1));
++    }
++
++    #[test]
++    fn int16_interleaved_samples_become_planar_f32_with_timestamps() {
++        let mut timeline = AudioTimeline::default();
++        timeline.push_coded_frame_timestamp(Duration::from_milliseconds(100));
++        timeline.process_output(100_000).unwrap();
++        let mut pcm = PcmBuffer::new();
++        pcm.set_output_format(stereo(48_000), PcmEncoding::Int16);
++        // Two interleaved stereo frames: (0, 16384) and (-32768, 0).
++        let mut bytes = Vec::new();
++        for value in [0i16, 16384, i16::MIN, 0] {
++            bytes.extend_from_slice(&value.to_ne_bytes());
++        }
++        pcm.append(&bytes).unwrap();
++        assert!(pcm.has_unwritten_frames());
++        let mut block = AudioBlock::default();
++        pcm.write_into_block(&mut block, &mut timeline).unwrap();
++        assert_eq!(block.frame_count(), 2);
++        assert_eq!(block.sample_specification().sample_rate(), 48_000);
++        assert_eq!(block.sample_specification().channel_count(), 2);
++        assert_eq!(block.media_time_start(), Duration::from_milliseconds(100));
++        assert_eq!(block.channel_data(0), &[0.0, -1.0]);
++        assert_eq!(block.channel_data(1), &[0.5, 0.0]);
++        assert!(!pcm.has_unwritten_frames());
++    }
++
++    #[test]
++    fn float_samples_split_inside_a_frame_are_kept_until_complete() {
++        let mut timeline = AudioTimeline::default();
++        timeline.push_coded_frame_timestamp(Duration::from_milliseconds(20));
++        timeline.process_output(-1).unwrap();
++        let mut pcm = PcmBuffer::new();
++        pcm.set_output_format(stereo(44_100), PcmEncoding::Float32);
++        let mut bytes = Vec::new();
++        for value in [0.25f32, -0.5] {
++            bytes.extend_from_slice(&value.to_ne_bytes());
++        }
++        pcm.append(&bytes[..6]).unwrap();
++        assert!(!pcm.has_unwritten_frames());
++        let mut block = AudioBlock::default();
++        let error = pcm.write_into_block(&mut block, &mut timeline).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::NeedsMoreInput);
++        pcm.append(&bytes[6..]).unwrap();
++        assert!(pcm.has_unwritten_frames());
++        pcm.write_into_block(&mut block, &mut timeline).unwrap();
++        assert_eq!(block.frame_count(), 1);
++        assert_eq!(block.channel_data(0), &[0.25]);
++        assert_eq!(block.channel_data(1), &[-0.5]);
++    }
++
++    #[test]
++    fn block_count_is_limited_and_the_timeline_advances_by_the_written_frames() {
++        let mut timeline = AudioTimeline::default();
++        timeline.push_coded_frame_timestamp(Duration::from_milliseconds(500));
++        timeline.process_output(500_000).unwrap();
++        let mut pcm = PcmBuffer::new();
++        pcm.set_output_format(stereo(48_000), PcmEncoding::Int16);
++        let total_frames = 3000usize;
++        pcm.append(&vec![0u8; total_frames * 4]).unwrap();
++        let mut first = AudioBlock::default();
++        pcm.write_into_block(&mut first, &mut timeline).unwrap();
++        assert_eq!(first.frame_count(), AudioBlock::max_frame_count(2));
++        assert_eq!(first.media_time_start(), Duration::from_milliseconds(500));
++        let mut second = AudioBlock::default();
++        pcm.write_into_block(&mut second, &mut timeline).unwrap();
++        assert_eq!(second.frame_count(), total_frames - AudioBlock::max_frame_count(2));
++        assert_eq!(
++            second.media_time_start(),
++            Duration::from_milliseconds(500)
++                + Duration::from_time_units(AudioBlock::max_frame_count(2) as i64, 1, 48_000)
++        );
++        assert!(!pcm.has_unwritten_frames());
++    }
++
++    #[test]
++    fn timeline_consumes_coded_frames_reached_by_the_output_timestamp() {
++        let mut timeline = AudioTimeline::default();
++        timeline.push_coded_frame_timestamp(Duration::from_milliseconds(100));
++        timeline.push_coded_frame_timestamp(Duration::from_milliseconds(200));
++        timeline.process_output(150_000).unwrap();
++        assert_eq!(
++            timeline.next_block_timestamp_and_advance(10, 1000).unwrap(),
++            Duration::from_milliseconds(100)
++        );
++        // A codec with no timestamp continues the current timeline.
++        timeline.process_output(-1).unwrap();
++        assert_eq!(
++            timeline.next_block_timestamp_and_advance(10, 1000).unwrap(),
++            Duration::from_milliseconds(110)
++        );
++        timeline.process_output(250_000).unwrap();
++        assert_eq!(
++            timeline.next_block_timestamp_and_advance(0, 1000).unwrap(),
++            Duration::from_milliseconds(200)
++        );
++
++        let mut empty = AudioTimeline::default();
++        let error = empty.process_output(-1).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::Corrupted);
++        timeline.clear();
++        let error = timeline.next_block_timestamp_and_advance(1, 1000).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::Corrupted);
++    }
++
++    #[test]
++    fn flush_keeps_the_format_but_drops_the_buffered_samples() {
++        let mut pcm = PcmBuffer::new();
++        pcm.set_output_format(stereo(48_000), PcmEncoding::Int16);
++        pcm.append(&[1, 2, 3, 4]).unwrap();
++        assert!(pcm.has_unwritten_frames());
++        pcm.clear_samples();
++        assert!(!pcm.has_unwritten_frames());
++        assert_eq!(pcm.frame_byte_count(), Some(4));
++        pcm.reset();
++        assert_eq!(pcm.frame_byte_count(), None);
++    }
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs
+new file mode 100755
+index 00000000000..5eeaa120678
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs
+@@ -0,0 +1,137 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! Debug-build fault injection for the MediaCodec decoders, used to exercise the producer's decoder fallback and
++//! blacklist on a device.
++//!
++//! A debug build reads the first recognized line of a flag file in the app's external files directory, next to
++//! `ffmpeg-first.flag`:
++//!
++//!     /storage/emulated/0/Android/data/tech.tenlux.ladybird/files/mediacodec-fault-injection.flag
++//!
++//! The line selects the failure point: `video-receive`, `video-output` or `audio-receive`. The selected point fails
++//! once per process with `DecoderErrorCategory::Unknown`, for H.264 video or AAC audio. Release builds and builds
++//! for other platforms compile the injection out and never fail.
++
++use libmedia_rust::codec_id::CodecID;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum FaultInjectionPoint {
++    VideoReceiveCodedData,
++    VideoTakeNextOutput,
++    AudioReceiveCodedData,
++}
++
++#[cfg(all(target_os = "android", debug_assertions))]
++impl FaultInjectionPoint {
++    fn index(self) -> usize {
++        match self {
++            Self::VideoReceiveCodedData => 0,
++            Self::VideoTakeNextOutput => 1,
++            Self::AudioReceiveCodedData => 2,
++        }
++    }
++}
++
++// The first recognized line of the flag file, ignoring blank and unknown lines.
++pub fn parse_fault_injection_point(contents: &str) -> Option<FaultInjectionPoint> {
++    for line in contents.lines() {
++        match line.trim() {
++            "video-receive" => return Some(FaultInjectionPoint::VideoReceiveCodedData),
++            "video-output" => return Some(FaultInjectionPoint::VideoTakeNextOutput),
++            "audio-receive" => return Some(FaultInjectionPoint::AudioReceiveCodedData),
++            _ => {}
++        }
++    }
++    None
++}
++
++#[cfg(all(target_os = "android", debug_assertions))]
++mod enabled {
++    use super::*;
++    use std::sync::OnceLock;
++    use std::sync::atomic::{AtomicBool, Ordering};
++
++    // The same directory as ffmpeg-first.flag: the app's external files directory, readable by MediaServer.
++    const FAULT_INJECTION_FLAG_PATH: &str =
++        "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/mediacodec-fault-injection.flag";
++
++    fn configured_point() -> Option<FaultInjectionPoint> {
++        static CONFIGURED_POINT: OnceLock<Option<FaultInjectionPoint>> = OnceLock::new();
++        *CONFIGURED_POINT.get_or_init(|| {
++            let contents = std::fs::read_to_string(FAULT_INJECTION_FLAG_PATH).ok()?;
++            parse_fault_injection_point(&contents)
++        })
++    }
++
++    pub fn consume_fault(point: FaultInjectionPoint, codec_id: CodecID) -> bool {
++        static FIRED: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
++        if configured_point() != Some(point) {
++            return false;
++        }
++        // The documented scenarios inject into H.264 video and AAC audio only.
++        let codec_matches = match point {
++            FaultInjectionPoint::VideoReceiveCodedData | FaultInjectionPoint::VideoTakeNextOutput => {
++                codec_id == CodecID::H264
++            }
++            FaultInjectionPoint::AudioReceiveCodedData => codec_id == CodecID::AAC,
++        };
++        if !codec_matches || FIRED[point.index()].swap(true, Ordering::SeqCst) {
++            return false;
++        }
++        ak::warnln!(
++            "MediaCodec fault injection: failing {point:?} once for codec {} (debug build)",
++            codec_id
++        );
++        true
++    }
++}
++
++#[cfg(not(all(target_os = "android", debug_assertions)))]
++mod enabled {
++    use super::*;
++
++    pub fn consume_fault(_: FaultInjectionPoint, _: CodecID) -> bool {
++        false
++    }
++}
++
++pub fn consume_fault(point: FaultInjectionPoint, codec_id: CodecID) -> bool {
++    enabled::consume_fault(point, codec_id)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_first_recognized_line_of_the_flag_file_selects_the_failure_point() {
++        assert_eq!(parse_fault_injection_point(""), None);
++        assert_eq!(parse_fault_injection_point("unknown\n\n  \n"), None);
++        assert_eq!(
++            parse_fault_injection_point("video-receive"),
++            Some(FaultInjectionPoint::VideoReceiveCodedData)
++        );
++        assert_eq!(
++            parse_fault_injection_point(" ignored\n video-output \n"),
++            Some(FaultInjectionPoint::VideoTakeNextOutput)
++        );
++        assert_eq!(
++            parse_fault_injection_point("audio-receive\nvideo-receive\n"),
++            Some(FaultInjectionPoint::AudioReceiveCodedData)
++        );
++    }
++
++    #[test]
++    fn no_fault_is_injected_on_the_host_or_without_debug_assertions() {
++        assert!(!consume_fault(
++            FaultInjectionPoint::VideoReceiveCodedData,
++            CodecID::H264
++        ));
++        assert!(!consume_fault(FaultInjectionPoint::VideoTakeNextOutput, CodecID::H264));
++        assert!(!consume_fault(FaultInjectionPoint::AudioReceiveCodedData, CodecID::AAC));
++    }
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/ffi.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/ffi.rs
+new file mode 100644
+index 00000000000..a4899cf12f5
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/ffi.rs
+@@ -0,0 +1,759 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! Thin ownership and error-checking layer over NDK's MediaCodec and MediaFormat APIs.
++//!
++//! The layer is intentionally synchronous: every call must be made on the thread that owns the [`Codec`]. A [`Codec`]
++//! can be moved between threads (`Send`) because it has one owner at a time, but it is not `Sync`. [`Format`] is a
++//! stack-local configuration object and neither `Send` nor `Sync`.
++//!
++//! [`InputBuffer`] and [`OutputBuffer`] borrow the codec for as long as the NDK buffer is held. Dropping an input buffer
++//! returns it to MediaCodec as an empty buffer if it was not queued, like anodecs' cancel-on-drop; dropping an output
++//! buffer without releasing it releases it with `render = false`. Explicit queue/release calls return the status the
++//! NDK reported instead of silently discarding it.
++
++use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory};
++use ndk_sys::{
++    AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM, AMEDIACODEC_BUFFER_FLAG_PARTIAL_FRAME,
++    AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED, AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED, AMEDIACODEC_INFO_TRY_AGAIN_LATER,
++    AMediaCodec, AMediaCodecBufferInfo, AMediaFormat,
++};
++use std::collections::HashMap;
++use std::ffi::{CStr, CString, c_char, c_void};
++use std::fmt;
++use std::marker::PhantomData;
++use std::mem::MaybeUninit;
++use std::ptr::{NonNull, null, null_mut};
++use std::sync::{Mutex, OnceLock};
++
++// Buffer flags. AMediaCodecBufferInfo.flags is a u32 in the NDK bindings. The KEY_FRAME flag is defined by the Java
++// API and by NDK headers from API 34 on; its value is 1 and our C++ decoder passed it on older releases too.
++pub const BUFFER_FLAG_KEY_FRAME: u32 = 1;
++pub const BUFFER_FLAG_CODEC_CONFIG: u32 = AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG as u32;
++pub const BUFFER_FLAG_END_OF_STREAM: u32 = AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM as u32;
++pub const BUFFER_FLAG_PARTIAL_FRAME: u32 = AMEDIACODEC_BUFFER_FLAG_PARTIAL_FRAME as u32;
++
++const MEDIA_FORMAT_KEY_MIME: &str = "mime";
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct MediaCodecError {
++    operation: &'static str,
++    status: i32,
++    category: DecoderErrorCategory,
++}
++
++impl MediaCodecError {
++    fn new(category: DecoderErrorCategory, operation: &'static str, status: i32) -> Self {
++        Self {
++            operation,
++            status,
++            category,
++        }
++    }
++
++    fn from_status(operation: &'static str, status: i32) -> Self {
++        let category = category_for_status(operation, status);
++        Self::new(category, operation, status)
++    }
++
++    pub fn category(self) -> DecoderErrorCategory {
++        self.category
++    }
++
++    pub fn status(self) -> i32 {
++        self.status
++    }
++
++    pub fn operation(self) -> &'static str {
++        self.operation
++    }
++
++    pub fn into_decoder_error(self) -> DecoderError {
++        DecoderError::with_description(self.category, self.to_string())
++    }
++}
++
++fn category_for_status(operation: &'static str, status: i32) -> DecoderErrorCategory {
++    // The plan's mapping follows the legacy C++ decoder: configuration failures are invalid input, whereas a failed
++    // start or input queue is an unexpected codec error.
++    if operation == "configure" {
++        return DecoderErrorCategory::Invalid;
++    }
++    if matches!(operation, "start" | "queueInputBuffer" | "flush" | "stop") {
++        return DecoderErrorCategory::Unknown;
++    }
++    if status == ndk_sys::media_status_t::AMEDIA_ERROR_END_OF_STREAM.0 {
++        return DecoderErrorCategory::EndOfStream;
++    }
++    if status == ndk_sys::media_status_t::AMEDIA_ERROR_WOULD_BLOCK.0 {
++        return DecoderErrorCategory::TryAgain;
++    }
++    if status == ndk_sys::media_status_t::AMEDIA_ERROR_UNSUPPORTED.0 {
++        return DecoderErrorCategory::NotImplemented;
++    }
++    if status == ndk_sys::media_status_t::AMEDIA_ERROR_MALFORMED.0 {
++        return DecoderErrorCategory::Corrupted;
++    }
++    if status == ndk_sys::media_status_t::AMEDIA_ERROR_INVALID_PARAMETER.0 {
++        return DecoderErrorCategory::Invalid;
++    }
++    if status == ndk_sys::media_status_t::AMEDIACODEC_ERROR_INSUFFICIENT_RESOURCE.0 {
++        return DecoderErrorCategory::Memory;
++    }
++    DecoderErrorCategory::Unknown
++}
++
++impl fmt::Display for MediaCodecError {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        if self.status == 0 {
++            write!(formatter, "MediaCodec {} failed ({})", self.operation, self.category)
++        } else {
++            write!(
++                formatter,
++                "MediaCodec {} failed with status {} ({})",
++                self.operation, self.status, self.category
++            )
++        }
++    }
++}
++
++impl std::error::Error for MediaCodecError {}
++
++impl From<MediaCodecError> for DecoderError {
++    fn from(error: MediaCodecError) -> Self {
++        error.into_decoder_error()
++    }
++}
++
++fn check_status(operation: &'static str, status: ndk_sys::media_status_t) -> Result<(), MediaCodecError> {
++    if status.0 == ndk_sys::media_status_t::AMEDIA_OK.0 {
++        Ok(())
++    } else {
++        Err(MediaCodecError::from_status(operation, status.0))
++    }
++}
++
++fn cstring(value: &str) -> Result<CString, MediaCodecError> {
++    CString::new(value).map_err(|_| MediaCodecError::new(DecoderErrorCategory::Invalid, "format", 0))
++}
++
++/// An `AMediaFormat` that is deleted when it is dropped.
++pub struct Format {
++    ptr: NonNull<AMediaFormat>,
++}
++
++impl Format {
++    pub fn new() -> Result<Self, MediaCodecError> {
++        // SAFETY: AMediaFormat_new returns a new reference, or null on allocation failure.
++        let ptr = unsafe { ndk_sys::AMediaFormat_new() };
++        let Some(ptr) = NonNull::new(ptr) else {
++            return Err(MediaCodecError::new(
++                DecoderErrorCategory::Memory,
++                "AMediaFormat_new",
++                0,
++            ));
++        };
++        Ok(Self { ptr })
++    }
++
++    fn from_owned(ptr: NonNull<AMediaFormat>) -> Self {
++        Self { ptr }
++    }
++
++    pub fn set_i32(&mut self, key: &str, value: i32) {
++        if let Ok(key) = cstring(key) {
++            // SAFETY: The format is alive and the key is a valid NUL-terminated string.
++            unsafe { ndk_sys::AMediaFormat_setInt32(self.ptr.as_ptr(), key.as_ptr(), value) };
++        }
++    }
++
++    pub fn set_i64(&mut self, key: &str, value: i64) {
++        if let Ok(key) = cstring(key) {
++            // SAFETY: The format is alive and the key is a valid NUL-terminated string.
++            unsafe { ndk_sys::AMediaFormat_setInt64(self.ptr.as_ptr(), key.as_ptr(), value) };
++        }
++    }
++
++    pub fn get_i32(&self, key: &str) -> Option<i32> {
++        let key = cstring(key).ok()?;
++        let mut value = 0i32;
++        // SAFETY: The format is alive, the key is valid and the out pointer is to a local i32.
++        let found = unsafe { ndk_sys::AMediaFormat_getInt32(self.ptr.as_ptr(), key.as_ptr(), &raw mut value) };
++        found.then_some(value)
++    }
++
++    pub fn get_i64(&self, key: &str) -> Option<i64> {
++        let key = cstring(key).ok()?;
++        let mut value = 0i64;
++        // SAFETY: The format is alive, the key is valid and the out pointer is to a local i64.
++        let found = unsafe { ndk_sys::AMediaFormat_getInt64(self.ptr.as_ptr(), key.as_ptr(), &raw mut value) };
++        found.then_some(value)
++    }
++
++    pub fn set_string(&mut self, key: &str, value: &str) -> Result<(), MediaCodecError> {
++        let key = cstring(key)?;
++        let value = cstring(value)?;
++        // SAFETY: The format is alive and both strings are valid NUL-terminated strings.
++        unsafe { ndk_sys::AMediaFormat_setString(self.ptr.as_ptr(), key.as_ptr(), value.as_ptr()) };
++        Ok(())
++    }
++
++    pub fn get_string(&self, key: &str) -> Option<String> {
++        let key = cstring(key).ok()?;
++        let mut value: *const c_char = null();
++        // SAFETY: The format is alive, the key is valid and the out pointer is to a local pointer.
++        let found = unsafe { ndk_sys::AMediaFormat_getString(self.ptr.as_ptr(), key.as_ptr(), &raw mut value) };
++        if !found || value.is_null() {
++            return None;
++        }
++        // SAFETY: NDK returned a NUL-terminated string owned by the format, valid until its next modification.
++        Some(unsafe { CStr::from_ptr(value) }.to_string_lossy().into_owned())
++    }
++
++    /// Copies a byte buffer value out of the format. The NDK buffer is only valid until the format changes, so it is
++    /// copied instead of being borrowed.
++    pub fn get_buffer(&self, key: &str) -> Option<Vec<u8>> {
++        let key = cstring(key).ok()?;
++        let mut data: *mut c_void = null_mut();
++        let mut size = 0usize;
++        // SAFETY: The format is alive, the key is valid and both out pointers are local.
++        let found =
++            unsafe { ndk_sys::AMediaFormat_getBuffer(self.ptr.as_ptr(), key.as_ptr(), &raw mut data, &raw mut size) };
++        if !found {
++            return None;
++        }
++        if size == 0 {
++            return Some(Vec::new());
++        }
++        if data.is_null() {
++            return None;
++        }
++        // SAFETY: NDK reported this many readable bytes at data, valid until the format changes.
++        Some(unsafe { ak::slice_from_raw_parts(data.cast::<u8>(), size) }.to_vec())
++    }
++
++    /// Sets a byte buffer value. NDK copies the bytes into the format, so `data` need not outlive the call.
++    pub fn set_buffer(&mut self, key: &str, data: &[u8]) {
++        if let Ok(key) = cstring(key) {
++            // SAFETY: The format is alive and the key is valid; NDK copies `data.len()` bytes from a non-null pointer.
++            unsafe {
++                ndk_sys::AMediaFormat_setBuffer(
++                    self.ptr.as_ptr(),
++                    key.as_ptr(),
++                    data.as_ptr().cast::<c_void>(),
++                    data.len(),
++                );
++            }
++        }
++    }
++
++    pub fn set_mime(&mut self, mime: &str) -> Result<(), MediaCodecError> {
++        self.set_string(MEDIA_FORMAT_KEY_MIME, mime)
++    }
++
++    pub fn mime(&self) -> Option<String> {
++        self.get_string(MEDIA_FORMAT_KEY_MIME)
++    }
++
++    /// Sets `csd-0`, `csd-1` or `csd-2`. Callers build the Annex-B / AudioSpecificConfig bytes as the NDK expects.
++    pub fn set_csd(&mut self, index: usize, data: &[u8]) -> Result<(), MediaCodecError> {
++        let key = match index {
++            0 => "csd-0",
++            1 => "csd-1",
++            2 => "csd-2",
++            _ => {
++                return Err(MediaCodecError::new(DecoderErrorCategory::Invalid, "set_csd", 0));
++            }
++        };
++        self.set_buffer(key, data);
++        Ok(())
++    }
++
++    pub fn csd(&self, index: usize) -> Option<Vec<u8>> {
++        let key = match index {
++            0 => "csd-0",
++            1 => "csd-1",
++            2 => "csd-2",
++            _ => return None,
++        };
++        self.get_buffer(key)
++    }
++
++    pub fn to_string_lossy(&self) -> String {
++        // SAFETY: The format is alive; AMediaFormat_toString returns a borrowed string valid until the format changes.
++        let value = unsafe { ndk_sys::AMediaFormat_toString(self.ptr.as_ptr()) };
++        if value.is_null() {
++            return String::new();
++        }
++        // SAFETY: NDK returned a NUL-terminated string.
++        unsafe { CStr::from_ptr(value) }.to_string_lossy().into_owned()
++    }
++}
++
++impl fmt::Debug for Format {
++    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
++        formatter.write_str(&self.to_string_lossy())
++    }
++}
++
++impl Drop for Format {
++    fn drop(&mut self) {
++        // SAFETY: This owns the only reference to the format.
++        let status = unsafe { ndk_sys::AMediaFormat_delete(self.ptr.as_ptr()) };
++        if status.0 != ndk_sys::media_status_t::AMEDIA_OK.0 {
++            ak::warnln!("MediaCodec: AMediaFormat_delete failed with status {}", status.0);
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct BufferInfo {
++    offset: i32,
++    size: i32,
++    presentation_time_us: i64,
++    flags: u32,
++}
++
++impl BufferInfo {
++    pub fn offset(&self) -> i32 {
++        self.offset
++    }
++
++    pub fn size(&self) -> i32 {
++        self.size
++    }
++
++    pub fn presentation_time_us(&self) -> i64 {
++        self.presentation_time_us
++    }
++
++    pub fn flags(&self) -> u32 {
++        self.flags
++    }
++
++    pub fn is_codec_config(&self) -> bool {
++        self.flags & BUFFER_FLAG_CODEC_CONFIG != 0
++    }
++
++    pub fn is_end_of_stream(&self) -> bool {
++        self.flags & BUFFER_FLAG_END_OF_STREAM != 0
++    }
++
++    pub fn is_key_frame(&self) -> bool {
++        self.flags & BUFFER_FLAG_KEY_FRAME != 0
++    }
++
++    pub fn is_partial_frame(&self) -> bool {
++        self.flags & BUFFER_FLAG_PARTIAL_FRAME != 0
++    }
++}
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum CodecState {
++    Created,
++    Configured,
++    Running,
++    Stopped,
++}
++
++/// Owns an `AMediaCodec` and deletes it on drop. If it is still running, it is stopped first.
++pub struct Codec {
++    ptr: NonNull<AMediaCodec>,
++    state: CodecState,
++}
++
++// SAFETY: The codec is an opaque handle that NDK allows one thread at a time to use. Moving the single owner to the
++// decoder thread is sound; sharing it between threads is not, so Codec does not implement Sync.
++unsafe impl Send for Codec {}
++
++impl Codec {
++    /// Creates a decoder for a MIME type, e.g. `video/avc` or `audio/mp4a-latm`.
++    pub fn create_decoder(mime: &str) -> Result<Self, MediaCodecError> {
++        let mime = CString::new(mime)
++            .map_err(|_| MediaCodecError::new(DecoderErrorCategory::Invalid, "createDecoderByType", 0))?;
++        // SAFETY: The MIME string is a valid NUL-terminated string.
++        let ptr = unsafe { ndk_sys::AMediaCodec_createDecoderByType(mime.as_ptr()) };
++        let Some(ptr) = NonNull::new(ptr) else {
++            return Err(MediaCodecError::new(
++                DecoderErrorCategory::NotImplemented,
++                "createDecoderByType",
++                0,
++            ));
++        };
++        Ok(Self {
++            ptr,
++            state: CodecState::Created,
++        })
++    }
++
++    pub fn configure(&mut self, format: &Format) -> Result<(), MediaCodecError> {
++        // SAFETY: Both handles are alive, and no Surface or crypto is used for the synchronous ByteBuffer path.
++        let status = unsafe {
++            ndk_sys::AMediaCodec_configure(self.ptr.as_ptr(), format.ptr.as_ptr(), null_mut(), null_mut(), 0)
++        };
++        check_status("configure", status)?;
++        self.state = CodecState::Configured;
++        Ok(())
++    }
++
++    pub fn start(&mut self) -> Result<(), MediaCodecError> {
++        // SAFETY: The codec is alive and configured.
++        let status = unsafe { ndk_sys::AMediaCodec_start(self.ptr.as_ptr()) };
++        check_status("start", status)?;
++        self.state = CodecState::Running;
++        Ok(())
++    }
++
++    pub fn flush(&mut self) -> Result<(), MediaCodecError> {
++        // SAFETY: The codec is alive.
++        let status = unsafe { ndk_sys::AMediaCodec_flush(self.ptr.as_ptr()) };
++        check_status("flush", status)
++    }
++
++    pub fn stop(&mut self) -> Result<(), MediaCodecError> {
++        if self.state != CodecState::Running {
++            return Ok(());
++        }
++        // SAFETY: The codec is alive and running.
++        let status = unsafe { ndk_sys::AMediaCodec_stop(self.ptr.as_ptr()) };
++        check_status("stop", status)?;
++        self.state = CodecState::Stopped;
++        Ok(())
++    }
++
++    /// Returns the codec's current output format. The returned Format owns the copy the NDK gives us.
++    pub fn output_format(&mut self) -> Result<Format, MediaCodecError> {
++        // SAFETY: The codec is alive. NDK returns a new owned AMediaFormat reference, or null.
++        let ptr = unsafe { ndk_sys::AMediaCodec_getOutputFormat(self.ptr.as_ptr()) };
++        let Some(ptr) = NonNull::new(ptr) else {
++            return Err(MediaCodecError::new(
++                DecoderErrorCategory::Unknown,
++                "getOutputFormat",
++                0,
++            ));
++        };
++        Ok(Format::from_owned(ptr))
++    }
++
++    /// The name of the selected vendor component, when the platform exposes it (API 28+).
++    pub fn component_name(&self) -> Option<String> {
++        let mut name: *mut c_char = null_mut();
++        // SAFETY: The codec is alive and the out pointer is local.
++        let status = unsafe { ndk_sys::AMediaCodec_getName(self.ptr.as_ptr(), &raw mut name) };
++        if status.0 != ndk_sys::media_status_t::AMEDIA_OK.0 || name.is_null() {
++            return None;
++        }
++        // SAFETY: NDK returned a NUL-terminated name that we release below.
++        let result = unsafe { CStr::from_ptr(name) }.to_string_lossy().into_owned();
++        // SAFETY: The name came from AMediaCodec_getName and is released exactly once.
++        unsafe { ndk_sys::AMediaCodec_releaseName(self.ptr.as_ptr(), name) };
++        Some(result)
++    }
++
++    /// Dequeues an input buffer index, waiting up to `timeout_us` (use `-1` to wait forever).
++    pub fn dequeue_input_buffer(&mut self, timeout_us: i64) -> Result<Option<InputBuffer<'_>>, MediaCodecError> {
++        // SAFETY: The codec is alive.
++        let index = unsafe { ndk_sys::AMediaCodec_dequeueInputBuffer(self.ptr.as_ptr(), timeout_us) };
++        if index == AMEDIACODEC_INFO_TRY_AGAIN_LATER as isize {
++            return Ok(None);
++        }
++        if index < 0 {
++            return Err(MediaCodecError::from_status("dequeueInputBuffer", index as i32));
++        }
++        let index = index as usize;
++        let mut capacity = 0usize;
++        // SAFETY: The index came from the codec and the out pointer is a local usize.
++        let data = unsafe { ndk_sys::AMediaCodec_getInputBuffer(self.ptr.as_ptr(), index, &raw mut capacity) };
++        if data.is_null() {
++            // Return the slot as an empty buffer so the codec does not lose track of it.
++            let _ = unsafe { ndk_sys::AMediaCodec_queueInputBuffer(self.ptr.as_ptr(), index, 0, 0, 0, 0) };
++            return Err(MediaCodecError::new(DecoderErrorCategory::Unknown, "getInputBuffer", 0));
++        }
++        Ok(Some(InputBuffer {
++            codec: self.ptr.as_ptr(),
++            index,
++            data,
++            capacity,
++            queued: false,
++            codec_borrow: PhantomData,
++        }))
++    }
++
++    /// Releases an output buffer. Decoders copy its bytes before calling this with `render = false`.
++    fn release_output_buffer(&mut self, index: usize, render: bool) -> Result<(), MediaCodecError> {
++        // SAFETY: The index came from dequeueOutputBuffer on this codec and has not been released yet.
++        let status = unsafe { ndk_sys::AMediaCodec_releaseOutputBuffer(self.ptr.as_ptr(), index, render) };
++        check_status("releaseOutputBuffer", status)
++    }
++
++    /// Dequeues the next output event, waiting up to `timeout_us` (use `-1` to wait forever).
++    pub fn dequeue_output_buffer(&mut self, timeout_us: i64) -> Result<OutputEvent<'_>, MediaCodecError> {
++        let mut raw_info = MaybeUninit::<AMediaCodecBufferInfo>::uninit();
++        // SAFETY: The codec is alive and raw_info is a valid out pointer for AMediaCodec_dequeueOutputBuffer.
++        let index =
++            unsafe { ndk_sys::AMediaCodec_dequeueOutputBuffer(self.ptr.as_ptr(), raw_info.as_mut_ptr(), timeout_us) };
++        if index == AMEDIACODEC_INFO_TRY_AGAIN_LATER as isize {
++            return Ok(OutputEvent::TryAgain);
++        }
++        if index == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED as isize {
++            return Ok(OutputEvent::OutputFormatChanged);
++        }
++        if index == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED as isize {
++            return Ok(OutputEvent::OutputBuffersChanged);
++        }
++        if index < 0 {
++            return Err(MediaCodecError::from_status("dequeueOutputBuffer", index as i32));
++        }
++        let index = index as usize;
++        // SAFETY: NDK filled raw_info because it returned a buffer index.
++        let info = unsafe { raw_info.assume_init() };
++        let mut data_capacity = 0usize;
++        // SAFETY: The index came from dequeueOutputBuffer and the out pointer is local.
++        let data = unsafe { ndk_sys::AMediaCodec_getOutputBuffer(self.ptr.as_ptr(), index, &raw mut data_capacity) };
++
++        let offset = usize::try_from(info.offset);
++        let size = usize::try_from(info.size);
++        let valid_bounds = match (offset, size) {
++            (Ok(offset), Ok(size)) => {
++                offset <= data_capacity && offset.checked_add(size).is_some_and(|end| end <= data_capacity)
++            }
++            _ => false,
++        };
++        if !valid_bounds || (data.is_null() && info.size != 0) {
++            // Always return the buffer to the codec before reporting that its metadata cannot be used.
++            let _ = self.release_output_buffer(index, false);
++            ak::warnln!(
++                "MediaCodec: getOutputBuffer returned an invalid buffer (capacity {}, offset {}, size {})",
++                data_capacity,
++                info.offset,
++                info.size
++            );
++            return Err(MediaCodecError::new(
++                DecoderErrorCategory::Corrupted,
++                "getOutputBuffer",
++                0,
++            ));
++        }
++        let (Ok(offset), Ok(size)) = (offset, size) else {
++            unreachable!("validated above");
++        };
++        let data = if size == 0 {
++            null()
++        } else {
++            // SAFETY: offset + size was checked against the buffer capacity, so this points inside the codec buffer.
++            unsafe { data.add(offset) }
++        };
++        Ok(OutputEvent::Buffer(OutputBuffer {
++            codec: self,
++            index,
++            info: BufferInfo {
++                offset: info.offset,
++                size: info.size,
++                presentation_time_us: info.presentationTimeUs,
++                flags: info.flags,
++            },
++            data,
++            data_size: size,
++            released: false,
++        }))
++    }
++}
++
++impl Drop for Codec {
++    fn drop(&mut self) {
++        if self.state == CodecState::Running {
++            // SAFETY: The codec is alive and running; stop is required before delete.
++            let status = unsafe { ndk_sys::AMediaCodec_stop(self.ptr.as_ptr()) };
++            if status.0 != ndk_sys::media_status_t::AMEDIA_OK.0 {
++                ak::warnln!(
++                    "MediaCodec: AMediaCodec_stop during drop failed with status {}",
++                    status.0
++                );
++            }
++        }
++        // SAFETY: This owns the only reference to the codec.
++        let status = unsafe { ndk_sys::AMediaCodec_delete(self.ptr.as_ptr()) };
++        if status.0 != ndk_sys::media_status_t::AMEDIA_OK.0 {
++            ak::warnln!("MediaCodec: AMediaCodec_delete failed with status {}", status.0);
++        }
++    }
++}
++
++/// A dequeued input buffer. Dropping it without queueing or cancelling returns the empty buffer to the codec.
++pub struct InputBuffer<'a> {
++    codec: *mut AMediaCodec,
++    index: usize,
++    data: *mut u8,
++    capacity: usize,
++    queued: bool,
++    codec_borrow: PhantomData<&'a mut Codec>,
++}
++
++impl InputBuffer<'_> {
++    pub fn index(&self) -> usize {
++        self.index
++    }
++
++    pub fn capacity(&self) -> usize {
++        self.capacity
++    }
++
++    /// Copies bytes into the buffer at `offset`, refusing to write past its capacity.
++    pub fn copy_from_slice(&mut self, offset: usize, source: &[u8]) -> Result<(), MediaCodecError> {
++        let Some(end) = offset.checked_add(source.len()) else {
++            return Err(MediaCodecError::new(
++                DecoderErrorCategory::Corrupted,
++                "InputBuffer::copy_from_slice",
++                0,
++            ));
++        };
++        if end > self.capacity {
++            return Err(MediaCodecError::new(
++                DecoderErrorCategory::Corrupted,
++                "InputBuffer::copy_from_slice",
++                0,
++            ));
++        }
++        if source.is_empty() {
++            return Ok(());
++        }
++        // SAFETY: The range [offset, end) lies inside the codec's input buffer, and source cannot overlap it.
++        unsafe { std::ptr::copy_nonoverlapping(source.as_ptr(), self.data.add(offset), source.len()) };
++        Ok(())
++    }
++
++    /// Queues the buffer with `size` bytes written at offset 0. The status from `AMediaCodec_queueInputBuffer` is
++    /// checked, unlike anodecs' fire-and-forget drop-based queueing.
++    pub fn queue(mut self, size: usize, presentation_time_us: u64, flags: u32) -> Result<(), MediaCodecError> {
++        if size > self.capacity {
++            return Err(MediaCodecError::new(
++                DecoderErrorCategory::Corrupted,
++                "queueInputBuffer",
++                0,
++            ));
++        }
++        // SAFETY: The index is valid and still owned by us, and size was checked against the buffer capacity.
++        let status = unsafe {
++            ndk_sys::AMediaCodec_queueInputBuffer(self.codec, self.index, 0, size, presentation_time_us, flags)
++        };
++        let result = check_status("queueInputBuffer", status);
++        if result.is_ok() {
++            self.queued = true;
++        }
++        result
++    }
++
++    /// Copies `data` into the start of the buffer and queues it in one step.
++    pub fn queue_data(self, data: &[u8], presentation_time_us: u64, flags: u32) -> Result<(), MediaCodecError> {
++        let mut buffer = self;
++        buffer.copy_from_slice(0, data)?;
++        buffer.queue(data.len(), presentation_time_us, flags)
++    }
++
++    /// Returns the buffer to the codec with zero length instead of queueing the written bytes.
++    pub fn cancel(mut self) -> Result<(), MediaCodecError> {
++        self.queued = true;
++        // SAFETY: The index is valid and owned by us; an empty buffer releases the slot.
++        let status = unsafe { ndk_sys::AMediaCodec_queueInputBuffer(self.codec, self.index, 0, 0, 0, 0) };
++        check_status("queueInputBuffer", status)
++    }
++}
++
++impl Drop for InputBuffer<'_> {
++    fn drop(&mut self) {
++        if !self.queued {
++            // SAFETY: The index is still ours; returning an empty buffer prevents leaking a codec input slot.
++            let _ = unsafe { ndk_sys::AMediaCodec_queueInputBuffer(self.codec, self.index, 0, 0, 0, 0) };
++        }
++    }
++}
++
++/// The result of dequeuing an output buffer from the codec.
++pub enum OutputEvent<'a> {
++    TryAgain,
++    OutputFormatChanged,
++    OutputBuffersChanged,
++    Buffer(OutputBuffer<'a>),
++}
++
++/// A dequeued output buffer. The NDK buffer stays valid only while this guard holds the codec and is not released.
++pub struct OutputBuffer<'a> {
++    codec: &'a mut Codec,
++    index: usize,
++    info: BufferInfo,
++    data: *const u8,
++    data_size: usize,
++    released: bool,
++}
++
++impl OutputBuffer<'_> {
++    pub fn index(&self) -> usize {
++        self.index
++    }
++
++    pub fn info(&self) -> BufferInfo {
++        self.info
++    }
++
++    pub fn presentation_time_us(&self) -> i64 {
++        self.info.presentation_time_us
++    }
++
++    pub fn flags(&self) -> u32 {
++        self.info.flags
++    }
++
++    /// The bytes of the output buffer, with offset already applied. The slice borrows self, so no codec call can
++    /// invalidate it while it is alive.
++    pub fn data(&self) -> &[u8] {
++        if self.data_size == 0 {
++            return &[];
++        }
++        // SAFETY: During dequeue we validated that offset + size lies within the buffer and data is non-null when
++        // size is non-zero. The codec cannot be called while self is borrowed.
++        unsafe { ak::slice_from_raw_parts(self.data, self.data_size) }
++    }
++
++    /// Releases the buffer explicitly and reports the NDK status. Dropping it releases with `render = false`.
++    pub fn release(mut self, render: bool) -> Result<(), MediaCodecError> {
++        self.released = true;
++        self.codec.release_output_buffer(self.index, render)
++    }
++}
++
++impl Drop for OutputBuffer<'_> {
++    fn drop(&mut self) {
++        if !self.released {
++            self.released = true;
++            if let Err(error) = self.codec.release_output_buffer(self.index, false) {
++                ak::warnln!("MediaCodec: failed to release an output buffer: {error}");
++            }
++        }
++    }
++}
++
++fn decoder_availability_cache() -> &'static Mutex<HashMap<String, bool>> {
++    static CACHE: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
++    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++/// Probes whether the platform has a decoder for `mime`, caching the answer for this process.
++pub fn decoder_is_available(mime: &str) -> bool {
++    {
++        let cache = decoder_availability_cache()
++            .lock()
++            .unwrap_or_else(|poisoned| poisoned.into_inner());
++        if let Some(&available) = cache.get(mime) {
++            return available;
++        }
++    }
++    let available = Codec::create_decoder(mime).is_ok();
++    decoder_availability_cache()
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner())
++        .insert(mime.to_owned(), available);
++    available
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/mod.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/mod.rs
+new file mode 100644
+index 00000000000..dcf3de97a1b
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/mod.rs
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! Android MediaCodec decoders, built on NDK's synchronous ByteBuffer API.
++//!
++//! The pure configuration and PCM helpers compile on every platform with the `platform-decoders` feature so they
++//! can be unit-tested on the host. The NDK parts are compiled on Android: `ffi` owns the raw handles and checks
++//! every status they return; the video and audio decoders implement the same traits as the other platform backends
++//! and are hosted locally by MediaServer on Android.
++
++#[cfg(target_os = "android")]
++pub mod audio_decoder;
++pub mod audio_pcm;
++pub mod fault_injection;
++#[cfg(target_os = "android")]
++pub mod ffi;
++pub mod video_config;
++#[cfg(target_os = "android")]
++pub mod video_decoder;
++pub mod video_pixels;
++
++use libmedia_rust::codec_id::CodecID;
++
++pub const MIME_AVC: &str = "video/avc";
++pub const MIME_HEVC: &str = "video/hevc";
++pub const MIME_VP9: &str = "video/x-vnd.on2.vp9";
++pub const MIME_AAC: &str = "audio/mp4a-latm";
++
++pub fn video_mime_for_codec(codec_id: CodecID) -> Option<&'static str> {
++    match codec_id {
++        CodecID::H264 => Some(MIME_AVC),
++        CodecID::H265 => Some(MIME_HEVC),
++        CodecID::VP9 => Some(MIME_VP9),
++        _ => None,
++    }
++}
++
++pub fn audio_mime_for_codec(codec_id: CodecID) -> Option<&'static str> {
++    match codec_id {
++        CodecID::AAC => Some(MIME_AAC),
++        _ => None,
++    }
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_config.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_config.rs
+new file mode 100644
+index 00000000000..49a28dcdda3
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_config.rs
+@@ -0,0 +1,457 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! Codec configuration needed to start an Android MediaCodec video decoder.
++//!
++//! H.264 and H.265 arrive as an ISO-BMFF configuration record (or, defensively, Annex-B parameter sets) and are turned
++//! into the Annex-B CSD buffers that `MediaFormat` expects. VP9 has no configuration record with parameter sets; its
++//! decoder is configured lazily from the first keyframe header. Everything here is pure Rust so the parsing and CSD
++//! construction can be unit-tested on the host.
++
++use super::{MIME_AVC, MIME_HEVC, MIME_VP9};
++use libmedia_rust::codec_id::CodecID;
++use libmedia_rust::codecs::h264;
++use libmedia_rust::codecs::h265;
++use libmedia_rust::codecs::nal_unit::{AnnexBNALUnitIterator, NALUnitIterator};
++use libmedia_rust::codecs::vp9;
++use libmedia_rust::color::color_metadata::ColorMetadata;
++use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
++use libmedia_rust::gfx::Size;
++use libmedia_rust::subsampling::Subsampling;
++
++const ANNEX_B_START_CODE: [u8; 4] = [0, 0, 0, 1];
++
++/// What the video decoder needs to build its NDK `MediaFormat` and to split input frames.
++#[derive(Clone, Debug)]
++pub struct VideoConfig {
++    pub codec_id: CodecID,
++    pub mime: &'static str,
++    /// Decoder input size before cropping.
++    pub coded_size: Size<u32>,
++    /// Visible picture size after cropping.
++    pub display_size: Size<u32>,
++    /// CSD buffers in `csd-0`, `csd-1`, ... order, each already in Annex-B form (or the raw AAC-like record for VP9,
++    /// which has none).
++    pub csd: Vec<Vec<u8>>,
++    pub nal_unit_length_size: u8,
++    pub reorder_frames: u8,
++    pub color_metadata: ColorMetadata,
++}
++
++fn annex_b_concat(nal_units: &[&[u8]]) -> Vec<u8> {
++    let capacity = nal_units.iter().fold(0usize, |total, nal| {
++        total.saturating_add(nal.len()).saturating_add(ANNEX_B_START_CODE.len())
++    });
++    let mut result = Vec::with_capacity(capacity);
++    for nal in nal_units {
++        result.extend_from_slice(&ANNEX_B_START_CODE);
++        result.extend_from_slice(nal);
++    }
++    result
++}
++
++struct H264ParameterSets<'a> {
++    sequence: Vec<&'a [u8]>,
++    picture: Vec<&'a [u8]>,
++    nal_unit_length_size: u8,
++}
++
++fn h264_parameter_sets(data: &[u8]) -> Option<H264ParameterSets<'_>> {
++    if let Some(sets) = h264::parse_parameter_sets_from_configuration_record(data)
++        && !sets.sequence.is_empty()
++    {
++        return Some(H264ParameterSets {
++            sequence: sets.sequence,
++            picture: sets.picture,
++            nal_unit_length_size: sets.nal_unit_length_size,
++        });
++    }
++    let mut sequence = Vec::new();
++    let mut picture = Vec::new();
++    for nal_unit in AnnexBNALUnitIterator::new(data) {
++        let Some(first_byte) = nal_unit.first() else {
++            continue;
++        };
++        match first_byte & 0x1F {
++            7 => sequence.push(nal_unit),
++            8 => picture.push(nal_unit),
++            _ => {}
++        }
++    }
++    (!sequence.is_empty()).then_some(H264ParameterSets {
++        sequence,
++        picture,
++        // Annex-B carries no length size; upstream frames are length-prefixed with four-byte lengths when they
++        // arrive that way.
++        nal_unit_length_size: 4,
++    })
++}
++
++pub fn parse_h264_configuration(data: &[u8]) -> DecoderErrorOr<VideoConfig> {
++    let sets = h264_parameter_sets(data).ok_or_else(|| {
++        DecoderError::with_description(
++            DecoderErrorCategory::Corrupted,
++            "H.264 configuration has no sequence parameter set",
++        )
++    })?;
++    let sps_nal = *sets.sequence.first().ok_or_else(|| {
++        DecoderError::with_description(DecoderErrorCategory::Corrupted, "H.264 configuration has no SPS")
++    })?;
++    let sps = h264::parse_sequence_parameter_set(sps_nal).ok_or_else(|| {
++        DecoderError::with_description(DecoderErrorCategory::Corrupted, "Could not parse the H.264 SPS")
++    })?;
++    if sps.bit_depth_luma != 8 || sps.bit_depth_chroma != 8 || sps.chroma_format_idc != 1 {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "MediaCodec supports only 8-bit 4:2:0 H.264",
++        ));
++    }
++    if !matches!(sps.profile_idc, 66 | 77 | 88 | 100) {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "MediaCodec does not support this H.264 profile",
++        ));
++    }
++    if sps.coded_width == 0 || sps.coded_height == 0 || sps.width == 0 || sps.height == 0 {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::Corrupted,
++            "The H.264 SPS has no usable coded or display size",
++        ));
++    }
++    let mut csd = vec![annex_b_concat(&sets.sequence)];
++    if !sets.picture.is_empty() {
++        csd.push(annex_b_concat(&sets.picture));
++    }
++    Ok(VideoConfig {
++        codec_id: CodecID::H264,
++        mime: MIME_AVC,
++        coded_size: Size::new(sps.coded_width, sps.coded_height),
++        display_size: Size::new(sps.width, sps.height),
++        csd,
++        nal_unit_length_size: sets.nal_unit_length_size,
++        reorder_frames: sps.max_num_reorder_frames,
++        color_metadata: ColorMetadata {
++            cicp: sps.cicp,
++            ..ColorMetadata::default()
++        },
++    })
++}
++
++struct H265ParameterSets<'a> {
++    video: Vec<&'a [u8]>,
++    sequence: Vec<&'a [u8]>,
++    picture: Vec<&'a [u8]>,
++    nal_unit_length_size: u8,
++}
++
++fn h265_parameter_sets(data: &[u8]) -> Option<H265ParameterSets<'_>> {
++    if let Some(sets) = h265::parse_parameter_sets_from_configuration_record(data)
++        && !sets.sequence.is_empty()
++    {
++        return Some(H265ParameterSets {
++            video: sets.video,
++            sequence: sets.sequence,
++            picture: sets.picture,
++            nal_unit_length_size: sets.nal_unit_length_size,
++        });
++    }
++    let mut video = Vec::new();
++    let mut sequence = Vec::new();
++    let mut picture = Vec::new();
++    for nal_unit in AnnexBNALUnitIterator::new(data) {
++        let Some(first_byte) = nal_unit.first() else {
++            continue;
++        };
++        match (first_byte >> 1) & 0x3F {
++            32 => video.push(nal_unit),
++            33 => sequence.push(nal_unit),
++            34 => picture.push(nal_unit),
++            _ => {}
++        }
++    }
++    (!sequence.is_empty()).then_some(H265ParameterSets {
++        video,
++        sequence,
++        picture,
++        nal_unit_length_size: 4,
++    })
++}
++
++pub fn parse_h265_configuration(data: &[u8]) -> DecoderErrorOr<VideoConfig> {
++    let sets = h265_parameter_sets(data).ok_or_else(|| {
++        DecoderError::with_description(
++            DecoderErrorCategory::Corrupted,
++            "H.265 configuration has no sequence parameter set",
++        )
++    })?;
++    let sps_nal = *sets.sequence.first().ok_or_else(|| {
++        DecoderError::with_description(DecoderErrorCategory::Corrupted, "H.265 configuration has no SPS")
++    })?;
++    let sps = h265::parse_sequence_parameter_set(sps_nal).ok_or_else(|| {
++        DecoderError::with_description(DecoderErrorCategory::Corrupted, "Could not parse the H.265 SPS")
++    })?;
++    if sps.bit_depth_luma != 8 || sps.bit_depth_chroma != 8 || sps.chroma_format_idc != 1 {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "MediaCodec supports only 8-bit 4:2:0 H.265",
++        ));
++    }
++    if sps.parameters.profile() != Some(h265::Profile::Main) {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "MediaCodec does not support this H.265 profile",
++        ));
++    }
++    if sps.pic_width_in_luma_samples == 0 || sps.pic_height_in_luma_samples == 0 || sps.width == 0 || sps.height == 0 {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::Corrupted,
++            "The H.265 SPS has no usable coded or display size",
++        ));
++    }
++
++    // One csd-0 buffer carries VPS, SPS and PPS, each with its Annex-B start code.
++    let mut parameter_sets = Vec::new();
++    parameter_sets.extend(sets.video.iter().copied());
++    parameter_sets.extend(sets.sequence.iter().copied());
++    parameter_sets.extend(sets.picture.iter().copied());
++    Ok(VideoConfig {
++        codec_id: CodecID::H265,
++        mime: MIME_HEVC,
++        coded_size: Size::new(sps.pic_width_in_luma_samples, sps.pic_height_in_luma_samples),
++        display_size: Size::new(sps.width, sps.height),
++        csd: vec![annex_b_concat(&parameter_sets)],
++        nal_unit_length_size: sets.nal_unit_length_size,
++        reorder_frames: sps.sps_max_num_reorder_pics,
++        color_metadata: ColorMetadata {
++            cicp: sps.cicp,
++            ..ColorMetadata::default()
++        },
++    })
++}
++
++/// Builds the VP9 decoder configuration from the first keyframe's header. VP9 has no CSD: dimensions, bit depth and
++/// color description are carried by the keyframe itself.
++pub fn vp9_configuration_from_keyframe(data: &[u8]) -> DecoderErrorOr<VideoConfig> {
++    if !vp9::starts_with_keyframe(data) {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::NeedsResubmission,
++            "VP9 MediaCodec decoder needs a keyframe to start",
++        ));
++    }
++    let header = vp9::parse_frame_header(data).ok_or_else(|| {
++        DecoderError::with_description(
++            DecoderErrorCategory::Corrupted,
++            "Could not parse the VP9 keyframe header",
++        )
++    })?;
++    if header.bit_depth != 8 || header.color_parameters.subsampling != Subsampling::yuv420() {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "MediaCodec supports only 8-bit 4:2:0 VP9",
++        ));
++    }
++    let width = u32::try_from(header.size.width())
++        .map_err(|_| DecoderError::with_description(DecoderErrorCategory::Corrupted, "Invalid VP9 keyframe width"))?;
++    let height = u32::try_from(header.size.height())
++        .map_err(|_| DecoderError::with_description(DecoderErrorCategory::Corrupted, "Invalid VP9 keyframe height"))?;
++    if width == 0 || height == 0 {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::Corrupted,
++            "The VP9 keyframe has no usable size",
++        ));
++    }
++    Ok(VideoConfig {
++        codec_id: CodecID::VP9,
++        mime: MIME_VP9,
++        coded_size: Size::new(width, height),
++        display_size: Size::new(width, height),
++        csd: Vec::new(),
++        nal_unit_length_size: 0,
++        reorder_frames: 0,
++        color_metadata: ColorMetadata {
++            cicp: header.color_parameters.cicp,
++            ..ColorMetadata::default()
++        },
++    })
++}
++
++/// Parses the configuration known before the first frame. VP9 returns NotImplemented because it must wait for a
++/// keyframe and use vp9_configuration_from_keyframe().
++pub fn parse_video_configuration(codec_id: CodecID, codec_initialization_data: &[u8]) -> DecoderErrorOr<VideoConfig> {
++    match codec_id {
++        CodecID::H264 => parse_h264_configuration(codec_initialization_data),
++        CodecID::H265 => parse_h265_configuration(codec_initialization_data),
++        CodecID::VP9 => Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "VP9 MediaCodec decoder is configured lazily from its first keyframe",
++        )),
++        _ => Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "MediaCodec video decoder does not support this codec",
++        )),
++    }
++}
++
++/// Splits one coded video access unit into the NAL units that are queued separately (MediaTek's decoder wants one
++/// NAL unit per input buffer). Frames are length-prefixed with the configured length size; Annex-B frames are
++/// accepted defensively. VP9 and other byte-stream codecs are one unit.
++pub fn frame_nal_units(codec_id: CodecID, data: &[u8], nal_unit_length_size: u8) -> DecoderErrorOr<Vec<&[u8]>> {
++    if data.is_empty() {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::Corrupted,
++            "A coded frame has no data",
++        ));
++    }
++    match codec_id {
++        CodecID::H264 | CodecID::H265 => {
++            let annex_b = data.starts_with(&[0, 0, 1]) || data.starts_with(&[0, 0, 0, 1]);
++            let units: Vec<&[u8]> = if annex_b {
++                AnnexBNALUnitIterator::new(data).collect()
++            } else {
++                let mut iterator = NALUnitIterator::new(data, nal_unit_length_size);
++                let units = iterator.by_ref().collect::<Vec<_>>();
++                if iterator.has_error() {
++                    return Err(DecoderError::with_description(
++                        DecoderErrorCategory::Corrupted,
++                        "A coded frame has a malformed NAL unit length",
++                    ));
++                }
++                units
++            };
++            if units.is_empty() {
++                return Err(DecoderError::with_description(
++                    DecoderErrorCategory::Corrupted,
++                    "A coded frame has no NAL units",
++                ));
++            }
++            Ok(units)
++        }
++        _ => Ok(vec![data]),
++    }
++}
++
++/// Whether the NAL unit is an in-band sequence/picture parameter set that should be preceded by a CSD resubmit.
++pub fn nal_unit_is_parameter_set(codec_id: CodecID, nal_unit: &[u8]) -> bool {
++    let Some(first_byte) = nal_unit.first() else {
++        return false;
++    };
++    match codec_id {
++        CodecID::H264 => matches!(first_byte & 0x1F, 7 | 8),
++        CodecID::H265 => matches!((first_byte >> 1) & 0x3F, 32..=34),
++        _ => false,
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn h264_configuration_record_becomes_annex_b_csd() {
++        let record = h264::representative_configuration_record_for_profile(h264::Profile::Baseline);
++        let config = parse_h264_configuration(record).expect("baseline record");
++        assert_eq!(config.mime, MIME_AVC);
++        assert_eq!(config.csd.len(), 2);
++        assert!(config.csd[0].starts_with(&ANNEX_B_START_CODE));
++        assert_eq!(config.csd[0][4] & 0x1F, 7);
++        assert!(config.csd[1].starts_with(&ANNEX_B_START_CODE));
++        assert_eq!(config.csd[1][4] & 0x1F, 8);
++        assert_eq!(config.nal_unit_length_size, 4);
++        assert!(config.coded_size.width() >= config.display_size.width());
++        assert!(config.coded_size.height() >= config.display_size.height());
++        assert!(config.display_size.width() > 0 && config.display_size.height() > 0);
++    }
++
++    #[test]
++    fn h264_annex_b_configuration_is_also_accepted() {
++        let record = h264::representative_configuration_record_for_profile(h264::Profile::Baseline);
++        let sets = h264::parse_parameter_sets_from_configuration_record(record).expect("record");
++        let mut annex_b = annex_b_concat(&sets.sequence);
++        annex_b.extend_from_slice(&annex_b_concat(&sets.picture));
++
++        let from_record = parse_h264_configuration(record).expect("record config");
++        let from_annex_b = parse_h264_configuration(&annex_b).expect("annex-b config");
++        assert_eq!(from_record.coded_size, from_annex_b.coded_size);
++        assert_eq!(from_record.display_size, from_annex_b.display_size);
++        assert_eq!(from_record.csd, from_annex_b.csd);
++    }
++
++    #[test]
++    fn h264_configuration_without_a_record_or_start_codes_is_rejected() {
++        let error = parse_h264_configuration(&[0x11, 0x22, 0x33]).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::Corrupted);
++    }
++
++    #[test]
++    fn h265_configuration_record_becomes_one_annex_b_csd() {
++        let record = h265::representative_configuration_record_for_profile(h265::Profile::Main);
++        let config = parse_h265_configuration(record).expect("main record");
++        assert_eq!(config.mime, MIME_HEVC);
++        assert_eq!(config.csd.len(), 1);
++        let csd = &config.csd[0];
++        assert!(csd.starts_with(&ANNEX_B_START_CODE));
++        let mut types = Vec::new();
++        for nal in AnnexBNALUnitIterator::new(csd) {
++            types.push((nal[0] >> 1) & 0x3F);
++        }
++        assert!(types.contains(&32), "VPS missing: {types:?}");
++        assert!(types.contains(&33), "SPS missing: {types:?}");
++        assert!(types.contains(&34), "PPS missing: {types:?}");
++        assert!(config.coded_size.width() >= config.display_size.width());
++        assert!(config.coded_size.height() >= config.display_size.height());
++        assert!(config.display_size.width() > 0 && config.display_size.height() > 0);
++    }
++
++    #[test]
++    fn h265_main_10_configuration_is_not_claimed() {
++        let record = h265::representative_configuration_record_for_profile(h265::Profile::Main10);
++        let error = parse_h265_configuration(record).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::NotImplemented);
++    }
++
++    #[test]
++    fn vp9_configuration_comes_from_the_first_keyframe() {
++        // The head of vp9_in_webm.webm's keyframe, also used by the VP9 parser tests.
++        let keyframe: [u8; 16] = [
++            0x82, 0x49, 0x83, 0x42, 0x00, 0x35, 0x50, 0x1d, 0xf6, 0x12, 0x38, 0x24, 0x1c, 0x18, 0xb8, 0x10,
++        ];
++        let config = vp9_configuration_from_keyframe(&keyframe).expect("vp9 keyframe");
++        assert_eq!(config.mime, MIME_VP9);
++        assert_eq!(config.coded_size, Size::new(854, 480));
++        assert_eq!(config.display_size, Size::new(854, 480));
++        assert!(config.csd.is_empty());
++        assert_eq!(config.nal_unit_length_size, 0);
++
++        let error = vp9_configuration_from_keyframe(&[0x49, 0x83, 0x42]).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::NeedsResubmission);
++    }
++
++    #[test]
++    fn frame_nal_units_splits_length_prefixed_and_annex_b_frames() {
++        let length_prefixed = [0, 0, 0, 2, 0x65, 0x88, 0, 0, 0, 1, 0x06];
++        let units = frame_nal_units(CodecID::H264, &length_prefixed, 4).expect("units");
++        assert_eq!(units, vec![&[0x65, 0x88][..], &[0x06][..]]);
++
++        let annex_b = [0, 0, 0, 1, 0x67, 0x42, 0, 0, 1, 0x68, 0x83];
++        let units = frame_nal_units(CodecID::H264, &annex_b, 4).expect("annex-b units");
++        assert_eq!(units, vec![&[0x67, 0x42][..], &[0x68, 0x83][..]]);
++
++        let truncated = [0, 0, 0, 5, 0x65];
++        let error = frame_nal_units(CodecID::H265, &truncated, 4).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::Corrupted);
++    }
++
++    #[test]
++    fn parameter_set_detection_knows_h264_and_h265_types() {
++        assert!(nal_unit_is_parameter_set(CodecID::H264, &[0x67]));
++        assert!(nal_unit_is_parameter_set(CodecID::H264, &[0x68]));
++        assert!(!nal_unit_is_parameter_set(CodecID::H264, &[0x65]));
++        // H.265 NAL header: type in bits 1-6 of the first byte.
++        assert!(nal_unit_is_parameter_set(CodecID::H265, &[32 << 1]));
++        assert!(nal_unit_is_parameter_set(CodecID::H265, &[34 << 1]));
++        assert!(!nal_unit_is_parameter_set(CodecID::H265, &[19 << 1]));
++    }
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_decoder.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_decoder.rs
+new file mode 100644
+index 00000000000..c49ca58abd7
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_decoder.rs
+@@ -0,0 +1,667 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! Android MediaCodec video decoder using the synchronous ByteBuffer API.
++//!
++//! Decoding is pull-based: `receive_coded_data` queues one access unit (split into NAL units for MediaTek's decoder),
++//! and `take_next_output` drains output buffers non-blockingly. Every output buffer is released as soon as its visible
++//! pixels have been copied into our pending I420 buffer; the frame pool slot and `VideoFrame` are made in
++//! `take_next_output`, where the caller's container color metadata is available.
++
++use crate::ffi::VideoFramePool;
++use crate::mediacodec::fault_injection::{FaultInjectionPoint, consume_fault};
++use crate::mediacodec::ffi::{
++    BUFFER_FLAG_CODEC_CONFIG, BUFFER_FLAG_END_OF_STREAM, BUFFER_FLAG_KEY_FRAME, Codec, Format, OutputEvent,
++};
++use crate::mediacodec::video_config::{
++    VideoConfig, frame_nal_units, nal_unit_is_parameter_set, parse_h264_configuration, parse_h265_configuration,
++    parse_video_configuration, vp9_configuration_from_keyframe,
++};
++use crate::mediacodec::video_mime_for_codec;
++use crate::mediacodec::video_pixels::{OutputLayout, copy_output_to_i420};
++use ak::time::Duration;
++use libmedia_rust::codec_id::{CodecID, codec_id_to_string};
++use libmedia_rust::codec_parameters::ParsedCodec;
++use libmedia_rust::codecs::h264;
++use libmedia_rust::codecs::h265;
++use libmedia_rust::codecs::video_bitstream_metadata_tracker::VideoBitstreamMetadataTracker;
++use libmedia_rust::coded_frame::CodedFrame;
++use libmedia_rust::color::color_metadata::ColorMetadata;
++use libmedia_rust::decoder_capabilities::DecoderCapabilities;
++use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
++use libmedia_rust::gfx::Size;
++use libmedia_rust::subsampling::Subsampling;
++use libmedia_rust::video_decoder::{DecodeCompletedCallback, DecodeIntent, StorageFreedCallback, VideoDecoder};
++use libmedia_rust::video_frame::VideoFrame;
++use libmedia_rust::video_frame_metadata::frame_plane_layout;
++use std::collections::VecDeque;
++use std::sync::Arc;
++
++pub const MEDIA_CODEC_DECODER_NAME: &str = "MediaCodec (Android)";
++
++const INPUT_DEQUEUE_TIMEOUT_US: i64 = 5_000;
++const INPUT_QUEUE_ATTEMPTS: u32 = 200;
++const OUTPUT_DEQUEUE_TIMEOUT_US: i64 = 0;
++
++struct SubmittedFrame {
++    timestamp: Duration,
++    duration: Duration,
++    intent: DecodeIntent,
++    color_metadata: ColorMetadata,
++}
++
++struct PendingFrame {
++    // Packed I420 in the `frame_plane_layout` order of `size`.
++    data: Vec<u8>,
++    size: Size<u32>,
++    timestamp: Duration,
++    duration: Duration,
++    color_metadata: ColorMetadata,
++}
++
++enum DrainStatus {
++    Processed,
++    TryAgain,
++    EndOfStream,
++}
++
++/// The video decoder hosted locally in MediaServer on Android.
++pub struct MediaCodecVideoDecoder {
++    codec: Option<Codec>,
++    codec_id: CodecID,
++    name: String,
++    frame_pool: VideoFramePool,
++    config: Option<VideoConfig>,
++    output_layout: Option<OutputLayout>,
++    tracker: VideoBitstreamMetadataTracker,
++    submitted_frames: VecDeque<SubmittedFrame>,
++    pending_frames: VecDeque<PendingFrame>,
++    resubmit_csd: bool,
++    eos_pending: bool,
++    eos_queued: bool,
++    eos_received: bool,
++}
++
++impl MediaCodecVideoDecoder {
++    pub fn capabilities(codec: &ParsedCodec) -> Option<DecoderCapabilities> {
++        let mime = video_mime_for_codec(codec.codec_id())?;
++        if !supports_8_bit_4_2_0(codec) {
++            return None;
++        }
++        if !crate::mediacodec::ffi::decoder_is_available(mime) {
++            return None;
++        }
++        Some(DecoderCapabilities {
++            smooth: true,
++            power_efficient: true,
++        })
++    }
++
++    fn create_codec(config: &VideoConfig) -> DecoderErrorOr<Codec> {
++        let mut codec = Codec::create_decoder(config.mime)?;
++        let mut format = Format::new()?;
++        format.set_mime(config.mime)?;
++        let width = i32::try_from(config.coded_size.width()).map_err(|_| {
++            DecoderError::with_description(DecoderErrorCategory::Invalid, "Video width does not fit MediaFormat")
++        })?;
++        let height = i32::try_from(config.coded_size.height()).map_err(|_| {
++            DecoderError::with_description(DecoderErrorCategory::Invalid, "Video height does not fit MediaFormat")
++        })?;
++        format.set_i32("width", width);
++        format.set_i32("height", height);
++        for (index, csd) in config.csd.iter().enumerate() {
++            if csd.len() > i32::MAX as usize {
++                return Err(DecoderError::with_description(
++                    DecoderErrorCategory::Invalid,
++                    "CSD buffer is too large for MediaFormat",
++                ));
++            }
++            format.set_csd(index, csd)?;
++        }
++        codec.configure(&format)?;
++        codec.start()?;
++        Ok(codec)
++    }
++
++    fn try_create_decoder(codec_id: CodecID, codec_initialization_data: &[u8]) -> DecoderErrorOr<Self> {
++        if video_mime_for_codec(codec_id).is_none() {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::NotImplemented,
++                format!(
++                    "MediaCodec video decoder does not support codec {}",
++                    codec_id_to_string(codec_id)
++                ),
++            ));
++        }
++        let frame_pool = VideoFramePool::create().map_err(|error| {
++            DecoderError::with_description(
++                DecoderErrorCategory::Memory,
++                format!("Failed to create a video frame pool: {error}"),
++            )
++        })?;
++
++        match codec_id {
++            CodecID::H264 | CodecID::H265 => {
++                let config = parse_video_configuration(codec_id, codec_initialization_data)?;
++                let codec = Self::create_codec(&config)?;
++                let tracker = VideoBitstreamMetadataTracker::new(codec_id, codec_initialization_data);
++                Ok(Self {
++                    codec: Some(codec),
++                    codec_id,
++                    name: MEDIA_CODEC_DECODER_NAME.to_owned(),
++                    frame_pool,
++                    config: Some(config),
++                    output_layout: None,
++                    tracker,
++                    submitted_frames: VecDeque::new(),
++                    pending_frames: VecDeque::new(),
++                    resubmit_csd: true,
++                    eos_pending: false,
++                    eos_queued: false,
++                    eos_received: false,
++                })
++            }
++            CodecID::VP9 => {
++                // VP9 has no configuration record to configure from; the first keyframe header supplies the format.
++                let tracker = VideoBitstreamMetadataTracker::new(codec_id, &[]);
++                Ok(Self {
++                    codec: None,
++                    codec_id,
++                    name: MEDIA_CODEC_DECODER_NAME.to_owned(),
++                    frame_pool,
++                    config: None,
++                    output_layout: None,
++                    tracker,
++                    submitted_frames: VecDeque::new(),
++                    pending_frames: VecDeque::new(),
++                    resubmit_csd: true,
++                    eos_pending: false,
++                    eos_queued: false,
++                    eos_received: false,
++                })
++            }
++            _ => Err(DecoderError::with_description(
++                DecoderErrorCategory::NotImplemented,
++                format!(
++                    "MediaCodec video decoder does not support codec {}",
++                    codec_id_to_string(codec_id)
++                ),
++            )),
++        }
++    }
++
++    pub fn try_create(codec_id: CodecID, codec_initialization_data: &[u8]) -> DecoderErrorOr<Box<dyn VideoDecoder>> {
++        Ok(Box::new(Self::try_create_decoder(codec_id, codec_initialization_data)?))
++    }
++
++    fn install_vp9_keyframe_config(&mut self, keyframe: &[u8]) -> DecoderErrorOr<()> {
++        let config = vp9_configuration_from_keyframe(keyframe)?;
++        let codec = Self::create_codec(&config)?;
++        self.codec = Some(codec);
++        self.config = Some(config);
++        self.output_layout = None;
++        self.resubmit_csd = true;
++        Ok(())
++    }
++
++    fn queue_csd(&mut self) -> DecoderErrorOr<()> {
++        let Some(config) = self.config.as_ref() else {
++            return Ok(());
++        };
++        let csd = config.csd.clone();
++        if csd.is_empty() {
++            return Ok(());
++        }
++        for buffer in &csd {
++            self.queue_input_buffer(buffer, 0, BUFFER_FLAG_CODEC_CONFIG)?;
++        }
++        Ok(())
++    }
++
++    fn queue_input_buffer(&mut self, data: &[u8], presentation_time_us: u64, flags: u32) -> DecoderErrorOr<()> {
++        for _attempt in 0..INPUT_QUEUE_ATTEMPTS {
++            {
++                let Some(codec) = self.codec.as_mut() else {
++                    return Err(DecoderError::with_description(
++                        DecoderErrorCategory::Invalid,
++                        "MediaCodec video decoder is not configured",
++                    ));
++                };
++                if let Some(buffer) = codec
++                    .dequeue_input_buffer(INPUT_DEQUEUE_TIMEOUT_US)
++                    .map_err(DecoderError::from)?
++                {
++                    if buffer.capacity() < data.len() {
++                        return Err(DecoderError::with_description(
++                            DecoderErrorCategory::Corrupted,
++                            "MediaCodec video input buffer is smaller than the supplied data",
++                        ));
++                    }
++                    return buffer
++                        .queue_data(data, presentation_time_us, flags)
++                        .map_err(DecoderError::from);
++                }
++            }
++            // No free input slot: collect ready outputs non-blockingly so the codec can recycle its buffers.
++            let _ = self.drain_available_outputs()?;
++            std::thread::yield_now();
++        }
++        Err(DecoderError::with_description(
++            DecoderErrorCategory::TryAgain,
++            "MediaCodec video decoder has no free input buffer",
++        ))
++    }
++
++    fn drain_available_outputs(&mut self) -> DecoderErrorOr<usize> {
++        let mut processed = 0usize;
++        loop {
++            match self.dequeue_one_output(0)? {
++                DrainStatus::Processed => processed = processed.wrapping_add(1),
++                DrainStatus::TryAgain => break,
++                DrainStatus::EndOfStream => {
++                    processed = processed.wrapping_add(1);
++                    break;
++                }
++            }
++        }
++        Ok(processed)
++    }
++
++    fn dequeue_one_output(&mut self, timeout_us: i64) -> DecoderErrorOr<DrainStatus> {
++        // A successful decoder may not deliver OUTPUT_FORMAT_CHANGED separately (for example when the format equals
++        // the one it was configured with), so fetch and parse the current output format before taking a buffer.
++        if self.output_layout.is_none() {
++            let Some(codec) = self.codec.as_mut() else {
++                return Ok(DrainStatus::TryAgain);
++            };
++            let format = codec.output_format().map_err(DecoderError::from)?;
++            let fallback = self.config.as_ref().map(|config| config.display_size).ok_or_else(|| {
++                DecoderError::with_description(DecoderErrorCategory::Invalid, "Video decoder has no configuration")
++            })?;
++            self.output_layout = Some(output_layout_from_format(&format, fallback)?);
++        }
++
++        let Self {
++            codec,
++            output_layout,
++            submitted_frames,
++            pending_frames,
++            eos_received,
++            ..
++        } = self;
++        let Some(codec) = codec.as_mut() else {
++            return Ok(DrainStatus::TryAgain);
++        };
++        let event = codec.dequeue_output_buffer(timeout_us).map_err(DecoderError::from)?;
++        let buffer = match event {
++            OutputEvent::TryAgain => return Ok(DrainStatus::TryAgain),
++            OutputEvent::OutputBuffersChanged => return Ok(DrainStatus::Processed),
++            OutputEvent::OutputFormatChanged => {
++                // Parse the new format at the start of the next call, before dequeuing another buffer.
++                *output_layout = None;
++                return Ok(DrainStatus::Processed);
++            }
++            OutputEvent::Buffer(buffer) => buffer,
++        };
++
++        let info = buffer.info();
++        if info.is_end_of_stream() {
++            *eos_received = true;
++            buffer.release(false).map_err(DecoderError::from)?;
++            return Ok(DrainStatus::EndOfStream);
++        }
++        if info.is_codec_config() || info.is_partial_frame() {
++            buffer.release(false).map_err(DecoderError::from)?;
++            return Ok(DrainStatus::Processed);
++        }
++
++        let output_timestamp = Duration::from_microseconds(info.presentation_time_us());
++        let submitted = take_submitted_frame(submitted_frames, output_timestamp);
++        let (timestamp, duration, intent, color_metadata) = match submitted {
++            Some(frame) => (frame.timestamp, frame.duration, frame.intent, frame.color_metadata),
++            None => (
++                output_timestamp,
++                Duration::zero(),
++                DecodeIntent::Output,
++                ColorMetadata::default(),
++            ),
++        };
++        if intent == DecodeIntent::Reference {
++            buffer.release(false).map_err(DecoderError::from)?;
++            return Ok(DrainStatus::Processed);
++        }
++
++        let layout = (*output_layout).ok_or_else(|| {
++            DecoderError::with_description(DecoderErrorCategory::Unknown, "MediaCodec output layout is unknown")
++        })?;
++        let size = Size::<u32>::new(layout.width, layout.height);
++        let plane_layout = frame_plane_layout(size.to_type(), 8, Subsampling::yuv420(), false).map_err(|error| {
++            DecoderError::with_description(
++                DecoderErrorCategory::Invalid,
++                format!("Failed to compute video frame plane layout: {error}"),
++            )
++        })?;
++        let mut data = Vec::new();
++        data.try_reserve_exact(plane_layout.total_byte_count).map_err(|_| {
++            DecoderError::with_description(DecoderErrorCategory::Memory, "Failed to allocate decoded video frame")
++        })?;
++        data.resize(plane_layout.total_byte_count, 0);
++        let source = buffer.data();
++        copy_output_to_i420(source, &layout, &plane_layout, data.len(), |offset, row| {
++            data[offset..][..row.len()].copy_from_slice(row);
++        })?;
++        buffer.release(false).map_err(DecoderError::from)?;
++        pending_frames.push_back(PendingFrame {
++            data,
++            size,
++            timestamp,
++            duration,
++            color_metadata,
++        });
++        Ok(DrainStatus::Processed)
++    }
++
++    fn try_queue_end_of_stream(&mut self) -> DecoderErrorOr<()> {
++        if !self.eos_pending || self.eos_queued {
++            return Ok(());
++        }
++        let buffer = {
++            let Some(codec) = self.codec.as_mut() else {
++                self.eos_received = true;
++                return Ok(());
++            };
++            codec.dequeue_input_buffer(0).map_err(DecoderError::from)?
++        };
++        let Some(buffer) = buffer else {
++            return Ok(());
++        };
++        buffer
++            .queue(0, 0, BUFFER_FLAG_END_OF_STREAM)
++            .map_err(DecoderError::from)?;
++        self.eos_queued = true;
++        Ok(())
++    }
++}
++
++fn timestamp_to_microseconds(timestamp: Duration) -> u64 {
++    u64::try_from(timestamp.to_microseconds()).unwrap_or(0)
++}
++
++fn take_submitted_frame(submitted: &mut VecDeque<SubmittedFrame>, timestamp: Duration) -> Option<SubmittedFrame> {
++    if let Some(index) = submitted.iter().position(|frame| frame.timestamp == timestamp) {
++        let result = submitted.remove(index);
++        for _ in 0..index {
++            let _ = submitted.pop_front();
++        }
++        result
++    } else {
++        // If the codec changed the PTS, pair the output with the oldest access unit that has not produced a frame.
++        submitted.pop_front()
++    }
++}
++
++fn output_layout_from_format(format: &Format, fallback_display_size: Size<u32>) -> DecoderErrorOr<OutputLayout> {
++    let get_u32 = |key: &str| format.get_i32(key).and_then(|value| u32::try_from(value).ok());
++    let width = get_u32("width").unwrap_or(fallback_display_size.width());
++    let height = get_u32("height").unwrap_or(fallback_display_size.height());
++    let stride = get_u32("stride");
++    let slice_height = get_u32("slice-height");
++    let crop_left = format.get_i32("crop-left");
++    let crop_top = format.get_i32("crop-top");
++    let crop_right = format.get_i32("crop-right");
++    let crop_bottom = format.get_i32("crop-bottom");
++    let color_format = format.get_i32("color-format").ok_or_else(|| {
++        DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            "MediaCodec output format does not state a color format",
++        )
++    })?;
++    OutputLayout::from_format_values(
++        width,
++        height,
++        stride,
++        slice_height,
++        crop_left,
++        crop_top,
++        crop_right,
++        crop_bottom,
++        color_format,
++    )
++}
++
++fn supports_8_bit_4_2_0(codec: &ParsedCodec) -> bool {
++    match codec.codec_id() {
++        CodecID::H264 => match codec.h264_parameters() {
++            Some(parameters) => matches!(
++                parameters.profile(),
++                Some(h264::Profile::Baseline | h264::Profile::Main | h264::Profile::Extended | h264::Profile::High)
++            ),
++            None => true,
++        },
++        CodecID::H265 => match codec.h265_parameters() {
++            Some(parameters) => parameters.profile() == Some(h265::Profile::Main),
++            None => true,
++        },
++        CodecID::VP9 => match codec.vp9_parameters() {
++            Some(parameters) => {
++                parameters.bit_depth == 8 && parameters.color_parameters.subsampling == Subsampling::yuv420()
++            }
++            None => true,
++        },
++        _ => false,
++    }
++}
++
++impl VideoDecoder for MediaCodecVideoDecoder {
++    fn set_storage_freed_callback(&mut self, callback: Option<StorageFreedCallback>) {
++        self.frame_pool.set_slot_freed_callback(callback);
++    }
++
++    fn set_decode_completed_callback(&mut self, _: Option<DecodeCompletedCallback>) {
++        // Synchronous MediaCodec decodes complete by the time receive_coded_data or take_next_output returns.
++    }
++
++    fn has_any_decode_in_progress(&self) -> bool {
++        false
++    }
++
++    fn receive_coded_data(&mut self, coded_frame: &CodedFrame, intent: DecodeIntent) -> DecoderErrorOr<()> {
++        if consume_fault(FaultInjectionPoint::VideoReceiveCodedData, self.codec_id) {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Unknown,
++                "Injected MediaCodec video receive failure (debug fault injection)",
++            ));
++        }
++        if coded_frame.codec_id() != self.codec_id {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Invalid,
++                "Coded frame codec does not match the MediaCodec decoder",
++            ));
++        }
++
++        // A new H.264/H.265 configuration record carries new parameter sets (possibly a new resolution); rebuild the
++        // codec so MediaFormat gets the new CSD, dimensions and output layout.
++        if self.codec_id != CodecID::VP9
++            && let Some(new_configuration) = coded_frame.new_codec_configuration()
++            && !new_configuration.is_empty()
++        {
++            let config = match self.codec_id {
++                CodecID::H264 => parse_h264_configuration(new_configuration)?,
++                CodecID::H265 => parse_h265_configuration(new_configuration)?,
++                _ => unreachable!(),
++            };
++            let codec = Self::create_codec(&config)?;
++            self.tracker = VideoBitstreamMetadataTracker::new(self.codec_id, new_configuration);
++            self.codec = Some(codec);
++            self.config = Some(config);
++            self.output_layout = None;
++            self.submitted_frames.clear();
++            self.pending_frames.clear();
++            self.resubmit_csd = true;
++            self.eos_pending = false;
++            self.eos_queued = false;
++            self.eos_received = false;
++        }
++
++        if self.codec.is_none() {
++            if self.codec_id == CodecID::VP9 {
++                self.install_vp9_keyframe_config(coded_frame.data())?;
++            } else {
++                return Err(DecoderError::with_description(
++                    DecoderErrorCategory::Invalid,
++                    "MediaCodec video decoder has no configuration",
++                ));
++            }
++        }
++
++        let color_metadata = *self.tracker.apply_coded_frame(coded_frame);
++        let Some(nal_unit_length_size) = self.config.as_ref().map(|config| config.nal_unit_length_size) else {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Invalid,
++                "MediaCodec video decoder has no configuration",
++            ));
++        };
++        let nal_units = frame_nal_units(self.codec_id, coded_frame.data(), nal_unit_length_size)?;
++        let is_keyframe = coded_frame.is_keyframe();
++        if is_keyframe
++            && self.codec_id != CodecID::VP9
++            && nal_units
++                .iter()
++                .any(|nal_unit| nal_unit_is_parameter_set(self.codec_id, nal_unit))
++        {
++            self.resubmit_csd = true;
++        }
++        if self.resubmit_csd {
++            self.queue_csd()?;
++            self.resubmit_csd = false;
++        }
++
++        let presentation_time_us = timestamp_to_microseconds(coded_frame.presentation_timestamp());
++        if self.codec_id == CodecID::VP9 {
++            let flags = if is_keyframe { BUFFER_FLAG_KEY_FRAME } else { 0 };
++            self.queue_input_buffer(coded_frame.data(), presentation_time_us, flags)?;
++        } else {
++            for (index, nal_unit) in nal_units.iter().enumerate() {
++                let flags = if is_keyframe && index == 0 {
++                    BUFFER_FLAG_KEY_FRAME
++                } else {
++                    0
++                };
++                self.queue_input_buffer(nal_unit, presentation_time_us, flags)?;
++            }
++        }
++        self.submitted_frames.push_back(SubmittedFrame {
++            timestamp: coded_frame.presentation_timestamp(),
++            duration: coded_frame.duration(),
++            intent,
++            color_metadata,
++        });
++        Ok(())
++    }
++
++    fn signal_end_of_stream(&mut self) {
++        self.eos_pending = true;
++    }
++
++    fn take_next_output(
++        &mut self,
++        container_color_metadata: &ColorMetadata,
++        _target: Option<Duration>,
++    ) -> DecoderErrorOr<Arc<VideoFrame>> {
++        if consume_fault(FaultInjectionPoint::VideoTakeNextOutput, self.codec_id) {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Unknown,
++                "Injected MediaCodec video output failure (debug fault injection)",
++            ));
++        }
++        loop {
++            if let Some(pending) = self.pending_frames.front() {
++                let size = pending.size;
++                let plane_layout =
++                    frame_plane_layout(size.to_type(), 8, Subsampling::yuv420(), false).map_err(|error| {
++                        DecoderError::with_description(
++                            DecoderErrorCategory::Invalid,
++                            format!("Failed to compute video frame plane layout: {error}"),
++                        )
++                    })?;
++                let Some(mut slot) = self.frame_pool.try_acquire(plane_layout.total_byte_count) else {
++                    return Err(DecoderError::with_description(
++                        DecoderErrorCategory::TryAgain,
++                        "Every video frame slot is held elsewhere",
++                    ));
++                };
++                if slot.size() < pending.data.len() {
++                    return Err(DecoderError::with_description(
++                        DecoderErrorCategory::Memory,
++                        "Video frame format does not fit its buffer",
++                    ));
++                }
++                slot.copy_from(0, &pending.data);
++                let pending = self
++                    .pending_frames
++                    .pop_front()
++                    .expect("the pending frame was borrowed above");
++                let mut color_metadata = *container_color_metadata;
++                color_metadata.adopt_specified_values(&pending.color_metadata);
++                let frame = VideoFrame::new(
++                    pending.timestamp,
++                    pending.duration,
++                    pending.size,
++                    8,
++                    Subsampling::yuv420(),
++                    color_metadata,
++                    slot.storage,
++                    None,
++                );
++                return Ok(Arc::new(frame));
++            }
++
++            if self.eos_received {
++                return Err(DecoderError::with_description(
++                    DecoderErrorCategory::EndOfStream,
++                    "MediaCodec video decoder reached end of stream",
++                ));
++            }
++            self.try_queue_end_of_stream()?;
++            match self.dequeue_one_output(OUTPUT_DEQUEUE_TIMEOUT_US)? {
++                DrainStatus::Processed | DrainStatus::EndOfStream => continue,
++                DrainStatus::TryAgain => {
++                    if self.eos_received {
++                        continue;
++                    }
++                    return Err(DecoderError::with_description(
++                        DecoderErrorCategory::NeedsMoreInput,
++                        "MediaCodec video decoder has no output available, send more input",
++                    ));
++                }
++            }
++        }
++    }
++
++    fn flush(&mut self) {
++        if let Some(codec) = self.codec.as_mut() {
++            let _ = codec.flush();
++        }
++        self.submitted_frames.clear();
++        self.pending_frames.clear();
++        self.output_layout = None;
++        self.resubmit_csd = true;
++        self.eos_pending = false;
++        self.eos_queued = false;
++        self.eos_received = false;
++        self.tracker.forget_stream();
++    }
++
++    fn name(&self) -> String {
++        self.name.clone()
++    }
++}
++
++impl Drop for MediaCodecVideoDecoder {
++    fn drop(&mut self) {
++        self.frame_pool.shed_storage();
++    }
++}
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_pixels.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_pixels.rs
+new file mode 100644
+index 00000000000..7b016b85790
+--- /dev/null
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/video_pixels.rs
+@@ -0,0 +1,611 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++//! Output layout and pixel conversion for the Android MediaCodec video decoder.
++//!
++//! MediaCodec delivers 8-bit 4:2:0 frames either as planar I420 or as semi-planar NV12-like buffers, with optional
++//! row padding (`stride`, `slice-height`) and a crop rectangle. The destination is always the packed planar I420
++//! layout of a `VideoFramePool` slot. Only pure calculations live here so they can be tested on the host.
++
++use libmedia_rust::decoder_error::{DecoderError, DecoderErrorCategory, DecoderErrorOr};
++use libmedia_rust::video_frame_metadata::FramePlaneLayout;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum OutputColorFormat {
++    Yuv420Planar,
++    Yuv420SemiPlanar,
++    Yuv420Flexible,
++    QcomSemiPlanar00,
++    QcomSemiPlanar04,
++    TiSemiPlanar,
++    MtkSemiPlanar01,
++    MtkSemiPlanar02,
++    Unsupported(i32),
++}
++
++impl OutputColorFormat {
++    pub const fn from_raw(value: i32) -> Self {
++        match value {
++            19 => Self::Yuv420Planar,
++            21 => Self::Yuv420SemiPlanar,
++            0x7F42_0888 => Self::Yuv420Flexible,
++            0x7FA3_0C00 => Self::QcomSemiPlanar00,
++            0x7FA3_0C04 => Self::QcomSemiPlanar04,
++            0x7F00_0100 => Self::TiSemiPlanar,
++            0x7F00_0001 => Self::MtkSemiPlanar01,
++            0x7F00_0002 => Self::MtkSemiPlanar02,
++            other => Self::Unsupported(other),
++        }
++    }
++
++    pub const fn raw(self) -> i32 {
++        match self {
++            Self::Yuv420Planar => 19,
++            Self::Yuv420SemiPlanar => 21,
++            Self::Yuv420Flexible => 0x7F42_0888,
++            Self::QcomSemiPlanar00 => 0x7FA3_0C00,
++            Self::QcomSemiPlanar04 => 0x7FA3_0C04,
++            Self::TiSemiPlanar => 0x7F00_0100,
++            Self::MtkSemiPlanar01 => 0x7F00_0001,
++            Self::MtkSemiPlanar02 => 0x7F00_0002,
++            Self::Unsupported(value) => value,
++        }
++    }
++
++    pub const fn is_supported(self) -> bool {
++        !matches!(self, Self::Unsupported(_))
++    }
++
++    pub const fn is_planar(self) -> bool {
++        matches!(self, Self::Yuv420Planar)
++    }
++
++    pub const fn is_semi_planar(self) -> bool {
++        self.is_supported() && !self.is_planar()
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct OutputLayout {
++    /// Visible picture width after crop.
++    pub width: u32,
++    /// Visible picture height after crop.
++    pub height: u32,
++    pub stride: usize,
++    pub slice_height: usize,
++    pub crop_left: usize,
++    pub crop_top: usize,
++    pub color_format: OutputColorFormat,
++}
++
++fn corrupted(description: &'static str) -> DecoderError {
++    DecoderError::with_description(DecoderErrorCategory::Corrupted, description)
++}
++
++impl OutputLayout {
++    #[allow(clippy::too_many_arguments)]
++    pub fn from_format_values(
++        format_width: u32,
++        format_height: u32,
++        stride: Option<u32>,
++        slice_height: Option<u32>,
++        crop_left: Option<i32>,
++        crop_top: Option<i32>,
++        crop_right: Option<i32>,
++        crop_bottom: Option<i32>,
++        color_format: i32,
++    ) -> DecoderErrorOr<Self> {
++        let color_format = OutputColorFormat::from_raw(color_format);
++        if !color_format.is_supported() {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::NotImplemented,
++                format!("MediaCodec output color format {} is not supported", color_format.raw()),
++            ));
++        }
++        if format_width == 0 || format_height == 0 {
++            return Err(corrupted("MediaCodec output format has an empty size"));
++        }
++        let format_width_usize = format_width as usize;
++        let format_height_usize = format_height as usize;
++        let stride = stride.unwrap_or(format_width) as usize;
++        let slice_height = slice_height.unwrap_or(format_height) as usize;
++        if stride < format_width_usize || slice_height < format_height_usize {
++            return Err(corrupted(
++                "MediaCodec output stride or slice height is smaller than its size",
++            ));
++        }
++
++        let left = crop_left.unwrap_or(0);
++        let top = crop_top.unwrap_or(0);
++        if left < 0 || top < 0 {
++            return Err(corrupted("MediaCodec output crop starts outside the picture"));
++        }
++        let left = left as usize;
++        let top = top as usize;
++        let (right, bottom) = match (crop_right, crop_bottom) {
++            (Some(right), Some(bottom)) => {
++                if right < 0 || bottom < 0 {
++                    return Err(corrupted("MediaCodec output crop ends outside the picture"));
++                }
++                (right as usize, bottom as usize)
++            }
++            (None, None) => (
++                format_width_usize
++                    .checked_sub(1)
++                    .ok_or_else(|| corrupted("Empty output format"))?,
++                format_height_usize
++                    .checked_sub(1)
++                    .ok_or_else(|| corrupted("Empty output format"))?,
++            ),
++            _ => return Err(corrupted("MediaCodec output crop has only one of right and bottom")),
++        };
++        if right >= format_width_usize || bottom >= format_height_usize || right < left || bottom < top {
++            return Err(corrupted("MediaCodec output crop rectangle is outside the picture"));
++        }
++        let width = right
++            .checked_sub(left)
++            .and_then(|value| value.checked_add(1))
++            .ok_or_else(|| corrupted("MediaCodec output crop width overflowed"))?;
++        let height = bottom
++            .checked_sub(top)
++            .and_then(|value| value.checked_add(1))
++            .ok_or_else(|| corrupted("MediaCodec output crop height overflowed"))?;
++        if width == 0 || height == 0 {
++            return Err(corrupted("MediaCodec output crop is empty"));
++        }
++        let width = u32::try_from(width).map_err(|_| corrupted("MediaCodec output width is too large"))?;
++        let height = u32::try_from(height).map_err(|_| corrupted("MediaCodec output height is too large"))?;
++        Ok(Self {
++            width,
++            height,
++            stride,
++            slice_height,
++            crop_left: left,
++            crop_top: top,
++            color_format,
++        })
++    }
++}
++
++fn source_slice(source: &[u8], offset: usize, length: usize) -> DecoderErrorOr<&[u8]> {
++    let end = offset
++        .checked_add(length)
++        .ok_or_else(|| corrupted("MediaCodec output buffer offset overflowed"))?;
++    source
++        .get(offset..end)
++        .ok_or_else(|| corrupted("MediaCodec output buffer is shorter than its layout"))
++}
++
++fn destination_plane_range(
++    plane_offset: usize,
++    plane_size: usize,
++    row: usize,
++    row_width: usize,
++    total_size: usize,
++) -> DecoderErrorOr<usize> {
++    let row_start = row
++        .checked_mul(row_width)
++        .ok_or_else(|| corrupted("Destination frame row offset overflowed"))?;
++    let row_end = row_start
++        .checked_add(row_width)
++        .ok_or_else(|| corrupted("Destination frame row offset overflowed"))?;
++    if row_end > plane_size {
++        return Err(corrupted("Destination video frame plane is too small"));
++    }
++    let offset = plane_offset
++        .checked_add(row_start)
++        .ok_or_else(|| corrupted("Destination frame offset overflowed"))?;
++    let end = offset
++        .checked_add(row_width)
++        .ok_or_else(|| corrupted("Destination frame offset overflowed"))?;
++    if end > total_size {
++        return Err(corrupted("Destination video frame layout exceeds its buffer"));
++    }
++    Ok(offset)
++}
++
++/// Copies the visible rectangle of a MediaCodec output buffer into a packed planar I420 destination.
++///
++/// `write(offset, row)` receives each destination row; the decoder passes a closure that copies into a frame pool
++/// slot, while tests write into a plain Vec. All source and destination ranges are checked before a row is emitted.
++pub fn copy_output_to_i420(
++    source: &[u8],
++    output: &OutputLayout,
++    destination_layout: &FramePlaneLayout,
++    destination_capacity: usize,
++    mut write: impl FnMut(usize, &[u8]),
++) -> DecoderErrorOr<()> {
++    if !output.color_format.is_supported() {
++        return Err(DecoderError::with_description(
++            DecoderErrorCategory::NotImplemented,
++            format!(
++                "MediaCodec output color format {} is not supported",
++                output.color_format.raw()
++            ),
++        ));
++    }
++
++    let width = output.width as usize;
++    let height = output.height as usize;
++    if width == 0 || height == 0 {
++        return Err(corrupted("MediaCodec output layout is empty"));
++    }
++    let chroma_width = width.div_ceil(2);
++    let chroma_height = height.div_ceil(2);
++    let y_needed = width
++        .checked_mul(height)
++        .ok_or_else(|| corrupted("Destination Y plane size overflowed"))?;
++    let chroma_needed = chroma_width
++        .checked_mul(chroma_height)
++        .ok_or_else(|| corrupted("Destination chroma plane size overflowed"))?;
++
++    if destination_layout.total_byte_count > destination_capacity
++        || destination_layout.y_size < y_needed
++        || destination_layout.u_size < chroma_needed
++        || destination_layout.v_size < chroma_needed
++    {
++        return Err(corrupted("Destination video frame layout does not fit its buffer"));
++    }
++    let total_size = destination_layout.total_byte_count;
++
++    let stride = output.stride;
++    let slice_height = output.slice_height;
++    if output.crop_left >= stride || output.crop_top >= slice_height {
++        return Err(corrupted("MediaCodec output crop lies outside its buffer"));
++    }
++    if output.crop_left.checked_add(width).is_none_or(|end| end > stride)
++        || output.crop_top.checked_add(height).is_none_or(|end| end > slice_height)
++    {
++        return Err(corrupted("MediaCodec output crop exceeds its stride or slice height"));
++    }
++    let y_plane_size = stride
++        .checked_mul(slice_height)
++        .ok_or_else(|| corrupted("MediaCodec output Y plane size overflowed"))?;
++
++    // Luma is the same for planar and semi-planar buffers.
++    for row in 0..height {
++        let source_row = output
++            .crop_top
++            .checked_add(row)
++            .ok_or_else(|| corrupted("Y row overflowed"))?;
++        let source_offset = source_row
++            .checked_mul(stride)
++            .and_then(|offset| offset.checked_add(output.crop_left))
++            .ok_or_else(|| corrupted("Y row offset overflowed"))?;
++        let source_row_slice = source_slice(source, source_offset, width)?;
++        let destination_offset = destination_plane_range(0, destination_layout.y_size, row, width, total_size)?;
++        write(destination_offset, source_row_slice);
++    }
++
++    let chroma_crop_left = output.crop_left / 2;
++    let chroma_crop_top = output.crop_top / 2;
++    match output.color_format {
++        OutputColorFormat::Yuv420Planar => {
++            if !stride.is_multiple_of(2) {
++                return Err(corrupted("Planar 4:2:0 output has an odd stride"));
++            }
++            let chroma_stride = stride / 2;
++            let chroma_slice_height = slice_height.div_ceil(2);
++            if chroma_stride < chroma_width
++                || chroma_crop_left > chroma_stride.saturating_sub(chroma_width)
++                || chroma_crop_top > chroma_slice_height.saturating_sub(chroma_height)
++                || chroma_crop_top
++                    .checked_add(chroma_height)
++                    .is_none_or(|end| end > chroma_slice_height)
++            {
++                return Err(corrupted("Planar 4:2:0 chroma crop exceeds its buffer"));
++            }
++            let chroma_plane_size = chroma_stride
++                .checked_mul(chroma_slice_height)
++                .ok_or_else(|| corrupted("Planar chroma plane size overflowed"))?;
++            let u_offset = y_plane_size;
++            let v_offset = y_plane_size
++                .checked_add(chroma_plane_size)
++                .ok_or_else(|| corrupted("Planar V plane offset overflowed"))?;
++            let needed = v_offset
++                .checked_add(chroma_plane_size)
++                .ok_or_else(|| corrupted("Planar output size overflowed"))?;
++            if source.len() < needed {
++                return Err(corrupted("MediaCodec planar output buffer is too small"));
++            }
++            for row in 0..chroma_height {
++                let source_row = chroma_crop_top
++                    .checked_add(row)
++                    .ok_or_else(|| corrupted("Chroma row overflowed"))?;
++                let row_offset = source_row
++                    .checked_mul(chroma_stride)
++                    .and_then(|offset| offset.checked_add(chroma_crop_left))
++                    .ok_or_else(|| corrupted("Chroma row offset overflowed"))?;
++                let u_source = source_slice(
++                    source,
++                    u_offset
++                        .checked_add(row_offset)
++                        .ok_or_else(|| corrupted("U offset overflowed"))?,
++                    chroma_width,
++                )?;
++                let v_source = source_slice(
++                    source,
++                    v_offset
++                        .checked_add(row_offset)
++                        .ok_or_else(|| corrupted("V offset overflowed"))?,
++                    chroma_width,
++                )?;
++                let u_destination = destination_plane_range(
++                    destination_layout.u_offset,
++                    destination_layout.u_size,
++                    row,
++                    chroma_width,
++                    total_size,
++                )?;
++                let v_destination = destination_plane_range(
++                    destination_layout.v_offset,
++                    destination_layout.v_size,
++                    row,
++                    chroma_width,
++                    total_size,
++                )?;
++                write(u_destination, u_source);
++                write(v_destination, v_source);
++            }
++        }
++        _ => {
++            let semi_planar_rows = slice_height.div_ceil(2);
++            if chroma_crop_left > stride.saturating_sub(chroma_width.saturating_mul(2))
++                || chroma_crop_top > semi_planar_rows.saturating_sub(chroma_height)
++                || chroma_crop_top
++                    .checked_add(chroma_height)
++                    .is_none_or(|end| end > semi_planar_rows)
++            {
++                return Err(corrupted("Semi-planar 4:2:0 chroma crop exceeds its buffer"));
++            }
++            let uv_offset = y_plane_size;
++            let uv_row_bytes = stride;
++            let needed = uv_offset
++                .checked_add(
++                    uv_row_bytes
++                        .checked_mul(semi_planar_rows)
++                        .ok_or_else(|| corrupted("UV plane size overflowed"))?,
++                )
++                .ok_or_else(|| corrupted("Semi-planar output size overflowed"))?;
++            if source.len() < needed {
++                return Err(corrupted("MediaCodec semi-planar output buffer is too small"));
++            }
++            let source_pair_start = chroma_crop_left
++                .checked_mul(2)
++                .ok_or_else(|| corrupted("Chroma pair offset overflowed"))?;
++            let source_row_bytes = chroma_width
++                .checked_mul(2)
++                .ok_or_else(|| corrupted("Chroma row bytes overflowed"))?;
++            let mut u_row = vec![0u8; chroma_width];
++            let mut v_row = vec![0u8; chroma_width];
++            for row in 0..chroma_height {
++                let source_row = chroma_crop_top
++                    .checked_add(row)
++                    .ok_or_else(|| corrupted("Chroma row overflowed"))?;
++                let source_offset = uv_offset
++                    .checked_add(
++                        source_row
++                            .checked_mul(stride)
++                            .ok_or_else(|| corrupted("UV row offset overflowed"))?,
++                    )
++                    .and_then(|offset| offset.checked_add(source_pair_start))
++                    .ok_or_else(|| corrupted("UV row offset overflowed"))?;
++                let uv_row = source_slice(source, source_offset, source_row_bytes)?;
++                for (pair, (u, v)) in uv_row
++                    .as_chunks::<2>()
++                    .0
++                    .iter()
++                    .zip(u_row.iter_mut().zip(v_row.iter_mut()))
++                {
++                    *u = pair[0];
++                    *v = pair[1];
++                }
++                let u_destination = destination_plane_range(
++                    destination_layout.u_offset,
++                    destination_layout.u_size,
++                    row,
++                    chroma_width,
++                    total_size,
++                )?;
++                let v_destination = destination_plane_range(
++                    destination_layout.v_offset,
++                    destination_layout.v_size,
++                    row,
++                    chroma_width,
++                    total_size,
++                )?;
++                write(u_destination, &u_row);
++                write(v_destination, &v_row);
++            }
++        }
++    }
++    Ok(())
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn planar_layout(width: usize, height: usize) -> (FramePlaneLayout, usize) {
++        let chroma_width = width.div_ceil(2);
++        let chroma_height = height.div_ceil(2);
++        let y_size = width * height;
++        let chroma_size = chroma_width * chroma_height;
++        let layout = FramePlaneLayout {
++            y_size,
++            u_offset: y_size,
++            u_size: chroma_size,
++            v_offset: y_size + chroma_size,
++            v_size: chroma_size,
++            alpha_offset: 0,
++            alpha_size: 0,
++            total_byte_count: y_size + chroma_size * 2,
++        };
++        let capacity = layout.total_byte_count;
++        (layout, capacity)
++    }
++
++    fn copy(
++        source: &[u8],
++        output: &OutputLayout,
++        layout: &FramePlaneLayout,
++        capacity: usize,
++    ) -> DecoderErrorOr<Vec<u8>> {
++        let mut destination = vec![0u8; capacity];
++        copy_output_to_i420(source, output, layout, capacity, |offset, row| {
++            destination[offset..offset + row.len()].copy_from_slice(row);
++        })?;
++        Ok(destination)
++    }
++
++    #[test]
++    fn planar_output_with_crop_and_row_padding_is_converted() {
++        let stride = 8usize;
++        let slice_height = 8usize;
++        let mut source = vec![0u8; stride * slice_height + (stride / 2) * (slice_height / 2) * 2];
++        for row in 0..slice_height {
++            for column in 0..stride {
++                source[row * stride + column] = (row * stride + column) as u8;
++            }
++        }
++        let u_base = stride * slice_height;
++        let chroma_plane = (stride / 2) * (slice_height / 2);
++        for index in 0..chroma_plane {
++            source[u_base + index] = 100u8.wrapping_add(index as u8);
++            source[u_base + chroma_plane + index] = 200u8.wrapping_add(index as u8);
++        }
++        let output =
++            OutputLayout::from_format_values(8, 8, Some(8), Some(8), Some(2), Some(2), Some(5), Some(5), 19).unwrap();
++        assert_eq!((output.width, output.height), (4, 4));
++        let (layout, capacity) = planar_layout(4, 4);
++        let destination = copy(&source, &output, &layout, capacity).unwrap();
++        for row in 0..4usize {
++            for column in 0..4usize {
++                assert_eq!(destination[row * 4 + column], ((row + 2) * stride + column + 2) as u8);
++            }
++        }
++        for row in 0..2usize {
++            for column in 0..2usize {
++                assert_eq!(
++                    destination[layout.u_offset + row * 2 + column],
++                    100u8.wrapping_add(((row + 1) * (stride / 2) + column + 1) as u8)
++                );
++                assert_eq!(
++                    destination[layout.v_offset + row * 2 + column],
++                    200u8.wrapping_add(((row + 1) * (stride / 2) + column + 1) as u8)
++                );
++            }
++        }
++    }
++
++    #[test]
++    fn semi_planar_nv12_output_with_crop_is_deinterleaved() {
++        let stride = 8usize;
++        let slice_height = 4usize;
++        let mut source = vec![0u8; stride * slice_height + stride * (slice_height / 2)];
++        for row in 0..slice_height {
++            for column in 0..stride {
++                source[row * stride + column] = (row * stride + column) as u8;
++            }
++        }
++        let uv_base = stride * slice_height;
++        for row in 0..2usize {
++            for column in 0..stride {
++                source[uv_base + row * stride + column] = if column % 2 == 0 { 40 } else { 80 } + row as u8;
++            }
++        }
++        let output = OutputLayout::from_format_values(
++            6,
++            4,
++            Some(stride as u32),
++            Some(slice_height as u32),
++            Some(2),
++            Some(0),
++            Some(5),
++            Some(3),
++            21,
++        )
++        .unwrap();
++        assert_eq!((output.width, output.height), (4, 4));
++        let (layout, capacity) = planar_layout(4, 4);
++        let destination = copy(&source, &output, &layout, capacity).unwrap();
++        for row in 0..4usize {
++            for column in 0..4usize {
++                assert_eq!(destination[row * 4 + column], (row * stride + column + 2) as u8);
++            }
++        }
++        for row in 0..2usize {
++            for column in 0..2usize {
++                assert_eq!(destination[layout.u_offset + row * 2 + column], 40 + row as u8);
++                assert_eq!(destination[layout.v_offset + row * 2 + column], 80 + row as u8);
++            }
++        }
++    }
++
++    #[test]
++    fn odd_visible_dimensions_round_the_chroma_planes_up() {
++        let stride = 4usize;
++        let slice_height = 4usize;
++        let mut source = vec![0u8; stride * slice_height + stride * 2];
++        for (index, byte) in source.iter_mut().enumerate() {
++            *byte = index as u8;
++        }
++        let output =
++            OutputLayout::from_format_values(4, 4, Some(4), Some(4), Some(0), Some(0), Some(2), Some(2), 21).unwrap();
++        assert_eq!((output.width, output.height), (3, 3));
++        let (layout, capacity) = planar_layout(3, 3);
++        assert_eq!(layout.u_size, 4);
++        let destination = copy(&source, &output, &layout, capacity).unwrap();
++        // Chroma is 2x2: the first two pairs (U,V) of the first two UV rows.
++        for row in 0..2usize {
++            for column in 0..2usize {
++                let uv = stride * slice_height + row * stride + column * 2;
++                assert_eq!(destination[layout.u_offset + row * 2 + column], source[uv]);
++                assert_eq!(destination[layout.v_offset + row * 2 + column], source[uv + 1]);
++            }
++        }
++    }
++
++    #[test]
++    fn vendor_color_formats_are_mapped_to_semi_planar_and_unknown_ones_refused() {
++        for raw in [
++            21,
++            0x7F42_0888,
++            0x7FA3_0C00,
++            0x7FA3_0C04,
++            0x7F00_0100,
++            0x7F00_0001,
++            0x7F00_0002,
++        ] {
++            let format = OutputColorFormat::from_raw(raw);
++            assert!(format.is_supported());
++            assert!(format.is_semi_planar(), "format {raw:#x}");
++            assert_eq!(format.raw(), raw);
++        }
++        assert!(OutputColorFormat::from_raw(19).is_planar());
++        let unknown = OutputColorFormat::from_raw(0x7F00_0003);
++        assert!(!unknown.is_supported());
++        let error =
++            OutputLayout::from_format_values(4, 4, Some(4), Some(4), None, None, None, None, 0x7F00_0003).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::NotImplemented);
++    }
++
++    #[test]
++    fn truncated_source_and_small_destination_are_refused() {
++        let output = OutputLayout::from_format_values(4, 4, Some(4), Some(4), None, None, None, None, 21).unwrap();
++        let (layout, capacity) = planar_layout(4, 4);
++        let error = copy(&[0u8; 10], &output, &layout, capacity).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::Corrupted);
++
++        let source = vec![0u8; capacity];
++        let error = copy(&source, &output, &layout, capacity.saturating_sub(1)).unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::Corrupted);
++
++        let error = OutputLayout::from_format_values(4, 4, Some(4), Some(4), Some(3), Some(0), Some(1), Some(3), 21)
++            .unwrap_err();
++        assert_eq!(error.category(), DecoderErrorCategory::Corrupted);
++    }
++}
+diff --git a/Libraries/LibMediaCodecs/VideoFramePool.h b/Libraries/LibMediaCodecs/VideoFramePool.h
+index bb4d2ff05f7..791ff20b6b5 100644
+--- a/Libraries/LibMediaCodecs/VideoFramePool.h
++++ b/Libraries/LibMediaCodecs/VideoFramePool.h
+@@ -49,7 +49,13 @@ class MEDIACODECS_API VideoFramePool final : public AtomicRefCounted<VideoFrameP
+ public:
+     static constexpr u32 MIN_SLOT_COUNT = 4;
+     static constexpr u32 MAX_SLOT_COUNT = 8;
++#if defined(AK_OS_ANDROID)
++    // На телефоне фреймы декодера — самая крупная временная память процесса: держим бюджет ниже
++    // настольного, чтобы видео высокого разрешения не занимало сотни мегабайт.
++    static constexpr size_t DEFAULT_BYTE_BUDGET = 64 * MiB;
++#else
+     static constexpr size_t DEFAULT_BYTE_BUDGET = 256 * MiB;
++#endif
+ 
+     static ErrorOr<NonnullRefPtr<VideoFramePool>> create(size_t byte_budget = DEFAULT_BYTE_BUDGET);
+     ~VideoFramePool();
