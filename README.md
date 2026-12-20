@@ -89,7 +89,7 @@ A browser-polish release on top of Limes 0.4.3: no orphan WebContent1 after a lo
 * **Included from 0.4.3 (extensions polish):** addons.mozilla.org catalog card and uBlock Origin link on the Extensions screen (AMO opens in a new Limes tab via `EXTRA_OPEN_URL_NEW_TAB`), install hint and warning; developer toggle “Allow unsigned extensions (for developers)” with an `AlertDialog` (off by default; `extensions.allow_unsigned`, `registry.set_allow_unsigned`); icons and descriptions from installed XPI `manifest.json` (`__MSG_key__` via `_locales/messages.json`, raster icons over SVG, fallback a letter in a circle); uBlock Origin shows its red shield and “Finally, an efficient blocker…”.
 * **Included from 0.4.2 (WebExtensions on Android):** Settings → Extensions → Install from file (SAF) installs a signed Mozilla `.xpi`; enable / disable / remove / restart; real uBlock Origin 1.77.4 blocks script, image and subdocument requests through `webRequest` / EasyList; 16 WebContent slots; prompt routing; pending XPI cleanup.
 * **Included from 0.4.1:** Russian TLS (Root CA + Sub CA 2024), first-quad guard, Skia surfaces/swapchain on the frame thread, batched rounded blits flush, OTP with Yandex Keyboard/Gboard, ALooper notifier guard, audio output-error fallback, planning reorder/tests, Yandex Market `adSystem` exception.
-* **Known limitations:** Ozon antibot placeholder (separate task); RuStore 0.1.2 still in moderation; extensions only signed Mozilla XPI by default (unsigned only with the developer toggle, off by default; CRX/Chrome Web Store unsupported; permission prompt live / can_review/review / pending cleanup not verified instrumentally); Widevine/DRM unsupported; H.264/H.265/VP9/AAC codec work and the decoder prototype are not part of 0.4.4; the rest is unchanged from 0.4.3.
+* **Known limitations:** Ozon antibot placeholder (separate anti-bot/fingerprint task); RuStore 0.1.2 still in moderation; extensions only signed Mozilla XPI by default (unsigned only with the developer toggle, off by default; Chrome Web Store/CRX unsupported; permission prompt live flow, can_review/review and pending cleanup not verified instrumentally); Widevine/DRM is not supported.
 * APK: `limes-0.4.4-arm64.apk`, 82,744,143 bytes (78.9 MiB), versionCode 34, versionName 0.4.4, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`; izzy `limes-0.4.4-izzy-arm64.apk`, 81,222,703 bytes (77.5 MiB), versionCode 1030, versionName 0.4.4-izzy, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`.
 
 **Limes 0.4.3** (21 December 2026, [release v0.4.3](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.3)):
@@ -103,7 +103,7 @@ An extensions-polish release on top of Limes 0.4.2: AMO catalog links, unsigned 
 * **Icons and descriptions from `manifest.json`.** For installed XPI add-ons the icon and description are read from `manifest.json` inside the ZIP: `__MSG_key__` resolved via `_locales/messages.json`, raster icons preferred over SVG, fallback a letter in a circle; broken ZIP/manifest do not crash the UI. uBlock Origin shows its red shield and “Finally, an efficient blocker…”.
 * **Regression checks:** VK modal PASS (~24 s), example.com OK, uBlock toggle on/off works, FATAL/ANR/SIGTRAP/VERIFICATION counts 0.
 * **Still here from 0.4.2:** WebExtensions on Android — signed Mozilla XPI install via SAF (Settings → Extensions → Install from file), enable/disable/remove/restart, real uBlock Origin 1.77.4, 16 WebContent slots, prompt routing, pending XPI cleanup; and all 0.4.1 fixes (Russian TLS, rendering, OTP, ALooper, audio fallback, planning, Yandex Market).
-* **Known limitations:** only signed Mozilla XPI by default (unsigned only with the developer toggle, off by default); Chrome Web Store/CRX unsupported; permission prompt live flow, `can_review`/review and pending cleanup not verified instrumentally; Ozon antibot placeholder remains a known limitation; orphan WebContent1 after a long SAF DocumentsUI session (~200 MB, separate LBSwap onResume bug, not fixed); RuStore 0.1.2 still in moderation; H.264/H.265/VP9/AAC codec work and the decoder prototype are not part of 0.4.3. The rest is unchanged from 0.4.2.
+* **Known limitations:** only signed Mozilla XPI by default (unsigned only with the developer toggle, off by default); Chrome Web Store/CRX unsupported; permission prompt live flow, `can_review`/review and pending cleanup not verified instrumentally; Ozon antibot placeholder remains a known limitation; orphan WebContent1 after a long SAF DocumentsUI session (~200 MB, separate LBSwap onResume bug, not fixed); RuStore 0.1.2 still in moderation The rest is unchanged from 0.4.2.
 * APK: `limes-0.4.3-arm64.apk`, 82,740,455 bytes (78.9 MiB), versionCode 33, versionName 0.4.3, SHA-256 `b830c1d32f431e4855e054717e8866d3c0dc2b983ec05b37d078f33ad28cd94f`; izzy `limes-0.4.3-izzy-arm64.apk`, 82,740,003 bytes (78.9 MiB), versionCode 1029, versionName 0.4.3-izzy, SHA-256 `d437a757d3bd83698603f22b86a439e051adee34b4b14d3ea90d2675859fb970`.
 
 **Limes 0.4.2** (21 December 2026, [release v0.4.2](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.2)):
@@ -455,66 +455,10 @@ A compact bugfix release on top of Limes 0.4.0: Russian TLS roots, the rendering
 
 ## Known limitations
 
-* **No DRM.** Widevine needs a licensed CDM, so Netflix and subscription Kinopoisk do not play.
-* **Password manager limitations.** The TenVault backend is only a contract stub (`BackendNotImplemented`);
-  without a secure lock screen (biometrics or PIN/pattern/password) saving is impossible; detection covers
-  top-level HTTPS documents and the first login/registration form per page, not iframes or Shadow DOM, and
-  login success is inferred from a URL change or the form disappearing; "Never for this site" is per exact
-  origin and is managed from the vault screen.
-* **Memory cost of 120 fps.** Six backing stores in the Android compositor cost +29.7 MB Graphics and
-  +27.7 MB total PSS compared with the four-store intermediate build (173.5 → 201.2 MB PSS in the
-  Compositor process); 0.3.3 shipped two stores, so 0.3.4 uses more graphics memory. Five stores were
-  tested but not shipped (mean 116.4 fps, one window with 12 consecutive skipped frames). There is no
-  user-facing switch for the backing-store count.
-* **DNS-over-HTTPS is preset-only in the UI.** Auto/DDR transport detection and CNAME resolution are not
-  included; a custom DoH host/path can only be set by editing `Settings.json`.
-* **GPU acceleration is on, with a CPU fallback.** Skia rasterizes on the GPU (Vulkan) and frames
-  are presented zero-copy through a swapchain; if Vulkan is unavailable the browser falls back to
-  the CPU path. Settings → View → Hardware acceleration (GPU compositor) switches it Off/On (restarting the
-  browser), and `gpu-compositor-off.flag` in the app's `files` directory forces the CPU path if a device
-  misbehaves. The W^X + deny-list seccomp filters installed in the `:Compositor` and in RequestServer,
-  MediaServer, AudioServer, ImageDecoder and CameraServer are a minimal mitigation, not a full allow-list
-  sandbox; if a GPU driver needs writable+executable memory, `files/sandbox-compositor-wx-off.flag` turns
-  that filter off (each service has its own `sandbox-<service>-wx-off.flag`). The ImageDecoder filter is not
-  verified on a device: that service does not start there and images are decoded inside WebContent.
-* **ICU locales are trimmed to root/en/ru.** ICU data keeps root, en and ru locale data plus the
-  en_US/en_GB/en_001/ru_RU bundles; `Intl` in other locales falls back to root/English formats (for
-  example `de` formats like `en`). Dictionary-based break data for zh/ja/khmer/burmese/lao/thai is
-  dropped; non-locale ICU data (Unicode properties, normalizers, converters, collation root, break
-  rules) is kept.
-* **120 fps is measured on the Moto G60s with `cssanim.html?n=600`.** Steady presented 119.6–120.0 fps
-  at big cores 774–820 MHz and thermal status 0; rAF callbacks run at ~112–114/s (the cadence of
-  rendering opportunities). Other pages, other devices or sustained loads may be slower — this is not
-  a general 120 Hz guarantee. Automatic split-affinity needs at least two big cores with readable
-  `cpu_capacity`, otherwise it pins nothing.
-* **APK size.** Limes 0.4.4 standard is 82,744,143 bytes (78.9 MiB), versionCode 34; izzy is 81,222,703 bytes (77.5 MiB),
-  versionCode 1030, versionName 0.4.4-izzy (separate build, updates via F-Droid). The engine jump to
-  release/2026.51 and the Rust media stack keep the APK around 80 MB.
-* **Widevine/DRM is not supported.** Netflix and the paid tier of Kinopoisk will not play. **MediaCodec
-  covers H.264/H.265/VP9 video and AAC audio**; everything else (MP3, AV1, …) goes through the FFmpeg
-  fallback. **Extensions and plugins
-  (uBO and the like) are not wired up.**
-
-* **Scriptlet coverage is 98.65%, not 100%.** 5199 of 5270 `##+js(...)` rules in the enabled lists
-  resolve to a scriptlet; the remaining 71 rules are skipped because no matching resource exists.
-* **Reader mode is heuristic.** Offered for `http(s)` pages only (not the start page); Readability may
-  mis-extract unusual layouts; the header cleanup is for `habr.com` only. Reader state is persisted for
-  non-private tabs only and is dropped when the per-tab/total session caps are exceeded; it works in
-  private tabs but is not saved there.
-* **Sandbox violation counting is off by default.** Only fatal `SIGSYS` traps are recorded
-  unconditionally; ERRNO refusals (W^X `EACCES`, deny-list `EPERM`) are counted only when
-  `files/sandbox-count.flag` is enabled (developer options toggle). Statistics are per browser session
-  and cover sandboxed processes only; the screen lives in developer options. The seccomp filters remain
-  a minimal W^X + deny-list mitigation, not a full allow-list sandbox.
-* **Ad-block lists come from their providers.** EasyList/EasyPrivacy from easylist.to, Russian,
-  Annoyances and Cookie lists from filters.adtidy.org; `ruadlist.txt` from adblockplus.org is not
-  reachable from Russia, so AdGuard Russian is used for the Russian list.
-* **Ozon antibot placeholder (known limitation).** TLS, network and rendering are fine; the Ozon challenge script loads and executes, but Ozon still answers with an incident placeholder page. This is a separate anti-bot/fingerprint task.
+* **Ozon antibot placeholder.** TLS, network and rendering are fine; the Ozon challenge script loads and executes, but Ozon still answers with an incident placeholder page. This is a separate anti-bot/fingerprint task.
 * **RuStore:** 0.1.2 is still in moderation; 0.4.4 is distributed via GitHub and tenlux.tech.
-* **Extensions:** only signed Mozilla XPI by default; unsigned install only with the developer toggle “Allow unsigned extensions (for developers)” enabled (off by default, with a warning). Chrome Web Store / CRX are not supported. Permission prompt live flow, `can_review`/review and pending cleanup were not verified instrumentally.
-* **Widevine/DRM is not supported.**
-* **Not in this release:** H.264/H.265/VP9/AAC codec work and the decoder prototype are not part of 0.4.4.
-* No Play Store listing — the app updates itself from the project site.
+* **Extensions:** only signed Mozilla XPI by default; unsigned extensions install only with the developer toggle “Allow unsigned extensions (for developers)” enabled (off by default, with a warning dialog). Chrome Web Store and CRX packages are not supported. Permission prompt live flow, `can_review`/review and pending cleanup were not verified instrumentally.
+* **Widevine/DRM is not supported.** Netflix and the paid tier of Kinopoisk will not play.
 
 ## How it is built
 

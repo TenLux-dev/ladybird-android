@@ -25,8 +25,6 @@ Release of 21 December 2026. A compact browser-polish release on top of Limes 0.
 - **RuStore:** the 0.1.2 submission is still in moderation; 0.4.4 is distributed via GitHub and tenlux.tech.
 - **Extensions are limited to signed Mozilla XPI by default.** Unsigned extensions install only when the developer toggle “Allow unsigned extensions (for developers)” is enabled (off by default; it shows a warning dialog). Chrome Web Store and CRX packages are not supported. Permission prompt live flow, `can_review` / review flow and pending cleanup were not verified instrumentally.
 - **Widevine/DRM is not supported.** Netflix and the paid tier of Kinopoisk will not play.
-- **Not in this release:** H.264/H.265/VP9/AAC codec work and the decoder prototype are not part of 0.4.4.
-- **Unchanged from 0.4.3 / 0.4.2 / 0.4.1 / 0.4.0:** MediaCodec covers H.264/H.265/VP9 video and AAC audio (everything else goes through the FFmpeg fallback); scriptlet coverage is ~98.65%; Reader mode is heuristic and persisted for non-private tabs only; sandbox violation counting is off by default; six backing stores cost +29.7 MB Graphics / +27.7 MB total PSS versus the four-store build; ICU is trimmed to root/en/ru; the ImageDecoder service still does not start on the device (its seccomp filter is compile-checked only); password manager limits, no download speed limit, failed downloads restart from scratch, pull-to-refresh uses a scroll-delta estimate, and `Temporal.Duration.round()` throws `RangeError` near a time-zone transition that skips a whole day.
 
 ## Upgrade notes
 - **Standard APK:** `limes-0.4.4-arm64.apk` — 82,744,143 bytes (78.9 MiB), versionName `0.4.4`, versionCode **34**, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`. Built-in updater.
