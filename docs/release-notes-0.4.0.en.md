@@ -49,7 +49,7 @@ The bottom sheet is gone: navigation lives in a **right-side drawer** — groups
 - Icon: dark-green squircle, cream continents in a cream ring, lime orbit (far arc behind the globe, near arc in front with a soft shadow). Colour, favicon, notification and monochrome variants per the brand book.
 - The disclaimer wording is fixed and identical everywhere (About, README, site, store card, release notes): "Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative." In the app the "Unofficial build" row sits below the Engine row, in both languages.
 - Package id `tech.tenlux.ladybird` and the signing key are **unchanged** — 0.4.0 installs over 0.3.5 with data kept. The label, icon, NTP/About, APK file name, site, GitHub and socials change; the id, key and providers do not (see Upgrade notes).
-- Name collisions, for the record: an Italian magazine "Limes" ships a Google Play app (`it.android.limes`), and "Lime browser" exists (`com.lemon.lime`) — so the store signature is always "TenLux Limes" / "Limes Browser — на движке Ladybird", never bare "Lime" or a green lime-ball icon. Our lime is the orbit, not a fruit.
+- Name collisions, for the record: an Italian magazine "Limes" ships a Google Play app (`it.android.limes`), and "Lime browser" exists (`com.lemon.lime`) — so the store signature is always "TenLux Limes" / "Limes Browser — based on the Ladybird engine", never bare "Lime" or a green lime-ball icon. Our lime is the orbit, not a fruit.
 
 ## Changed
 
