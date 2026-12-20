@@ -1,0 +1,169 @@
+From 7c8089f2841a7071397e755e3f99dce938f60076 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 03:37:33 +1000
+Subject: [PATCH 33/34] lb232: Limes UA/version and safe resume helper
+ reconcile
+
+---
+ CMakeLists.txt                                |  2 +-
+ Libraries/LibWebCommon/Loader/UserAgent.h     |  4 +-
+ .../src/main/cpp/AndroidHelperServices.cpp    | 67 ++++---------------
+ .../tenlux/ladybird/HelperServiceLauncher.kt  | 20 +++---
+ 4 files changed, 25 insertions(+), 68 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 5edf03a4b69..a1f710f26a6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -25,7 +25,7 @@ if (APPLE AND NOT CMAKE_OSX_SYSROOT)
+ endif()
+ 
+ project(ladybird
+-    VERSION 0.1.0
++    VERSION 0.4.3
+     LANGUAGES C CXX
+     DESCRIPTION "Ladybird Web Browser"
+     HOMEPAGE_URL "https://ladybird.org"
+diff --git a/Libraries/LibWebCommon/Loader/UserAgent.h b/Libraries/LibWebCommon/Loader/UserAgent.h
+index 5ffce3a3715..fc37c2f4057 100644
+--- a/Libraries/LibWebCommon/Loader/UserAgent.h
++++ b/Libraries/LibWebCommon/Loader/UserAgent.h
+@@ -62,7 +62,9 @@ namespace Web {
+ #    error Unknown OS
+ #endif
+ 
+-#define ENGINE_NAME "Ladybird"
++// lb232: product token for Limes. Keep SAD_COMPATIBILITY_HACK (Chrome/159 Mobile) intact:
++// Google AI Mode and other sites rely on that compatibility token.
++#define ENGINE_NAME "Limes"
+ 
+ // NB: Some web servers treat us very badly unless we pretend to be one of the major browsers.
+ //     This token is appended to the User-Agent string to improve compatibility.
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+index cf04aef32ee..cf5e0b116f6 100755
+--- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -71,25 +71,6 @@ static ByteString alloc_web_content_slot()
+     return ByteString {};
+ }
+ 
+-static bool is_web_content_service_name(StringView service_name)
+-{
+-    if (service_name == "WebContent"sv)
+-        return true;
+-    if (!service_name.starts_with("WebContent"sv))
+-        return false;
+-    auto suffix = service_name.substring_view(10);
+-    if (suffix.is_empty() || suffix.length() > 2)
+-        return false;
+-    for (auto ch : suffix) {
+-        if (ch < '0' || ch > '9')
+-            return false;
+-    }
+-    int number = 0;
+-    for (auto ch : suffix)
+-        number = number * 10 + (ch - '0');
+-    return number >= 1 && number <= 15;
+-}
+-
+ void notify_helper_service_exited(ByteString const& service_name, u64 bind_token)
+ {
+     auto bound_name = s_name_by_bind_token.take(bind_token);
+@@ -123,46 +104,22 @@ Optional<ByteString> helper_service_name_for_pid(pid_t synthetic_pid)
+     return {};
+ }
+ 
+-// 114: обратное отображение «имя сервиса -> тип процесса» для пересоздания хелпера после фона.
+-static Optional<WebView::ProcessType> process_type_for_service_name(ByteString const& service_name)
+-{
+-    if (is_web_content_service_name(service_name))
+-        return WebView::ProcessType::WebContent;
+-    if (service_name == "Compositor")
+-        return WebView::ProcessType::Compositor;
+-    if (service_name == "RequestServer")
+-        return WebView::ProcessType::RequestServer;
+-    if (service_name == "ImageDecoder")
+-        return WebView::ProcessType::ImageDecoder;
+-    if (service_name == "MediaServer")
+-        return WebView::ProcessType::MediaServer;
+-    if (service_name == "AudioServer")
+-        return WebView::ProcessType::AudioServer;
+-    if (service_name == "CameraServer")
+-        return WebView::ProcessType::CameraServer;
+-    return {};
+-}
+-
+-static ErrorOr<NonnullOwnPtr<IPC::Transport>> launch_helper_service(WebView::ProcessType type);
+-
+-// 114: пересоздать helper после возврата из фона (Tecno Hiber рвёт привязку). Слот занят — процесс,
+-// скорее всего, жив: не плодим второй :WebContent1. Иначе движок создаёт новый socketpair + bind.
++// 232: The old resume-rebind called launch_helper_service() directly and discarded the returned
++// Transport. That started a fresh Android service with no engine client attached: after a transient
++// WebContent slot had exited and released its name, a later resume re-created it as an orphan
++// (~200 MB RSS) that no IPC peer owned. Only Process::spawn() may create a helper, because it keeps
++// the transport and registers the synthetic PID with ProcessManager.
++//
++// A Binder connection loss does not imply the socketpair is gone; if the transport really failed,
++// the engine reports the process exit and recovers through the normal, attached launch path. Never
++// spawn an unattached replacement here. The entry point stays as a cheap diagnostic for older UI callers.
+ void rebind_helper_service(ByteString const& service_name)
+ {
+-    auto type = process_type_for_service_name(service_name);
+-    if (!type.has_value())
+-        return;
+-    if (!s_activity || !s_launcher_class || !s_bind_method) {
+-        warnln("ANDROID rebind: launcher не инициализирован");
+-        return;
+-    }
+-    if (*type == WebView::ProcessType::WebContent && service_name != "WebContent" && s_busy_web_content_slots.contains_slow(service_name)) {
+-        warnln("ANDROID rebind: слот {} занят, пересоздавать не буду", service_name);
++    if (auto active_token = s_active_bind_token_by_service_name.get(service_name); active_token.has_value()) {
++        warnln("ANDROID rebind: {} still owned by engine (bind_token={}); keeping the existing helper", service_name, *active_token);
+         return;
+     }
+-    warnln("ANDROID rebind: пересоздаю сервис {} (тип {})", service_name, (int)*type);
+-    if (auto result = launch_helper_service(*type); result.is_error())
+-        warnln("ANDROID rebind: не удалось пересоздать {}: {}", service_name, result.error());
++    warnln("ANDROID rebind: {} is no longer owned by engine; not spawning an unattached helper", service_name);
+ }
+ 
+ static char const* service_name_for_process_type(WebView::ProcessType type)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+index 9664a5d1f4e..a49af404f56 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/HelperServiceLauncher.kt
+@@ -144,11 +144,13 @@ object HelperServiceLauncher {
+     }
+ 
+     /**
+-     * 114: пересобрать привязки хелперов после возврата из фона (Tecno Hiber рвёт Binder-связь:
+-     * «Unbind failed: could not find connection», :WebContent1 умирает, вкладка белеет).
+-     * Идемпотентно: живые и подключающиеся имена пропускаются; для мёртвых — nativeRebindHelper
+-     * (движок создаёт свежий socketpair и новый ServiceConnection с валидным fd; старый выкидываем выше).
+-     * Не чаще раза в 10 секунд — защита от спама при частых onResume.
++     * lb232: reconcile stale ServiceConnections after returning from background.
++     * Live and still-connecting bindings are kept (B3b). A connection which has really gone away is
++     * dropped and its name is forgotten. We deliberately do NOT call nativeRebindHelper here:
++     * rebinding a dead engine helper from resume used to spawn an unattached Android service
++     * (orphan WebContent1 after a transient extension slot exited). A helper is only ever created by
++     * the engine's normal Process::spawn path, which also owns its transport; real process loss is
++     * recovered by the existing engine crash/reload/restart path.
+      */
+     @JvmStatic
+     fun reensureBindings(activity: LadybirdActivity) {
+@@ -161,13 +163,9 @@ object HelperServiceLauncher {
+             try {
+                 if (isAnyBound(name))
+                     continue
+-                Log.i("Ladybird", "reensureBindings: связь потеряна для " + name + ", пересобираю")
++                Log.i("Ladybird", "reensureBindings: привязка " + name + " уже неактивна — освобождаю, новый процесс не создаю")
+                 dropConnectionsFor(name, appContext)
+-                // B3b: startService здесь не нужен — nativeRebindHelper → launch_helper_service →
+-                // HelperServiceLauncher.bind делает bindService(BIND_AUTO_CREATE), который сам
+-                // поднимает процесс. Прежний startService запускал сироту, если движок отказывался
+-                // пересоздавать слот («слот WebContent1 занят» свежим законным запуском).
+-                activity.nativeRebindHelper(name)
++                boundNames.remove(name)
+             } catch (_: Throwable) {
+             }
+         }

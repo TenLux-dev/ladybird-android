@@ -4,6 +4,23 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.4.4 — 2026-12-21
+
+Русская версия: [docs/release-notes-0.4.4-ru.md](release-notes-0.4.4-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Limes 0.4.4 — a browser-polish release on top of 0.4.3: no orphan WebContent1 after a long SAF session, User-Agent `Limes/0.4.4`.
+
+- **No more orphan WebContent1 after a long SAF session.** Root cause: stale `boundName` + resume rebind spawning a helper without an IPC transport. Inactive bindings are released; only `Process::spawn` creates helpers; real-death recovery unchanged. Verified on Moto G60s: after a long SAF flow no extra WebContent1; VK/Google AI/example PASS.
+- **User-Agent `Limes/0.4.4`, Chrome/159 Mobile kept.** `ENGINE_NAME` = `Limes`, `CMakeLists.txt` project VERSION 0.4.4 → `BROWSER_VERSION`; UA carries `Limes/0.4.4` and keeps `Chrome/159.0.0.0 Mobile` (with Safari) — Google AI Mode still works.
+- All 0.4.3 extensions polish (AMO catalog card/links, unsigned developer toggle off by default, icons/descriptions from manifest), all 0.4.2 WebExtensions features (SAF install of signed Mozilla XPI, uBlock Origin 1.77.4, 16 WebContent slots, prompt routing, pending cleanup) and all 0.4.1 fixes are included.
+- Verified before release on the Moto G60s: no orphan WebContent1 after a long SAF flow; User-Agent check (`qa-ua.html`) shows `Limes/0.4.4` and `Chrome/159.0.0.0 Mobile`; VK, Google AI Mode and example.com pass. Installable over 0.4.3 with data kept.
+- Known limitations: Ozon antibot placeholder remains a known limitation (separate anti-bot/fingerprint task); RuStore 0.1.2 still in moderation; extensions only signed Mozilla XPI by default (unsigned only with the developer toggle, off by default; Chrome Web Store/CRX unsupported; permission prompt live / can_review/review / pending cleanup not verified instrumentally); Widevine/DRM unsupported; H.264/H.265/VP9/AAC codec work and the decoder prototype are not part of 0.4.4; the rest unchanged from 0.4.3.
+- APK: `limes-0.4.4-arm64.apk` — 82,744,143 bytes (78.9 MiB), versionCode 34, versionName 0.4.4, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`; izzy `limes-0.4.4-izzy-arm64.apk` — 81,222,703 bytes (77.5 MiB), versionCode 1030, versionName 0.4.4-izzy, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`; same TenLux certificate; installs over 0.4.3 with data kept.
+- Updater manifests `https://tenlux.tech/limes/latest.json` and `https://tenlux.tech/ladybird/latest.json` point to 0.4.4 (versionCode 34).
+- Public patch series: **34 patches** on upstream release/2026.51 base `6ba5e96cb7` — 0001–0009 (0.4.0 reassembled), 0010–0026 (0.4.1 stepwise), 0027–0030 (0.4.2 WebExtensions), 0031–0032 (0.4.3 extensions polish), 0033–0034 (0.4.4 browser polish: UA Limes/version, safe resume helper reconcile, release bump); `git am --keep-cr` reproduces the 0.4.4 tree at `fbfd512877f` (tree `538b523ff4ba867fa8b48ae2ad7b658dd4d5bf5b`).
+
 ## 0.4.3 — 2026-12-21
 
 Русская версия: [docs/release-notes-0.4.3-ru.md](release-notes-0.4.3-ru.md).
