@@ -12,14 +12,14 @@ an official Ladybird project and we do not speak for the Ladybird developers. Se
 and the [brand book](docs/brandbook.md).
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Latest release: **Limes 0.4.1** (20 December 2026) — [release v0.4.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.1).
-  Standard APK `limes-0.4.1-arm64.apk`: 82,682,567 bytes (78.9 MiB), versionCode 31, versionName 0.4.1, SHA-256 `c70d486fc54400ca75413737d0e1e962f0358c37837852b84091864194711f65`.
-  The izzy/F-Droid flavour: `limes-0.4.1-izzy-arm64.apk` — 81,161,119 bytes (77.4 MiB), versionCode 1027, versionName 0.4.1-izzy, SHA-256 `2190ab2e9d56287048d94e5090b1618f4c925f65eb72e7111c060da994201e35`; separate build without the built-in updater, updates via F-Droid.
+* Latest release: **Limes 0.4.2** (21 December 2026) — [release v0.4.2](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.2).
+  Standard APK `limes-0.4.2-arm64.apk`: 82,722,619 bytes (78.9 MiB), versionCode 32, versionName 0.4.2, SHA-256 `578937d867abf79bf71b9f06d67687b78eee18523adabd730092299bfff577ca`.
+  The izzy/F-Droid flavour: `limes-0.4.2-izzy-arm64.apk` — 82,722,167 bytes (78.9 MiB), versionCode 1028, versionName 0.4.2-izzy, SHA-256 `1342bdb1a852d16be725b80624e1c0cdcf0bffc425d4a905964457f8bece9a70`; separate build without the built-in updater, updates via F-Droid.
 * Product page and APK: <https://tenlux.tech/limes/> (English: <https://tenlux.tech/limes/en/>). The old
   <https://tenlux.tech/ladybird/> and <https://tenlux.tech/ladybird/en/> redirect (301) to the new pages;
   old release notes and downloads remain under `/ladybird/release-0.3.x/` and `/ladybird/download/`.
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md) and [release-notes-0.4.1.en.md](docs/release-notes-0.4.1.en.md);
-  Russian notes are separate files: [0.4.1](docs/release-notes-0.4.1-ru.md), [0.4.0](docs/release-notes-0.4.0-ru.md), [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md) and [release-notes-0.4.2.en.md](docs/release-notes-0.4.2.en.md);
+  Russian notes are separate files: [0.4.2](docs/release-notes-0.4.2-ru.md), [0.4.1](docs/release-notes-0.4.1-ru.md), [0.4.0](docs/release-notes-0.4.0-ru.md), [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause for the engine and our patches to it; the Limes name, icon, UI and site are TenLux originals — see [NOTICE](NOTICE)
 
 ## Feedback
@@ -77,6 +77,20 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   SHA-256-checked APK, installed through the system installer.
 
 ## What's new in 0.3.x
+
+**Limes 0.4.2** (21 December 2026, [release v0.4.2](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.2)):
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+A feature release on top of Limes 0.4.1: **WebExtensions arrive on Android**.
+
+* **WebExtensions on Android.** Settings → Extensions → **Install from file** (SAF) accepts a signed Mozilla `.xpi`; the install dialog shows name/version, permissions and signature; installed add-ons can be enabled, disabled, removed and the browser restarted from the Extensions screen. A real add-on is verified: **uBlock Origin 1.77.4** installs from the signed Mozilla XPI, loads its filter lists and blocks requests (script, image, subdocument) through `webRequest` / EasyList.
+* **16 WebContent slots (was 8).** Background extension pages no longer take a slot away from the visible tab; busy slots are not reused, and pending XPI files from interrupted installs are cleaned up.
+* **Prompt routing.** Extension prompts raised from pages (e.g. permission prompts) go to `ExtensionsActivity` instead of being lost or auto-accepted.
+* **Under the hood:** extension ownership predicate in LibWebView, JNI `ExtensionsBridge`, `ExtensionsActivity`, SAF install flow and prompt plumbing.
+* **All 0.4.1 fixes included:** Russian TLS (Root CA + Sub CA 2024), first-quad guard, Skia surfaces/swapchain on the frame thread, batched rounded blits flush (VK modal), OTP with Yandex Keyboard/Gboard, ALooper notifier guard, audio output-error fallback, planning reorder/tests, Yandex Market `adSystem` exception.
+* **Known limitations:** only signed Mozilla XPI (`allow_unsigned=false`, no unsigned-extension dev toggle in UI); Chrome Web Store/CRX unsupported; extension permission prompt/review not verified live; Ozon antibot placeholder remains (separate task); orphan WebContent1 after a long SAF DocumentsUI session (~200 MB, separate LBSwap onResume bug, not fixed); RuStore 0.1.2 still in moderation. The rest is unchanged from 0.4.1.
+* APK: `limes-0.4.2-arm64.apk`, 82,722,619 bytes (78.9 MiB), versionCode 32, versionName 0.4.2, SHA-256 `578937d867abf79bf71b9f06d67687b78eee18523adabd730092299bfff577ca`; izzy `limes-0.4.2-izzy-arm64.apk`, 82,722,167 bytes (78.9 MiB), versionCode 1028, versionName 0.4.2-izzy, SHA-256 `1342bdb1a852d16be725b80624e1c0cdcf0bffc425d4a905964457f8bece9a70`.
 
 **Limes 0.4.1** (20 December 2026, [release v0.4.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.1)):
 
@@ -445,8 +459,8 @@ A compact bugfix release on top of Limes 0.4.0: Russian TLS roots, the rendering
   rendering opportunities). Other pages, other devices or sustained loads may be slower — this is not
   a general 120 Hz guarantee. Automatic split-affinity needs at least two big cores with readable
   `cpu_capacity`, otherwise it pins nothing.
-* **APK size.** Limes 0.4.1 standard is 82,682,567 bytes (78.9 MiB), versionCode 31; izzy is 81,161,119 bytes (77.4 MiB),
-  versionCode 1027, versionName 0.4.1-izzy (separate build, updates via F-Droid). The engine jump to
+* **APK size.** Limes 0.4.2 standard is 82,722,619 bytes (78.9 MiB), versionCode 32; izzy is 82,722,167 bytes (78.9 MiB),
+  versionCode 1028, versionName 0.4.2-izzy (separate build, updates via F-Droid). The engine jump to
   release/2026.51 and the Rust media stack keep the APK around 80 MB.
 * **Widevine/DRM is not supported.** Netflix and the paid tier of Kinopoisk will not play. **MediaCodec
   covers H.264/H.265/VP9 video and AAC audio**; everything else (MP3, AV1, …) goes through the FFmpeg
@@ -467,6 +481,10 @@ A compact bugfix release on top of Limes 0.4.0: Russian TLS roots, the rendering
 * **Ad-block lists come from their providers.** EasyList/EasyPrivacy from easylist.to, Russian,
   Annoyances and Cookie lists from filters.adtidy.org; `ruadlist.txt` from adblockplus.org is not
   reachable from Russia, so AdGuard Russian is used for the Russian list.
+* **Only signed Mozilla XPI add-ons.** `allow_unsigned=false`; there is no developer toggle for unsigned extensions in the UI. Chrome Web Store / CRX packages are not supported. Extension permission prompt/review was not verified live.
+* **Ozon antibot placeholder (known limitation).** TLS, network and rendering are fine; the Ozon challenge script loads and executes, but Ozon still answers with an incident placeholder page. This is a separate anti-bot/fingerprint task.
+* **Orphan WebContent1 after a long SAF DocumentsUI session (~200 MB).** A separate LBSwap onResume bug, not fixed in 0.4.2.
+* **RuStore:** 0.1.2 is still in moderation; 0.4.2 is distributed via GitHub and tenlux.tech.
 * No Play Store listing — the app updates itself from the project site.
 
 ## How it is built
@@ -597,6 +615,7 @@ about ad blocking with our own scriptlets, Reader mode, Sandbox in view and the 
 The 0.3.4 figures remain the historical reference; see [CHANGELOG.md](CHANGELOG.md).
 
 0.4.1 is a bugfix release: no performance changes versus 0.4.0.
+0.4.2 is a feature release (WebExtensions on Android); no performance changes versus 0.4.1.
 
 ## Repository layout
 

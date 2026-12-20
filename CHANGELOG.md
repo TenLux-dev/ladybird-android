@@ -4,6 +4,31 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.4.2 — 2026-12-21
+
+Русская версия: [docs/release-notes-0.4.2-ru.md](release-notes-0.4.2-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Limes 0.4.2 — a feature release on top of 0.4.1: WebExtensions arrive on Android.
+
+- **Installing signed Mozilla add-ons.** Settings → Extensions → **Install from file** opens the system SAF file picker and accepts a signed Mozilla `.xpi`. The install dialog shows the add-on's name and version, the requested permissions and its signature; confirming installs the extension.
+- **Manage extensions.** The Extensions screen lists installed add-ons and lets you **enable / disable / remove** them and **restart the browser**. Extension state is kept in the profile.
+- **A real add-on works: uBlock Origin 1.77.4.** It installs from the signed Mozilla XPI, its filter lists load, and it blocks requests (script, image, subdocument) through `webRequest` / EasyList rules — verified on the device.
+- **Room for extensions: the WebContent pool grows from 8 to 16 slots.** Background extension pages no longer take a slot away from the tab you are looking at. Busy slots are not reused, and pending XPI files left over from an interrupted install are cleaned up.
+- **Extension prompts from pages are routed to the Extensions screen.** Prompts raised by a page (for example permission prompts) go to `ExtensionsActivity` instead of being lost or auto-accepted.
+- Under the hood: an extension ownership predicate in LibWebView, the JNI `ExtensionsBridge`, the native `ExtensionsActivity` side, SAF install flow and prompt plumbing.
+- **Russian TLS:** Russian Trusted Root CA and Russian Trusted Sub CA 2024 in `Base/res/certs/cacert.pem` (Sber, T-Bank, Alfa-Bank, VTB, RZD, Gosuslugi, Rosreestr, NSPK and more).
+- **Rendering:** first-quad guard (no stale-frame mosaic or noisy bands on Google AI Mode), Skia swapchain surfaces created/destroyed only on the frame thread and presentation swapchain replacement on the frame thread (no Skia SIGTRAP under IME resize, no “image shrinks / disappears after focus”), batched rounded blits flushed before rejected quad-plan runs (visible VK modal).
+- **Input:** OTP digits with Yandex Keyboard and Gboard — digits inserted as typed input, cumulative digit preedit and Backspace one digit at a time, committed prefix kept when letters and digits alternate.
+- **Stability and media:** stale ALooper notifier callbacks after unregister are ignored (no crash after VK login/redirect); audio output-error fallback in MediaServer; sticky/z-order reorder in the actual tree planning with restored planning tests.
+- **Content blocker:** Yandex Market exception for the `adSystem` scriptlet — market.yandex.ru loads completely.
+- Verified before release (by the lead and testing subagents on the Moto G60s): signed Mozilla XPI install via Settings → Extensions → Install from file, enable/disable/remove/restart, real uBlock Origin 1.77.4 blocking script/image/subdocument via webRequest/EasyList; 16 WebContent slots; prompt routing; pending XPI cleanup; all 0.4.1 fixes.
+- Known limitations: only signed Mozilla XPI add-ons (allow_unsigned=false, no dev toggle in UI); Chrome Web Store/CRX unsupported; extension permission prompt/review not verified live; Ozon antibot placeholder remains a known limitation (separate anti-bot/fingerprint task); orphan WebContent1 after a long SAF DocumentsUI session (~200 MB, separate LBSwap onResume bug, not fixed); RuStore 0.1.2 still in moderation; the rest unchanged from 0.4.1.
+- APK: `limes-0.4.2-arm64.apk` — 82,722,619 bytes (78.9 MiB), versionCode 32, versionName 0.4.2, SHA-256 `578937d867abf79bf71b9f06d67687b78eee18523adabd730092299bfff577ca`; izzy `limes-0.4.2-izzy-arm64.apk` — 82,722,167 bytes (78.9 MiB), versionCode 1028, versionName 0.4.2-izzy, SHA-256 `1342bdb1a852d16be725b80624e1c0cdcf0bffc425d4a905964457f8bece9a70`; same TenLux certificate; installs over 0.4.1 with data kept.
+- Updater manifests `https://tenlux.tech/limes/latest.json` and `https://tenlux.tech/ladybird/latest.json` point to 0.4.2 (versionCode 32).
+- Public patch series: **30 patches** on upstream release/2026.51 base `6ba5e96cb7` — 0001–0009 (0.4.0 reassembled), 0010–0026 (0.4.1 stepwise), 0027–0030 (0.4.2 WebExtensions: pilot, Phase 1, 16 slots + pending cleanup + bump, prompt routing); `git am --keep-cr` reproduces the 0.4.2 tree at `ab7375afc6d` (tree `f1a8a110dd82e506e24447da803b9e13353b3d89`).
+
 ## 0.4.1 — 2026-12-20
 
 Русская версия: [docs/release-notes-0.4.1-ru.md](release-notes-0.4.1-ru.md).

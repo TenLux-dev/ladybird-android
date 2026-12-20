@@ -1,0 +1,282 @@
+From 0902afc724b0678cda7c4c9ce955cf7d22482d5e Mon Sep 17 00:00:00 2001
+From: lb223 <lb223@local>
+Date: Mon, 21 Dec 2026 00:55:04 +1000
+Subject: [PATCH 29/30] =?UTF-8?q?lb223:=20WebExtensions=20Phase=201=20fina?=
+ =?UTF-8?q?l=20=E2=80=94=2016=20WebContent=20slots=20(no=20busy=20reuse),?=
+ =?UTF-8?q?=20pending=20XPI=20cleanup,=20version=200.4.2?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts                   |  6 +--
+ UI/Android/src/main/AndroidManifest.xml       | 41 +++++++++++++++++++
+ .../src/main/cpp/AndroidHelperServices.cpp    | 38 +++++++++++++----
+ .../tenlux/ladybird/ExtensionsActivity.kt     | 28 ++++++++++++-
+ .../tech/tenlux/ladybird/WebContentService.kt | 16 ++++++++
+ 5 files changed, 117 insertions(+), 12 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index ba6a80db551..9b99b14a18c 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 31
+-        versionName = "0.4.1"
++        versionCode = 32
++        versionName = "0.4.2"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+@@ -70,7 +70,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1027
++            versionCode = 1028
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index b7c3154c022..30c70fc45f8 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -196,6 +196,47 @@
+             android:enabled="true"
+             android:exported="false"
+             android:process=":WebContent7" />
++        <!-- lb224: пул WebContent расширен до 16 слотов (фоновые страницы расширений + транзиентный swap). -->
++        <service
++            android:name=".WebContentServiceAlt8"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent8" />
++        <service
++            android:name=".WebContentServiceAlt9"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent9" />
++        <service
++            android:name=".WebContentServiceAlt10"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent10" />
++        <service
++            android:name=".WebContentServiceAlt11"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent11" />
++        <service
++            android:name=".WebContentServiceAlt12"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent12" />
++        <service
++            android:name=".WebContentServiceAlt13"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent13" />
++        <service
++            android:name=".WebContentServiceAlt14"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent14" />
++        <service
++            android:name=".WebContentServiceAlt15"
++            android:enabled="true"
++            android:exported="false"
++            android:process=":WebContent15" />
+         <service
+             android:name=".RequestServerService"
+             android:enabled="true"
+diff --git a/UI/Android/src/main/cpp/AndroidHelperServices.cpp b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+index ae0ab38ef79..cf04aef32ee 100755
+--- a/UI/Android/src/main/cpp/AndroidHelperServices.cpp
++++ b/UI/Android/src/main/cpp/AndroidHelperServices.cpp
+@@ -55,6 +55,8 @@ static ByteString alloc_web_content_slot()
+     static constexpr char const* names[] = {
+         "WebContent", "WebContent1", "WebContent2", "WebContent3",
+         "WebContent4", "WebContent5", "WebContent6", "WebContent7",
++        "WebContent8", "WebContent9", "WebContent10", "WebContent11",
++        "WebContent12", "WebContent13", "WebContent14", "WebContent15",
+     };
+     for (auto name : names) {
+         ByteString slot { name };
+@@ -63,8 +65,29 @@ static ByteString alloc_web_content_slot()
+             return slot;
+         }
+     }
+-    // Все слоты заняты — как раньше, отдаём базовый сервис (in-process second connection).
+-    return ByteString { "WebContent" };
++    // All slots are busy: fail the launch instead of reusing a live service (which would create a
++    // second in-process connection on a running WebContent). The caller turns this into a failed
++    // process launch, and the slot is released when a slot owner exits.
++    return ByteString {};
++}
++
++static bool is_web_content_service_name(StringView service_name)
++{
++    if (service_name == "WebContent"sv)
++        return true;
++    if (!service_name.starts_with("WebContent"sv))
++        return false;
++    auto suffix = service_name.substring_view(10);
++    if (suffix.is_empty() || suffix.length() > 2)
++        return false;
++    for (auto ch : suffix) {
++        if (ch < '0' || ch > '9')
++            return false;
++    }
++    int number = 0;
++    for (auto ch : suffix)
++        number = number * 10 + (ch - '0');
++    return number >= 1 && number <= 15;
+ }
+ 
+ void notify_helper_service_exited(ByteString const& service_name, u64 bind_token)
+@@ -103,9 +126,7 @@ Optional<ByteString> helper_service_name_for_pid(pid_t synthetic_pid)
+ // 114: обратное отображение «имя сервиса -> тип процесса» для пересоздания хелпера после фона.
+ static Optional<WebView::ProcessType> process_type_for_service_name(ByteString const& service_name)
+ {
+-    if (service_name == "WebContent" || service_name == "WebContent1" || service_name == "WebContent2"
+-        || service_name == "WebContent3" || service_name == "WebContent4" || service_name == "WebContent5"
+-        || service_name == "WebContent6" || service_name == "WebContent7")
++    if (is_web_content_service_name(service_name))
+         return WebView::ProcessType::WebContent;
+     if (service_name == "Compositor")
+         return WebView::ProcessType::Compositor;
+@@ -148,9 +169,12 @@ static char const* service_name_for_process_type(WebView::ProcessType type)
+ {
+     switch (type) {
+     case WebView::ProcessType::WebContent: {
+-        // 0.2.7: свободный слот из пула WebContent/WebContent1..7 (отдельные OS-процессы для per-origin swap).
++        // 0.2.7: свободный слот из пула WebContent/WebContent1..15 (отдельные OS-процессы для per-origin swap
++        // и фоновых страниц расширений; у расширения при загрузке может быть короткий транзиентный процесс).
+         static thread_local ByteString s_last_allocated_web_content_slot;
+         s_last_allocated_web_content_slot = alloc_web_content_slot();
++        if (s_last_allocated_web_content_slot.is_empty())
++            return nullptr;
+         return s_last_allocated_web_content_slot.characters();
+     }
+     case WebView::ProcessType::RequestServer:
+@@ -177,7 +201,7 @@ static ErrorOr<NonnullOwnPtr<IPC::Transport>> launch_helper_service(WebView::Pro
+ 
+     auto const* service_name = service_name_for_process_type(type);
+     if (!service_name)
+-        return Error::from_string_literal("Android: этот сервис пока не поддерживается");
++        return Error::from_string_literal("Android: нет свободного слота WebContent или сервис не поддерживается");
+ 
+     auto socket_fds_holder = TRY(Core::System::socketpair(AF_LOCAL, SOCK_STREAM, 0));
+     int socket_fds[2] = { socket_fds_holder[0].release(), socket_fds_holder[1].release() };
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+index a808761b7e4..2ee62e12997 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+@@ -113,13 +113,28 @@ class ExtensionsActivity : Activity() {
+     }
+ 
+     override fun onDestroy() {
++        if (installPromptRequestId != -1L) {
++            ExtensionsBridge.answerInstall(installPromptRequestId, false)
++            installPromptRequestId = -1
++        }
++        if (permissionPromptRequestId != -1L) {
++            ExtensionsBridge.answerPermission(permissionPromptRequestId, false)
++            permissionPromptRequestId = -1
++        }
+         installDialog?.dismiss()
+         permissionDialog?.dismiss()
+         installDialog = null
+         permissionDialog = null
++        cleanupPendingFiles()
+         super.onDestroy()
+     }
+ 
++    /** Copies of picked XPI files are only needed until the engine has answered/installed. */
++    private fun cleanupPendingFiles() {
++        val dir = File(filesDir, "extensions-pending")
++        dir.listFiles()?.forEach { runCatching { it.delete() } }
++    }
++
+     private fun dp(value: Int): Int = TypedValue.applyDimension(
+         TypedValue.COMPLEX_UNIT_DIP,
+         value.toFloat(),
+@@ -320,6 +335,7 @@ class ExtensionsActivity : Activity() {
+     private fun copyXpiAndInstall(uri: Uri) {
+         val dir = File(filesDir, "extensions-pending")
+         dir.mkdirs()
++        dir.listFiles()?.forEach { runCatching { it.delete() } }
+         val target = File(dir, "pending-${System.currentTimeMillis()}.xpi")
+         Thread({
+             val copied = runCatching {
+@@ -335,8 +351,10 @@ class ExtensionsActivity : Activity() {
+                 }
+                 android.util.Log.i("LadybirdExt", "install ${target.absolutePath} ($copied bytes)")
+                 val started = ExtensionsBridge.install(target.absolutePath)
+-                if (!started)
++                if (!started) {
+                     Toast.makeText(this, getString(R.string.extensions_install_failed), Toast.LENGTH_SHORT).show()
++                    cleanupPendingFiles()
++                }
+             }
+         }, "extensions-copy").start()
+     }
+@@ -344,7 +362,10 @@ class ExtensionsActivity : Activity() {
+     private fun handleEvent(type: String, requestId: Long, payload: String) {
+         when (type) {
+             "changed" -> refreshList()
+-            "notice" -> showNotice(payload)
++            "notice" -> {
++                cleanupPendingFiles()
++                showNotice(payload)
++            }
+             "install_prompt" -> showInstallPrompt(JSONObject(payload), requestId)
+             "permission_prompt" -> showPermissionPrompt(JSONObject(payload), requestId)
+             "permission_prompt_closed" -> {
+@@ -401,16 +422,19 @@ class ExtensionsActivity : Activity() {
+             .setPositiveButton(R.string.extensions_install_button) { _, _ ->
+                 installPromptRequestId = -1
+                 ExtensionsBridge.answerInstall(requestId, true)
++                cleanupPendingFiles()
+                 refreshList()
+             }
+             .setNegativeButton(R.string.action_cancel) { _, _ ->
+                 installPromptRequestId = -1
+                 ExtensionsBridge.answerInstall(requestId, false)
++                cleanupPendingFiles()
+             }
+         builder.setOnCancelListener {
+             if (installPromptRequestId == requestId) {
+                 installPromptRequestId = -1
+                 ExtensionsBridge.answerInstall(requestId, false)
++                cleanupPendingFiles()
+             }
+         }
+         installDialog = builder.show()
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
+index c8530763aa3..e3e659f01a4 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebContentService.kt
+@@ -76,3 +76,19 @@ class WebContentServiceAlt5 : WebContentService()
+ class WebContentServiceAlt6 : WebContentService()
+ 
+ class WebContentServiceAlt7 : WebContentService()
++
++class WebContentServiceAlt8 : WebContentService()
++
++class WebContentServiceAlt9 : WebContentService()
++
++class WebContentServiceAlt10 : WebContentService()
++
++class WebContentServiceAlt11 : WebContentService()
++
++class WebContentServiceAlt12 : WebContentService()
++
++class WebContentServiceAlt13 : WebContentService()
++
++class WebContentServiceAlt14 : WebContentService()
++
++class WebContentServiceAlt15 : WebContentService()

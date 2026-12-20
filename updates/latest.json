@@ -1,32 +1,36 @@
 {
-  "version": "0.4.1",
-  "versionCode": 31,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.4.1/limes-0.4.1-arm64.apk",
-  "sha256": "c70d486fc54400ca75413737d0e1e962f0358c37837852b84091864194711f65",
-  "notes": "Limes 0.4.1: исправления — российский TLS (Russian Trusted Root CA + Sub CA 2024), глитчи рендера, видимая VK-модалка, ввод OTP с Yandex Keyboard/Gboard, защита от устаревшего ALooper notifier, fallback при ошибке аудиовыхода. Неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.4.1/changelog.json",
+  "version": "0.4.2",
+  "versionCode": 32,
+  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.4.2/limes-0.4.2-arm64.apk",
+  "sha256": "578937d867abf79bf71b9f06d67687b78eee18523adabd730092299bfff577ca",
+  "notes": "Limes 0.4.2: WebExtensions на Android — установка подписанных Mozilla XPI из файла, uBlock Origin 1.77.4 проверен, пул WebContent 8→16, маршрутизация prompt'ов, чистка pending XPI; все фиксы 0.4.1. Неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.",
+  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.4.2/changelog.json",
   "changelog": {
     "ru": [
-      "В `Base/res/certs/cacert.pem` добавлены **Russian Trusted Root CA** и **Russian Trusted Sub CA 2024**. Исправляет ошибки сертификатов на Сбере, Т-Банке, Альфа-Банке, ВТБ, РЖД, Госуслугах, Росреестре, НСПК и других российских сайтах (из 128 проверенных hostname теперь проходят 21).",
-      "**Guard первого quad.** Композитор больше не отбрасывает первый quad, перекрывающий store (вместо постоянной очистки quad-plan store). Исправляет мозаику старых кадров и шумные полосы фона на Google AI Mode и похожих страницах.",
-      "**Skia-поверхности только на кадровом потоке.** Skia-swapchain-поверхности создаются и уничтожаются только на кадровом потоке, и presentation-swapchain заменяется на кадровом потоке. Исправляет Skia `SIGTRAP` при resize под IME и глитч «картинка сжимается / пропадает после фокуса».",
-      "**Сброс батча скруглённых блитов перед rejected runs.** Очередь rounded-rect блитов сбрасывается перед повтором rejected quad-plan runs; исправляет невидимую модалку VK («Sign in without password or code»).",
-      "Цифры с Yandex Keyboard и Gboard больше не теряются и не дублируются в полях одноразовых кодов: обычные цифровые коммиты вставляются как напечатанный ввод, обрабатывается накопительный digit-preedit Yandex Keyboard, отмена preedit по Backspace удаляет по одной цифре, а зафиксированный префикс сохраняется, когда Yandex составляет буквы. Исправляет ввод OTP в VK ID (цифры не теряются, Backspace по одной цифре, нет дублей при чередовании букв и цифр).",
-      "**Защита от устаревшего ALooper notifier.** Устаревший callback notifier'а после unregister игнорируется; браузер больше не падает после логина/редиректа VK.",
-      "**Fallback при ошибке аудиовыхода.** MediaServer теперь переходит к следующему аудиодекодеру после ошибки вывода, а debug fault injection покрывает `write_next_block`. Ограничение 0.4.0 «audio output-error fallback не добавлен» снято; MP3, AV1 и остальное по-прежнему идут через FFmpeg fallback.",
-      "**Тесты планирования.** Sticky/z-order reorder перенесён в актуальное tree planning, восстановлены тесты планирования (пять planning-тестов и runtime planning-тест); `SystemFFmpegAndroid` задокументирован как намеренная заглушка API без изменения поведения.",
-      "Исправлено исключение content blocker для скриплета `adSystem` на market.yandex.ru — страница загружается полностью."
+      "**Установка подписанных Mozilla-дополнений.** Настройки → Расширения → **«Установить из файла»** открывает системный SAF-пикер и принимает подписанный Mozilla `.xpi`. Диалог установки показывает имя и версию дополнения, запрашиваемые права и подпись; после подтверждения расширение устанавливается.",
+      "**Управление расширениями.** Экран «Расширения» показывает установленные дополнения и позволяет **включить / выключить / удалить** их и **перезапустить браузер**. Состояние расширений хранится в профиле.",
+      "**Реальное дополнение работает: uBlock Origin 1.77.4.** Оно ставится из подписанного Mozilla XPI, его списки фильтров загружаются, и оно блокирует запросы (script, image, subdocument) через `webRequest` / правила EasyList — проверено на устройстве.",
+      "**Места для расширений: пул WebContent растёт с 8 до 16 слотов.** Фоновые страницы расширений больше не отбирают слот у вкладки, которую вы смотрите. Занятые слоты не переиспользуются, а pending XPI-файлы, оставшиеся от прерванной установки, вычищаются.",
+      "**Prompt'ы расширений со страниц идут на экран расширений.** Prompt'ы, поднятые страницей (например, запросы разрешений), уходят в `ExtensionsActivity` вместо того, чтобы потеряться или быть авто-принятыми.",
+      "Внутри: predicate владения расширением в LibWebView, JNI-мост `ExtensionsBridge`, нативная сторона `ExtensionsActivity`, SAF-поток установки и проводка prompt'ов.",
+      "**Российский TLS:** Russian Trusted Root CA и Russian Trusted Sub CA 2024 в `Base/res/certs/cacert.pem` (Сбер, Т-Банк, Альфа-Банк, ВТБ, РЖД, Госуслуги, Росреестр, НСПК и другие).",
+      "**Рендер:** guard первого quad (нет мозаики старых кадров и шумных полос на Google AI Mode), Skia-swapchain-поверхности создаются/уничтожаются только на кадровом потоке и presentation-swapchain заменяется на кадровом потоке (нет Skia SIGTRAP при resize под IME и «картинка сжимается/пропадает после фокуса»), очередь rounded-блитов сбрасывается перед rejected quad-plan runs (видимая VK-модалка).",
+      "**Ввод:** цифры OTP с Yandex Keyboard и Gboard — цифры вставляются как напечатанный ввод, накопительный digit-preedit и Backspace по одной цифре, зафиксированный префикс сохраняется при чередовании букв и цифр.",
+      "**Стабильность и медиа:** устаревшие callback'и ALooper notifier после unregister игнорируются (нет падения после логина/редиректа VK); fallback при ошибке аудиовыхода в MediaServer; sticky/z-order reorder в актуальном tree planning с восстановленными тестами планирования.",
+      "**Content blocker:** исключение для Яндекс Маркета по скриплету `adSystem` — market.yandex.ru загружается полностью."
     ],
     "en": [
-      "`Base/res/certs/cacert.pem` now includes the **Russian Trusted Root CA** and the **Russian Trusted Sub CA 2024**. This fixes certificate errors on Sber, T-Bank, Alfa-Bank, VTB, RZD, Gosuslugi, Rosreestr, NSPK and other Russian sites (21 of 128 checked hostnames now validate).",
-      "**First quad guard.** The compositor no longer culls the first quad that covers the store (instead of always clearing the quad-plan store). This fixes the mosaic of stale frames and noisy background bands on Google AI Mode and similar pages.",
-      "**Skia surfaces only on the frame thread.** Skia swapchain surfaces are created and destroyed only on the frame thread, and the presentation swapchain is retired and replaced on the frame thread. This fixes the Skia `SIGTRAP` when resizing under the IME and the “image shrinks / disappears after focus” glitch.",
-      "**Flush batched rounded blits before rejected runs.** Queued rounded-rect blits are flushed before replaying rejected quad-plan runs; this fixes the invisible VK modal (“Sign in without password or code”).",
-      "Digits from Yandex Keyboard and Gboard are no longer lost or duplicated in one-time-code fields: plain digit commits are inserted as typed key input, the cumulative digit preedit from Yandex Keyboard is handled, preedit cancellation on Backspace removes one digit at a time, and the committed digit prefix is kept when Yandex composes letters. Fixes VK ID OTP entry (digits not lost, one Backspace per digit, no duplicates when alternating letters and digits).",
-      "**Stale ALooper notifier guard.** A stale notifier callback after unregister is ignored; the browser no longer crashes after VK login/redirect.",
-      "**Audio output-error fallback.** MediaServer now falls back to the next audio decoder after output errors, and debug fault injection covers `write_next_block`. The 0.4.0 limitation that the audio output-error fallback was not added is lifted; MP3, AV1 and the rest still go through the FFmpeg fallback.",
-      "**Planning tests.** The sticky/z-order reorder is ported into the actual tree planning, with the planning tests restored (five planning tests plus a runtime planning test); `SystemFFmpegAndroid` is documented as an intentional API stub with no behavioural change.",
-      "Fixed the content-blocker exception for the `adSystem` scriptlet on market.yandex.ru: the page now loads completely."
+      "**Installing signed Mozilla add-ons.** Settings → Extensions → **Install from file** opens the system SAF file picker and accepts a signed Mozilla `.xpi`. The install dialog shows the add-on's name and version, the requested permissions and its signature; confirming installs the extension.",
+      "**Manage extensions.** The Extensions screen lists installed add-ons and lets you **enable / disable / remove** them and **restart the browser**. Extension state is kept in the profile.",
+      "**A real add-on works: uBlock Origin 1.77.4.** It installs from the signed Mozilla XPI, its filter lists load, and it blocks requests (script, image, subdocument) through `webRequest` / EasyList rules — verified on the device.",
+      "**Room for extensions: the WebContent pool grows from 8 to 16 slots.** Background extension pages no longer take a slot away from the tab you are looking at. Busy slots are not reused, and pending XPI files left over from an interrupted install are cleaned up.",
+      "**Extension prompts from pages are routed to the Extensions screen.** Prompts raised by a page (for example permission prompts) go to `ExtensionsActivity` instead of being lost or auto-accepted.",
+      "Under the hood: an extension ownership predicate in LibWebView, the JNI `ExtensionsBridge`, the native `ExtensionsActivity` side, SAF install flow and prompt plumbing.",
+      "**Russian TLS:** Russian Trusted Root CA and Russian Trusted Sub CA 2024 in `Base/res/certs/cacert.pem` (Sber, T-Bank, Alfa-Bank, VTB, RZD, Gosuslugi, Rosreestr, NSPK and more).",
+      "**Rendering:** first-quad guard (no stale-frame mosaic or noisy bands on Google AI Mode), Skia swapchain surfaces created/destroyed only on the frame thread and presentation swapchain replacement on the frame thread (no Skia SIGTRAP under IME resize, no “image shrinks / disappears after focus”), batched rounded blits flushed before rejected quad-plan runs (visible VK modal).",
+      "**Input:** OTP digits with Yandex Keyboard and Gboard — digits inserted as typed input, cumulative digit preedit and Backspace one digit at a time, committed prefix kept when letters and digits alternate.",
+      "**Stability and media:** stale ALooper notifier callbacks after unregister are ignored (no crash after VK login/redirect); audio output-error fallback in MediaServer; sticky/z-order reorder in the actual tree planning with restored planning tests.",
+      "**Content blocker:** Yandex Market exception for the `adSystem` scriptlet — market.yandex.ru loads completely."
     ]
   }
 }
