@@ -1,0 +1,109 @@
+From 025e73426ffa6e1c2644e521378988a2c8f4b87b Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 21:02:04 +1000
+Subject: [PATCH 23/26] MediaCodec: Extend debug fault injection to audio
+ write_next_block
+
+---
+ .../Rust/src/mediacodec/audio_decoder.rs      |  6 +++++
+ .../Rust/src/mediacodec/fault_injection.rs    | 22 ++++++++++++++++---
+ 2 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs
+index 2d98f14bb96..98f14134daf 100644
+--- a/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/audio_decoder.rs
+@@ -493,6 +493,12 @@ impl AudioDecoder for MediaCodecAudioDecoder {
+     }
+ 
+     fn write_next_block(&mut self, block: &mut AudioBlock) -> DecoderErrorOr<()> {
++        if consume_fault(FaultInjectionPoint::AudioWriteNextBlock, self.codec_id) {
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Unknown,
++                "Injected MediaCodec audio output failure (debug fault injection)",
++            ));
++        }
+         if self.end_of_stream_pending {
+             self.queue_end_of_stream()?;
+         }
+diff --git a/Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs b/Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs
+index 5eeaa120678..2ae7f3d5ff4 100755
+--- a/Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs
++++ b/Libraries/LibMediaCodecs/Rust/src/mediacodec/fault_injection.rs
+@@ -12,7 +12,8 @@
+ //!
+ //!     /storage/emulated/0/Android/data/tech.tenlux.ladybird/files/mediacodec-fault-injection.flag
+ //!
+-//! The line selects the failure point: `video-receive`, `video-output` or `audio-receive`. The selected point fails
++//! The line selects the failure point: `video-receive`, `video-output`, `audio-receive` or `audio-output`. The selected
++//! point fails
+ //! once per process with `DecoderErrorCategory::Unknown`, for H.264 video or AAC audio. Release builds and builds
+ //! for other platforms compile the injection out and never fail.
+ 
+@@ -23,6 +24,7 @@ pub enum FaultInjectionPoint {
+     VideoReceiveCodedData,
+     VideoTakeNextOutput,
+     AudioReceiveCodedData,
++    AudioWriteNextBlock,
+ }
+ 
+ #[cfg(all(target_os = "android", debug_assertions))]
+@@ -32,6 +34,7 @@ impl FaultInjectionPoint {
+             Self::VideoReceiveCodedData => 0,
+             Self::VideoTakeNextOutput => 1,
+             Self::AudioReceiveCodedData => 2,
++            Self::AudioWriteNextBlock => 3,
+         }
+     }
+ }
+@@ -43,6 +46,7 @@ pub fn parse_fault_injection_point(contents: &str) -> Option<FaultInjectionPoint
+             "video-receive" => return Some(FaultInjectionPoint::VideoReceiveCodedData),
+             "video-output" => return Some(FaultInjectionPoint::VideoTakeNextOutput),
+             "audio-receive" => return Some(FaultInjectionPoint::AudioReceiveCodedData),
++            "audio-output" => return Some(FaultInjectionPoint::AudioWriteNextBlock),
+             _ => {}
+         }
+     }
+@@ -68,7 +72,12 @@ mod enabled {
+     }
+ 
+     pub fn consume_fault(point: FaultInjectionPoint, codec_id: CodecID) -> bool {
+-        static FIRED: [AtomicBool; 3] = [AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false)];
++        static FIRED: [AtomicBool; 4] = [
++            AtomicBool::new(false),
++            AtomicBool::new(false),
++            AtomicBool::new(false),
++            AtomicBool::new(false),
++        ];
+         if configured_point() != Some(point) {
+             return false;
+         }
+@@ -77,7 +86,9 @@ mod enabled {
+             FaultInjectionPoint::VideoReceiveCodedData | FaultInjectionPoint::VideoTakeNextOutput => {
+                 codec_id == CodecID::H264
+             }
+-            FaultInjectionPoint::AudioReceiveCodedData => codec_id == CodecID::AAC,
++            FaultInjectionPoint::AudioReceiveCodedData | FaultInjectionPoint::AudioWriteNextBlock => {
++                codec_id == CodecID::AAC
++            }
+         };
+         if !codec_matches || FIRED[point.index()].swap(true, Ordering::SeqCst) {
+             return false;
+@@ -123,6 +134,10 @@ mod tests {
+             parse_fault_injection_point("audio-receive\nvideo-receive\n"),
+             Some(FaultInjectionPoint::AudioReceiveCodedData)
+         );
++        assert_eq!(
++            parse_fault_injection_point("audio-output"),
++            Some(FaultInjectionPoint::AudioWriteNextBlock)
++        );
+     }
+ 
+     #[test]
+@@ -133,5 +148,6 @@ mod tests {
+         ));
+         assert!(!consume_fault(FaultInjectionPoint::VideoTakeNextOutput, CodecID::H264));
+         assert!(!consume_fault(FaultInjectionPoint::AudioReceiveCodedData, CodecID::AAC));
++        assert!(!consume_fault(FaultInjectionPoint::AudioWriteNextBlock, CodecID::AAC));
+     }
+ }

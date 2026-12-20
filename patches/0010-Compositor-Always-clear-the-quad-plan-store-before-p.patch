@@ -1,0 +1,28 @@
+From 47e1cd7e2ddac357fe8c94d7e57e70dfc4ae595c Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 18:04:54 +1000
+Subject: [PATCH 10/26] Compositor: Always clear the quad-plan store before
+ painting
+
+---
+ Services/Compositor/Rust/src/presenting/layers.rs | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index 365468c6747..56a5426551d 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -2325,9 +2325,10 @@ impl ContextPresenting {
+             && ((quads[0].color >> 24) & 0xff) == 0xff
+             && quad_rect_in_frame(&world, quads[0].spatial, quads[0].rect).contains_rect(raster_rect);
+         self.quad_plan_store_fully_covered = first_quad_covers_store;
+-        if !self.quad_plan_store_fully_covered {
+-            raster.clear(&store, frame.surface_clear_color());
+-        }
++        // LB212: always clear before drawing the plan. Skipping the clear when the first quad looks like an opaque
++        // full-store fill left pixels from earlier frames on screen when the fill/culling did not actually cover
++        // them (real pages: Google AI Mode after a scroll showed an accumulated mosaic of old frames).
++        raster.clear(&store, frame.surface_clear_color());
+         let draw_start = std::time::Instant::now();
+         let mut painted: Vec<IntRect> = Vec::with_capacity(quads.len());
+         let storage = frame.display_list.storage();

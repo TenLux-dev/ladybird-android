@@ -1,0 +1,124 @@
+From 31310b3eb81a65a675fcec20f72c1a0b0c544e60 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 18:31:07 +1000
+Subject: [PATCH 14/26] Compositor: Create and destroy Skia swapchain surfaces
+ only on the frame thread
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 41 ++++++++++---------
+ .../Compositor/AndroidHardwareBufferSurface.h |  3 ++
+ UI/Android/src/main/cpp/CompositorService.cpp |  6 +--
+ 3 files changed, 27 insertions(+), 23 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 4d235049528..499a9646906 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -897,27 +897,15 @@ ErrorOr<NonnullOwnPtr<SwapchainSurface>> SwapchainSurface::create(Swapchain& swa
+     surface->m_swapchain = &swapchain;
+     surface->m_backend = move(backend);
+ 
+-    // Создаём поверхности для всех изображений заранее: обёртка должна жить, пока живо изображение.
++    // LB212: do NOT wrap Skia surfaces here. create() is called from the JNI/UI thread while the
++    // compositor service thread may be drawing with the same GrDirectContext; creating or destroying
++    // SkSurfaces (GrRenderTarget resources) on another thread corrupted Ganesh's GrResourceCache
++    // (SIGTRAP in removeResource / refAndMakeResourceMRU when the keyboard resized the window).
++    // SkSurfaces are wrapped lazily by Swapchain::surface_for_current_image() on the frame thread
++    // in SwapchainSurface::begin_frame(). Old swapchains are retired (not destroyed) here too and
++    // are drained only on the frame thread in with_shared_swapchain_surface().
+     auto extent = swapchain.extent();
+-    for (size_t index = 0; index < swapchain.images().size(); ++index) {
+-        GrVkImageInfo image_info {};
+-        image_info.fImage = swapchain.images()[index];
+-        image_info.fImageTiling = VK_IMAGE_TILING_OPTIMAL;
+-        image_info.fImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+-        image_info.fFormat = swapchain.format();
+-        image_info.fImageUsageFlags = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+-        image_info.fSampleCount = 1;
+-        image_info.fLevelCount = 1;
+-        image_info.fCurrentQueueFamily = VK_QUEUE_FAMILY_IGNORED;
+-        image_info.fSharingMode = VK_SHARING_MODE_EXCLUSIVE;
+-
+-        auto render_target = GrBackendRenderTargets::MakeVk(static_cast<int>(extent.width), static_cast<int>(extent.height), image_info);
+-        auto sk_surface = SkSurfaces::WrapBackendRenderTarget(surface->m_backend->sk_context(), render_target, kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, nullptr, nullptr);
+-        if (!sk_surface)
+-            return Error::from_string_literal("SWAPCHAIN-SURFACE: Skia не обернула изображение");
+-        surface->m_swapchain->register_image_surface(index, sk_surface);
+-    }
+-    warnln("SWAPCHAIN-SURFACE: поверхности готовы {}x{}", extent.width, extent.height);
++    warnln("SWAPCHAIN-SURFACE: поверхности будут созданы лениво на кадровом потоке {}x{}", extent.width, extent.height);
+     return surface;
+ }
+ 
+@@ -1102,6 +1090,16 @@ namespace {
+ OwnPtr<SwapchainSurface> s_shared_swapchain_surface;
+ // Замок общей поверхности: под ним и презентация кадра, и замена/уничтожение поверхности.
+ std::mutex s_shared_swapchain_surface_mutex;
++// LB212: swapchains, replaced on the JNI thread, kept alive until the frame thread can safely drop
++// their Skia wrappers. Guarded by s_shared_swapchain_surface_mutex.
++Vector<OwnPtr<Swapchain>> s_retired_swapchains;
++}
++
++void retire_swapchain(OwnPtr<Swapchain> swapchain)
++{
++    std::lock_guard lock { s_shared_swapchain_surface_mutex };
++    if (swapchain)
++        s_retired_swapchains.append(move(swapchain));
+ }
+ 
+ void set_shared_swapchain_surface(OwnPtr<SwapchainSurface> surface)
+@@ -1117,6 +1115,9 @@ void set_shared_swapchain_surface(OwnPtr<SwapchainSurface> surface)
+ bool with_shared_swapchain_surface(Function<bool(SwapchainSurface&)> const& job)
+ {
+     std::lock_guard lock { s_shared_swapchain_surface_mutex };
++    // LB212: destroying retired swapchains drops their SkSurfaces/GrRenderTarget resources. That may only
++    // happen on the frame thread which owns the GrDirectContext and only while the shared-surface lock is held.
++    s_retired_swapchains.clear();
+     if (!s_shared_swapchain_surface)
+         return false;
+     return job(*s_shared_swapchain_surface);
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index 502adbdcade..79d79d1ac97 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -221,6 +221,9 @@ private:
+     SkSurface* m_current_surface { nullptr };
+ };
+ 
++// LB212: keep an old swapchain alive until the frame thread can safely destroy its Skia wrappers.
++void retire_swapchain(OwnPtr<Swapchain>);
++
+ // Общая поверхность презентации: её создаёт JNI, когда UI передал Surface.
+ void set_shared_swapchain_surface(OwnPtr<SwapchainSurface>);
+ SwapchainSurface* shared_swapchain_surface();
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index 4ffb2487988..b58493a04e5 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -115,7 +115,7 @@ Java_tech_tenlux_ladybird_CompositorService_nativeClearPresentSurface(JNIEnv*, j
+         ANativeWindow_release(s_present_window);
+         s_present_window = nullptr;
+     }
+-    s_swapchain = nullptr;
++    AndroidVulkan::retire_swapchain(move(s_swapchain));
+     warnln("SWAPCHAIN: презентация остановлена, Surface освобождён");
+ }
+ 
+@@ -123,7 +123,7 @@ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_CompositorService_nativeShutdown(JNIEnv*, jobject)
+ {
+     AndroidVulkan::set_shared_swapchain_surface(nullptr);
+-    s_swapchain = nullptr;
++    AndroidVulkan::retire_swapchain(move(s_swapchain));
+     if (s_present_window) {
+         ANativeWindow_release(s_present_window);
+         s_present_window = nullptr;
+@@ -146,7 +146,7 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+         ANativeWindow_release(s_present_window);
+         s_present_window = nullptr;
+     }
+-    s_swapchain = nullptr;
++    AndroidVulkan::retire_swapchain(move(s_swapchain));
+     if (!surface) {
+         warnln("SWAPCHAIN: Surface сброшен");
+         return JNI_FALSE;

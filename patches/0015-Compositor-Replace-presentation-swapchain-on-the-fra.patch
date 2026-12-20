@@ -1,0 +1,273 @@
+From 83fd30cbe1489981d7be7c6280b4b571e61032b8 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 18:54:53 +1000
+Subject: [PATCH 15/26] Compositor: Replace presentation swapchain on the frame
+ thread
+
+---
+ .../AndroidHardwareBufferSurface.cpp          | 94 ++++++++++++++++---
+ .../Compositor/AndroidHardwareBufferSurface.h | 13 ++-
+ Services/Compositor/PaintingSurface.cpp       |  2 +-
+ UI/Android/src/main/cpp/CompositorService.cpp | 44 +++------
+ 4 files changed, 104 insertions(+), 49 deletions(-)
+
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.cpp b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+index 499a9646906..4d9910c7a17 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.cpp
++++ b/Services/Compositor/AndroidHardwareBufferSurface.cpp
+@@ -1090,34 +1090,102 @@ namespace {
+ OwnPtr<SwapchainSurface> s_shared_swapchain_surface;
+ // Замок общей поверхности: под ним и презентация кадра, и замена/уничтожение поверхности.
+ std::mutex s_shared_swapchain_surface_mutex;
+-// LB212: swapchains, replaced on the JNI thread, kept alive until the frame thread can safely drop
+-// their Skia wrappers. Guarded by s_shared_swapchain_surface_mutex.
+-Vector<OwnPtr<Swapchain>> s_retired_swapchains;
++// LB213: swapchain and both its Vulkan/Surface connection and Skia wrappers belong to the frame thread.
++// JNI only queues the new ANativeWindow; replacement is applied under the shared-surface lock.
++OwnPtr<Swapchain> s_active_swapchain;
++ANativeWindow* s_active_swapchain_window { nullptr };
++ANativeWindow* s_pending_swapchain_window { nullptr };
++bool s_has_pending_swapchain_request { false };
++
++void release_swapchain_window(ANativeWindow*& window)
++{
++    if (window) {
++        ANativeWindow_release(window);
++        window = nullptr;
++    }
++}
++
++void apply_pending_swapchain_request_locked()
++{
++    if (!s_has_pending_swapchain_request)
++        return;
++    s_has_pending_swapchain_request = false;
++
++    // Уничтожаем старый swapchain ДО создания нового на том же ANativeWindow: иначе
++    // native_window_api_connect возвращает EINVAL (already connected), и после resize нет кадров.
++    // Всё это происходит на кадровом потоке: Ganesh GrDirectContext не потокобезопасен.
++    if (s_shared_swapchain_surface)
++        s_shared_swapchain_surface->quiesce();
++    s_shared_swapchain_surface = nullptr;
++    s_active_swapchain = nullptr;
++    release_swapchain_window(s_active_swapchain_window);
++
++    auto* window = s_pending_swapchain_window;
++    s_pending_swapchain_window = nullptr;
++    if (!window) {
++        warnln("SWAPCHAIN: презентация остановлена, Surface освобождён");
++        return;
++    }
++
++    auto* device = shared_device();
++    if (!device) {
++        warnln("SWAPCHAIN: общего Vulkan-устройства нет");
++        release_swapchain_window(window);
++        return;
++    }
++    auto swapchain = Swapchain::create(*device, window);
++    if (swapchain.is_error()) {
++        warnln("SWAPCHAIN: создать swapchain не удалось");
++        release_swapchain_window(window);
++        return;
++    }
++    auto backend = device->create_skia_backend();
++    auto swapchain_surface = SwapchainSurface::create(*swapchain.value(), backend);
++    if (swapchain_surface.is_error()) {
++        warnln("SWAPCHAIN: поверхность не создалась");
++        release_swapchain_window(window);
++        return;
++    }
++    s_active_swapchain = swapchain.release_value();
++    s_active_swapchain_window = window;
++    s_shared_swapchain_surface = swapchain_surface.release_value();
++    warnln("SWAPCHAIN: презентация включена, композитор блитит кадры в Surface");
++}
++}
++
++void request_swapchain_surface(ANativeWindow* window)
++{
++    std::lock_guard lock { s_shared_swapchain_surface_mutex };
++    if (s_pending_swapchain_window)
++        ANativeWindow_release(s_pending_swapchain_window);
++    s_pending_swapchain_window = window;
++    s_has_pending_swapchain_request = true;
+ }
+ 
+-void retire_swapchain(OwnPtr<Swapchain> swapchain)
++bool has_pending_swapchain_surface()
+ {
+     std::lock_guard lock { s_shared_swapchain_surface_mutex };
+-    if (swapchain)
+-        s_retired_swapchains.append(move(swapchain));
++    return s_has_pending_swapchain_request;
+ }
+ 
+-void set_shared_swapchain_surface(OwnPtr<SwapchainSurface> surface)
++void shutdown_shared_swapchain_surface()
+ {
+     std::lock_guard lock { s_shared_swapchain_surface_mutex };
+-    // Старую поверхность не разрушаем сразу: сначала останавливаем GPU и дожимаем Skia,
+-    // иначе её деструктор трогает изображения, которые драйвер ещё рисует (падение Mali).
++    s_has_pending_swapchain_request = false;
++    release_swapchain_window(s_pending_swapchain_window);
+     if (s_shared_swapchain_surface)
+         s_shared_swapchain_surface->quiesce();
+-    s_shared_swapchain_surface = move(surface);
++    s_shared_swapchain_surface = nullptr;
++    s_active_swapchain = nullptr;
++    release_swapchain_window(s_active_swapchain_window);
+ }
+ 
+ bool with_shared_swapchain_surface(Function<bool(SwapchainSurface&)> const& job)
+ {
+     std::lock_guard lock { s_shared_swapchain_surface_mutex };
+-    // LB212: destroying retired swapchains drops their SkSurfaces/GrRenderTarget resources. That may only
+-    // happen on the frame thread which owns the GrDirectContext and only while the shared-surface lock is held.
+-    s_retired_swapchains.clear();
++    // LB213: это кадровый поток. Здесь безопасно разрушить старые SkSurface/GrRenderTarget
++    // и сразу создать новый swapchain на том же окне (после уничтожения старого соединения).
++    apply_pending_swapchain_request_locked();
+     if (!s_shared_swapchain_surface)
+         return false;
+     return job(*s_shared_swapchain_surface);
+diff --git a/Services/Compositor/AndroidHardwareBufferSurface.h b/Services/Compositor/AndroidHardwareBufferSurface.h
+index 79d79d1ac97..f6e86a10bb0 100644
+--- a/Services/Compositor/AndroidHardwareBufferSurface.h
++++ b/Services/Compositor/AndroidHardwareBufferSurface.h
+@@ -221,13 +221,16 @@ private:
+     SkSurface* m_current_surface { nullptr };
+ };
+ 
+-// LB212: keep an old swapchain alive until the frame thread can safely destroy its Skia wrappers.
+-void retire_swapchain(OwnPtr<Swapchain>);
+-
+-// Общая поверхность презентации: её создаёт JNI, когда UI передал Surface.
+-void set_shared_swapchain_surface(OwnPtr<SwapchainSurface>);
++// LB213: замена поверхности презентации. JNI только ставит запрос в очередь; старый
++// swapchain уничтожается, а новый создаётся на кадровом потоке в with_shared_swapchain_surface().
++// request забирает одну ссылку ANativeWindow (вызывающий должен сделать ANativeWindow_acquire).
++void request_swapchain_surface(ANativeWindow* window);
++bool has_pending_swapchain_surface();
+ SwapchainSurface* shared_swapchain_surface();
+ 
++// Только для onDestroy сервиса: кадровый поток уже остановлен/останавливается процессом.
++void shutdown_shared_swapchain_surface();
++
+ // Выполняет `job` с общей поверхностью под тем же замком, под которым её заменяют:
+ // кадр не может презентоваться в поверхность, которую в этот момент уничтожают.
+ bool with_shared_swapchain_surface(Function<bool(SwapchainSurface&)> const& job);
+diff --git a/Services/Compositor/PaintingSurface.cpp b/Services/Compositor/PaintingSurface.cpp
+index 7b69ee4c655..5cb1f7a2e0f 100644
+--- a/Services/Compositor/PaintingSurface.cpp
++++ b/Services/Compositor/PaintingSurface.cpp
+@@ -535,7 +535,7 @@ void PaintingSurface::flush()
+ {
+ #ifdef AK_OS_ANDROID
+     bool const is_ahb_store = impl().ahb_store;
+-    if (is_ahb_store || AndroidVulkan::shared_swapchain_surface() || impl().on_flush) {
++    if (is_ahb_store || AndroidVulkan::shared_swapchain_surface() || AndroidVulkan::has_pending_swapchain_surface() || impl().on_flush) {
+         if (AndroidVulkan::with_shared_swapchain_surface([this, is_ahb_store](AndroidVulkan::SwapchainSurface& shared) {
+                 auto const diag_t0 = DvfsTuning::diag_enabled() ? MonotonicTime::now() : MonotonicTime {};
+                 if (!shared.begin_frame())
+diff --git a/UI/Android/src/main/cpp/CompositorService.cpp b/UI/Android/src/main/cpp/CompositorService.cpp
+index b58493a04e5..e5452e15c12 100755
+--- a/UI/Android/src/main/cpp/CompositorService.cpp
++++ b/UI/Android/src/main/cpp/CompositorService.cpp
+@@ -95,9 +95,8 @@ Java_tech_tenlux_ladybird_CompositorService_nativeInit(JNIEnv*, jobject)
+ 
+ 
+ 
+-// Презентация в Surface из UI: сохраняем ANativeWindow и поднимаем swapchain на общем устройстве.
++// LB213: ANativeWindow, запрошенный UI. Сам swapchain принадлежит кадровому потоку (см. AndroidVulkan).
+ static ANativeWindow* s_present_window = nullptr;
+-static OwnPtr<AndroidVulkan::Swapchain> s_swapchain;
+ 
+ extern "C" JNIEXPORT jboolean JNICALL
+ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env, jobject, jobject surface, jfloat frame_rate);
+@@ -110,20 +109,18 @@ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_CompositorService_nativeClearPresentSurface(JNIEnv*, jobject)
+ {
+     // Surface пропал (например, SurfaceView уничтожен): презентовать больше некуда.
+-    AndroidVulkan::set_shared_swapchain_surface(nullptr);
+     if (s_present_window) {
+         ANativeWindow_release(s_present_window);
+         s_present_window = nullptr;
+     }
+-    AndroidVulkan::retire_swapchain(move(s_swapchain));
+-    warnln("SWAPCHAIN: презентация остановлена, Surface освобождён");
++    AndroidVulkan::request_swapchain_surface(nullptr);
++    warnln("SWAPCHAIN: запрос остановить презентацию поставлен в очередь кадрового потока");
+ }
+ 
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_CompositorService_nativeShutdown(JNIEnv*, jobject)
+ {
+-    AndroidVulkan::set_shared_swapchain_surface(nullptr);
+-    AndroidVulkan::retire_swapchain(move(s_swapchain));
++    AndroidVulkan::shutdown_shared_swapchain_surface();
+     if (s_present_window) {
+         ANativeWindow_release(s_present_window);
+         s_present_window = nullptr;
+@@ -139,15 +136,12 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+ {
+     s_native_frame_rate = static_cast<float>(frame_rate);
+ 
+-    // Сначала отпускаем поверхность презентации, только потом swapchain: иначе она держит
+-    // указатели на изображения уничтоженного swapchain.
+-    AndroidVulkan::set_shared_swapchain_surface(nullptr);
+     if (s_present_window) {
+         ANativeWindow_release(s_present_window);
+         s_present_window = nullptr;
+     }
+-    AndroidVulkan::retire_swapchain(move(s_swapchain));
+     if (!surface) {
++        AndroidVulkan::request_swapchain_surface(nullptr);
+         warnln("SWAPCHAIN: Surface сброшен");
+         return JNI_FALSE;
+     }
+@@ -156,17 +150,12 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+         warnln("SWAPCHAIN: ANativeWindow_fromSurface вернул null");
+         return JNI_FALSE;
+     }
+-    auto* device = AndroidVulkan::shared_device();
+-    if (!device) {
++    if (!AndroidVulkan::shared_device()) {
+         warnln("SWAPCHAIN: общего Vulkan-устройства нет");
++        ANativeWindow_release(s_present_window);
++        s_present_window = nullptr;
+         return JNI_FALSE;
+     }
+-    auto swapchain = AndroidVulkan::Swapchain::create(*device, s_present_window);
+-    if (swapchain.is_error()) {
+-        warnln("SWAPCHAIN: создать swapchain не удалось");
+-        return JNI_FALSE;
+-    }
+-    s_swapchain = swapchain.release_value();
+ 
+     // Эксперимент «120 Гц первым патчем»: просим SurfaceFlinger держать окно презентации на
+     // частоте дисплея (Moto G60s — 120 Гц). Переключатели компиляции:
+@@ -196,17 +185,12 @@ Java_tech_tenlux_ladybird_CompositorService_nativeSetPresentSurface(JNIEnv* env,
+         }
+     }
+ #endif
+-    warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI");
+-
+-    // Общая поверхность презентации: с этого момента композитор блитит кадры прямо в Surface.
+-    auto backend = device->create_skia_backend();
+-    auto swapchain_surface = AndroidVulkan::SwapchainSurface::create(*s_swapchain, backend);
+-    if (swapchain_surface.is_error()) {
+-        warnln("SWAPCHAIN: поверхность не создалась");
+-        return JNI_TRUE;
+-    }
+-    AndroidVulkan::set_shared_swapchain_surface(swapchain_surface.release_value());
+-    warnln("SWAPCHAIN: презентация включена, композитор блитит кадры в Surface");
++    // LB213: не создаём/не уничтожаем swapchain и SkSurface здесь, на JNI-потоке.
++    // Кадровый поток сам уничтожит старый swapchain (освободив native_window_api_connect)
++    // и создаст новый на этом же ANativeWindow в with_shared_swapchain_surface().
++    ANativeWindow_acquire(s_present_window);
++    AndroidVulkan::request_swapchain_surface(s_present_window);
++    warnln("SWAPCHAIN: композитор готов презентовать в Surface из UI (замена в очереди кадрового потока)");
+     return JNI_TRUE;
+ }
+ 

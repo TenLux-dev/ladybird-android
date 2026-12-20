@@ -4,6 +4,27 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.4.1 — 2026-12-20
+
+Русская версия: [docs/release-notes-0.4.1-ru.md](release-notes-0.4.1-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Limes 0.4.1 — a compact bugfix release on top of 0.4.0: Russian TLS roots, the rendering glitches, keyboard OTP input, the VK login crash and audio output-error fallback.
+
+- `Base/res/certs/cacert.pem` now includes the **Russian Trusted Root CA** and the **Russian Trusted Sub CA 2024**. This fixes certificate errors on Sber, T-Bank, Alfa-Bank, VTB, RZD, Gosuslugi, Rosreestr, NSPK and other Russian sites (21 of 128 checked hostnames now validate).
+- **First quad guard.** The compositor no longer culls the first quad that covers the store (instead of always clearing the quad-plan store). This fixes the mosaic of stale frames and noisy background bands on Google AI Mode and similar pages.
+- **Skia surfaces only on the frame thread.** Skia swapchain surfaces are created and destroyed only on the frame thread, and the presentation swapchain is retired and replaced on the frame thread. This fixes the Skia `SIGTRAP` when resizing under the IME and the “image shrinks / disappears after focus” glitch.
+- **Flush batched rounded blits before rejected runs.** Queued rounded-rect blits are flushed before replaying rejected quad-plan runs; this fixes the invisible VK modal (“Sign in without password or code”).
+- Digits from Yandex Keyboard and Gboard are no longer lost or duplicated in one-time-code fields: plain digit commits are inserted as typed key input, the cumulative digit preedit from Yandex Keyboard is handled, preedit cancellation on Backspace removes one digit at a time, and the committed digit prefix is kept when Yandex composes letters. Fixes VK ID OTP entry (digits not lost, one Backspace per digit, no duplicates when alternating letters and digits).
+- **Stale ALooper notifier guard.** A stale notifier callback after unregister is ignored; the browser no longer crashes after VK login/redirect.
+- **Audio output-error fallback.** MediaServer now falls back to the next audio decoder after output errors, and debug fault injection covers `write_next_block`. The 0.4.0 limitation that the audio output-error fallback was not added is lifted; MP3, AV1 and the rest still go through the FFmpeg fallback.
+- **Planning tests.** The sticky/z-order reorder is ported into the actual tree planning, with the planning tests restored (five planning tests plus a runtime planning test); `SystemFFmpegAndroid` is documented as an intentional API stub with no behavioural change.
+- Fixed the content-blocker exception for the `adSystem` scriptlet on market.yandex.ru: the page now loads completely.
+- Verified before release: standard `limes-0.4.1-arm64.apk` — 82,682,567 bytes (78.9 MiB), versionCode 31, versionName 0.4.1, SHA-256 `c70d486fc54400ca75413737d0e1e962f0358c37837852b84091864194711f65`; izzy `limes-0.4.1-izzy-arm64.apk` — 81,161,119 bytes (77.4 MiB), versionCode 1027, versionName 0.4.1-izzy, SHA-256 `2190ab2e9d56287048d94e5090b1618f4c925f65eb72e7111c060da994201e35`; both arm64, Android 11+ (minSdk 30, targetSdk 35), same TenLux certificate as 0.4.0; installs over 0.4.0 with data kept.
+- Known limitations: unchanged from 0.4.0 except where fixed above (Widevine/DRM unsupported; MediaCodec covers H.264/H.265/VP9 video and AAC audio, rest via FFmpeg; extensions not wired; scriptlet coverage ~98.65%; Reader heuristic; sandbox counters off by default; six backing stores memory cost; ICU trimmed to root/en/ru). The rare 0.4.0 visual glitch is fixed in 0.4.1.
+- Updater manifests `https://tenlux.tech/limes/latest.json` and `https://tenlux.tech/ladybird/latest.json` point to 0.4.1 (versionCode 31).
+
 ## 0.4.0 (Limes) — 2026-12-20
 
 Русская версия: [docs/release-notes-0.4.0-ru.md](release-notes-0.4.0-ru.md).

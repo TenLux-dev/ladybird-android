@@ -12,14 +12,14 @@ an official Ladybird project and we do not speak for the Ladybird developers. Se
 and the [brand book](docs/brandbook.md).
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
-* Latest release: **Limes 0.4.0** (20 December 2026) — [release v0.4.0](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.0).
-  Standard APK `limes-0.4.0-arm64.apk`: 82,760,534 bytes (78.9 MiB), versionCode 30, versionName 0.4.0, SHA-256 `23080b7b85fc6d6b77b218d07bb181f9ddb16ed2dd0829a2b3a9810670f2cde6`.
-  The izzy/F-Droid flavour: `limes-0.4.0-izzy-arm64.apk` — 81,156,203 bytes (77.4 MiB), versionCode 1026, versionName 0.4.0-izzy, SHA-256 `dca452c4a34cbb143116827701d2ca0812e2cc0cfa04ddc289f21603452bbf81`; separate build without the built-in updater, updates via F-Droid.
+* Latest release: **Limes 0.4.1** (20 December 2026) — [release v0.4.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.1).
+  Standard APK `limes-0.4.1-arm64.apk`: 82,682,567 bytes (78.9 MiB), versionCode 31, versionName 0.4.1, SHA-256 `c70d486fc54400ca75413737d0e1e962f0358c37837852b84091864194711f65`.
+  The izzy/F-Droid flavour: `limes-0.4.1-izzy-arm64.apk` — 81,161,119 bytes (77.4 MiB), versionCode 1027, versionName 0.4.1-izzy, SHA-256 `2190ab2e9d56287048d94e5090b1618f4c925f65eb72e7111c060da994201e35`; separate build without the built-in updater, updates via F-Droid.
 * Product page and APK: <https://tenlux.tech/limes/> (English: <https://tenlux.tech/limes/en/>). The old
   <https://tenlux.tech/ladybird/> and <https://tenlux.tech/ladybird/en/> redirect (301) to the new pages;
   old release notes and downloads remain under `/ladybird/release-0.3.x/` and `/ladybird/download/`.
-* Release notes: English in [CHANGELOG.md](CHANGELOG.md) and [release-notes-0.4.0.en.md](docs/release-notes-0.4.0.en.md);
-  Russian notes are separate files: [0.4.0](docs/release-notes-0.4.0-ru.md), [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
+* Release notes: English in [CHANGELOG.md](CHANGELOG.md) and [release-notes-0.4.1.en.md](docs/release-notes-0.4.1.en.md);
+  Russian notes are separate files: [0.4.1](docs/release-notes-0.4.1-ru.md), [0.4.0](docs/release-notes-0.4.0-ru.md), [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause for the engine and our patches to it; the Limes name, icon, UI and site are TenLux originals — see [NOTICE](NOTICE)
 
 ## Feedback
@@ -77,6 +77,21 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   SHA-256-checked APK, installed through the system installer.
 
 ## What's new in 0.3.x
+
+**Limes 0.4.1** (20 December 2026, [release v0.4.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.1)):
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+A compact bugfix release on top of Limes 0.4.0: Russian TLS roots, the rendering glitches, keyboard OTP input, the VK login crash and audio output-error fallback.
+
+* **Russian TLS: Trusted Root CA + Sub CA 2024.** `Base/res/certs/cacert.pem` now includes the Russian Trusted Root CA and the Russian Trusted Sub CA 2024 — fixes certificate errors on Sber, T-Bank, Alfa-Bank, VTB, RZD, Gosuslugi, Rosreestr, NSPK and other Russian sites (21 of 128 checked hostnames).
+* **Rendering.** First-quad guard instead of always clearing the quad-plan store (fixes the mosaic of stale frames and noisy bands on Google AI Mode); Skia swapchain surfaces created/destroyed only on the frame thread and presentation swapchain replacement on the frame thread (fixes Skia SIGTRAP under IME resize and “image shrinks / disappears after focus”); flushed batched rounded blits before rejected runs (fixes the invisible VK modal).
+* **OTP input with Yandex Keyboard and Gboard.** Digits are inserted as typed key input, cumulative digit preedit and its cancellation on Backspace are handled one digit at a time, committed prefix kept when letters/digits alternate — fixes VK ID OTP (no lost/duplicated digits).
+* **Stale ALooper notifier guard** — no crash after VK login/redirect. **Audio output-error fallback** — MediaServer falls back to the next audio decoder after output errors; debug fault injection covers `write_next_block`. The 0.4.0 limitation that this fallback was not added is lifted.
+* **Planning.** Sticky/z-order reorder ported into the actual tree planning; five planning tests plus a runtime planning test restored.
+* **Known limitations:** unchanged from 0.4.0 except where fixed above — Widevine/DRM unsupported, MediaCodec covers H.264/H.265/VP9 + AAC (rest via FFmpeg), extensions not wired, scriptlet coverage ~98.65%, Reader heuristic, sandbox counters off by default; the rare 0.4.0 visual glitch is fixed in 0.4.1.
+* APK: `limes-0.4.1-arm64.apk`, 82,682,567 bytes (78.9 MiB), versionCode 31, versionName 0.4.1, SHA-256 `c70d486fc54400ca75413737d0e1e962f0358c37837852b84091864194711f65`; izzy `limes-0.4.1-izzy-arm64.apk`, 81,161,119 bytes (77.4 MiB), versionCode 1027, versionName 0.4.1-izzy, SHA-256 `2190ab2e9d56287048d94e5090b1618f4c925f65eb72e7111c060da994201e35`.
+* No performance changes in 0.4.1: the 0.4.0 figures remain the reference.
 
 **Limes 0.4.0** (20 December 2026, [release v0.4.0](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.0)):
 
@@ -430,17 +445,14 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
   rendering opportunities). Other pages, other devices or sustained loads may be slower — this is not
   a general 120 Hz guarantee. Automatic split-affinity needs at least two big cores with readable
   `cpu_capacity`, otherwise it pins nothing.
-* **APK size.** Limes 0.4.0 standard is 82,760,534 bytes (78.9 MiB); izzy is 81,156,203 bytes (77.4 MiB),
-  versionCode 1026, versionName 0.4.0-izzy (separate build, updates via F-Droid). The engine jump to
+* **APK size.** Limes 0.4.1 standard is 82,682,567 bytes (78.9 MiB), versionCode 31; izzy is 81,161,119 bytes (77.4 MiB),
+  versionCode 1027, versionName 0.4.1-izzy (separate build, updates via F-Droid). The engine jump to
   release/2026.51 and the Rust media stack keep the APK around 80 MB.
 * **Widevine/DRM is not supported.** Netflix and the paid tier of Kinopoisk will not play. **MediaCodec
   covers H.264/H.265/VP9 video and AAC audio**; everything else (MP3, AV1, …) goes through the FFmpeg
-  fallback. An audio output-error fallback (`write_next_block`) was not added. **Extensions and plugins
+  fallback. **Extensions and plugins
   (uBO and the like) are not wired up.**
-* **Known issue: a rare visual glitch.** During fast scrolling or a fling on some pages (seen on
-  about.instagram.com and Google AI Mode) parts of the previous frame or noisy background bands can remain
-  on screen; usually they disappear after the next touch or scroll. If it repeats, send the steps to
-  reproduce, the page URL, device model and a screenshot to the GitHub issues.
+
 * **Scriptlet coverage is 98.65%, not 100%.** 5199 of 5270 `##+js(...)` rules in the enabled lists
   resolve to a scriptlet; the remaining 71 rules are skipped because no matching resource exists.
 * **Reader mode is heuristic.** Offered for `http(s)` pages only (not the start page); Readability may
@@ -583,6 +595,8 @@ about ad blocking with our own scriptlets, Reader mode, Sandbox in view and the 
 0.4.0 (Limes): the engine moved to release/2026.51 and renderer-v2 was ported to the new compositor;
 `cssanim.html?n=600` on the Moto G60s presents 118.9–119.9 fps (LBSwap 117.9–120.3, rAF ~98).
 The 0.3.4 figures remain the historical reference; see [CHANGELOG.md](CHANGELOG.md).
+
+0.4.1 is a bugfix release: no performance changes versus 0.4.0.
 
 ## Repository layout
 

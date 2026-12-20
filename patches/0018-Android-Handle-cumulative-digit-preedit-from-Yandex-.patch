@@ -1,0 +1,112 @@
+From 56d64e8e8b668b01f4ade72702cbe56e05bcbcd8 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 20:04:48 +1000
+Subject: [PATCH 18/26] Android: Handle cumulative digit preedit from Yandex
+ Keyboard
+
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 72 +++++++++++++++----
+ 1 file changed, 59 insertions(+), 13 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index f45cb648f7b..7e7e39d37d9 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -648,38 +648,84 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     }
+ 
+     private inner class ImeInputConnection : BaseInputConnection(this@WebView, false) {
++        // LB216: Yandex Keyboard on Tecno types numeric layers as a cumulative preedit:
++        // setComposingText("1"), setComposingText("12"), ... (plus commitText on Enter/focus loss).
++        // Gboard sends commitText("1") directly. Both are plain digit commits for an OTP, not an editable
++        // preedit: feed them through the normal key-input path as ordinary insertText edits. This tracks the
++        // part of Yandex's cumulative preedit we have already turned into committed digits, so only the new
++        // suffix is inserted and a later commitText of the same string is not duplicated.
++        private var syntheticDigitPreedit = ""
++
++        private fun typeAsciiDigits(digits: String) {
++            for (digit in digits) {
++                if (digit !in '0'..'9')
++                    continue
++                val keyCode = KeyEvent.KEYCODE_0 + (digit - '0')
++                viewImpl.keyEvent(keyCode, digit.code, 0, true)
++                viewImpl.keyEvent(keyCode, 0, 0, false)
++            }
++        }
++
++        private fun isAsciiDigits(value: String): Boolean = value.isNotEmpty() && value.all { it in '0'..'9' }
++
+         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+             val value = text?.toString() ?: return true
+-            // LB215: soft keyboards commit a directly typed digit (especially numeric OTP layouts) as a plain
+-            // commit, without a preedit. LibWeb's commitText path wraps that in a composition session
+-            // (insertCompositionText/isComposing=true), while Chrome emits a regular insertText. Single-digit-cell
+-            // controls such as VK ID's notification code ignore composition input and reset their controlled value.
+-            // Feed plain ASCII digit commits through the same engine key-input path as a hardware digit: it emits
+-            // normal key/input text insertion, advances OTP focus and keeps the field state. Non-digit or composed
+-            // commits keep the existing IME commit path unchanged.
+-            if (value.isNotEmpty() && value.all { it in '0'..'9' }) {
+-                for (digit in value) {
+-                    val keyCode = KeyEvent.KEYCODE_0 + (digit - '0')
+-                    viewImpl.keyEvent(keyCode, digit.code, 0, true)
+-                    viewImpl.keyEvent(keyCode, 0, 0, false)
++            // LB215/216: a plain ASCII-digit commit (Gboard numeric keys, or Yandex's final commit of its
++            // preedit) must be an ordinary text insertion, not LibWeb's insertCompositionText session:
++            // VK ID's controlled single-digit OTP cells ignore composition edits and reset on the next redraw.
++            if (isAsciiDigits(value)) {
++                val pending = syntheticDigitPreedit
++                syntheticDigitPreedit = ""
++                when {
++                    pending.isEmpty() -> typeAsciiDigits(value)
++                    value.startsWith(pending) -> typeAsciiDigits(value.substring(pending.length))
++                    pending.startsWith(value) -> Unit // those prefixes were already inserted as ordinary digits
++                    else -> typeAsciiDigits(value)
+                 }
+                 return true
+             }
++            // A non-digit commit ends any synthetic digit composition; those digits are already ordinary edits.
++            syntheticDigitPreedit = ""
+             viewImpl.commitText(value, 0, 0)
+             return true
+         }
+ 
+         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+-            viewImpl.setMarkedText(text?.toString() ?: "")
++            val value = text?.toString() ?: ""
++            if (isAsciiDigits(value)) {
++                val previous = syntheticDigitPreedit
++                syntheticDigitPreedit = value
++                when {
++                    previous.isEmpty() -> typeAsciiDigits(value)
++                    value.startsWith(previous) -> typeAsciiDigits(value.substring(previous.length))
++                    previous.startsWith(value) -> {
++                        // Yandex shortened its preedit (digit backspace). The synthetic edits are already in the
++                        // field, so delete the removed tail. One Backspace is sent per removed digit; OTP fields
++                        // that only move focus from an empty cell may need another press, but we never over-delete.
++                        repeat(previous.length - value.length) { viewImpl.deleteBackward() }
++                    }
++                    else -> typeAsciiDigits(value)
++                }
++                return true
++            }
++            // Non-digit/empty composition is regular IME preedit: keep the existing engine path unchanged.
++            syntheticDigitPreedit = ""
++            viewImpl.setMarkedText(value)
+             return true
+         }
+ 
+         override fun finishComposingText(): Boolean {
++            if (syntheticDigitPreedit.isNotEmpty()) {
++                // Digits of this composition were already inserted as ordinary typed edits.
++                syntheticDigitPreedit = ""
++                return true
++            }
+             viewImpl.unmarkText()
+             return true
+         }
+ 
+         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
++            syntheticDigitPreedit = ""
+             // Движок сам применит удаление к композиции; для простых правок шлём backspace.
+             if (beforeLength > 0 && afterLength == 0) {
+                 repeat(beforeLength) { viewImpl.deleteBackward() }

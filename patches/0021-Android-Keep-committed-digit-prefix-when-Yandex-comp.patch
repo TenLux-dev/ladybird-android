@@ -1,0 +1,120 @@
+From dfec200c44fc7b0b0216a1eee0e110dfb49db979 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 20:47:24 +1000
+Subject: [PATCH 21/26] Android: Keep committed digit prefix when Yandex
+ composes letters
+
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 71 +++++++++++++++++++
+ 1 file changed, 71 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 69cb1505767..c20e62245ba 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -655,6 +655,42 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         // part of Yandex's cumulative preedit we have already turned into committed digits, so only the new
+         // suffix is inserted and a later commitText of the same string is not duplicated.
+         private var syntheticDigitPreedit = ""
++        // LB219: Yandex may extend a synthetic digit preedit with letters ("1a", "1abc"). Its cumulative
++        // string still contains the digits we already inserted as ordinary key input. Track that raw IME
++        // preedit and how many leading characters are already committed, and give the engine only the suffix
++        // that is actually new; otherwise the leading digit is inserted a second time.
++        private var mixedPreedit = ""
++        private var mixedCommittedPrefixLength = 0
++
++        private fun updateMixedPreedit(value: String) {
++            if (mixedPreedit.isEmpty())
++                return
++            val committedPrefix = mixedPreedit.substring(0, mixedCommittedPrefixLength)
++            if (isAsciiDigits(value) && value.length <= mixedCommittedPrefixLength && committedPrefix.startsWith(value)) {
++                // Backspaced all letters back to the synthetic digits: finish the marked suffix and return
++                // to the pure-digit preedit state; delete any digit that was also removed.
++                viewImpl.setMarkedText("")
++                mixedPreedit = ""
++                val removed = mixedCommittedPrefixLength - value.length
++                mixedCommittedPrefixLength = 0
++                syntheticDigitPreedit = value
++                if (removed > 0)
++                    deleteSyntheticDigits(removed)
++                return
++            }
++            if (value.startsWith(committedPrefix)) {
++                // Replace only the engine's marked suffix; committedPrefix is already ordinary field text.
++                viewImpl.setMarkedText(value.substring(mixedCommittedPrefixLength))
++                mixedPreedit = value
++                return
++            }
++            // Yandex started an unrelated composition. Freeze the old marked suffix as ordinary text and
++            // process the new value as a fresh preedit.
++            viewImpl.unmarkText()
++            mixedPreedit = ""
++            mixedCommittedPrefixLength = 0
++            viewImpl.setMarkedText(value)
++        }
+ 
+         private fun typeAsciiDigits(digits: String) {
+             for (digit in digits) {
+@@ -692,6 +728,19 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+             val value = text?.toString() ?: return true
++            if (mixedPreedit.isNotEmpty()) {
++                val committedLength = mixedCommittedPrefixLength
++                val committedPrefix = mixedPreedit.substring(0, committedLength)
++                mixedPreedit = ""
++                mixedCommittedPrefixLength = 0
++                if (value.startsWith(committedPrefix)) {
++                    // The engine already holds committedPrefix as ordinary text and the rest as marked text.
++                    // Commit only the suffix, not Yandex's whole cumulative string with the prefix again.
++                    viewImpl.commitText(value.substring(committedLength), 0, 0)
++                    return true
++                }
++                viewImpl.unmarkText()
++            }
+             // LB215/216: a plain ASCII-digit commit (Gboard numeric keys, or Yandex's final commit of its
+             // preedit) must be an ordinary text insertion, not LibWeb's insertCompositionText session:
+             // VK ID's controlled single-digit OTP cells ignore composition edits and reset on the next redraw.
+@@ -722,6 +771,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+             val value = text?.toString() ?: ""
++            if (mixedPreedit.isNotEmpty()) {
++                updateMixedPreedit(value)
++                return true
++            }
+             if (isAsciiDigits(value) || (value.isEmpty() && syntheticDigitPreedit.isNotEmpty())) {
+                 val previous = syntheticDigitPreedit
+                 syntheticDigitPreedit = value
+@@ -733,6 +786,18 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 }
+                 return true
+             }
++            // LB219: if letters extend a pure synthetic digit preedit, do not send the already committed
++            // digit(s) to setMarkedText again. Start composition only with the new suffix.
++            if (syntheticDigitPreedit.isNotEmpty()) {
++                val committedPrefix = syntheticDigitPreedit
++                if (value.startsWith(committedPrefix)) {
++                    syntheticDigitPreedit = ""
++                    mixedPreedit = value
++                    mixedCommittedPrefixLength = committedPrefix.length
++                    viewImpl.setMarkedText(value.substring(committedPrefix.length))
++                    return true
++                }
++            }
+             // Non-digit/empty composition is regular IME preedit: keep the existing engine path unchanged.
+             syntheticDigitPreedit = ""
+             viewImpl.setMarkedText(value)
+@@ -740,6 +805,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         }
+ 
+         override fun finishComposingText(): Boolean {
++            if (mixedPreedit.isNotEmpty()) {
++                mixedPreedit = ""
++                mixedCommittedPrefixLength = 0
++                viewImpl.unmarkText()
++                return true
++            }
+             if (syntheticDigitPreedit.isNotEmpty()) {
+                 // Digits of this composition were already inserted as ordinary typed edits.
+                 syntheticDigitPreedit = ""

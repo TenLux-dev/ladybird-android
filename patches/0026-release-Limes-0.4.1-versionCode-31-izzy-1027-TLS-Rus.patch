@@ -1,0 +1,38 @@
+From 5d9e68eda922419c9b714b25c84b3e72e2c37782 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 21:44:17 +1000
+Subject: [PATCH 26/26] =?UTF-8?q?release:=20Limes=200.4.1=20(versionCode?=
+ =?UTF-8?q?=2031,=20izzy=201027)=20=E2=80=94=20TLS=20Russian=20roots,=20re?=
+ =?UTF-8?q?ndering/input/VK/audio=20fixes?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ UI/Android/build.gradle.kts | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 9fe072d14e4..ba6a80db551 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 30
+-        versionName = "0.4.0"
++        versionCode = 31
++        versionName = "0.4.1"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+@@ -70,7 +70,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1025
++            versionCode = 1027
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }

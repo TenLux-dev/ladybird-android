@@ -1,0 +1,35 @@
+From 1500c95bf1b4848450f121e3df43326ee9e1bb4a Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 19:47:50 +1000
+Subject: [PATCH 17/26] Android: Insert plain digit commits as typed key input
+
+---
+ .../src/main/java/tech/tenlux/ladybird/WebView.kt | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 62552655818..f45cb648f7b 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -650,6 +650,21 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+     private inner class ImeInputConnection : BaseInputConnection(this@WebView, false) {
+         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+             val value = text?.toString() ?: return true
++            // LB215: soft keyboards commit a directly typed digit (especially numeric OTP layouts) as a plain
++            // commit, without a preedit. LibWeb's commitText path wraps that in a composition session
++            // (insertCompositionText/isComposing=true), while Chrome emits a regular insertText. Single-digit-cell
++            // controls such as VK ID's notification code ignore composition input and reset their controlled value.
++            // Feed plain ASCII digit commits through the same engine key-input path as a hardware digit: it emits
++            // normal key/input text insertion, advances OTP focus and keeps the field state. Non-digit or composed
++            // commits keep the existing IME commit path unchanged.
++            if (value.isNotEmpty() && value.all { it in '0'..'9' }) {
++                for (digit in value) {
++                    val keyCode = KeyEvent.KEYCODE_0 + (digit - '0')
++                    viewImpl.keyEvent(keyCode, digit.code, 0, true)
++                    viewImpl.keyEvent(keyCode, 0, 0, false)
++                }
++                return true
++            }
+             viewImpl.commitText(value, 0, 0)
+             return true
+         }
