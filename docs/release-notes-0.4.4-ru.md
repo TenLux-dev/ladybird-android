@@ -28,11 +28,11 @@
 
 ## Обновление
 - **Standard APK:** `limes-0.4.4-arm64.apk` — 82 744 143 Б (78,9 МиБ), versionName `0.4.4`, versionCode **34**, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`. Встроенный апдейтер.
-- **izzy-сборка:** `limes-0.4.4-izzy-arm64.apk` — 81 222 703 Б (77,5 МиБ), versionName `0.4.4-izzy`, versionCode **1030**, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`; `IZZY_BUILD=true`, без встроенного апдейтера, обновления через F-Droid.
+- **izzy-сборка:** `limes-0.4.4-izzy-arm64.apk` — 82 743 695 Б (78,9 МиБ), versionName `0.4.4-izzy`, versionCode **1030**, SHA-256 `2e6058f1b1521dca7fdfd758811cc940fe8006fdf7415d48cbec2594d8701805`; `IZZY_BUILD=true`, без встроенного апдейтера, обновления через F-Droid.
 - Обе сборки — arm64, Android 11+ (minSdk 30, targetSdk 35), подписаны тем же сертификатом TenLux (SHA-256 `340eca920037db68cb1fedc87a27f50941f731c222525852031e21996363f917`); пакет `tech.tenlux.ladybird` не меняется, поэтому 0.4.4 ставится поверх 0.4.3 с сохранением данных.
 - **Манифест обновлений:** `https://tenlux.tech/limes/latest.json` (канонический) и `https://tenlux.tech/ladybird/latest.json` (остаётся рабочим для установленных сборок) теперь указывают на 0.4.4 (versionCode 34).
 - **Неофициальная сборка:** Limes 0.4.4 — неофициальная сборка на движке Ladybird (BSD-2-Clause). Не связана с Ladybird Browser Initiative; не официальный релиз Ladybird.
 
 ## Контрольные суммы
 - `limes-0.4.4-arm64.apk` — 82 744 143 Б, versionCode 34, versionName 0.4.4, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`.
-- `limes-0.4.4-izzy-arm64.apk` — 81 222 703 Б, versionCode 1030, versionName 0.4.4-izzy, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`.
+- `limes-0.4.4-izzy-arm64.apk` — 82 743 695 Б, versionCode 1030, versionName 0.4.4-izzy, SHA-256 `2e6058f1b1521dca7fdfd758811cc940fe8006fdf7415d48cbec2594d8701805`.

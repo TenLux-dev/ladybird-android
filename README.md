@@ -14,7 +14,7 @@ and the [brand book](docs/brandbook.md).
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Latest release: **Limes 0.4.4** (21 December 2026) — [release v0.4.4](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.4).
   Standard APK `limes-0.4.4-arm64.apk`: 82,744,143 bytes (78.9 MiB), versionCode 34, versionName 0.4.4, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`.
-  The izzy/F-Droid flavour: `limes-0.4.4-izzy-arm64.apk` — 81,222,703 bytes (77.5 MiB), versionCode 1030, versionName 0.4.4-izzy, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`; separate build without the built-in updater, updates via F-Droid.
+  The izzy/F-Droid flavour: `limes-0.4.4-izzy-arm64.apk` — 82,743,695 bytes (78.9 MiB), versionCode 1030, versionName 0.4.4-izzy, SHA-256 `2e6058f1b1521dca7fdfd758811cc940fe8006fdf7415d48cbec2594d8701805`; separate build without the built-in updater, updates via F-Droid.
 * Product page and APK: <https://tenlux.tech/limes/> (English: <https://tenlux.tech/limes/en/>). The old
   <https://tenlux.tech/ladybird/> and <https://tenlux.tech/ladybird/en/> redirect (301) to the new pages;
   old release notes and downloads remain under `/ladybird/release-0.3.x/` and `/ladybird/download/`.
@@ -90,7 +90,7 @@ A browser-polish release on top of Limes 0.4.3: no orphan WebContent1 after a lo
 * **Included from 0.4.2 (WebExtensions on Android):** Settings → Extensions → Install from file (SAF) installs a signed Mozilla `.xpi`; enable / disable / remove / restart; real uBlock Origin 1.77.4 blocks script, image and subdocument requests through `webRequest` / EasyList; 16 WebContent slots; prompt routing; pending XPI cleanup.
 * **Included from 0.4.1:** Russian TLS (Root CA + Sub CA 2024), first-quad guard, Skia surfaces/swapchain on the frame thread, batched rounded blits flush, OTP with Yandex Keyboard/Gboard, ALooper notifier guard, audio output-error fallback, planning reorder/tests, Yandex Market `adSystem` exception.
 * **Known limitations:** Ozon antibot placeholder (separate anti-bot/fingerprint task); RuStore 0.1.2 still in moderation; extensions only signed Mozilla XPI by default (unsigned only with the developer toggle, off by default; Chrome Web Store/CRX unsupported; permission prompt live flow, can_review/review and pending cleanup not verified instrumentally); Widevine/DRM is not supported.
-* APK: `limes-0.4.4-arm64.apk`, 82,744,143 bytes (78.9 MiB), versionCode 34, versionName 0.4.4, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`; izzy `limes-0.4.4-izzy-arm64.apk`, 81,222,703 bytes (77.5 MiB), versionCode 1030, versionName 0.4.4-izzy, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`.
+* APK: `limes-0.4.4-arm64.apk`, 82,744,143 bytes (78.9 MiB), versionCode 34, versionName 0.4.4, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`; izzy `limes-0.4.4-izzy-arm64.apk`, 82,743,695 bytes (78.9 MiB), versionCode 1030, versionName 0.4.4-izzy, SHA-256 `2e6058f1b1521dca7fdfd758811cc940fe8006fdf7415d48cbec2594d8701805`.
 
 **Limes 0.4.3** (21 December 2026, [release v0.4.3](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.3)):
 

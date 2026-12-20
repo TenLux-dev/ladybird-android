@@ -28,11 +28,11 @@ Release of 21 December 2026. A compact browser-polish release on top of Limes 0.
 
 ## Upgrade notes
 - **Standard APK:** `limes-0.4.4-arm64.apk` — 82,744,143 bytes (78.9 MiB), versionName `0.4.4`, versionCode **34**, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`. Built-in updater.
-- **izzy build:** `limes-0.4.4-izzy-arm64.apk` — 81,222,703 bytes (77.5 MiB), versionName `0.4.4-izzy`, versionCode **1030**, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`; `IZZY_BUILD=true`, no built-in updater, updates via F-Droid.
+- **izzy build:** `limes-0.4.4-izzy-arm64.apk` — 82,743,695 bytes (78.9 MiB), versionName `0.4.4-izzy`, versionCode **1030**, SHA-256 `2e6058f1b1521dca7fdfd758811cc940fe8006fdf7415d48cbec2594d8701805`; `IZZY_BUILD=true`, no built-in updater, updates via F-Droid.
 - Both builds are arm64, Android 11+ (minSdk 30, targetSdk 35), signed with the same TenLux certificate (SHA-256 `340eca920037db68cb1fedc87a27f50941f731c222525852031e21996363f917`); package `tech.tenlux.ladybird` is unchanged, so 0.4.4 installs over 0.4.3 with data kept.
 - **Updater manifest:** `https://tenlux.tech/limes/latest.json` (canonical) and `https://tenlux.tech/ladybird/latest.json` (kept working for installed builds) now point to 0.4.4 (versionCode 34).
 - **Unofficial build:** Limes 0.4.4 is an unofficial build based on the Ladybird engine (BSD-2-Clause). Not affiliated with the Ladybird Browser Initiative; not an official Ladybird release.
 
 ## Checksums
 - `limes-0.4.4-arm64.apk` — 82,744,143 bytes, versionCode 34, versionName 0.4.4, SHA-256 `c38da765f4301455d9e25f56cb180fbdfbca08b920181c034b40731052ec210f`.
-- `limes-0.4.4-izzy-arm64.apk` — 81,222,703 bytes, versionCode 1030, versionName 0.4.4-izzy, SHA-256 `404b2bbd4a9adf3a99411a3c79ba512f9bd13098e845076ad14b25e99e9dbec1`.
+- `limes-0.4.4-izzy-arm64.apk` — 82,743,695 bytes, versionCode 1030, versionName 0.4.4-izzy, SHA-256 `2e6058f1b1521dca7fdfd758811cc940fe8006fdf7415d48cbec2594d8701805`.
