@@ -99,7 +99,8 @@ Limes 0.4.5 — a feature release on top of Limes 0.4.4: extension action popup 
 * **Known limitations:** Ozon antibot placeholder (separate task); RuStore — 0.4.4 is separately in moderation there and 0.4.5 is not published on RuStore (GitHub + tenlux.tech only); extensions limited to signed Mozilla XPI by default (unsigned only with the developer toggle, off by default; Chrome Web Store/CRX unsupported; popup limits above; `update_pending` not observable in the Android UI); translation requires GMS and the “both packs missing” prompt is not device-exercised; PWA push/background sync/WebAPK unsupported; TenVault needs 0.1.15+ and is read-only; MediaCodec H.265 parity caveat and +0.43 ms/frame at 720p; Widevine/DRM unsupported; the APK is about 92 MB (87.7 MiB, +~9.2 MB mostly ML Kit).
 * APK: `limes-0.4.5-arm64.apk` — 91,995,845 bytes (87.7 MiB), versionCode 35, versionName 0.4.5, SHA-256 `36162d3536c623ddefafcd45f19b3e750c32c85e11e09ba35b33d57dddd174ad`; izzy `limes-0.4.5-izzy-arm64.apk` — 91,995,381 bytes (87.7 MiB), versionCode 1031, versionName 0.4.5-izzy, SHA-256 `ca656441d051f1651895a1895df6ca8402a767a332753a491dd50e785cf637e1`; same TenLux certificate; installs over 0.4.4 with data kept; 45 `.so` (44 + `libtranslate_jni.so`).
 * Updater manifests `https://tenlux.tech/limes/latest.json` and `https://tenlux.tech/ladybird/latest.json` point to 0.4.5 (versionCode 35).
-* Public patch series: the `patches/` directory in this repository still covers 0.4.4 (34 patches); the 0.4.5 patch series is not yet published here.
+* Public patch series: **46 patches** on upstream release/2026.51 base `6ba5e96cb7` — 0001–0034 unchanged (through 0.4.4), 0035–0046 add 0.4.5 step by step; `git am --keep-cr` reproduces the 0.4.5 production tree `b1a56b96a1ea0ffdbc6451d9cb43b1803968ad86`. New 0.4.5 tests are not part of the public series: the 8 test-only paths of the 0.4.5 branch are absent, so the result is the production tree, not the full branch tree `32240767768c0dbfca3d4054cd7f56d7aea03190` (tests already published in 0001–0034 are kept). Details: [patches/README.md](patches/README.md).
+* Clean source snapshot: the [`source` branch](https://github.com/TenLux-dev/ladybird-android/tree/source) holds the full clean Limes 0.4.5 source tree (production, without tests or experiments); the same snapshot is attached to the release as [`limes-0.4.5-source.tar.gz`](https://github.com/TenLux-dev/ladybird-site/releases/download/v0.4.5/limes-0.4.5-source.tar.gz).
 
 **Limes 0.4.4** (21 December 2026, [release v0.4.4](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.4)):
 
@@ -625,6 +626,9 @@ The 0.3.4 figures remain the historical reference; see [CHANGELOG.md](CHANGELOG.
 * `tests/` — device smoke test, the GPU glitch regression kit (`tests/glitch-regress/`) and the browser benchmark page (`tests/bench/`).
 * `patches/` — the port as a series of `git am`-able patches on top of a specific Ladybird commit
   (see `patches/README.md`); this is the canonical source form of the port.
+* `source` branch — full clean Limes 0.4.5 source snapshot (production, without tests or experiments),
+  also attached to the release as `limes-0.4.5-source.tar.gz`; the `patches/` series remains the
+  canonical patch form.
 * `docs/` — architecture notes, limitations, and how updates are published.
 * `screenshots/` — screenshots used on the product page.
 * `updates/latest.json` — the manifest the app uses to discover new versions.
@@ -641,7 +645,7 @@ under `Build/vcpkg-release`).
 ```bash
 git clone https://github.com/LadybirdBrowser/ladybird.git
 cd ladybird
-git checkout d43b0f6e43          # base commit of the patch series (upstream tag 2026.50.2)
+git checkout 6ba5e96cb7fb          # base commit of the patch series (upstream release/2026.51)
 git am /path/to/ladybird-android/patches/*.patch
 
 export ANDROID_HOME=$HOME/android-sdk

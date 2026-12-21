@@ -1,0 +1,671 @@
+From b982cc05f195c705b6453457098c59e2446495da Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 15:14:58 +1000
+Subject: [PATCH 41/46] lb248: extension action popup in the bottom bar
+
+The bottom bar shows an extension action button when an enabled and loaded extension has a
+browser_action/action with a popup. The popup opens as an overlay above the page and closes
+with Back or a tap on the scrim; the page underneath stays alive.
+
+Adds: ExtensionActions.kt, ic_extension_action.xml, native/JNI popup plumbing
+(LadybirdActivity.cpp, WebViewImplementationNativeJNI.cpp), WebView/WebViewImplementation
+hooks, ExtensionsBridge and LadybirdActivity changes, activity_main.xml, ru/en strings.
+---
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  |  41 ++++
+ .../cpp/WebViewImplementationNativeJNI.cpp    |  13 ++
+ .../tech/tenlux/ladybird/ExtensionActions.kt  | 140 +++++++++++
+ .../tech/tenlux/ladybird/ExtensionsBridge.kt  |   6 +
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 221 ++++++++++++++++++
+ .../main/java/tech/tenlux/ladybird/WebView.kt |   7 +
+ .../tenlux/ladybird/WebViewImplementation.kt  |   7 +
+ .../main/res/drawable/ic_extension_action.xml |  11 +
+ .../src/main/res/layout/activity_main.xml     |  13 ++
+ UI/Android/src/main/res/values-ru/strings.xml |   1 +
+ UI/Android/src/main/res/values/strings.xml    |   1 +
+ 11 files changed, 461 insertions(+)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionActions.kt
+ create mode 100755 UI/Android/src/main/res/drawable/ic_extension_action.xml
+
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 2a2337300d4..bcc55b66041 100755
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -28,6 +28,8 @@
+ #include <LibSandbox/SandboxStats.h>
+ #include <LibWebView/Application.h>
+ #include <LibWebView/ExtensionRegistry.h>
++#include <LibWebView/Extension.h>
++#include <LibWebView/ViewImplementation.h>
+ #include <LibWebView/PictureInPictureManager.h>
+ #include <LibWebView/ProcessSnapshot.h>
+ #include <LibWebView/WebContentClient.h>
+@@ -882,6 +884,45 @@ Java_tech_tenlux_ladybird_ExtensionsBridge_setAllowUnsigned(JNIEnv*, jclass, jbo
+     warnln("EXT_BRIDGE: set_allow_unsigned({})", value);
+ }
+ 
++// B1 (lb248): toolbar actions of the loaded WebExtensions for one tab, as JSON for Kotlin.
++// The engine is authoritative: Extension::action_state(tab_id) carries the title/badge/enabled state that the
++// extension set (browserAction/action API), and Application::extension_popup_url() resolves the popup URL for the
++// tab, including action.setPopup(). A tab has one popup; only extensions with a popup are listed (onClicked-only
++// buttons are out of scope for the popup prototype). tab_id is the view id of our WebViewImplementationNative.
++extern "C" JNIEXPORT jstring JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_actionsJson(JNIEnv*, jclass, jlong);
++
++extern "C" JNIEXPORT jstring JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_actionsJson(JNIEnv*, jclass, jlong view_id)
++{
++    if (!global_vm || !s_initialized || !s_application)
++        return nullptr;
++    JsonArray array;
++    auto& application = WebView::Application::the();
++    if (auto owner_view = WebView::ViewImplementation::find_view_by_id(static_cast<u64>(view_id)); owner_view.has_value()) {
++        auto& view = *owner_view;
++        for (auto const& extension : application.extension_registry().extensions()) {
++            if (!extension->is_loaded() || !extension->has_browser_action())
++                continue;
++            auto popup_url = application.extension_popup_url(view, extension->id());
++            if (popup_url.is_error())
++                continue;
++            auto state = extension->action_state(view.view_id());
++            if (!state.has_value() || !state->enabled)
++                continue;
++            JsonObject object;
++            object.set("id"sv, extension->id());
++            object.set("name"sv, extension->name());
++            object.set("title"sv, state->title.is_empty() ? extension->name() : state->title);
++            object.set("popup_url"sv, popup_url.value().serialize());
++            object.set("badge"sv, state->badge_text);
++            array.must_append(move(object));
++        }
++    }
++    Ladybird::JavaEnvironment env(global_vm);
++    return env.jstring_from_ak_string(array.serialized());
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */);
+ 
+diff --git a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+index 75926ad03c3..a7fd54286e5 100644
+--- a/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
++++ b/UI/Android/src/main/cpp/WebViewImplementationNativeJNI.cpp
+@@ -323,6 +323,19 @@ Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectInitForPopup(JNIEnv*
+     return reinterpret_cast<jlong>(view);
+ }
+ 
++// B1 (lb248): the engine's id of the view, which the extension action APIs call the tab id.
++extern "C" JNIEXPORT jlong JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeViewId(JNIEnv*, jobject, jlong);
++
++extern "C" JNIEXPORT jlong JNICALL
++Java_tech_tenlux_ladybird_WebViewImplementation_nativeViewId(JNIEnv*, jobject /* thiz */, jlong instance)
++{
++    if (instance == 0)
++        return 0;
++    auto* impl = reinterpret_cast<WebViewImplementationNative*>(instance);
++    return static_cast<jlong>(impl->view_id());
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_WebViewImplementation_nativeObjectDispose(JNIEnv*, jobject /* thiz */, jlong);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionActions.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionActions.kt
+new file mode 100755
+index 00000000000..80b2f7a32a1
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionActions.kt
+@@ -0,0 +1,140 @@
++/*
++ * Copyright (c) 2026-present, the TenLux developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.graphics.BitmapFactory
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.File
++import java.util.zip.ZipFile
++
++/**
++ * B1 prototype (lb248): toolbar actions of installed WebExtensions for the Android shell.
++ *
++ * The engine already tracks extension actions (LibWebView/ExtensionActions.{h,cpp}, ExtensionPopup.{h,cpp}):
++ * `Extension::action_state(tab_id)` knows the title/badge/enabled state the extension set, and
++ * `Application::extension_popup_url(view, id)` resolves the popup URL for this tab — including a popup set with
++ * action.setPopup() and the manifest default. Both are exposed to Android by
++ * `ExtensionsBridge.actionsJson(viewId)` (native: UI/Android/src/main/cpp/LadybirdActivity.cpp).
++ *
++ * Only the icon is still taken on the Kotlin side: the toolbar icon is decoded from the installed XPI's manifest
++ * (the same BitmapFactory path ExtensionsActivity already uses). The engine's own decoded icon
++ * (`ExtensionActionState::icon_rgba` / ExtensionToolbarIcons) would be the next step to drop this duplication.
++ */
++data class ExtensionAction(
++    val extensionId: String,
++    val name: String,
++    val title: String,
++    val popupUrl: String,
++    val badge: String,
++    val icon: Bitmap?,
++)
++
++object ExtensionActions {
++    private const val PROFILE_DIR = "userdata/Ladybird"
++
++    /**
++     * Popup-capable toolbar buttons for the tab whose native view id is [viewId]. Empty when the tab is private,
++     * when no extension has a popup, or when the bridge is unavailable. Ordered by display name.
++     */
++    fun load(context: Context, viewId: Long): List<ExtensionAction> {
++        if (viewId == 0L)
++            return emptyList()
++        val raw = runCatching { ExtensionsBridge.actionsJson(viewId) }.getOrNull() ?: return emptyList()
++        val icons = runCatching { loadIconsById(context) }.getOrDefault(emptyMap())
++        val result = ArrayList<ExtensionAction>()
++        runCatching {
++            val array = JSONArray(raw)
++            for (i in 0 until array.length()) {
++                val item = array.optJSONObject(i) ?: continue
++                val id = item.optString("id")
++                val url = item.optString("popup_url")
++                // Only extension pages: the popup is shown in a shell WebView and must stay inside the extension.
++                if (id.isEmpty() || !url.startsWith("moz-extension://")) continue
++                val name = item.optString("name").ifEmpty { id }
++                val title = item.optString("title").ifEmpty { name }
++                result.add(ExtensionAction(id, name, title, url, item.optString("badge"), icons[id]))
++            }
++        }
++        result.sortBy { it.name.lowercase() }
++        return result
++    }
++
++    // ------------------------------------------------------------------
++    // Icons: read manifest.json + action default_icon from the installed XPIs (raster only).
++    // ------------------------------------------------------------------
++
++    private fun loadIconsById(context: Context): Map<String, Bitmap> {
++        val result = HashMap<String, Bitmap>()
++        val base = context.getExternalFilesDir(null) ?: return result
++        val dir = File(base, "$PROFILE_DIR/Extensions/Installed")
++        val files = dir.listFiles { f -> f.isFile && f.name.endsWith(".xpi", ignoreCase = true) } ?: return result
++        for (file in files) {
++            try {
++                ZipFile(file).use { zip ->
++                    val entry = zip.getEntry("manifest.json") ?: return@use
++                    if (entry.size > 2 * 1024 * 1024) return@use
++                    val manifest = JSONObject(zip.getInputStream(entry).use { it.readBytes().toString(Charsets.UTF_8) })
++                    val id = manifestExtensionId(manifest) ?: return@use
++                    val icon = loadActionIcon(zip, manifest) ?: return@use
++                    result[id] = icon
++                }
++            } catch (_: Throwable) {
++                // Broken XPI/zip/manifest: the action still works, just without an icon.
++            }
++        }
++        return result
++    }
++
++    /** The extension ID from browser_specific_settings.gecko.id (MV3) or applications.gecko.id (MV2). */
++    internal fun manifestExtensionId(manifest: JSONObject): String? {
++        val settings = manifest.optJSONObject("browser_specific_settings") ?: manifest.optJSONObject("applications")
++        val gecko = settings?.optJSONObject("gecko") ?: return null
++        val id = gecko.optString("id").trim()
++        return if (id.isEmpty()) null else id
++    }
++
++    /** Toolbar icon candidates: the action's own default_icon first (raster, largest), then manifest icons. */
++    private fun iconPaths(manifest: JSONObject): List<String> {
++        val candidates = ArrayList<String>()
++        fun addFrom(value: Any?) {
++            when (value) {
++                is String -> if (value.isNotEmpty()) candidates.add(value)
++                is JSONObject -> {
++                    val keys = value.keys().asSequence().toList().sortedByDescending { it.toIntOrNull() ?: -1 }
++                    for (key in keys) {
++                        val path = value.optString(key)
++                        if (path.isNotEmpty()) candidates.add(path)
++                    }
++                }
++            }
++        }
++        val action = manifest.optJSONObject("browser_action") ?: manifest.optJSONObject("action")
++        action?.let { addFrom(it.opt("default_icon")) }
++        addFrom(manifest.optJSONObject("icons"))
++        return candidates.sortedBy { if (it.endsWith(".svg", ignoreCase = true)) 1 else 0 }
++    }
++
++    private fun loadActionIcon(zip: ZipFile, manifest: JSONObject): Bitmap? {
++        for (rawPath in iconPaths(manifest)) {
++            try {
++                if (rawPath.endsWith(".svg", ignoreCase = true)) continue
++                val path = rawPath.trimStart('/')
++                val entry = zip.getEntry(path) ?: zip.getEntry(path.removePrefix("./")) ?: continue
++                if (entry.size > 1024 * 1024) continue
++                val bytes = zip.getInputStream(entry).use { it.readBytes() }
++                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
++                if (bitmap != null) return bitmap
++            } catch (_: Throwable) {
++                // try the next candidate
++            }
++        }
++        return null
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
+index c29cf5278a8..d66aec8324e 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
+@@ -24,6 +24,12 @@ object ExtensionsBridge {
+     /** JSON-массив установленных расширений (id, name, version, enabled, loaded, load_error, ...). */
+     @JvmStatic external fun installedJson(): String?
+ 
++    /**
++     * B1 (lb248): JSON-массив кнопок-действий расширений для вкладки [viewId]:
++     * `{id, name, title, popup_url, badge}` — только включённые кнопки, у которых есть попап.
++     */
++    @JvmStatic external fun actionsJson(viewId: Long): String?
++
+     /** Начать установку XPI из файла (путь на файловой системе приложения). */
+     @JvmStatic external fun install(path: String): Boolean
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 8a29fad93e3..e59f5c5b0f9 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -388,6 +388,11 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     private fun handleBack() {
++        // B1 (lb248): открытый попап расширения закрывается первым.
++        if (extensionPopupOverlay != null) {
++            dismissExtensionPopup()
++            return
++        }
+         // v194: открытое боковое меню — первый потребитель Back. Закрываем его, не трогая
+         // историю страницы; сюда приходят и onBackPressed, и OnBackInvokedDispatcher (API 33+).
+         if (browserDrawer?.isOpen == true) {
+@@ -906,14 +911,224 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+     }
+ 
++    // ------------------------------------------------------------------
++    // B1 prototype (lb248): extension action button + popup overlay.
++    // The popup page is an ordinary engine tab view (WebViewImplementationNative) shown as an overlay card,
++    // loading moz-extension://<uuid>/<default_popup>. See _work/release-032/B1-EXT-POPUP-248.md.
++    // ------------------------------------------------------------------
++    private var extensionActionsCache: List<ExtensionAction> = emptyList()
++    private var extensionPopupOverlay: android.widget.FrameLayout? = null
++    private var extensionPopupWebView: WebView? = null
++    // B1c: GPU-presentation handoff for the popup (see openExtensionPopup / dismissExtensionPopup).
++    private var presentSurfaceView: android.view.SurfaceView? = null
++    private var popupPresentationBorrowed = false
++    private var popupPresentationWebView: WebView? = null
++    private var popupPresentationShowWebOnDismiss = false
++
++    private fun refreshExtensionActions() {
++        if (!::binding.isInitialized)
++            return
++        binding.buttonExtensionActions.setOnClickListener { onExtensionActionButton() }
++        val viewId = tabs.getOrNull(activeIndex)?.webView?.viewId() ?: 0L
++        val actions = if (viewId == 0L) emptyList() else runCatching { ExtensionActions.load(this, viewId) }.getOrElse { e ->
++            android.util.Log.w("LadybirdExt", "extension action scan failed: $e")
++            emptyList()
++        }
++        extensionActionsCache = actions
++        binding.buttonExtensionActions.visibility = if (actions.isEmpty()) View.GONE else View.VISIBLE
++        binding.buttonExtensionActions.contentDescription =
++            if (actions.size == 1) actions[0].title else getString(R.string.extensions_actions_button)
++    }
++
++    private fun onExtensionActionButton() {
++        refreshExtensionActions()
++        val actions = extensionActionsCache
++        if (actions.isEmpty())
++            return
++        if (actions.size == 1) {
++            openExtensionPopup(actions[0])
++            return
++        }
++        // Several toolbar buttons: let the user pick the extension first (same sheet style as the app menu).
++        val items = actions.map {
++            LucentDialogs.Item(title = it.title.ifEmpty { it.name }, subtitle = it.name, bitmap = it.icon)
++        }
++        LucentDialogs.sheet(this, getString(R.string.extensions_actions_button), items) { index ->
++            actions.getOrNull(index)?.let { openExtensionPopup(it) }
++        }
++    }
++
++    /** Shows the extension's popup page in an overlay card above the bottom bar (scrim tap / Back closes it). */
++    private fun openExtensionPopup(action: ExtensionAction) {
++        dismissExtensionPopup()
++        val density = resources.displayMetrics.density
++        val screenW = resources.displayMetrics.widthPixels
++        val screenH = resources.displayMetrics.heightPixels
++        val scrim = android.widget.FrameLayout(this).apply {
++            setBackgroundColor(android.graphics.Color.argb(120, 0, 0, 0))
++            layoutParams = android.widget.FrameLayout.LayoutParams(
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++            )
++            isClickable = true
++            setOnClickListener { dismissExtensionPopup() }
++        }
++        // Firefox clamps extension popups to 800x600 CSS px; on a phone 360dp wide is the natural reading width.
++        val width = minOf((360 * density).toInt(), screenW - dp(16))
++        val height = minOf((560 * density).toInt(), (screenH * 0.64).toInt())
++        val bottomOffset = binding.bottomBar.height + dp(8)
++        val card = android.widget.FrameLayout(this).apply {
++            background = android.graphics.drawable.GradientDrawable().apply {
++                cornerRadius = 16 * density
++                setColor(palette.sheet)
++                setStroke(dp(1), palette.line)
++            }
++            elevation = 14 * density
++            clipToOutline = true
++            setOnClickListener { }
++        }
++        val web = inflateTabView()
++        web.visibility = View.VISIBLE
++        card.addView(web, android.widget.FrameLayout.LayoutParams(
++            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++        ))
++        scrim.addView(card, android.widget.FrameLayout.LayoutParams(width, height, android.view.Gravity.BOTTOM or android.view.Gravity.END).apply {
++            bottomMargin = bottomOffset
++            rightMargin = dp(8)
++        })
++        binding.root.addView(scrim)
++        extensionPopupOverlay = scrim
++        extensionPopupWebView = web
++        web.onClosed = {
++            binding.root.post { if (extensionPopupWebView === web) dismissExtensionPopup() }
++        }
++        // B1c (lb248): in the default GPU zero-copy mode the Compositor presents through the shared swapchain
++        // SurfaceView, while the CPU-bitmap frames of a view without external presentation are all zero — so a
++        // plain overlay WebView stays blank. Borrow the presentation for the popup: hide the page underneath from
++        // the engine, move/resize the existing SurfaceView to the popup rect on top of the window, and let the
++        // popup view be the only visible context painting into the swapchain. The popup WebView still receives
++        // the touches (forwarded from the card, which sits above the SurfaceView in the view hierarchy).
++        // Without a present surface (CPU mode / GPU compositor off) the overlay WebView just paints by itself.
++        val presentSurface = presentSurfaceView
++        if (presentSurface != null && presentSurface.parent != null) {
++            val activeWeb = tabs.getOrNull(activeIndex)?.webView
++            popupPresentationWebView = activeWeb
++            popupPresentationBorrowed = true
++            popupPresentationShowWebOnDismiss = tabs.getOrNull(activeIndex)?.atStartPage != true
++            runCatching {
++                activeWeb?.setSystemVisibility(false)
++                // Detach first (surfaceDestroyed -> clear_present_surface), then re-attach to the root above the
++                // window content at the popup rect; the new surface has the popup size and z-order, and its
++                // surfaceCreated re-sends present_surface so the Compositor recreates the swapchain for it.
++                (presentSurface.parent as? android.view.ViewGroup)?.removeView(presentSurface)
++                presentSurface.setZOrderOnTop(true)
++                binding.root.addView(presentSurface, android.widget.FrameLayout.LayoutParams(
++                    width, height, android.view.Gravity.BOTTOM or android.view.Gravity.END,
++                ).apply {
++                    rightMargin = dp(8)
++                    bottomMargin = bottomOffset
++                })
++            }.onFailure { error ->
++                popupPresentationBorrowed = false
++                popupPresentationWebView = null
++                android.util.Log.w("LadybirdExt", "popup presentation handoff failed: $error")
++            }
++            if (popupPresentationBorrowed) {
++                // Touches on the popup rect go to the popup WebView (it is behind the SurfaceView layer); the card
++                // itself is clickable and would otherwise swallow them. In CPU mode the card just consumes them.
++                card.setOnTouchListener { _, event ->
++                    if (popupPresentationBorrowed && extensionPopupWebView === web) {
++                        runCatching { web.dispatchTouchEvent(android.view.MotionEvent.obtain(event)) }
++                    }
++                    true
++                }
++                android.util.Log.i("LadybirdExt", "extension popup: GPU presentation handed to popup surface (${width}x${height})")
++            }
++        }
++        web.initialize(resourceDir)
++        web.applyColorScheme()
++        web.applyDesktopMode()
++        web.setSystemVisibility(true)
++        // Like a new tab (bindTab posts doNavigate 600 ms later), navigate only after the view is laid out and its
++        // size/DPR/viewport have reached the engine; a loadURL in the same tick as addView never painted.
++        web.postDelayed({
++            if (extensionPopupWebView === web) {
++                web.nudgeViewport()
++                web.loadURL(action.popupUrl)
++                android.util.Log.i("LadybirdExt", "extension popup opened: ${action.extensionId} -> ${action.popupUrl}")
++            }
++        }, 450)
++    }
++
++    private fun dismissExtensionPopup() {
++        val overlay = extensionPopupOverlay ?: return
++        val web = extensionPopupWebView
++        extensionPopupOverlay = null
++        extensionPopupWebView = null
++        if (web != null) {
++            web.onClosed = { }
++            // B1c: the popup WebView may hold focus/IME (taps were forwarded to it); drop focus before disposing so
++            // the IME connection is closed while the native view is still alive.
++            runCatching { web.clearFocus() }
++            web.visibility = View.GONE
++            runCatching { web.setSystemVisibility(false) }
++            overlay.removeView(web)
++            runCatching { web.dispose() }
++        }
++        (overlay.parent as? android.view.ViewGroup)?.removeView(overlay)
++        // B1c: give the GPU presentation back to the tab's full-content SurfaceView and show the page again.
++        if (popupPresentationBorrowed) {
++            popupPresentationBorrowed = false
++            runCatching {
++                presentSurfaceView?.let { surface ->
++                    // Detach first (surfaceDestroyed -> clear_present_surface), then leave z-order-on-top and
++                    // re-attach full-size (surfaceCreated -> present_surface with the tab-sized surface).
++                    (surface.parent as? android.view.ViewGroup)?.removeView(surface)
++                    surface.setZOrderOnTop(false)
++                    // Index 0, as when maybeOfferPresentSurface added it: below the start page and tab WebViews.
++                    binding.webViewContainer.addView(
++                        surface,
++                        0,
++                        android.widget.FrameLayout.LayoutParams(
++                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
++                        ),
++                    )
++                }
++            }.onFailure { error -> android.util.Log.w("LadybirdExt", "popup presentation restore failed: $error") }
++            // A start-page tab keeps its WebView hidden from the engine (as before the popup); a page tab is shown again.
++            if (popupPresentationShowWebOnDismiss)
++                popupPresentationWebView?.let { runCatching { it.setSystemVisibility(true) } }
++            // B1d: a static page does not repaint by itself when it becomes visible again, and the Compositor only
++            // applies the pending swapchain request for the restored surface when a frame arrives (otherwise the
++            // page area stays black until the user reloads). Nudge the view (viewport 1px and back) so it repaints
++            // into the restored swapchain without a reload; repeat once after the new surface was handed over.
++            if (popupPresentationShowWebOnDismiss) {
++                popupPresentationWebView?.let { wv ->
++                    runCatching { wv.nudgeViewport() }
++                    binding.root.postDelayed({
++                        if (!popupPresentationBorrowed && extensionPopupOverlay == null && wv === tabs.getOrNull(activeIndex)?.webView)
++                            runCatching { wv.nudgeViewport() }
++                    }, 450)
++                }
++            }
++            popupPresentationWebView = null
++            popupPresentationShowWebOnDismiss = false
++            android.util.Log.i("LadybirdExt", "extension popup closed: GPU presentation restored to tab")
++        }
++    }
++
+     /**
+      * Делает вкладку видимой: поднимает WebView выгруженной/ленивой вкладки, показывает
+      * стартовую или страницу и запускает отложенную загрузку сохранённого адреса.
+      * Инвариант: у активной вкладки webView всегда не null.
+      */
+     private fun activateTab(tab: TabState) {
++        dismissExtensionPopup()
+         val recreated = tab.discarded || tab.webView == null
+         val web = ensureTabWebView(tab)
++        refreshExtensionActions()
+         if (tab.atStartPage) {
+             tab.needsReloadAfterProcessDeath = false
+             showStartPage(tab)
+@@ -2734,6 +2949,8 @@ class LadybirdActivity : AppCompatActivity() {
+                 )
+             }
+         }
++        // B1 (lb248): пересобрать кнопку действий расширений (установка/включение могла измениться).
++        refreshExtensionActions()
+         // 0.3.1: плашка «Скачивание» не должна висеть, если загрузку отменили/поставили на паузу
+         // или она упала, пока пользователь был на экране «Загрузки».
+         if (downloadNotice != null && DownloadsRepo.engineDownloads().none { it.isInProgress })
+@@ -2819,6 +3036,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     override fun onPause() {
++        dismissExtensionPopup()
+         ExtensionsBridge.setListener(null)
+         isAppInForeground = false
+         lastBackgroundedAtMs = System.currentTimeMillis()
+@@ -5142,6 +5360,7 @@ class LadybirdActivity : AppCompatActivity() {
+             return
+         }
+         val surfaceView = android.view.SurfaceView(this)
++        presentSurfaceView = surfaceView
+         surfaceView.holder.addCallback(object : android.view.SurfaceHolder.Callback {
+             override fun surfaceCreated(holder: android.view.SurfaceHolder) {
+                 try {
+@@ -5224,6 +5443,8 @@ class LadybirdActivity : AppCompatActivity() {
+                 runCatching {
+                     (surfaceView.parent as? android.view.ViewGroup)?.removeView(surfaceView)
+                 }
++                if (presentSurfaceView === surfaceView)
++                    presentSurfaceView = null
+             }
+         }, 1200)
+     }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index c20e62245ba..4df185bd7bf 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -364,6 +364,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     fun endFindInPage() = viewImpl.endFindInPage()
+ 
++    /** B1 (lb248): id вкладки в движке для extension action API. */
++    fun viewId(): Long = viewImpl.viewId()
++
+     fun loadURL(url: String) {
+         ptrScrollEstimatePx = 0f
+         viewImpl.loadURL(url)
+@@ -805,6 +808,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         }
+ 
+         override fun finishComposingText(): Boolean {
++            // B1c (lb248): the IME may finish a composition after the view was disposed (e.g. a closed extension
++            // popup that had focus): its native instance is gone then, so do not touch the engine.
++            if (disposed)
++                return true
+             if (mixedPreedit.isNotEmpty()) {
+                 mixedPreedit = ""
+                 mixedCommittedPrefixLength = 0
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+index 2d3328fa741..4c97f7317b0 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebViewImplementation.kt
+@@ -49,6 +49,9 @@ class WebViewImplementation(private val view: WebView) {
+         view.onClosed()
+     }
+ 
++    /** B1 (lb248): id вкладки в движке (ViewImplementation::view_id); им же пользуются extension action API. */
++    fun viewId(): Long = if (nativeInstance == 0L) 0L else nativeViewId(nativeInstance)
++
+     fun dispose() {
+         if (nativeInstance == 0L)
+             return
+@@ -224,6 +227,9 @@ class WebViewImplementation(private val view: WebView) {
+     }
+ 
+     fun unmarkText() {
++        // B1c (lb248): stale IME callbacks can arrive after dispose (nativeInstance == 0): never call native with 0.
++        if (nativeInstance == 0L)
++            return
+         nativeUnmarkText(nativeInstance)
+     }
+ 
+@@ -578,6 +584,7 @@ class WebViewImplementation(private val view: WebView) {
+ 
+     private external fun nativeObjectInit(): Long
+     private external fun nativeObjectInitForPopup(traversable: Long): Long
++    private external fun nativeViewId(instance: Long): Long
+     private external fun nativeObjectDispose(instance: Long)
+ 
+     private external fun nativeSetFrameTarget(instance: Long, bitmap: Bitmap)
+diff --git a/UI/Android/src/main/res/drawable/ic_extension_action.xml b/UI/Android/src/main/res/drawable/ic_extension_action.xml
+new file mode 100755
+index 00000000000..5d78c85de6a
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_extension_action.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- B1 (lb248): toolbar button for extension actions / popups. Material Icons "extension" (Apache-2.0). -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M20.5,11H19V7c0,-1.1 -0.9,-2 -2,-2h-4V3.5C13,2.12 11.88,1 10.5,1S8,2.12 8,3.5V5H4c-1.1,0 -1.99,0.9 -1.99,2v3.8H3.5c1.49,0 2.7,1.21 2.7,2.7s-1.21,2.7 -2.7,2.7H2V20c0,1.1 0.9,2 2,2h3.8v-1.5c0,-1.49 1.21,-2.7 2.7,-2.7 1.49,0 2.7,1.21 2.7,2.7V22H17c1.1,0 2,-0.9 2,-2v-4h1.5c1.38,0 2.5,-1.12 2.5,-2.5S21.88,11 20.5,11z" />
++</vector>
+diff --git a/UI/Android/src/main/res/layout/activity_main.xml b/UI/Android/src/main/res/layout/activity_main.xml
+index 9f65e1b58e4..9540331dcd9 100755
+--- a/UI/Android/src/main/res/layout/activity_main.xml
++++ b/UI/Android/src/main/res/layout/activity_main.xml
+@@ -126,6 +126,19 @@
+                     android:textSize="14sp" />
+             </LinearLayout>
+ 
++            <!-- B1 (lb248): extension toolbar buttons (popup-capable actions); GONE while no such extension is loaded. -->
++            <ImageButton
++                android:id="@+id/button_extension_actions"
++                android:layout_width="40dp"
++                android:layout_height="40dp"
++                android:background="?attr/selectableItemBackgroundBorderless"
++                android:contentDescription="@string/extensions_actions_button"
++                android:padding="8dp"
++                android:scaleType="fitCenter"
++                android:src="@drawable/ic_extension_action"
++                android:tint="?attr/lucent_text"
++                android:visibility="gone" />
++
+             <FrameLayout
+                 android:id="@+id/button_tabs"
+                 android:layout_width="42dp"
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 02f48141a9a..e31a8bc8803 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -704,6 +704,7 @@
+ 
+     <!-- lb224: WebExtensions -->
+     <string name="settings_extensions">Расширения</string>
++    <string name="extensions_actions_button">Действия расширений</string>
+     <string name="extensions_back">Назад</string>
+     <string name="extensions_install_from_file">Установить из файла…</string>
+     <string name="extensions_empty">Расширения не установлены.</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 3c6c6fa06be..ee7e40f4583 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -715,6 +715,7 @@
+ 
+     <!-- lb224: WebExtensions -->
+     <string name="settings_extensions">Extensions</string>
++    <string name="extensions_actions_button">Extension actions</string>
+     <string name="extensions_back">Back</string>
+     <string name="extensions_install_from_file">Install from file…</string>
+     <string name="extensions_empty">No extensions installed.</string>

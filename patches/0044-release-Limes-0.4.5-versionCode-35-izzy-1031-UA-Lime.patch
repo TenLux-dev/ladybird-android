@@ -1,0 +1,79 @@
+From 267c0a304ac3a79a70fe8b2f0a1384a7b2b40a4a Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 15:17:35 +1000
+Subject: [PATCH 44/46] =?UTF-8?q?release:=20Limes=200.4.5=20(versionCode?=
+ =?UTF-8?q?=2035,=20izzy=201031)=20=E2=80=94=20UA=20Limes/0.4.5,=20CMake?=
+ =?UTF-8?q?=20project=20VERSION=200.4.5?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Bump CMake project VERSION 0.4.5 -> BROWSER_VERSION -> UA product token Limes/0.4.5
+(Chrome/159.0.0.0 Mobile kept); Android versionCode 35 / versionName 0.4.5, izzy flavour
+versionCode 1031 / versionName 0.4.5-izzy; extension update client User-Agent
+Limes-Android-Extensions/0.4.5.
+---
+ CMakeLists.txt                                              | 2 +-
+ UI/Android/build.gradle.kts                                 | 6 +++---
+ .../main/java/tech/tenlux/ladybird/ExtensionsActivity.kt    | 4 ++--
+ 3 files changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 929911f03b2..31b61161edf 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -25,7 +25,7 @@ if (APPLE AND NOT CMAKE_OSX_SYSROOT)
+ endif()
+ 
+ project(ladybird
+-    VERSION 0.4.4
++    VERSION 0.4.5
+     LANGUAGES C CXX
+     DESCRIPTION "Ladybird Web Browser"
+     HOMEPAGE_URL "https://ladybird.org"
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 0d13aa74d7d..2ef3fce1b0f 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -13,8 +13,8 @@ android {
+         applicationId = "tech.tenlux.ladybird"
+         minSdk = 30
+         targetSdk = 35
+-        versionCode = 34
+-        versionName = "0.4.4"
++        versionCode = 35
++        versionName = "0.4.5"
+ 
+         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
+         // -PupdateUrl=http://127.0.0.1:8099/latest.json
+@@ -70,7 +70,7 @@ android {
+         }
+         create("izzy") {
+             dimension = "distribution"
+-            versionCode = 1030
++            versionCode = 1031
+             versionNameSuffix = "-izzy"
+             buildConfigField("boolean", "IZZY_BUILD", "true")
+         }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+index 3f20d0193d1..b7062dd0673 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+@@ -799,7 +799,7 @@ class ExtensionsActivity : Activity() {
+             conn.connectTimeout = 12_000
+             conn.readTimeout = 15_000
+             conn.setRequestProperty("Accept", "application/json")
+-            conn.setRequestProperty("User-Agent", "Limes-Android-Extensions/0.4.4")
++            conn.setRequestProperty("User-Agent", "Limes-Android-Extensions/0.4.5")
+             val code = conn.responseCode
+             if (code == 404)
+                 return ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.NOT_FOUND)
+@@ -861,7 +861,7 @@ class ExtensionsActivity : Activity() {
+                     conn.connectTimeout = 15_000
+                     conn.readTimeout = 30_000
+                     conn.instanceFollowRedirects = false
+-                    conn.setRequestProperty("User-Agent", "Limes-Android-Extensions/0.4.4")
++                    conn.setRequestProperty("User-Agent", "Limes-Android-Extensions/0.4.5")
+                     conn.setRequestProperty("Accept", "application/x-xpinstall, application/octet-stream, */*")
+                     val code = conn.responseCode
+                     if (code in 300..399) {

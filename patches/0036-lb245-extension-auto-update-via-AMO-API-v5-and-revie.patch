@@ -1,0 +1,456 @@
+From 483631165f616a1019adaec22ea30edd6b25e3ee Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 15:13:55 +1000
+Subject: [PATCH 36/46] lb245: extension auto-update via AMO API v5 and review
+ statuses
+
+The Extensions screen checks addons.mozilla.org by itself on open (throttled) and via the
+"Check for updates" button. A newer version shows "Update available for X..." and "Update"
+downloads a Mozilla-signed XPI and hands it to the standard install/update prompt
+(verified live: uBlock Origin 1.77.2 -> 1.77.4). can_review / review statuses show
+"Not loaded" with the reason and a "Check" button that raises the re-approval prompt.
+
+Adds: ExtensionUpdates.kt; updates ExtensionsActivity.kt and ru/en strings.
+---
+ .../tech/tenlux/ladybird/ExtensionUpdates.kt  |  43 +++
+ .../tenlux/ladybird/ExtensionsActivity.kt     | 270 +++++++++++++++++-
+ UI/Android/src/main/res/values-ru/strings.xml |  10 +
+ UI/Android/src/main/res/values/strings.xml    |  10 +
+ 4 files changed, 330 insertions(+), 3 deletions(-)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionUpdates.kt
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionUpdates.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionUpdates.kt
+new file mode 100755
+index 00000000000..b87ee16ce76
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionUpdates.kt
+@@ -0,0 +1,43 @@
++/*
++ * Copyright (c) 2026-present, the TenLux developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import java.net.URLEncoder
++
++/**
++ * B2 (lb245): чистая (без Android/org.json) логика проверки обновлений расширений
++ * через AMO API v5. JSON-разбор и сеть живут в ExtensionsActivity; здесь — то,
++ * что можно проверить обычным host-тестом JUnit.
++ */
++internal object ExtensionUpdates {
++    /** Результат запроса к addons.mozilla.org. */
++    data class Lookup(val status: Status, val version: String = "", val url: String = "") {
++        enum class Status { FOUND, NOT_FOUND, FAILED }
++    }
++
++    /** AMO API v5: карточка дополнения по GUID (browser_specific_settings.gecko.id). */
++    fun amoUrl(guid: String): String =
++        "https://addons.mozilla.org/api/v5/addons/addon/" + URLEncoder.encode(guid, "UTF-8") + "/"
++
++    /**
++     * Сравнивает версии по числовым частям ("1.77.4" > "1.77.2", "1.10" > "1.9").
++     * Нечисловой хвост части отбрасывается; если числовые части равны — сравниваем строки.
++     */
++    fun compareVersions(a: String, b: String): Int {
++        val left = a.trim().split('.')
++        val right = b.trim().split('.')
++        for (index in 0 until maxOf(left.size, right.size)) {
++            val x = left.getOrNull(index)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
++            val y = right.getOrNull(index)?.takeWhile { it.isDigit() }?.toIntOrNull() ?: 0
++            if (x != y)
++                return if (x < y) -1 else 1
++        }
++        return a.trim().compareTo(b.trim())
++    }
++
++    fun isNewer(candidate: String, installed: String): Boolean = compareVersions(candidate, installed) > 0
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+index ef395d94d1c..3f20d0193d1 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+@@ -30,6 +30,8 @@ import org.json.JSONArray
+ import org.json.JSONObject
+ import java.io.File
+ import java.io.FileOutputStream
++import java.net.HttpURLConnection
++import java.net.URL
+ import java.util.zip.ZipFile
+ 
+ /**
+@@ -54,7 +56,16 @@ class ExtensionsActivity : Activity() {
+     private var initialEventRequestId: Long = -1
+     private var initialEventPayload: String? = null
+ 
+-    private data class ManifestInfo(val description: String, val icon: Bitmap?)
++    // B2 (lb245): extension update check against addons.mozilla.org (AMO API v5).
++    private var updateStatusView: TextView? = null
++    private val availableUpdates = HashMap<String, AvailableUpdate>()
++    private var updateCheckInProgress = false
++    private var updatingExtensionId: String? = null
++    private var lastAutoCheckAt = 0L
++
++    private data class ManifestInfo(val description: String, val icon: Bitmap?, val guid: String = "")
++
++    private data class AvailableUpdate(val version: String, val url: String)
+ 
+     private data class Ext(
+         val id: String,
+@@ -69,6 +80,7 @@ class ExtensionsActivity : Activity() {
+         val removalPending: Boolean,
+         val description: String = "",
+         val icon: Bitmap? = null,
++        val guid: String = "",
+     )
+ 
+     override fun attachBaseContext(newBase: android.content.Context) {
+@@ -100,6 +112,7 @@ class ExtensionsActivity : Activity() {
+                 ).apply { setMargins(dp(16), dp(4), dp(16), dp(4)) }
+             },
+         )
++        root.addView(buildUpdateRow())
+         root.addView(buildCatalogCard())
+         val scroll = ScrollView(this).apply {
+             layoutParams = LinearLayout.LayoutParams(
+@@ -342,7 +355,7 @@ class ExtensionsActivity : Activity() {
+                     if (name.isEmpty()) return@use
+                     val description = manifestDescription(zip, manifest)
+                     val icon = loadIcon(zip, manifest)
+-                    result["$name|$version"] = ManifestInfo(description, icon)
++                    result["$name|$version"] = ManifestInfo(description, icon, manifestGuid(manifest))
+                 }
+             } catch (_: Throwable) {
+                 // Broken XPI/zip/manifest: just fall back to no icon/description for this entry.
+@@ -468,8 +481,19 @@ class ExtensionsActivity : Activity() {
+             )
+             return
+         }
++        var updateApplied = false
++        for (ext in items) {
++            val update = availableUpdates[ext.id]
++            if (update != null && !ExtensionUpdates.isNewer(update.version, ext.version)) {
++                availableUpdates.remove(ext.id)
++                updateApplied = true
++            }
++        }
++        if (updateApplied && availableUpdates.isEmpty() && updatingExtensionId == null)
++            setUpdateStatus(getString(R.string.extensions_updates_none), false)
+         for (ext in items)
+             listContainer.addView(buildRow(ext))
++        maybeAutoCheckUpdates(items)
+     }
+ 
+     private fun parseInstalled(manifests: Map<String, ManifestInfo>): List<Ext> {
+@@ -495,6 +519,7 @@ class ExtensionsActivity : Activity() {
+                     removalPending = o.optBoolean("removal_pending"),
+                     description = info?.description ?: "",
+                     icon = info?.icon,
++                    guid = info?.guid ?: "",
+                 ),
+             )
+         }
+@@ -567,9 +592,12 @@ class ExtensionsActivity : Activity() {
+         val status = StringBuilder()
+         status.append(getString(if (ext.enabled) R.string.extensions_enabled else R.string.extensions_disabled))
+         if (ext.enabled)
+-            status.append(" · ").append(getString(if (ext.loaded) R.string.extensions_loaded else R.string.extensions_disabled))
++            status.append(" · ").append(getString(if (ext.loaded) R.string.extensions_loaded else R.string.extensions_not_loaded))
+         if (ext.updatePending)
+             status.append(" · ").append(getString(R.string.extensions_update_pending))
++        availableUpdates[ext.id]?.let { update ->
++            status.append(" · ").append(getString(R.string.extensions_update_available, update.version))
++        }
+         if (ext.removalPending || ext.removed)
+             status.append(" · ").append(getString(R.string.extensions_removal_pending))
+         if (!ext.loadError.isNullOrEmpty())
+@@ -609,6 +637,16 @@ class ExtensionsActivity : Activity() {
+                 },
+             )
+         }
++        availableUpdates[ext.id]?.let { update ->
++            controls.addView(
++                Button(this).apply {
++                    text = getString(R.string.extensions_update_button)
++                    isAllCaps = false
++                    isEnabled = updatingExtensionId == null
++                    setOnClickListener { downloadUpdate(ext, update) }
++                },
++            )
++        }
+         controls.addView(
+             Button(this).apply {
+                 text = getString(R.string.extensions_remove)
+@@ -620,6 +658,232 @@ class ExtensionsActivity : Activity() {
+         return card
+     }
+ 
++
++    // ------------------------------------------------------------------
++    // B2 (lb245): extension update check (addons.mozilla.org, AMO API v5)
++    //
++    // Engine exposes can_review/review and update_pending, but no network
++    // update check: installing an XPI over an installed extension only
++    // happens when the user picks a file by hand. This adds the missing
++    // discovery step: on opening the screen (throttled) and via the
++    // "Check for updates" button, ask AMO for the current version of each
++    // installed add-on (by its manifest GUID). When a newer version exists
++    // the row shows "Update available: X" + an Update button; that button
++    // downloads the Mozilla-signed XPI and hands it to the engine's normal
++    // install prompt (signature is verified again by the engine, the user
++    // still confirms "Update ...?" and the engine reloads the extension).
++    // ------------------------------------------------------------------
++
++    private fun buildUpdateRow(): View {
++        val row = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(16), dp(0), dp(16), dp(4))
++        }
++        row.addView(
++            Button(this).apply {
++                text = getString(R.string.extensions_check_updates)
++                isAllCaps = false
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++                setOnClickListener { checkForUpdates() }
++            },
++        )
++        updateStatusView = TextView(this).apply {
++            setTextColor(palette.dim)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++            setPadding(dp(10), 0, 0, 0)
++            visibility = View.GONE
++        }
++        row.addView(updateStatusView, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        return row
++    }
++
++    private fun setUpdateStatus(text: String, error: Boolean) {
++        val view = updateStatusView ?: return
++        view.text = text
++        view.setTextColor(if (error) 0xFFD05050.toInt() else palette.dim)
++        view.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
++    }
++
++    /** Automatic check when the screen opens / resumes; throttled to once a minute. */
++    private fun maybeAutoCheckUpdates(items: List<Ext>) {
++        if (items.isEmpty() || updateCheckInProgress || updatingExtensionId != null)
++            return
++        val now = System.currentTimeMillis()
++        if (lastAutoCheckAt != 0L && now - lastAutoCheckAt < 60_000L)
++            return
++        checkForUpdates()
++    }
++
++    private fun checkForUpdates() {
++        if (updateCheckInProgress || updatingExtensionId != null)
++            return
++        val manifests = runCatching { loadManifests() }.getOrDefault(emptyMap())
++        val items = runCatching { parseInstalled(manifests) }.getOrDefault(emptyList())
++        // Only add-ons that name an AMO-style GUID can be looked up on addons.mozilla.org.
++        val targets = items.filter { ext ->
++            ext.enabled && (ext.guid.isNotEmpty() || ext.id.contains('@'))
++        }.map { ext -> Pair(ext, ext.guid.ifEmpty { ext.id }) }
++        updateCheckInProgress = true
++        lastAutoCheckAt = System.currentTimeMillis()
++        setUpdateStatus(getString(R.string.extensions_checking_updates), false)
++        Thread({
++            val found = HashMap<String, AvailableUpdate>()
++            var anyResolved = false
++            var anyFailed = false
++            for ((ext, guid) in targets) {
++                when (val lookup = fetchAmoUpdate(guid)) {
++                    is ExtensionUpdates.Lookup -> when (lookup.status) {
++                        ExtensionUpdates.Lookup.Status.FOUND -> {
++                            anyResolved = true
++                            if (ExtensionUpdates.isNewer(lookup.version, ext.version))
++                                found[ext.id] = AvailableUpdate(lookup.version, lookup.url)
++                        }
++                        ExtensionUpdates.Lookup.Status.NOT_FOUND -> {
++                            // Not an add-on hosted on AMO (self-distributed / developer XPI): nothing to update from AMO.
++                        }
++                        ExtensionUpdates.Lookup.Status.FAILED -> anyFailed = true
++                    }
++                    else -> anyFailed = true
++                }
++            }
++            runOnUiThread {
++                updateCheckInProgress = false
++                if (isFinishing || isDestroyed)
++                    return@runOnUiThread
++                availableUpdates.clear()
++                availableUpdates.putAll(found)
++                val text = when {
++                    found.isNotEmpty() -> getString(R.string.extensions_updates_found, found.size)
++                    anyFailed && !anyResolved -> getString(R.string.extensions_updates_failed)
++                    else -> getString(R.string.extensions_updates_none)
++                }
++                setUpdateStatus(text, anyFailed && !anyResolved)
++                refreshList()
++            }
++        }, "extensions-update-check").start()
++    }
++
++    /** GUID дополнения из manifest.json (MV2 browser_specific_settings/applications.gecko.id). */
++    private fun manifestGuid(manifest: JSONObject): String {
++        val settings = manifest.optJSONObject("browser_specific_settings")
++            ?: manifest.optJSONObject("applications")
++        return settings?.optJSONObject("gecko")?.optString("id")?.trim().orEmpty()
++    }
++
++    /**
++     * Разбирает ответ AMO API v5: current_version.version + current_version.file.url.
++     * URL файла — подписанный Mozilla XPI, который движок проверит ещё раз при установке.
++     */
++    private fun parseAmoResponse(body: String): ExtensionUpdates.Lookup {
++        return try {
++            val root = JSONObject(body)
++            val current = root.optJSONObject("current_version")
++                ?: return ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.FAILED)
++            val version = current.optString("version")
++            val url = current.optJSONObject("file")?.optString("url") ?: ""
++            if (version.isEmpty() || url.isEmpty())
++                ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.FAILED)
++            else
++                ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.FOUND, version, url)
++        } catch (_: Throwable) {
++            ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.FAILED)
++        }
++    }
++
++    /** GET the AMO API v5 add-on card; returns Lookup (FOUND / NOT_FOUND / FAILED). */
++    private fun fetchAmoUpdate(guid: String): Any {
++        var conn: HttpURLConnection? = null
++        try {
++            conn = URL(ExtensionUpdates.amoUrl(guid)).openConnection() as HttpURLConnection
++            conn.connectTimeout = 12_000
++            conn.readTimeout = 15_000
++            conn.setRequestProperty("Accept", "application/json")
++            conn.setRequestProperty("User-Agent", "Limes-Android-Extensions/0.4.4")
++            val code = conn.responseCode
++            if (code == 404)
++                return ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.NOT_FOUND)
++            if (code != 200)
++                return ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.FAILED)
++            val body = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
++            return parseAmoResponse(body)
++        } catch (_: Throwable) {
++            return ExtensionUpdates.Lookup(ExtensionUpdates.Lookup.Status.FAILED)
++        } finally {
++            conn?.disconnect()
++        }
++    }
++
++    /** Download the signed XPI from AMO (following redirects) and open the engine's update prompt. */
++    private fun downloadUpdate(ext: Ext, update: AvailableUpdate) {
++        if (updatingExtensionId != null)
++            return
++        updatingExtensionId = ext.id
++        setUpdateStatus(getString(R.string.extensions_update_downloading, update.version), false)
++        refreshList()
++        Thread({
++            val dir = File(filesDir, "extensions-pending").apply { mkdirs() }
++            dir.listFiles()?.forEach { runCatching { it.delete() } }
++            val target = File(dir, "update-${System.currentTimeMillis()}.xpi")
++            val ok = downloadFile(update.url, target)
++            runOnUiThread {
++                updatingExtensionId = null
++                if (isFinishing || isDestroyed)
++                    return@runOnUiThread
++                if (!ok || target.length() <= 0L) {
++                    runCatching { target.delete() }
++                    setUpdateStatus(getString(R.string.extensions_update_download_failed), true)
++                    refreshList()
++                    return@runOnUiThread
++                }
++                android.util.Log.i("LadybirdExt", "update ${ext.id} ${ext.version} -> ${update.version}: ${target.absolutePath} (${target.length()} bytes)")
++                val started = ExtensionsBridge.install(target.absolutePath)
++                if (!started) {
++                    runCatching { target.delete() }
++                    setUpdateStatus(getString(R.string.extensions_update_download_failed), true)
++                } else {
++                    // The engine now raises install_prompt (is_update=true, signed by Mozilla); its
++                    // answer reloads the extension (ReloadNow) and "changed" refreshes this list.
++                    setUpdateStatus("", false)
++                }
++                refreshList()
++            }
++        }, "extensions-update-download").start()
++    }
++
++    private fun downloadFile(urlString: String, target: File): Boolean {
++        try {
++            var current = URL(urlString)
++            var redirects = 0
++            while (redirects <= 8) {
++                val conn = current.openConnection() as HttpURLConnection
++                try {
++                    conn.connectTimeout = 15_000
++                    conn.readTimeout = 30_000
++                    conn.instanceFollowRedirects = false
++                    conn.setRequestProperty("User-Agent", "Limes-Android-Extensions/0.4.4")
++                    conn.setRequestProperty("Accept", "application/x-xpinstall, application/octet-stream, */*")
++                    val code = conn.responseCode
++                    if (code in 300..399) {
++                        val location = conn.getHeaderField("Location") ?: return false
++                        current = URL(current, location)
++                        redirects++
++                        continue
++                    }
++                    if (code != 200)
++                        return false
++                    conn.inputStream.use { input -> target.outputStream().use { output -> input.copyTo(output) } }
++                    return target.length() > 0L
++                } finally {
++                    conn.disconnect()
++                }
++            }
++        } catch (_: Throwable) {
++            // fall through to false
++        }
++        return false
++    }
++
+     private fun confirmRemove(ext: Ext) {
+         AlertDialog.Builder(this)
+             .setTitle(R.string.extensions_remove_confirm_title)
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 1e9c7989b94..e83c7336b61 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -657,4 +657,14 @@
+     <string name="extensions_dev_unsigned">Разрешить неподписанные расширения (для разработчиков)</string>
+     <string name="extensions_dev_unsigned_hint">Только для собственных XPI. Неподписанные пакеты не проверены Mozilla.</string>
+     <string name="extensions_dev_unsigned_warning">Разрешить установку расширений без подписи Mozilla? Ставьте только собственные XPI или те, которым доверяете.</string>
++    <string name="extensions_not_loaded">Не загружено</string>
++    <string name="extensions_check_updates">Проверить обновления</string>
++    <string name="extensions_checking_updates">Проверяю addons.mozilla.org…</string>
++    <string name="extensions_updates_none">Обновлений нет</string>
++    <string name="extensions_updates_failed">Не удалось проверить обновления</string>
++    <string name="extensions_updates_found">Доступны обновления: %1$d</string>
++    <string name="extensions_update_available">Доступно обновление: %1$s</string>
++    <string name="extensions_update_button">Обновить</string>
++    <string name="extensions_update_downloading">Скачиваю обновление %1$s…</string>
++    <string name="extensions_update_download_failed">Не удалось скачать обновление</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index c3fcb53dd83..d087ee98489 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -672,4 +672,14 @@
+     <string name="extensions_dev_unsigned">Allow unsigned extensions (for developers)</string>
+     <string name="extensions_dev_unsigned_hint">Only for your own XPIs. Unsigned packages are not verified by Mozilla.</string>
+     <string name="extensions_dev_unsigned_warning">Allow installing extensions that are not signed by Mozilla? Only install your own XPIs or ones you trust.</string>
++    <string name="extensions_not_loaded">Not loaded</string>
++    <string name="extensions_check_updates">Check for updates</string>
++    <string name="extensions_checking_updates">Checking addons.mozilla.org…</string>
++    <string name="extensions_updates_none">No updates available</string>
++    <string name="extensions_updates_failed">Couldn’t check for updates</string>
++    <string name="extensions_updates_found">Updates available: %1$d</string>
++    <string name="extensions_update_available">Update available: %1$s</string>
++    <string name="extensions_update_button">Update</string>
++    <string name="extensions_update_downloading">Downloading update %1$s…</string>
++    <string name="extensions_update_download_failed">Couldn’t download the update</string>
+ </resources>

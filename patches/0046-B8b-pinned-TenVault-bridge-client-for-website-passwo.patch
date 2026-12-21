@@ -1,0 +1,1443 @@
+From 5c32ce3327c6917f8a17b74463fa087dd14551c4 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 17:25:44 +1000
+Subject: [PATCH 46/46] B8b: pinned TenVault bridge client for website
+ passwords (TenVault 0.1.15+)
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Settings -> "Password source for websites": Local storage (default) or TenVault — "Fill after
+confirmation in TenVault, access for 60 s; saving from forms is still local only". The bridge
+is off by default and requires TenVault 0.1.15+. Limes accepts only TenVault signed with its
+release key: the TenVault release certificate is pinned in resolve(), no Android permission is
+needed. Only entries matching the site origin are shown (foreign domains, lookalike addresses
+and Android-app entries are filtered out); allow for 60 s fills matching logins without
+auto-submit and revokes the lease after the fill; deny fills nothing. Read-only from TenVault:
+saving from forms still goes to the local vault.
+
+Adds: TenVaultBridgeClient.kt, TenVaultBridgeProtocol.kt, TenVaultOriginPolicy.kt,
+PasswordBackend.kt, PasswordBackendPrefs.kt; updates TenVaultBackend.kt, PasswordBridge.kt,
+SettingsActivity.kt, AndroidManifest.xml, ru/en strings.
+---
+ UI/Android/src/main/AndroidManifest.xml       |  13 +
+ .../tech/tenlux/ladybird/PasswordBackend.kt   |  54 +++
+ .../tenlux/ladybird/PasswordBackendPrefs.kt   |  40 ++
+ .../tech/tenlux/ladybird/PasswordBridge.kt    | 170 ++++++++-
+ .../tech/tenlux/ladybird/SettingsActivity.kt  |  40 ++
+ .../tech/tenlux/ladybird/TenVaultBackend.kt   | 166 +++++++--
+ .../tenlux/ladybird/TenVaultBridgeClient.kt   | 343 ++++++++++++++++++
+ .../tenlux/ladybird/TenVaultBridgeProtocol.kt |  75 ++++
+ .../tenlux/ladybird/TenVaultOriginPolicy.kt   | 242 ++++++++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  16 +
+ UI/Android/src/main/res/values/strings.xml    |  16 +
+ 11 files changed, 1141 insertions(+), 34 deletions(-)
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackendPrefs.kt
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeClient.kt
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeProtocol.kt
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultOriginPolicy.kt
+
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index b285af64427..5d0ce224ea1 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -22,6 +22,10 @@
+     <!-- pw-137: платформенный BiometricPrompt/BiometricManager (android.hardware.biometrics) требует
+          normal-permission USE_BIOMETRIC. Рантайм-запроса не требует, новых зависимостей не добавляет. -->
+     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
++    <!-- B8b pinned-cert: NO permission is requested for the TenVault lease bridge. Limes and
++         TenVault are signed with different release keys, so the bridge is authorized by pinned
++         certificates on both sides (TenVault pins Limes' release cert; Limes only binds a service
++         signed with the pinned TenVault release cert). -->
+ 
+     <!-- 114: foreground service, пока открыты вкладки (Tecno Hiber иначе замораживает uid
+          и рвёт Binder-привязки хелперов :WebContent1/:Compositor -> белый экран после фона). -->
+@@ -36,6 +40,15 @@
+     <!-- 116: Tecno/Infinix/itel фоновая работа — запрос игнорирования батареи (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, нормальное, диалога в рантайме нет) -->
+     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+ 
++    <!-- B8b pinned-cert: package visibility for TenVault's lease bridge service (Android 11+
++         filters queryIntentServices otherwise). The service is authorized purely by the pinned
++         TenVault release certificate check in TenVaultBridgeClient.resolve() (no permission). -->
++    <queries>
++        <intent>
++            <action android:name="ru.tenlux.tenvault.action.BRIDGE" />
++        </intent>
++    </queries>
++
+     <application
+         android:allowBackup="true"
+         android:allowNativeHeapPointerTagging="false"
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackend.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackend.kt
+index f6260a8053a..df1515f376f 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackend.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackend.kt
+@@ -38,6 +38,36 @@ data class UnlockedVault(
+     val entries: List<PasswordEntry>,
+ )
+ 
++/**
++ * B8b: короткоживущая аренда (lease) учётных данных для ОДНОГО origin, выданная после
++ * явного подтверждения пользователя во владельце хранилища (TenVault).
++ *
++ * В отличие от [UnlockedVault] здесь НЕТ всего хранилища и нет ключей/DEK: только записи,
++ * которые строго подходят к [origin] по политике [TenVaultOriginPolicy], не больше
++ * [TenVaultBridgeProtocol.MAX_ENTRIES] штук. Записи живут в памяти Limes только до
++ * [expiresAtElapsedMs]; после истечения TTL или [PasswordBackend.releaseLease] они
++ * отбрасываются и больше не подставляются.
++ *
++ * [grantedAtElapsedMs]/[expiresAtElapsedMs] — значения `SystemClock.elapsedRealtime()`
++ * (общие монотонные часы устройства для обоих процессов).
++ */
++data class CredentialLease(
++    val backendId: String,
++    val leaseId: String,
++    val origin: String,
++    val grantedAtElapsedMs: Long,
++    val expiresAtElapsedMs: Long,
++    val entries: List<PasswordEntry>,
++) {
++    /** Жива ли аренда в момент [nowElapsedMs] (монотонные часы). */
++    fun isValidAt(nowElapsedMs: Long): Boolean =
++        nowElapsedMs >= grantedAtElapsedMs && nowElapsedMs < expiresAtElapsedMs
++
++    /** Остаток TTL в миллисекундах (0, если истекла/ещё не началась). */
++    fun remainingMs(nowElapsedMs: Long): Long =
++        if (!isValidAt(nowElapsedMs)) 0L else expiresAtElapsedMs - nowElapsedMs
++}
++
+ /**
+  * PW-137 (M1): контракт подключения хранилища паролей.
+  *
+@@ -76,6 +106,30 @@ interface PasswordBackend {
+ 
+     /** Полное удаление хранилища и ключей (только по явному подтверждению пользователя). */
+     fun wipe()
++
++    /**
++     * B8b: origin-lease backend (TenVault). `true` — backend НЕ отдаёт всё хранилище через
++     * [unlock]/[seal], а выдаёт короткоживущие аренды по одному origin через [requestLease]
++     * после явного подтверждения во владельце хранилища. Локальный backend — `false`
++     * (поведение по умолчанию не меняется).
++     */
++    val originLeased: Boolean get() = false
++
++    /**
++     * B8b: запросить у владельца хранилища (TenVault) аренду учётных данных строго для
++     * [origin] (канонический https-origin). Для TenVault это показывает подтверждение в
++     * самом TenVault; секреты приходят только после «Разрешить» и только для этого origin.
++     * Callback — на main thread. Для backend'ов с [originLeased] == false не поддерживается.
++     */
++    fun requestLease(activity: Activity, origin: String, callback: (Result<CredentialLease>) -> Unit) {
++        callback(Result.failure(PasswordException.BackendNotImplemented(id)))
++    }
++
++    /**
++     * B8b: досрочно отозвать/забыть аренду (после подстановки, смены вкладки, уходе из
++     * браузера или истечении TTL). Best-effort; секреты в аренде не логируются.
++     */
++    fun releaseLease(lease: CredentialLease) {}
+ }
+ 
+ /**
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackendPrefs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackendPrefs.kt
+new file mode 100644
+index 00000000000..c732cea6fbb
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBackendPrefs.kt
+@@ -0,0 +1,40 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.content.Context
++
++/**
++ * B8b: user-visible switch for the password autofill source.
++ *
++ * Default is [TenVaultBackend.ID] disabled — the existing local store
++ * (`LocalVaultBackend` + `PasswordSession`) is used for everything, exactly as in 0.4.4.
++ * When the user explicitly enables TenVault in Настройки → «Автозаполнение паролей»:
++ *  - the in-page pill asks TenVault for an origin-scoped, confirmed, 60-second lease
++ *    ([TenVaultBackend.requestLease]) instead of reading the local vault;
++ *  - the local vault file, keys, index and the Passwords screen stay untouched (rollback =
++ *    switch the setting back; nothing is migrated or deleted);
++ *  - saving new/changed web passwords from Limes forms into the local vault is disabled in
++ *    this slice (read-only fill; TenVault remains the single source of truth). Save UI/flow
++ *    is not silently redirected to local storage.
++ *
++ * Stored in its own tiny SharedPreferences file (no secrets — one boolean).
++ */
++object PasswordBackendPrefs {
++    private const val PREFS = "password_backend_prefs"
++    private const val KEY_TENVAULT = "tenvault_fill_enabled"
++
++    /** true — use TenVault leases for in-page autofill; false (default) — local vault. */
++    fun isTenVaultEnabled(context: Context): Boolean =
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            .getBoolean(KEY_TENVAULT, false)
++
++    fun setTenVaultEnabled(context: Context, enabled: Boolean) {
++        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
++            .edit().putBoolean(KEY_TENVAULT, enabled).apply()
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt
+index 560e7adeafc..ab7013ec54c 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/PasswordBridge.kt
+@@ -91,6 +91,10 @@ class PasswordBridge(private val activity: Activity) {
+         val form: DetectedForm,
+         val locked: Boolean = false,
+         val generate: Boolean = false,
++        /** B8b: предложение от TenVault (по аренде), а не из локального PasswordSession. */
++        val tenvault: Boolean = false,
++        /** B8b: аренда TenVault, к которой относятся [entries] (только при tenvault = true). */
++        val lease: CredentialLease? = null,
+     )
+ 
+     /** Колбэк для Activity: показать/скрыть пилюлю. null — скрыть. */
+@@ -105,6 +109,10 @@ class PasswordBridge(private val activity: Activity) {
+     private var suggestion: FillSuggestion? = null
+     /** PW-142: идёт разблокировка по тапу на пилюлю — повторные тапы игнорируем. */
+     private var fillUnlockInFlight = false
++    /** B8b: идёт запрос аренды в TenVault (подтверждение в TenVault) — повторные тапы игнорируем. */
++    private var tenvaultLeaseInFlight = false
++    /** B8b: последняя выданная TenVault аренда; живёт только в памяти до подстановки/TTL/ухода. */
++    private var activeLease: CredentialLease? = null
+     private var tickerPosted = false
+     /** PW-164: теги idle-удержаний открытых шторок моста (fill/generated/save); уникальны. */
+     private val sheetHoldTags = HashSet<String>()
+@@ -156,6 +164,7 @@ class PasswordBridge(private val activity: Activity) {
+         }
+         activeWebView = webView
+         activePrivate = isPrivate && webView != null
++        releaseActiveLease()
+         setSuggestion(null)
+         if (webView == null) {
+             stopTicker()
+@@ -300,6 +309,8 @@ class PasswordBridge(private val activity: Activity) {
+     fun onPause() {
+         resumed = false
+         stopTicker()
++        // B8b: уход из браузера (Home/фон/перекрытие) — TenVault-аренду не держим.
++        releaseActiveLease()
+         // Пилюлю прячем; focusOnPassword не сбрасываем — onResume перепроверит и вернёт её.
+         setSuggestion(null)
+     }
+@@ -323,6 +334,7 @@ class PasswordBridge(private val activity: Activity) {
+     fun onTabDisposed(webView: WebView?) {
+         if (webView == null)
+             return
++        releaseActiveLease()
+         if (webView === activeWebView)
+             setSuggestion(null)
+         PasswordUiState.remove(webView)
+@@ -353,6 +365,7 @@ class PasswordBridge(private val activity: Activity) {
+     fun onDestroy() {
+         resumed = false
+         stopTicker()
++        releaseActiveLease()
+         releaseAllSheetIdle()
+         mainHandler.removeCallbacksAndMessages(null)
+         setSuggestion(null)
+@@ -580,6 +593,23 @@ class PasswordBridge(private val activity: Activity) {
+             setSuggestion(null)
+             return
+         }
++        // B8b: режим TenVault — пилюля для login-форм на https; записи спрашиваем у TenVault
++        // только по тапу (подтверждение в TenVault, аренда 60 с). Генерация пароля в этом
++        // режиме не предлагается: сохранять сгенерированный пароль в локальный vault нельзя.
++        if (PasswordBackendPrefs.isTenVaultEnabled(activity)) {
++            if (!TenVaultBackend.isAvailable(activity)) {
++                setSuggestion(null)
++                return
++            }
++            val tvLogin = state.forms.firstOrNull { it.focused && it.kind == "login" && it.pwIdx >= 0 }
++                ?: state.forms.firstOrNull { it.kind == "login" && it.pwIdx >= 0 }
++            if (tvLogin == null) {
++                setSuggestion(null)
++                return
++            }
++            setSuggestion(FillSuggestion(origin, emptyList(), tvLogin, tenvault = true))
++            return
++        }
+         // PW-145: форма выбирается по фокусу (DETECT отдаёт focused для формы с активным
+         // password-полем). Если фокус в снимке неизвестен (страница ещё не переDETECTилась) —
+         // прежний приоритет: login-форма, иначе первая форма регистрации/смены пароля.
+@@ -641,6 +671,10 @@ class PasswordBridge(private val activity: Activity) {
+             startGeneration(webView, current)
+             return
+         }
++        if (current.tenvault) {
++            requestTenVaultLease(webView, current)
++            return
++        }
+         if (current.locked || !PasswordSession.isUnlocked()) {
+             unlockForFill(webView, current)
+             return
+@@ -715,8 +749,116 @@ class PasswordBridge(private val activity: Activity) {
+         }
+     }
+ 
++    // ---------------------------------------------------------------------------------------
++    // B8b: TenVault — origin-аренда с подтверждением в TenVault (read-only fill)
++    // ---------------------------------------------------------------------------------------
++
++    /**
++     * Тап по пилюле в режиме TenVault: запрашиваем у TenVault аренду строго для current.origin.
++     * TenVault сам показывает подтверждение (точный сайт + найденные записи, FLAG_SECURE);
++     * только после «Разрешить» приходит аренда на 60 с (не более 5 записей), проверенная
++     * [TenVaultLeasePolicy]. Пароли не логируются, в Intent/настройки не пишутся.
++     */
++    private fun requestTenVaultLease(webView: WebView, current: FillSuggestion) {
++        if (tenvaultLeaseInFlight)
++            return
++        val state = PasswordUiState.stateOrNull(webView) ?: return
++        val origin = current.origin
++        if (webView !== activeWebView || activePrivate)
++            return
++        if (state.origin != origin || !state.focusOnPassword || state.pillSuppressed) {
++            updatePill(webView, state)
++            return
++        }
++        if (!PasswordBackendPrefs.isTenVaultEnabled(activity)) {
++            updatePill(webView, state)
++            return
++        }
++        val form = state.forms.firstOrNull { it.focused && it.kind == "login" && it.pwIdx >= 0 }
++            ?: state.forms.firstOrNull { it.kind == "login" && it.pwIdx >= 0 }
++            ?: current.form
++        val generation = state.generation
++        releaseActiveLease()
++        tenvaultLeaseInFlight = true
++        val backend = TenVaultBackend(activity)
++        try {
++            backend.requestLease(activity, origin) { result ->
++                tenvaultLeaseInFlight = false
++                if (activity.isFinishing || activity.isDestroyed || webView !== activeWebView || activePrivate)
++                    return@requestLease
++                val live = PasswordUiState.stateOrNull(webView)
++                if (live == null || live !== state || live.generation != generation || live.origin != origin) {
++                    result.getOrNull()?.let { backend.releaseLease(it) }
++                    if (live != null) updatePill(webView, live) else setSuggestion(null)
++                    return@requestLease
++                }
++                result.fold(
++                    onSuccess = { lease ->
++                        val now = android.os.SystemClock.elapsedRealtime()
++                        if (!lease.isValidAt(now) || lease.origin != origin || lease.entries.isEmpty()) {
++                            backend.releaseLease(lease)
++                            Toast.makeText(activity, activity.getString(R.string.password_tenvault_expired), Toast.LENGTH_SHORT).show()
++                            updatePill(webView, live)
++                            return@fold
++                        }
++                        activeLease = lease
++                        val fresh = FillSuggestion(origin, lease.entries, form, tenvault = true, lease = lease)
++                        setSuggestion(fresh)
++                        showFillSheet(webView, fresh)
++                    },
++                    onFailure = { error ->
++                        updatePill(webView, live)
++                        toastTenVaultFailure(error)
++                    },
++                )
++            }
++        } catch (_: Exception) {
++            tenvaultLeaseInFlight = false
++            Toast.makeText(activity, activity.getString(R.string.password_tenvault_unavailable), Toast.LENGTH_SHORT).show()
++        }
++    }
++
++    /** B8b: понятные тосты об отказе TenVault; «Отклонить» — молча (как отмена промпта). */
++    private fun toastTenVaultFailure(error: Throwable) {
++        val failure = (error as? TenVaultBridgeException)?.failure
++        val textRes = when (failure) {
++            TenVaultBridgeFailure.DENIED -> null
++            TenVaultBridgeFailure.EMPTY -> R.string.password_tenvault_empty
++            TenVaultBridgeFailure.LOCKED -> R.string.password_tenvault_locked
++            TenVaultBridgeFailure.NO_VAULT -> R.string.password_tenvault_no_vault
++            TenVaultBridgeFailure.RATE_LIMITED -> R.string.password_tenvault_rate_limited
++            TenVaultBridgeFailure.UNAVAILABLE -> R.string.password_tenvault_unavailable
++            else -> R.string.password_tenvault_failed
++        }
++        if (textRes != null) {
++            Toast.makeText(activity, activity.getString(textRes), Toast.LENGTH_SHORT).show()
++        }
++    }
++
++    /** B8b: досрочно отозвать активную аренду (best-effort) и забыть ссылки на записи. */
++    private fun releaseActiveLease() {
++        val lease = activeLease ?: return
++        activeLease = null
++        try {
++            TenVaultBackend(activity).releaseLease(lease)
++        } catch (_: Exception) {
++        }
++    }
++
+     private fun showFillSheet(webView: WebView, current: FillSuggestion) {
+-        val entries = PasswordSession.credentialsFor(current.origin)
++        // B8b: в режиме TenVault записи берутся из проверенной аренды, а не из локального vault.
++        val entries = if (current.tenvault) current.lease?.entries.orEmpty() else PasswordSession.credentialsFor(current.origin)
++        if (current.tenvault) {
++            val lease = current.lease
++            val now = android.os.SystemClock.elapsedRealtime()
++            if (lease == null || lease !== activeLease || lease.origin != current.origin || !lease.isValidAt(now) || entries.isEmpty()) {
++                releaseActiveLease()
++                Toast.makeText(activity, activity.getString(R.string.password_tenvault_expired), Toast.LENGTH_SHORT).show()
++                val st = PasswordUiState.stateOrNull(webView)
++                if (st != null) updatePill(webView, st)
++                return
++            }
++        }
+         if (entries.isEmpty()) {
+             setSuggestion(null)
+             return
+@@ -756,7 +898,22 @@ class PasswordBridge(private val activity: Activity) {
+             return
+         if (state.origin != current.origin || entry.origin != current.origin)
+             return
+-        if (!PasswordSession.isUnlocked()) {
++        if (current.tenvault) {
++            // B8b: перед подстановкой ещё раз проверяем, что аренда жива (TTL 60 с), относится к
++            // этому origin и что запись действительно пришла в этой аренде. Истекла/отозвана —
++            // ничего не подставляем и просим запросить заново.
++            val lease = current.lease
++            val now = android.os.SystemClock.elapsedRealtime()
++            val stillValid = lease != null && lease === activeLease && lease.origin == current.origin &&
++                lease.isValidAt(now) &&
++                lease.entries.any { it.id == entry.id && it.username == entry.username && it.password == entry.password }
++            if (!stillValid) {
++                releaseActiveLease()
++                Toast.makeText(activity, activity.getString(R.string.password_tenvault_expired), Toast.LENGTH_SHORT).show()
++                updatePill(webView, state)
++                return
++            }
++        } else if (!PasswordSession.isUnlocked()) {
+             // PW-164: пока шторка была открыта, сессию могли залочить (экран/фон/явный lock):
+             // не подставляем пароль из снимка entries, а сразу показываем locked-приглашение.
+             updatePill(webView, state)
+@@ -788,6 +945,8 @@ class PasswordBridge(private val activity: Activity) {
+                 // Подставили: прячем пилюлю до следующего явного фокуса на пароле.
+                 state.focusOnPassword = false
+                 state.pillSuppressed = true
++                // B8b: секрет уже в полях формы — аренда больше не нужна, отзываем и забываем.
++                if (current.tenvault) releaseActiveLease()
+                 updatePill(webView, state)
+                 Toast.makeText(activity, activity.getString(R.string.password_fill_done), Toast.LENGTH_SHORT).show()
+             } else {
+@@ -1018,6 +1177,9 @@ class PasswordBridge(private val activity: Activity) {
+         val origin = PasswordOrigins.httpsOrigin(obj.optString("origin")) ?: return
+         if (origin != state.origin)
+             return
++        // B8b: в режиме TenVault локальный vault не используется для сохранения (read-only fill):
++        // кандидата на сохранение не держим и шторку «Сохранить пароль?» не показываем.
++        if (PasswordBackendPrefs.isTenVaultEnabled(activity)) return
+         val kind = obj.optString("kind")
+         if (kind !in KINDS)
+             return
+@@ -1076,6 +1238,10 @@ class PasswordBridge(private val activity: Activity) {
+     private fun showSavePrompt(webView: WebView, pending: PasswordUiState.PendingSave) {
+         if (webView !== activeWebView || activePrivate)
+             return
++        if (PasswordBackendPrefs.isTenVaultEnabled(activity)) {
++            PasswordUiState.clearPending(webView)
++            return
++        }
+         if (activity.isFinishing || activity.isDestroyed)
+             return
+         val origin = PasswordOrigins.httpsOrigin(pending.origin) ?: return
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 61e8ab595b8..1dab28b1c0d 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -243,6 +243,15 @@ class SettingsActivity : Activity() {
+                 iconRes = R.drawable.ic_bookmarks,
+             ) { startActivity(Intent(this, BookmarksActivity::class.java)) },
+         )
++        // B8b: источник паролей для автозаполнения веб-форм. По умолчанию — локальное хранилище;
++        // TenVault — только по явному выбору (аренда 60 с с подтверждением в TenVault).
++        body.addView(
++            row(
++                title = getString(R.string.settings_password_source),
++                subtitle = if (PasswordBackendPrefs.isTenVaultEnabled(this)) getString(R.string.settings_password_source_tenvault) else getString(R.string.settings_password_source_local),
++                iconRes = R.drawable.ic_shield_check,
++            ) { showPasswordSourceSheet() },
++        )
+ 
+         body.addView(
+             row(
+@@ -705,6 +714,37 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
++    /**
++     * B8b: выбор источника автозаполнения паролей. Переключение — только флаг в
++     * [PasswordBackendPrefs]; локальный vault/ключи/индекс не мигрируют и не удаляются,
++     * возврат на «Локальное хранилище» полностью откатывает режим TenVault.
++     */
++    private fun showPasswordSourceSheet() {
++        val tenvault = PasswordBackendPrefs.isTenVaultEnabled(this)
++        val bridge = TenVaultBackend.isAvailable(this)
++        LucentDialogs.sheet(
++            this,
++            getString(R.string.settings_password_source),
++            listOf(
++                LucentDialogs.Item(
++                    getString(R.string.settings_password_source_local),
++                    subtitle = getString(R.string.settings_password_source_local_sub),
++                    iconRes = R.drawable.ic_lock,
++                    checked = !tenvault,
++                ),
++                LucentDialogs.Item(
++                    getString(R.string.settings_password_source_tenvault),
++                    subtitle = if (bridge) getString(R.string.settings_password_source_tenvault_sub) else getString(R.string.settings_password_source_tenvault_missing),
++                    iconRes = R.drawable.ic_shield_check,
++                    checked = tenvault,
++                ),
++            ),
++        ) { index ->
++            PasswordBackendPrefs.setTenVaultEnabled(this, index == 1)
++            rebuild()
++        }
++    }
++
+     private fun showStartPageSheet() {
+         val minimal = BrowserPrefs.isMinimalStartPage(this)
+         LucentDialogs.sheet(
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBackend.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBackend.kt
+index 4a03fbd7437..5895ca9ae2b 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBackend.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBackend.kt
+@@ -10,64 +10,166 @@ import android.app.Activity
+ import android.content.Context
+ 
+ /**
+- * PW-157 (M4): `TenVaultBackend` — заглушка-контракт будущего backend'а TenVault.
++ * B8b: одна запись, пришедшая из TenVault по аренде. Только поля, нужные для подстановки в
++ * веб-форму (минимум данных на проводе); `favorite`/`agent_allow`/`notes`/`updated_at` в
++ * TenVault остаются и через мост не передаются (см. `B8B-TENVAULT-BACKEND-240.md`).
++ */
++data class TenVaultLeaseItem(
++    val id: String,
++    val title: String,
++    val username: String,
++    val password: String,
++    val url: String,
++)
++
++/**
++ * B8b: чистая (JVM-тестируемая) проверка аренды, полученной от TenVault, и отображение
++ * TenVault-записей в [PasswordEntry] для существующего UI подстановки.
+  *
+- * Сети, токенов, крипто и синхронизации здесь НЕТ и в M4 не планируется: класс только
+- * фиксирует, что TenVault подключается через тот же [PasswordBackend], что и
+- * [LocalVaultBackend], без изменений PasswordSession/UI/PasswordExport.
++ * Fail-closed: аренда принимается только если
++ *  - [originInput] — канонический https-origin, а `leaseId` не пуст;
++ *  - `grantedAtElapsedMs`/`expiresAtElapsedMs` согласованы: TTL не больше
++ *    `LEASE_TTL_MS + CLOCK_SKEW_MS`, аренда ещё жива, выдана не в будущем;
++ *  - записей от 1 до [TenVaultBridgeProtocol.MAX_ENTRIES];
++ *  - КАЖДАЯ запись проходит [TenVaultOriginPolicy] для этого origin (пустой/битый/чужой URL
++ *    или `android://` → вся аренда отклоняется, а не «частично подставляется»);
++ *  - поля в пределах лимитов Limes, логин и пароль непустые (FILL_JS не должен затирать поле
++ *    пустым логином).
+  *
+- * TODO (M5+, отдельная задача с владельцем):
+- *  - решить, где живёт истина (TenVault на сервере / локальный кэш) и что считается
+- *    durable-записью при `seal`; согласовать формат с контрактом PasswordBackend;
+- *  - [id] — стабильный идентификатор backend'а для логов/диагностики (`"tenvault"`);
+- *  - [hasVault] — есть ли у пользователя сохранённый vault TenVault (или локальный кэш),
+- *    без сетевого запроса, если это возможно;
+- *  - [availableAuth] — какой способ аутентификации TenVault поддерживает на этом устройстве
+- *    сейчас (биометрия/credential) или null, если защищённой блокировки нет;
+- *  - [unlock] — аутентификация пользователя (BiometricPrompt/токен TenVault) → получение и
+- *    расшифровка полного списка [PasswordEntry] → `UnlockedVault(auth, entries)`;
+- *  - [seal] — зашифровать полный набор записей и durable-сохранить (TenVault/кэш); при
+- *    ошибке — PasswordException, прежние данные не теряются;
+- *  - [wipe] — по явному подтверждению пользователя удалить локальный кэш/ключи и данные
+- *    TenVault; вызывается только из PasswordSession.wipe() после подтверждения в UI.
++ * Отображение полей (явно, без потерь в хранилище — Limes ничего не пишет обратно):
++ *  TenVault `id` → `PasswordEntry.id`; `title` → `title` (пусто → null); `login` → `username`;
++ *  `password` → `password`; `url` → `url` (исходный URL TenVault сохраняется как есть);
++ *  `PasswordEntry.origin` → канонический запрошенный origin (ключ подстановки Limes);
++ *  `createdAt`/`updatedAt` → 0 (TenVault Android v0.1.14 не отдаёт их в модели);
++ *  `favorite`/`agent_allow`/`notes` не входят в PasswordEntry и не покидают TenVault.
++ */
++object TenVaultLeasePolicy {
++    /** Допустимое превышение TTL на расхождение часов/округление (оба процесса — одни часы). */
++    const val CLOCK_SKEW_MS = 5_000L
++    /** Насколько «из будущего» может быть grantedAt (защита от подмены времени). */
++    const val MAX_FUTURE_SKEW_MS = 2_000L
++
++    fun validateAndMap(
++        originInput: String?,
++        leaseId: String?,
++        grantedAtElapsedMs: Long,
++        expiresAtElapsedMs: Long,
++        items: List<TenVaultLeaseItem>,
++        nowElapsedMs: Long,
++    ): Result<CredentialLease> {
++        val origin = PasswordOrigins.httpsOrigin(originInput) ?: return fail("origin")
++        if (leaseId.isNullOrBlank() || leaseId.length > TenVaultBridgeProtocol.MAX_ID_CHARS) return fail("lease")
++        if (grantedAtElapsedMs > nowElapsedMs + MAX_FUTURE_SKEW_MS) return fail("granted")
++        val ttl = expiresAtElapsedMs - grantedAtElapsedMs
++        if (ttl <= 0L || ttl > TenVaultBridgeProtocol.LEASE_TTL_MS + CLOCK_SKEW_MS) return fail("ttl")
++        if (expiresAtElapsedMs <= nowElapsedMs) return fail("expired")
++        if (items.isEmpty() || items.size > TenVaultBridgeProtocol.MAX_ENTRIES) return fail("count")
++
++        val policyOrigin = TenVaultOriginPolicy.webOrigin(origin) ?: return fail("origin")
++        val matched = TenVaultOriginPolicy.select(policyOrigin, items.map { it.url to it }, TenVaultBridgeProtocol.MAX_ENTRIES)
++        // Defense in depth: TenVault already filters before its own take(5); Limes re-checks and
++        // rejects the whole lease if even one returned entry does not strictly match the origin.
++        if (matched.size != items.size) return fail("origin_mismatch")
++
++        val entries = ArrayList<PasswordEntry>(items.size)
++        for (item in items) {
++            if (item.id.isEmpty() || item.id.length > TenVaultBridgeProtocol.MAX_ID_CHARS) return fail("id")
++            if (item.username.isBlank() || item.username.length > TenVaultBridgeProtocol.MAX_LOGIN_CHARS) return fail("username")
++            if (item.password.isEmpty() || item.password.length > TenVaultBridgeProtocol.MAX_PASSWORD_CHARS) return fail("password")
++            if (item.username.any { it.isISOControl() }) return fail("username")
++            if (item.title.length > TenVaultBridgeProtocol.MAX_TITLE_CHARS) return fail("title")
++            if (item.url.length > TenVaultBridgeProtocol.MAX_URL_CHARS) return fail("url")
++            entries.add(
++                PasswordEntry(
++                    id = item.id,
++                    origin = origin,
++                    username = item.username,
++                    password = item.password,
++                    title = item.title.takeIf { it.isNotBlank() },
++                    url = item.url.takeIf { it.isNotBlank() },
++                    createdAt = 0L,
++                    updatedAt = 0L,
++                ),
++            )
++        }
++        return Result.success(
++            CredentialLease(
++                backendId = TenVaultBackend.ID,
++                leaseId = leaseId!!,
++                origin = origin,
++                grantedAtElapsedMs = grantedAtElapsedMs,
++                expiresAtElapsedMs = expiresAtElapsedMs,
++                entries = entries,
++            ),
++        )
++    }
++
++    private fun fail(reason: String): Result<CredentialLease> =
++        Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.PROTOCOL, reason))
++}
++
++/**
++ * B8b: TenVault как источник учётных данных для in-page автозаполнения Limes (гибрид C).
+  *
+- * Пока класс не подключён к [PasswordSession.bind] (там всегда [LocalVaultBackend]).
+- * Любой вызов, кроме [id], честно бросает [PasswordException.BackendNotImplemented], чтобы
+- * случайное подключение заглушки не выглядело как пустое хранилище и не привело к потере
+- * данных. Пароли/токены не логируются; сетевые вызовы не выполняются.
++ * Это НЕ второй локальный vault и НЕ «разблокировка всего TenVault в Limes»:
++ *  - `unlock`/`seal`/`wipe` намеренно не реализованы ([PasswordException.BackendNotImplemented]):
++ *    отдать в Limes весь расшифрованный список или DEK/мастер-пароль нельзя — это обошло бы
++ *    контракт аренды. Поэтому [PasswordSession] по-прежнему привязан только к
++ *    [LocalVaultBackend]; TenVault используется исключительно через [requestLease] в
++ *    [PasswordBridge] и только при включённой настройке [PasswordBackendPrefs].
++ *  - [requestLease] показывает подтверждение в самом TenVault (его Activity, FLAG_SECURE,
++ *    точный origin + найденные записи) и получает короткоживущую (60 с) аренду строго для
++ *    одного origin, не более 5 записей, прошедших [TenVaultOriginPolicy].
++ *  - [releaseLease] отзывает аренду в TenVault (best-effort) и забывает ссылку на записи.
++ *  - `hasVault` здесь означает «мост TenVault доступен на устройстве» (подписанный тем же
++ *    сертификатом TenVault с bridge-сервисом); состояние хранилища (locked/unlocked/none)
++ *    приходит только в ответе на запрос аренды.
++ *  - Limes ничего не пишет в TenVault в этом срезе: сохранение/редактирование/импорт/экспорт/
++ *    wipe остаются у локального хранилища и в режиме TenVault не используются.
+  */
+ class TenVaultBackend(context: Context) : PasswordBackend {
+-    /** Пригодится настоящей реализации (файлы кэша/настройки); в заглушке не используется. */
+-    @Suppress("unused")
+     private val appContext: Context = context.applicationContext
++    private val bridge = TenVaultBridgeClient(appContext)
+ 
+     override val id: String = ID
+ 
+-    /** TODO(M5+): проверять наличие vault TenVault; сейчас — явный отказ заглушки. */
+-    override fun hasVault(): Boolean = throw notImplemented()
++    /** B8b: backend отдаёт только origin-аренды; весь vault через него не разблокируется. */
++    override val originLeased: Boolean = true
+ 
+-    /** TODO(M5+): спрашивать доступные способы аутентификации TenVault; сейчас — отказ. */
+-    override fun availableAuth(): VaultAuth? = throw notImplemented()
++    /** «Мост TenVault установлен и подписан тем же сертификатом» (не состояние vault). */
++    override fun hasVault(): Boolean = bridge.isAvailable()
++
++    /** TenVault сам показывает свою разблокировку; AndroidKeyStore-способы Limes тут не применимы. */
++    override fun availableAuth(): VaultAuth? = null
+ 
+-    /** TODO(M5+): аутентификация → расшифрованные записи TenVault; сейчас — отказ. */
+     override fun unlock(activity: Activity, callback: (Result<UnlockedVault>) -> Unit) {
+         callback(Result.failure(notImplemented()))
+     }
+ 
+-    /** TODO(M5+): шифрование и durable-запись в TenVault; сейчас — отказ. */
+     override fun seal(activity: Activity, auth: VaultAuth, entries: List<PasswordEntry>, callback: (Result<Unit>) -> Unit) {
+         callback(Result.failure(notImplemented()))
+     }
+ 
+-    /** TODO(M5+): удаление данных/кэша TenVault по явному подтверждению; сейчас — отказ. */
+     override fun wipe() {
+         throw notImplemented()
+     }
+ 
+-    private fun notImplemented(): PasswordException.BackendNotImplemented = PasswordException.BackendNotImplemented(ID)
++    override fun requestLease(activity: Activity, origin: String, callback: (Result<CredentialLease>) -> Unit) {
++        bridge.requestLease(activity, origin, callback)
++    }
++
++    override fun releaseLease(lease: CredentialLease) {
++        bridge.revokeLease(lease.leaseId)
++    }
++
++    private fun notImplemented(): PasswordException.BackendNotImplemented =
++        PasswordException.BackendNotImplemented(ID)
+ 
+     companion object {
+         /** Стабильный id backend'а для логов/диагностики и выбора хранилища. */
+         const val ID = "tenvault"
++
++        /** Есть ли на устройстве TenVault с bridge-сервисом, подписанный тем же сертификатом. */
++        fun isAvailable(context: Context): Boolean = TenVaultBridgeClient.isAvailable(context)
+     }
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeClient.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeClient.kt
+new file mode 100644
+index 00000000000..7530642dddb
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeClient.kt
+@@ -0,0 +1,343 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.content.ComponentName
++import android.content.Context
++import android.content.Intent
++import android.content.ServiceConnection
++import android.content.pm.PackageManager
++import android.os.Handler
++import android.os.IBinder
++import android.os.Looper
++import android.os.Parcel
++import android.os.SystemClock
++import java.security.MessageDigest
++import java.util.UUID
++import java.util.concurrent.atomic.AtomicBoolean
++
++/** B8b: типизированные причины отказа моста TenVault (без секретов и деталей). */
++enum class TenVaultBridgeFailure {
++    DENIED,
++    LOCKED,
++    NO_VAULT,
++    RATE_LIMITED,
++    EMPTY,
++    UNAVAILABLE,
++    PROTOCOL,
++    BAD_REQUEST,
++}
++
++/** B8b: ошибка запроса аренды. [detail] — только короткий технический код, никогда не секрет. */
++class TenVaultBridgeException(val failure: TenVaultBridgeFailure, val detail: String? = null) :
++    Exception("tenvault-bridge:" + failure.name + (detail?.let { ":" + it } ?: ""))
++
++/**
++ * B8b: клиент моста Limes → TenVault (manual Binder, протокол [TenVaultBridgeProtocol]).
++ *
++ * Что делает:
++ *  - [resolve] ищет службу с action `ru.tenlux.tenvault.action.BRIDGE`, подписанную
++ *    PIN-сертификатом TenVault (`27e03e9d…`, release-ключ TenVault — Limes и TenVault
++ *    подписаны РАЗНЫМИ ключами, см. `B8B-PINNED-CERT-240.md`), либо (legacy) тем же
++ *    сертификатом, что и Limes; предпочитает боевой пакет `ru.tenlux.tenvault`, иначе
++ *    side-by-side тестовый пакет (`ru.tenlux.tenvault.b8bpin` / `.b8btest`);
++ *  - [requestLease] асинхронно биндится и в фоновом потоке выполняет blocking-транзакцию
++ *    REQUEST_LEASE: TenVault показывает своё подтверждение, после «Разрешить» возвращает
++ *    аренду; результат проверяется [TenVaultLeasePolicy] и приходит в callback на main thread;
++ *  - [revokeLease] best-effort отзывает аренду в TenVault (после подстановки/уходе/истечении);
++ *  - пароли/дек/мастер-пароль не логируются; в запросе уходит только origin, случайный
++ *    requestId и имя пакета Limes.
++ */
++class TenVaultBridgeClient(context: Context) {
++    private val appContext: Context = context.applicationContext
++    private val mainHandler = Handler(Looper.getMainLooper())
++
++    /** Есть ли на устройстве подходящий (pin TenVault / та же подпись) TenVault с bridge-сервисом. */
++    fun isAvailable(): Boolean = resolve(appContext) != null
++
++    /**
++     * Запросить аренду учётных данных строго для [origin]. Callback вызывается один раз на
++     * main thread. Секреты приходят только в успешном [CredentialLease] и только после
++     * явного подтверждения в TenVault.
++     */
++    fun requestLease(activity: Activity, origin: String, callback: (Result<CredentialLease>) -> Unit) {
++        val canonical = PasswordOrigins.httpsOrigin(origin)
++        if (canonical == null) {
++            callback(Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.BAD_REQUEST, "origin")))
++            return
++        }
++        val component = resolve(appContext)
++        if (component == null) {
++            callback(Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.UNAVAILABLE, "no_service")))
++            return
++        }
++        val requestId = UUID.randomUUID().toString()
++        val delivered = AtomicBoolean(false)
++        val connRef = arrayOfNulls<ServiceConnection>(1)
++        val finish: (Result<CredentialLease>) -> Unit = { result ->
++            if (delivered.compareAndSet(false, true)) {
++                connRef[0]?.let { c ->
++                    try {
++                        appContext.unbindService(c)
++                    } catch (_: Exception) {
++                    }
++                }
++                if (Looper.myLooper() == Looper.getMainLooper()) {
++                    callback(result)
++                } else {
++                    mainHandler.post { callback(result) }
++                }
++            }
++        }
++        val conn = object : ServiceConnection {
++            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
++                if (service == null) {
++                    finish(Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.UNAVAILABLE, "null_binder")))
++                    return
++                }
++                // Binder transaction is blocking while TenVault waits for the user's explicit
++                // confirmation; never run it on the main thread.
++                Thread({
++                    val result = try {
++                        transactRequest(service, canonical, requestId)
++                    } catch (e: TenVaultBridgeException) {
++                        Result.failure(e)
++                    } catch (_: Exception) {
++                        Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.UNAVAILABLE, "transact"))
++                    }
++                    finish(result)
++                }, "tenvault-lease").start()
++            }
++
++            override fun onServiceDisconnected(name: ComponentName?) {
++                finish(Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.UNAVAILABLE, "disconnected")))
++            }
++
++            override fun onNullBinding(name: ComponentName?) {
++                finish(Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.UNAVAILABLE, "null_binding")))
++            }
++        }
++        connRef[0] = conn
++        val bound = try {
++            appContext.bindService(Intent(TenVaultBridgeProtocol.ACTION).setComponent(component), conn, Context.BIND_AUTO_CREATE)
++        } catch (_: Exception) {
++            false
++        }
++        if (!bound) {
++            // Do not unbind a connection that was never established; finish() tolerates it.
++            connRef[0] = null
++            finish(Result.failure(TenVaultBridgeException(TenVaultBridgeFailure.UNAVAILABLE, "bind_failed")))
++        }
++    }
++
++    /** Best-effort отзыв аренды в TenVault (id аренды не секретен). Ошибки игнорируются. */
++    fun revokeLease(leaseId: String) {
++        if (leaseId.isEmpty() || leaseId.length > TenVaultBridgeProtocol.MAX_ID_CHARS) return
++        val component = resolve(appContext) ?: return
++        val selfRef = arrayOfNulls<ServiceConnection>(1)
++        val conn = object : ServiceConnection {
++            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
++                if (service == null) return
++                Thread({
++                    val data = Parcel.obtain()
++                    val reply = Parcel.obtain()
++                    try {
++                        data.writeInterfaceToken(TenVaultBridgeProtocol.DESCRIPTOR)
++                        data.writeInt(TenVaultBridgeProtocol.PROTOCOL_VERSION)
++                        data.writeString(appContext.packageName)
++                        data.writeString(leaseId)
++                        service.transact(TenVaultBridgeProtocol.TRANSACT_REVOKE_LEASE, data, reply, 0)
++                    } catch (_: Exception) {
++                    } finally {
++                        data.recycle()
++                        reply.recycle()
++                        mainHandler.post {
++                            selfRef[0]?.let { c ->
++                                try {
++                                    appContext.unbindService(c)
++                                } catch (_: Exception) {
++                                }
++                            }
++                        }
++                    }
++                }, "tenvault-revoke").start()
++            }
++
++            override fun onServiceDisconnected(name: ComponentName?) {
++                selfRef[0]?.let { c ->
++                    try {
++                        appContext.unbindService(c)
++                    } catch (_: Exception) {
++                    }
++                }
++            }
++        }
++        selfRef[0] = conn
++        try {
++            appContext.bindService(Intent(TenVaultBridgeProtocol.ACTION).setComponent(component), conn, Context.BIND_AUTO_CREATE)
++        } catch (_: Exception) {
++            selfRef[0] = null
++        }
++    }
++
++    private fun transactRequest(service: IBinder, origin: String, requestId: String): Result<CredentialLease> {
++        val data = Parcel.obtain()
++        val reply = Parcel.obtain()
++        try {
++            data.writeInterfaceToken(TenVaultBridgeProtocol.DESCRIPTOR)
++            data.writeInt(TenVaultBridgeProtocol.PROTOCOL_VERSION)
++            data.writeString(appContext.packageName)
++            data.writeString(origin)
++            data.writeString(requestId)
++            if (!service.transact(TenVaultBridgeProtocol.TRANSACT_REQUEST_LEASE, data, reply, 0)) {
++                return fail(TenVaultBridgeFailure.PROTOCOL, "no_reply")
++            }
++            reply.readException()
++            val status = reply.readInt()
++            if (status != TenVaultBridgeProtocol.STATUS_OK) {
++                return Result.failure(TenVaultBridgeException(statusToFailure(status)))
++            }
++            val leaseId = reply.readString() ?: ""
++            val ttlMs = reply.readLong()
++            val expiresAtElapsedMs = reply.readLong()
++            val replyOrigin = reply.readString() ?: ""
++            val count = reply.readInt()
++            if (count < 0 || count > TenVaultBridgeProtocol.MAX_ENTRIES) return fail(TenVaultBridgeFailure.PROTOCOL, "count")
++            val items = ArrayList<TenVaultLeaseItem>(count)
++            for (i in 0 until count) {
++                val id = reply.readString() ?: ""
++                val title = reply.readString() ?: ""
++                val username = reply.readString() ?: ""
++                val password = reply.readString() ?: ""
++                val url = reply.readString() ?: ""
++                items.add(TenVaultLeaseItem(id = id, title = title, username = username, password = password, url = url))
++            }
++            // Fail closed on any inconsistency between what we asked and what came back.
++            if (replyOrigin != origin) return fail(TenVaultBridgeFailure.PROTOCOL, "origin")
++            // Empty result is a valid "no entries for this origin" answer (status OK, zero entries).
++            if (items.isEmpty()) return fail(TenVaultBridgeFailure.EMPTY)
++            if (ttlMs <= 0L || ttlMs > TenVaultBridgeProtocol.LEASE_TTL_MS + TenVaultLeasePolicy.CLOCK_SKEW_MS) {
++                return fail(TenVaultBridgeFailure.PROTOCOL, "ttl")
++            }
++            val grantedAtElapsedMs = expiresAtElapsedMs - ttlMs
++            return TenVaultLeasePolicy.validateAndMap(
++                originInput = origin,
++                leaseId = leaseId,
++                grantedAtElapsedMs = grantedAtElapsedMs,
++                expiresAtElapsedMs = expiresAtElapsedMs,
++                items = items,
++                nowElapsedMs = SystemClock.elapsedRealtime(),
++            )
++        } finally {
++            data.recycle()
++            reply.recycle()
++        }
++    }
++
++    private fun fail(failure: TenVaultBridgeFailure, detail: String? = null): Result<CredentialLease> =
++        Result.failure(TenVaultBridgeException(failure, detail))
++
++    private fun statusToFailure(status: Int): TenVaultBridgeFailure = when (status) {
++        TenVaultBridgeProtocol.STATUS_DENIED -> TenVaultBridgeFailure.DENIED
++        TenVaultBridgeProtocol.STATUS_LOCKED -> TenVaultBridgeFailure.LOCKED
++        TenVaultBridgeProtocol.STATUS_NO_VAULT -> TenVaultBridgeFailure.NO_VAULT
++        TenVaultBridgeProtocol.STATUS_RATE_LIMITED -> TenVaultBridgeFailure.RATE_LIMITED
++        TenVaultBridgeProtocol.STATUS_BAD_REQUEST -> TenVaultBridgeFailure.BAD_REQUEST
++        else -> TenVaultBridgeFailure.UNAVAILABLE
++    }
++
++    companion object {
++        /**
++         * B8b pinned-cert (option b): SHA-256 сертификата release-подписи TenVault (lowercase hex).
++         * Limes (`340eca92…`) и TenVault (`27e03e9d…`) подписаны разными ключами TenLux; этот пин —
++         * якорь доверия Limes к сервису TenVault. Им подписаны боевой `ru.tenlux.tenvault` и
++         * production-like side-by-side тестовый пакет `ru.tenlux.tenvault.b8bpin`. Источник:
++         * `apksigner verify --print-certs` официального TenVault 0.1.14 и кандидатов B8a/B8b-pin
++         * (`_private/tenvault-release.jks`, alias `tenvault`, DN `CN=TenLux, O=TenLux, C=RU`).
++         * TenVault со своей стороны пинит сертификат Limes (`340eca92…`) в `TenVaultCallerPolicy`.
++         */
++        const val TENVAULT_RELEASE_CERT_SHA256: String =
++            "27e03e9de5c0098f46ff597d4644a3fddf7241354c5477a9eb124f848fc7166a"
++
++        /** Legacy side-by-side тестовый пакет B8b E2E (подписан ключом Limes, same-signer путь). */
++        const val TENVAULT_LEGACY_SAME_SIGNER_TEST_PACKAGE: String = "ru.tenlux.tenvault.b8btest"
++
++        /**
++         * Чистый предикат доверия к подписи найденной bridge-службы (JVM-тест в
++         * `TenVaultBackendTest`): принимаем пакет, подписанный PIN-сертификатом TenVault, ИЛИ
++         * тем же сертификатом, что и Limes (legacy same-signer тестовый пакет / будущее
++         * объединение ключей). Несколько подписантов дают comma-joined строку и не совпадут ни с
++         * одним пином → отказ. Всё остальное отклоняется (fail-closed).
++         */
++        fun isTrustedBridgeSigner(candidateSignerDigest: String, ownSignerDigest: String): Boolean {
++            val candidate = candidateSignerDigest.trim().lowercase()
++            if (candidate.isEmpty()) return false
++            if (candidate == TENVAULT_RELEASE_CERT_SHA256) return true
++            val own = ownSignerDigest.trim().lowercase()
++            return own.isNotEmpty() && candidate == own
++        }
++
++        /** Side-by-side тестовые пакеты (никогда не предпочитаются боевому `ru.tenlux.tenvault`). */
++        fun isSideBySideTestPackage(packageName: String): Boolean =
++            packageName == "ru.tenlux.tenvault.b8bpin" || packageName == TENVAULT_LEGACY_SAME_SIGNER_TEST_PACKAGE
++
++        /** true, если на устройстве есть TenVault с bridge-сервисом, подписанным pin TenVault / как Limes. */
++        fun isAvailable(context: Context): Boolean = resolve(context.applicationContext) != null
++
++        /**
++         * Находит bridge-сервис TenVault, подписанный PIN-сертификатом TenVault (`27e03e9d…`)
++         * либо (legacy) тем же сертификатом, что и Limes. Предпочитает боевой пакет
++         * `ru.tenlux.tenvault` с pin-подписью; затем любой другой пакет с pin-подписью
++         * (production-like side-by-side `ru.tenlux.tenvault.b8bpin`); затем боевой пакет с
++         * same-signer подписью; затем legacy same-signer тестовый пакет (`…b8btest`).
++         *
++         * Раньше требовалось `signer(candidate) == signer(Limes)`, что навсегда исключало
++         * production TenVault с его собственным release-ключом; теперь якорь доверия — pin
++         * сертификата TenVault (см. `B8B-PINNED-CERT-240.md`).
++         */
++        fun resolve(context: Context): ComponentName? {
++            val pm = context.packageManager
++            val own = signatureDigest(pm, context.packageName) ?: return null
++            val services = try {
++                pm.queryIntentServices(Intent(TenVaultBridgeProtocol.ACTION), 0)
++            } catch (_: Exception) {
++                null
++            } ?: return null
++            val candidates: List<Pair<ComponentName, String>> = services.mapNotNull { si ->
++                val info = si.serviceInfo ?: return@mapNotNull null
++                val cn = ComponentName(info.packageName, info.name)
++                val other = signatureDigest(pm, cn.packageName) ?: return@mapNotNull null
++                if (!isTrustedBridgeSigner(other, own)) return@mapNotNull null
++                cn to other
++            }
++            val pinned = candidates.filter { it.second == TENVAULT_RELEASE_CERT_SHA256 }
++            return pinned.firstOrNull { it.first.packageName == TenVaultBridgeProtocol.TENVAULT_PACKAGE }?.first
++                ?: pinned.firstOrNull()?.first
++                ?: candidates.firstOrNull { it.first.packageName == TenVaultBridgeProtocol.TENVAULT_PACKAGE }?.first
++                ?: candidates.firstOrNull()?.first
++        }
++
++        /** SHA-256 отпечаток(и) подписи пакета (отсортированы, через запятую); null при ошибке. */
++        private fun signatureDigest(pm: PackageManager, packageName: String): String? = try {
++            @Suppress("DEPRECATION")
++            val info = pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
++            val signing = info.signingInfo
++            val signers = signing?.apkContentsSigners ?: signing?.signingCertificateHistory
++            if (signers == null || signers.isEmpty()) {
++                null
++            } else {
++                val md = MessageDigest.getInstance("SHA-256")
++                signers.map { sig ->
++                    md.digest(sig.toByteArray()).joinToString("") { b -> "%02x".format(b) }
++                }.sorted().joinToString(",")
++            }
++        } catch (_: Exception) {
++            null
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeProtocol.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeProtocol.kt
+new file mode 100644
+index 00000000000..b0d95e637ae
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultBridgeProtocol.kt
+@@ -0,0 +1,75 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++/**
++ * B8b: wire protocol of the Limes ↔ TenVault lease bridge (manual Binder transactions, no AIDL
++ * so both apps compile independently with the same small constants).
++ *
++ * The same constants live in TenVault
++ * (`ru.tenlux.tenvault.bridge.TenVaultBridgeProtocol`) and MUST stay in sync.
++ *
++ * Security model (see `B8B-TENVAULT-BACKEND-240.md`, `B8B-PINNED-CERT-240.md`):
++ *  - B8b pinned-cert (option b): Limes (`340eca92…`) and TenVault (`27e03e9d…`) are signed with
++ *    DIFFERENT TenLux release keys, so a signature permission cannot work in production; and no
++ *    Android permission is used at all (a `normal` one would be auto-grantable and its grant is
++ *    install-order dependent). The TenVault service is exported without a permission, and on
++ *    every transaction TenVault pins the caller: package `tech.tenlux.ladybird`, its UID equal to
++ *    the Binder calling UID, and its single signing cert SHA-256 == the Limes release pin.
++ *    Symmetrically Limes only binds a service package signed with the pinned TenVault cert
++ *    [TenVaultBridgeClient.TENVAULT_RELEASE_CERT_SHA256] (or, legacy test-only, its own cert);
++ *  - a request carries only the requesting https origin, a random request id and the caller
++ *    package name — never a password, DEK, master password or a vault dump request;
++ *  - TenVault shows its own explicit confirmation (origin + matched entries, FLAG_SECURE);
++ *    only after the user approves does the reply carry up to [MAX_ENTRIES] entries that
++ *    strictly match that origin, under a lease that expires after [LEASE_TTL_MS];
++ *  - nothing is cached or written by Limes: entries live in memory only for the lease TTL.
++ */
++object TenVaultBridgeProtocol {
++    const val ACTION = "ru.tenlux.tenvault.action.BRIDGE"
++    const val DESCRIPTOR = "ru.tenlux.tenvault.bridge.ITenVaultBridge"
++    const val PROTOCOL_VERSION = 1
++
++    /** Production TenVault package; the test-only side-by-side package also serves the action. */
++    const val TENVAULT_PACKAGE = "ru.tenlux.tenvault"
++
++    /** The only Limes caller package accepted by the TenVault bridge service. */
++    const val LIMES_PACKAGE = "tech.tenlux.ladybird"
++
++    // Transaction codes (manual Binder protocol; 1..3 are our own, never IBinder built-ins).
++    const val TRANSACT_PING = 1
++    const val TRANSACT_REQUEST_LEASE = 2
++    const val TRANSACT_REVOKE_LEASE = 3
++
++    // Reply status codes.
++    const val STATUS_OK = 0
++    const val STATUS_DENIED = 1
++    const val STATUS_LOCKED = 2
++    const val STATUS_NO_VAULT = 3
++    const val STATUS_RATE_LIMITED = 4
++    const val STATUS_BAD_REQUEST = 5
++    const val STATUS_INTERNAL_ERROR = 6
++
++    // Vault state reported by PING.
++    const val VAULT_STATE_UNLOCKED = 0
++    const val VAULT_STATE_LOCKED = 1
++    const val VAULT_STATE_NONE = 2
++
++    /** Lease lifetime granted by TenVault; Limes refuses anything longer (plus small clock skew). */
++    const val LEASE_TTL_MS = 60_000L
++
++    /** How long the TenVault confirmation dialog waits for the user before auto-denying. */
++    const val CONFIRM_TIMEOUT_MS = 90_000L
++
++    const val MAX_ENTRIES = 5
++    const val MAX_ORIGIN_CHARS = 512
++    const val MAX_ID_CHARS = 128
++    const val MAX_LOGIN_CHARS = 256
++    const val MAX_TITLE_CHARS = 200
++    const val MAX_URL_CHARS = 2048
++    const val MAX_PASSWORD_CHARS = 1024
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultOriginPolicy.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultOriginPolicy.kt
+new file mode 100644
+index 00000000000..ff0a42ae626
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TenVaultOriginPolicy.kt
+@@ -0,0 +1,242 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import java.net.IDN
++import java.net.URI
++import java.net.URISyntaxException
++import java.util.Locale
++
++/**
++ * B8b: Limes-side copy of TenVault's strict origin policy (B8a `AutofillOriginPolicy`,
++ * `work/16-tenvault/android/.../autofill/AutofillOriginPolicy.kt`). Deliberately has no
++ * Android imports so the plain JVM tests cover every rule.
++ *
++ * Why a copy on the Limes side:
++ *  - the URL filter happens BEFORE any `take(5)` limit — entries that do not match the
++ *    requesting origin never consume a slot and are never offered;
++ *  - Limes validates every entry returned by the bridge again (defense in depth): a
++ *    compromised/buggy bridge cannot make Limes fill a credential into a foreign origin;
++ *  - same rules as TenVault: empty/unparseable/non-http(s) URL never matches; bare
++ *    `host/...` is https; `android://<package>` / `app://<package>` are app entries and
++ *    never match a web origin; exact host, one `www.` alias, or requesting host being a
++ *    subdomain of the stored host on a label boundary; IP literals / single labels exact
++ *    only; `www.` does not cover siblings; lookalikes/suffix tricks never match.
++ *
++ * Limes only ever asks for canonical https origins (`PasswordOrigins.httpsOrigin`), so the
++ * app-entry branch exists to fail closed on `android://` items returned for a web origin.
++ */
++object TenVaultOriginPolicy {
++
++    enum class Kind { WEB, APP }
++
++    /** Resolved requesting origin. For WEB, [host] is normalized lowercase. */
++    data class Origin(
++        val kind: Kind,
++        val host: String? = null,
++        val scheme: String? = null,
++        val packageName: String? = null,
++    )
++
++    /** Parsed vault entry URL. */
++    data class Entry(
++        val kind: Kind,
++        val host: String? = null,
++        val packageName: String? = null,
++        val rawUrl: String,
++    )
++
++    enum class MatchRank { NONE, EXACT, SUBDOMAIN, APP }
++
++    private const val APP_SCHEME_ANDROID = "android://"
++    private const val APP_SCHEME_APP = "app://"
++
++    private val SCHEME_PREFIX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
++    private val LABEL = Regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
++    private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
++    private val PACKAGE = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$")
++
++    /** Normalizes a host name (or a URL-ish value) to lowercase ASCII/punycode; null if invalid. */
++    fun normalizeHost(raw: String?): String? {
++        var h = raw?.trim()?.lowercase(Locale.ROOT) ?: return null
++        if (h.isEmpty()) return null
++
++        if (h.contains("://")) {
++            h = h.substringAfter("://")
++                .substringBefore('/')
++                .substringBefore('?')
++                .substringBefore('#')
++                .substringAfterLast('@')
++        }
++        if (h.isEmpty()) return null
++
++        if (h.startsWith("[")) {
++            if (!h.endsWith("]")) return null
++            val inner = h.substring(1, h.length - 1)
++            if (inner.isEmpty() || !inner.contains(':') || !inner.all { it in "0123456789abcdef:." }) return null
++            return h
++        }
++
++        if (h.endsWith(".")) h = h.dropLast(1)
++        if (h.isEmpty() || h.length > 253) return null
++
++        val colon = h.indexOf(':')
++        if (colon >= 0) {
++            val port = h.substring(colon + 1)
++            if (port.isEmpty() || port.length > 5 || !port.all { it.isDigit() }) return null
++            h = h.substring(0, colon)
++        }
++
++        if (h.isEmpty()) return null
++        if (h.any { it.isWhitespace() || it.code < 0x20 || it.code == 0x7f }) return null
++        if (h.any { it == '/' || it == '\\' || it == '@' || it == '?' || it == '#' || it == '*' || it == ':' || it == '[' || it == ']' }) {
++            return null
++        }
++
++        if (h.any { it.code > 127 }) {
++            h = try {
++                IDN.toASCII(h, IDN.ALLOW_UNASSIGNED).lowercase(Locale.ROOT)
++            } catch (_: IllegalArgumentException) {
++                return null
++            }
++        }
++        if (h.isEmpty() || h.length > 253) return null
++        val labels = h.split('.')
++        if (labels.any { it.isEmpty() || it.length > 63 || !LABEL.matches(it) }) return null
++        return h
++    }
++
++    fun isIpLiteral(host: String): Boolean =
++        host.startsWith("[") || IPV4.matches(host)
++
++    fun isValidPackageName(pkg: String?): Boolean =
++        !pkg.isNullOrEmpty() && pkg.length <= 255 && PACKAGE.matches(pkg)
++
++    /**
++     * Resolves the Limes requesting origin (canonical `https://host[:port]`) into a WEB
++     * [Origin]. Only https is accepted; null for anything else (fail closed).
++     */
++    fun webOrigin(rawOrigin: String?): Origin? {
++        val text = rawOrigin?.trim() ?: return null
++        if (text.isEmpty() || text.length > 512) return null
++        val lower = text.lowercase(Locale.ROOT)
++        if (!lower.startsWith("https://")) return null
++        if (text.any { it.isWhitespace() || it.isISOControl() }) return null
++        val host = normalizeHost(text) ?: return null
++        return Origin(kind = Kind.WEB, host = host, scheme = "https")
++    }
++
++    /**
++     * Parses a vault entry URL:
++     *  - `android://<package>` / `app://<package>` -> [Kind.APP];
++     *  - `http(s)://host/...` or a bare `host/...` (https assumed) -> [Kind.WEB].
++     * Anything else (blank, mailto:, ftp:, javascript:, garbage) returns null.
++     */
++    fun parseEntryUrl(raw: String?): Entry? {
++        val s = raw?.trim().orEmpty()
++        if (s.isEmpty()) return null
++        val lower = s.lowercase(Locale.ROOT)
++        val appPrefix = when {
++            lower.startsWith(APP_SCHEME_ANDROID) -> APP_SCHEME_ANDROID
++            lower.startsWith(APP_SCHEME_APP) -> APP_SCHEME_APP
++            else -> null
++        }
++        if (appPrefix != null) {
++            val rest = s.substring(appPrefix.length)
++                .substringBefore('/')
++                .substringBefore('?')
++                .substringBefore('#')
++                .trim()
++            if (!isValidPackageName(rest)) return null
++            return Entry(kind = Kind.APP, packageName = rest, rawUrl = s)
++        }
++
++        val hasScheme = SCHEME_PREFIX.containsMatchIn(s)
++        if (!hasScheme) {
++            // Bare host: only a numeric port may contain ':' before the path, so opaque values
++            // like `javascript:alert(1)` or `mailto:user@example.com` are never accepted.
++            val beforePath = s.substringBefore('/').substringBefore('?').substringBefore('#')
++            val colon = beforePath.indexOf(':')
++            if (colon >= 0) {
++                val port = beforePath.substring(colon + 1)
++                if (port.isEmpty() || port.length > 5 || !port.all { it.isDigit() }) return null
++            }
++        }
++        val withScheme = if (hasScheme) s else "https://$s"
++        val uri = try {
++            URI(withScheme)
++        } catch (_: URISyntaxException) {
++            return null
++        }
++        val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return null
++        if (scheme != "http" && scheme != "https") return null
++        val host = uri.host ?: run {
++            val authority = uri.rawAuthority ?: return null
++            val noUser = authority.substringAfterLast('@')
++            val hostPart = if (noUser.startsWith("[")) {
++                noUser.substringBefore("]") + "]"
++            } else {
++                noUser.substringBefore(":")
++            }
++            try {
++                IDN.toASCII(hostPart, IDN.ALLOW_UNASSIGNED)
++            } catch (_: IllegalArgumentException) {
++                return null
++            }
++        }
++        val normalized = normalizeHost(host) ?: return null
++        return Entry(kind = Kind.WEB, host = normalized, rawUrl = s)
++    }
++
++    /** Rank of a vault entry against the requesting origin; NONE means "must not be shown". */
++    fun match(entry: Entry, origin: Origin?): MatchRank {
++        if (origin == null) return MatchRank.NONE
++        return when (origin.kind) {
++            Kind.APP -> {
++                val pkg = origin.packageName
++                if (entry.kind == Kind.APP && pkg != null && entry.packageName == pkg) MatchRank.APP else MatchRank.NONE
++            }
++            Kind.WEB -> {
++                val req = origin.host
++                val stored = entry.host
++                if (entry.kind == Kind.WEB && req != null && stored != null) hostMatch(req, stored) else MatchRank.NONE
++            }
++        }
++    }
++
++    /** Host-only matching for web origins (both hosts normalized). */
++    fun hostMatch(requestHost: String, storedHost: String): MatchRank {
++        if (requestHost.isEmpty() || storedHost.isEmpty()) return MatchRank.NONE
++        if (requestHost == storedHost) return MatchRank.EXACT
++        if (isIpLiteral(requestHost) || isIpLiteral(storedHost)) return MatchRank.NONE
++        if (storedHost == "www.$requestHost" || requestHost == "www.$storedHost") return MatchRank.EXACT
++        if (storedHost.contains('.') && requestHost.endsWith(".$storedHost")) return MatchRank.SUBDOMAIN
++        return MatchRank.NONE
++    }
++
++    /**
++     * Filters entries for [origin] BEFORE applying [limit]: exact/app matches first, then
++     * subdomains; original order preserved inside each group. Empty or invalid URL never
++     * matches. There is no "last N" fallback.
++     */
++    fun <T> select(origin: Origin?, entries: List<Pair<String?, T>>, limit: Int = 5): List<T> {
++        if (origin == null || limit <= 0) return emptyList()
++        return entries.mapNotNull { (url, value) ->
++            val entry = parseEntryUrl(url) ?: return@mapNotNull null
++            val rank = match(entry, origin)
++            if (rank == MatchRank.NONE) null else rank to value
++        }.sortedBy { if (it.first == MatchRank.SUBDOMAIN) 1 else 0 }
++            .take(limit)
++            .map { it.second }
++    }
++
++    /** Human-readable label for a resolved web origin. */
++    fun displayLabel(origin: Origin): String = when (origin.kind) {
++        Kind.WEB -> (origin.scheme ?: "https") + "://" + (origin.host ?: "?")
++        Kind.APP -> origin.packageName ?: "?"
++    }
++}
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 1caa46fdcc1..4c057664a6f 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -870,4 +870,20 @@
+     <string name="languages_pair_hint_partial">Скачайте недостающий пакет по Wi‑Fi — потом перевод ru ⇄ en работает без интернета.</string>
+     <string name="languages_btn_download_both">Скачать оба (Wi‑Fi)</string>
+     <string name="languages_btn_download_missing">Скачать недостающий</string>
++
++    <!-- B8b: TenVault как источник паролей для автозаполнения (аренда 60 с с подтверждением в TenVault). -->
++    <string name="settings_password_source">Источник паролей для сайтов</string>
++    <string name="settings_password_source_local">Локальное хранилище</string>
++    <string name="settings_password_source_local_sub">Хранилище Limes (по умолчанию), без TenVault</string>
++    <string name="settings_password_source_tenvault">TenVault</string>
++    <string name="settings_password_source_tenvault_off">TenVault (выключено)</string>
++    <string name="settings_password_source_tenvault_sub">Подстановка по подтверждению в TenVault, доступ на 60 с; сохранение из форм пока только локальное</string>
++    <string name="settings_password_source_tenvault_missing">TenVault с поддержкой моста не найден на устройстве</string>
++    <string name="password_tenvault_empty">В TenVault нет записей для этого сайта</string>
++    <string name="password_tenvault_locked">TenVault заблокирован — откройте TenVault и разблокируйте хранилище</string>
++    <string name="password_tenvault_no_vault">В TenVault ещё нет хранилища</string>
++    <string name="password_tenvault_rate_limited">TenVault просит подождать: слишком частые запросы. Повторите позже</string>
++    <string name="password_tenvault_unavailable">TenVault недоступен (не установлен или не поддерживает мост)</string>
++    <string name="password_tenvault_expired">Срок доступа к паролю истёк (60 с). Нажмите на «Пароль» ещё раз</string>
++    <string name="password_tenvault_failed">TenVault не выдал доступ к паролю</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index e01d2fc5a61..921933b0355 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -881,4 +881,20 @@
+     <string name="languages_pair_hint_partial">Download the missing pack over Wi‑Fi — after that ru ⇄ en translation works offline.</string>
+     <string name="languages_btn_download_both">Download both (Wi‑Fi)</string>
+     <string name="languages_btn_download_missing">Download missing pack</string>
++
++    <!-- B8b: TenVault as a password source for web-form autofill (60 s lease, confirm in TenVault). -->
++    <string name="settings_password_source">Password source for websites</string>
++    <string name="settings_password_source_local">Local vault</string>
++    <string name="settings_password_source_local_sub">Limes vault (default), TenVault not used</string>
++    <string name="settings_password_source_tenvault">TenVault</string>
++    <string name="settings_password_source_tenvault_off">TenVault (off)</string>
++    <string name="settings_password_source_tenvault_sub">Fill after confirmation in TenVault, access for 60 s; saving from forms is still local-only</string>
++    <string name="settings_password_source_tenvault_missing">No TenVault with bridge support found on this device</string>
++    <string name="password_tenvault_empty">TenVault has no entries for this site</string>
++    <string name="password_tenvault_locked">TenVault is locked — open TenVault and unlock the vault</string>
++    <string name="password_tenvault_no_vault">TenVault has no vault yet</string>
++    <string name="password_tenvault_rate_limited">TenVault asks to wait: too many requests. Try again later</string>
++    <string name="password_tenvault_unavailable">TenVault is unavailable (not installed or bridge not supported)</string>
++    <string name="password_tenvault_expired">Password access has expired (60 s). Tap the Password pill again</string>
++    <string name="password_tenvault_failed">TenVault did not grant access to the password</string>
+ </resources>

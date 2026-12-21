@@ -1,0 +1,434 @@
+From 53dabfbcac808774670c992abdd06804f3665703 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 15:14:51 +1000
+Subject: [PATCH 40/46] lb243: force-dark for sites (global toggle and per-site
+ override)
+
+Engine-level force dark applied before paint without a restart. A global toggle in Settings
+(off by default) plus a per-site "Same as settings / Always dark / Always light". Photos are
+not inverted and pages with their own dark theme are left alone. There is no automatic
+site-theme probing; the per-site key is the exact host (punycode for IDN domains).
+
+Adds: ForceDarkBridge.cpp, ForceDarkBridge.kt, EngineSettings.kt; updates UI/Android/CMakeLists.txt,
+LadybirdActivity, SettingsActivity and ru/en strings.
+---
+ UI/Android/CMakeLists.txt                     |  1 +
+ UI/Android/src/main/cpp/ForceDarkBridge.cpp   | 70 +++++++++++++++++++
+ .../tech/tenlux/ladybird/EngineSettings.kt    | 70 +++++++++++++++++++
+ .../tech/tenlux/ladybird/ForceDarkBridge.kt   | 35 ++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 70 ++++++++++++++++++-
+ .../tech/tenlux/ladybird/SettingsActivity.kt  | 21 +++++-
+ UI/Android/src/main/res/values-ru/strings.xml | 14 +++-
+ UI/Android/src/main/res/values/strings.xml    | 14 +++-
+ 8 files changed, 289 insertions(+), 6 deletions(-)
+ create mode 100644 UI/Android/src/main/cpp/ForceDarkBridge.cpp
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/ForceDarkBridge.kt
+
+diff --git a/UI/Android/CMakeLists.txt b/UI/Android/CMakeLists.txt
+index 2b99b37394b..0ee04ed4f67 100644
+--- a/UI/Android/CMakeLists.txt
++++ b/UI/Android/CMakeLists.txt
+@@ -10,6 +10,7 @@ add_library(ladybird SHARED
+     src/main/cpp/MediaSessionBackendAndroid.cpp
+     src/main/cpp/AndroidCaptureAuthorizer.cpp
+     src/main/cpp/WebViewImplementationNativeJNI.cpp
++    src/main/cpp/ForceDarkBridge.cpp
+     src/main/cpp/ALooperEventLoopImplementation.cpp
+     src/main/cpp/TimerExecutorService.cpp
+     src/main/cpp/JNIHelpers.cpp
+diff --git a/UI/Android/src/main/cpp/ForceDarkBridge.cpp b/UI/Android/src/main/cpp/ForceDarkBridge.cpp
+new file mode 100644
+index 00000000000..d8bf3ab77b5
+--- /dev/null
++++ b/UI/Android/src/main/cpp/ForceDarkBridge.cpp
+@@ -0,0 +1,70 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <AK/HashMap.h>
++#include <AK/String.h>
++#include <AK/StringView.h>
++#include <LibWebView/Application.h>
++#include <LibWebView/Settings.h>
++#include <jni.h>
++#include <string.h>
++
++// Limes (B9c): force-dark for sites that have no dark theme of their own.
++//
++// The engine already implements Chrome-style force-dark: LibWeb reports a dark preferred color
++// scheme while force-dark is on (Page::preferred_color_scheme()), skips the filter for pages whose
++// canvas is already dark or that declare a dark color-scheme, and LibCompositing/Rust applies a
++// paint-time color filter that leaves photo-sized images untouched. Upstream drives it from
++// Settings (content.enableForceDark + content.forceDarkPerHost), and ViewImplementation already
++// sends those two values to every page at creation and whenever content settings change
++// (ViewImplementation::send_force_dark / content_settings_changed).
++//
++// Android keeps its settings in the same Settings.json, but the desktop Settings UI is not
++// available here, so this bridge mirrors a change into the live Settings object without a
++// restart: set_content_settings() persists Settings.json and notifies every ViewImplementation,
++// which re-sends the force-dark settings to its pages before the next paint. Per-host entries are
++// the engine's own tri-state: host -> true/false overrides the global default, absence falls back
++// to it. No CSS filter/injection is involved.
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_ForceDarkBridge_nativeApply(JNIEnv*, jclass, jboolean, jobjectArray, jbooleanArray);
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_ForceDarkBridge_nativeApply(JNIEnv* env, jclass, jboolean enabled, jobjectArray hosts, jbooleanArray values)
++{
++    if (!WebView::Application::is_initialized())
++        return JNI_FALSE;
++
++    auto& settings = WebView::Application::settings();
++    auto content = settings.content_settings();
++    content.enable_force_dark = enabled == JNI_TRUE;
++
++    HashMap<String, bool> overrides;
++    auto count = hosts ? env->GetArrayLength(hosts) : 0;
++    if (count > 0 && values && env->GetArrayLength(values) == count) {
++        auto* raw_values = env->GetBooleanArrayElements(values, nullptr);
++        if (raw_values) {
++            overrides.ensure_capacity(static_cast<size_t>(count));
++            for (jsize index = 0; index < count; ++index) {
++                auto host = static_cast<jstring>(env->GetObjectArrayElement(hosts, index));
++                if (!host)
++                    continue;
++                if (auto const* utf = env->GetStringUTFChars(host, nullptr)) {
++                    auto name = String::from_utf8(StringView { utf, strlen(utf) });
++                    if (!name.is_error() && !name.value().is_empty())
++                        overrides.set(name.release_value(), raw_values[index] == JNI_TRUE);
++                    env->ReleaseStringUTFChars(host, utf);
++                }
++                env->DeleteLocalRef(host);
++            }
++            env->ReleaseBooleanArrayElements(values, raw_values, JNI_ABORT);
++        }
++    }
++
++    content.force_dark_per_host = move(overrides);
++    settings.set_content_settings(move(content));
++    return JNI_TRUE;
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
+index 1f0e7b9b33f..430b1d9919c 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/EngineSettings.kt
+@@ -14,6 +14,7 @@ object EngineSettings {
+     private const val TAG = "LadybirdFeatures"
+     private const val KEY_CONTENT = "content"
+     private const val KEY_FORCE_DARK = "enableForceDark"
++    private const val KEY_FORCE_DARK_PER_HOST = "forceDarkPerHost"
+     const val AUTOPLAY_BLOCK = "block-audio"
+     const val AUTOPLAY_ALLOW = "allow-audio-and-video"
+     const val AUTOPLAY_BLOCK_ALL = "block-audio-and-video"
+@@ -79,6 +80,75 @@ object EngineSettings {
+         }
+     }
+ 
++    /**
++     * B9c: переопределения force-dark по хостам. true — сайт всегда тёмный, false — всегда светлый;
++     * хоста нет в карте — действует глобальная настройка. Хранится в Settings.json в
++     * content.forceDarkPerHost — тот же ключ, что читает и пишет движок (Settings::force_dark_per_host).
++     */
++    fun forceDarkOverrides(context: Context): Map<String, Boolean> {
++        val map = read(context).optJSONObject(KEY_CONTENT)?.optJSONObject(KEY_FORCE_DARK_PER_HOST) ?: return emptyMap()
++        val result = LinkedHashMap<String, Boolean>()
++        for (host in map.keys()) {
++            val value = map.opt(host)
++            if (host.isNotEmpty() && value is Boolean)
++                result[host] = value
++        }
++        return result
++    }
++
++    /**
++     * B9c: применить force-dark к работающему движку без перезапуска и сохранить в Settings.json.
++     * true — движок принял настройку сразу: set_content_settings() рассылает content_settings_changed()
++     * всем вкладкам (они получают новые параметры до следующей отрисовки), новые вкладки — с первого
++     * кадра; false — движок ещё не запущен/недоступен, значения записаны в Settings.json и применятся
++     * при следующем старте (как раньше работал setForceDarkEnabled).
++     */
++    fun applyForceDark(context: Context, globalEnabled: Boolean, overrides: Map<String, Boolean>): Boolean {
++        val file = settingsFile(context)
++        val snapshot = if (file.isFile) runCatching { JSONObject(file.readText()) }.getOrNull() else null
++        val live = runCatching { ForceDarkBridge.apply(globalEnabled, overrides) }.getOrDefault(false)
++        if (live) {
++            // Живой путь: set_content_settings() в движке сам делает persist_settings() и пишет
++            // Settings.json из своего in-memory состояния. Настройки, которые Android пишет в файл
++            // напрямую и которые движок применяет только после перезапуска (DNS, GPC, автозапуск),
++            // могли измениться после старта движка — возвращаем их свежие значения из снимка, чтобы
++            // persist движка их не затёр.
++            val persisted = runCatching { JSONObject(file.readText()) }.getOrNull()
++            if (snapshot != null && persisted != null && restoreDeferredSettings(snapshot, persisted))
++                write(context, persisted)
++            return true
++        }
++        mutate(context) { root ->
++            val content = root.optJSONObject(KEY_CONTENT) ?: JSONObject()
++            content.put(KEY_FORCE_DARK, globalEnabled)
++            val hosts = JSONObject()
++            for ((host, enabled) in overrides) {
++                if (host.isNotEmpty())
++                    hosts.put(host, enabled)
++            }
++            content.put(KEY_FORCE_DARK_PER_HOST, hosts)
++            root.put(KEY_CONTENT, content)
++        }
++        return false
++    }
++
++    // Ключи Settings.json, которые Android правит напрямую и движок применяет только после перезапуска.
++    private val DEFERRED_SETTINGS_KEYS = listOf("dnsSettings", "dnsFallbackToSystem", "globalPrivacyControl", "autoplay")
++
++    private fun restoreDeferredSettings(snapshot: JSONObject, persisted: JSONObject): Boolean {
++        var changed = false
++        for (key in DEFERRED_SETTINGS_KEYS) {
++            if (!snapshot.has(key))
++                continue
++            val before = snapshot.opt(key) ?: continue
++            if (before.toString() != persisted.opt(key)?.toString()) {
++                persisted.put(key, before)
++                changed = true
++            }
++        }
++        return changed
++    }
++
+     /** Global Privacy Control: браузер шлёт Sec-GPC и navigator.globalPrivacyControl = true. */
+     fun isGpcEnabled(context: Context): Boolean = read(context).optBoolean("globalPrivacyControl", false)
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ForceDarkBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ForceDarkBridge.kt
+new file mode 100644
+index 00000000000..523ea7d3ab5
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ForceDarkBridge.kt
+@@ -0,0 +1,35 @@
++package tech.tenlux.ladybird
++
++/**
++ * B9c: мост к движковому force-dark (LibWebView Settings: content.enableForceDark + content.forceDarkPerHost).
++ *
++ * Движок уже умеет принудительно затемнять светлые сайты: при включённом force-dark LibWeb отдаёт
++ * странице тёмную prefers-color-scheme (Page::preferred_color_scheme), пропускает страницы с уже
++ * тёмным фоном или объявленной тёмной color-scheme и красит остальные paint-time фильтром
++ * LibCompositing/Rust (force_dark.rs), который не трогает фото-размерные картинки. Здесь мы только
++ * меняем эти настройки в живом процессе — без перезапуска: set_content_settings() рассылает
++ * content_settings_changed() всем вкладкам, и каждая получает новые параметры до следующей
++ * отрисовки; новые вкладки — с первого кадра. Никакого CSS-фильтра/invert или JS-инъекций здесь нет.
++ */
++object ForceDarkBridge {
++    /**
++     * Применяет глобальный default и переопределения host → on/off к работающему движку.
++     * Возвращает false, если движок ещё не инициализирован (тогда значения применятся из
++     * Settings.json при следующем старте). Вызывать только с main-потока.
++     */
++    fun apply(globalEnabled: Boolean, overrides: Map<String, Boolean>): Boolean {
++        val entries = overrides.entries.toList()
++        val hosts = Array(entries.size) { entries[it].key }
++        val values = BooleanArray(entries.size) { entries[it].value }
++        return nativeApply(globalEnabled, hosts, values)
++    }
++
++    private external fun nativeApply(globalEnabled: Boolean, hosts: Array<String>, values: BooleanArray): Boolean
++
++    init {
++        try {
++            System.loadLibrary("Ladybird")
++        } catch (_: Throwable) {
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index fad5843f73c..8a29fad93e3 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -3335,6 +3335,64 @@ class LadybirdActivity : AppCompatActivity() {
+         showSitePermissions(origin)
+     }
+ 
++    // ------------------------------------------------------------------
++    // B9c: тёмная тема для сайта (per-site force-dark)
++    // ------------------------------------------------------------------
++
++    // Хост текущей страницы — ключ per-host настроек движка (host_for_settings(url) = serialized host).
++    private fun currentSiteHost(): String? {
++        val url = tabs.getOrNull(activeIndex)?.lastCommittedUrl.orEmpty()
++        if (!url.startsWith("https://") && !url.startsWith("http://"))
++            return null
++        return try {
++            java.net.URI(url).host?.lowercase()?.takeIf { it.isNotEmpty() }
++        } catch (_: Exception) {
++            null
++        }
++    }
++
++    /**
++     * B9c: тёмная тема для текущего сайта. Три состояния, как в движке (forceDarkPerHost):
++     * «как в настройках» — хоста нет в карте, действует глобальный тумблер; «всегда тёмная» /
++     * «всегда светлая» — явное переопределение. Применяется сразу, без перезагрузки страницы:
++     * движок перекрашивает активный документ и запоминает выбор для этого хоста (вкладки с тем же
++     * хостом тоже обновляются — content_settings_changed рассылается всем ViewImplementation).
++     */
++    private fun showSiteForceDarkSheet(host: String) {
++        val overrides = EngineSettings.forceDarkOverrides(this)
++        val current = overrides[host]
++        val global = EngineSettings.isForceDarkEnabled(this)
++        val items = listOf(
++            LucentDialogs.Item(
++                getString(R.string.site_force_dark_default),
++                subtitle = getString(if (global) R.string.site_force_dark_default_on else R.string.site_force_dark_default_off),
++                iconRes = R.drawable.ic_settings,
++                checked = current == null,
++            ),
++            LucentDialogs.Item(getString(R.string.site_force_dark_on), iconRes = R.drawable.ic_dark_mode, checked = current == true),
++            LucentDialogs.Item(getString(R.string.site_force_dark_off), iconRes = R.drawable.ic_light_mode, checked = current == false),
++            LucentDialogs.Item(getString(R.string.action_cancel), iconRes = R.drawable.ic_close),
++        )
++        LucentDialogs.sheet(this, getString(R.string.site_force_dark_title), items, body = getString(R.string.site_force_dark_body, host)) { index ->
++            when (index) {
++                0 -> applySiteForceDark(host, null)
++                1 -> applySiteForceDark(host, true)
++                2 -> applySiteForceDark(host, false)
++            }
++        }
++    }
++
++    private fun applySiteForceDark(host: String, value: Boolean?) {
++        val overrides = LinkedHashMap(EngineSettings.forceDarkOverrides(this))
++        if (value == null)
++            overrides.remove(host)
++        else
++            overrides[host] = value
++        val applied = EngineSettings.applyForceDark(this, EngineSettings.isForceDarkEnabled(this), overrides)
++        val message = if (applied) getString(R.string.site_force_dark_applied) else getString(R.string.settings_dev_restart_hint)
++        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
++    }
++
+     private fun showSecuritySheet(url: String, description: String) {
+         val host = try {
+             java.net.URI(url).host ?: url
+@@ -3884,11 +3942,17 @@ class LadybirdActivity : AppCompatActivity() {
+             ),
+         )
+ 
++        // B9c: для http(s)-страницы в разделе «Сайт» есть и тёмная тема этого сайта (per-site force-dark).
++        val siteHost = currentSiteHost()
++        val siteItems = mutableListOf(
++            item(getString(R.string.menu_site_permissions), R.drawable.ic_permissions) { showSitePermissions() },
++        )
++        if (siteHost != null) {
++            siteItems.add(item(getString(R.string.menu_site_force_dark), R.drawable.ic_dark_mode) { showSiteForceDarkSheet(siteHost) })
++        }
+         val siteSection = BrowserDrawer.Section(
+             getString(R.string.drawer_section_site),
+-            listOf(
+-                item(getString(R.string.menu_site_permissions), R.drawable.ic_permissions) { showSitePermissions() },
+-            ),
++            siteItems,
+         )
+ 
+         // Подвал без заголовка (отделяется линией в BrowserDrawer): «Настройки».
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index ea7945786e6..123601941d0 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -229,7 +229,7 @@ class SettingsActivity : Activity() {
+                 title = getString(R.string.settings_force_dark),
+                 subtitle = if (EngineSettings.isForceDarkEnabled(this)) getString(R.string.settings_force_dark_on) else getString(R.string.settings_force_dark_off),
+                 iconRes = R.drawable.ic_dark_mode,
+-            ) { toggleFeature { EngineSettings.setForceDarkEnabled(this, !EngineSettings.isForceDarkEnabled(this)) } },
++            ) { toggleForceDark() },
+         )
+         body.addView(
+             row(
+@@ -479,6 +479,25 @@ class SettingsActivity : Activity() {
+         recreate()
+     }
+ 
++    /**
++     * B9c: глобальный force-dark. В отличие от остальных фич из Settings.json применяется к
++     * работающему движку сразу (ForceDarkBridge → Settings::set_content_settings): перезапуск не
++     * нужен, открытые вкладки перекрашиваются, новые получают настройку с первого кадра. Если движок
++     * ещё не поднят — пишем в файл и показываем прежнюю подсказку про перезапуск. Для отдельного
++     * сайта — «Тёмная тема для сайта» в меню браузера.
++     */
++    private fun toggleForceDark() {
++        val enabled = !EngineSettings.isForceDarkEnabled(this)
++        val applied = EngineSettings.applyForceDark(this, enabled, EngineSettings.forceDarkOverrides(this))
++        val message = if (applied) {
++            getString(if (enabled) R.string.settings_force_dark_applied_on else R.string.settings_force_dark_applied_off)
++        } else {
++            getString(R.string.settings_dev_restart_hint)
++        }
++        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
++        recreate()
++    }
++
+     // ------------------------------------------------------------------
+     // 0.3.2 (gpu-cpu-149): аппаратное ускорение — пользовательский тумблер GPU-композитора.
+     // Нативный выбор (SkiaVulkanTest::create_backend_context): gpu-compositor-failed.flag —
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 9670a7c687a..02f48141a9a 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -427,8 +427,10 @@
+     <string name="settings_theme_sailor_paper_sub">Тёплая бумага + коралл</string>
+     <string name="settings_accent_coral">Коралл</string>
+     <string name="settings_force_dark">Тёмная тема для сайтов</string>
+-    <string name="settings_force_dark_on">Включена</string>
++    <string name="settings_force_dark_on">Включена для всех сайтов</string>
+     <string name="settings_force_dark_off">Выключена</string>
++    <string name="settings_force_dark_applied_on">Тёмная тема для сайтов включена</string>
++    <string name="settings_force_dark_applied_off">Тёмная тема для сайтов выключена</string>
+     <string name="settings_gpc">Global Privacy Control (GPC)</string>
+     <string name="settings_gpc_on">Включён</string>
+     <string name="settings_gpc_off">Выключен</string>
+@@ -739,4 +741,14 @@
+     <string name="extensions_update_button">Обновить</string>
+     <string name="extensions_update_downloading">Скачиваю обновление %1$s…</string>
+     <string name="extensions_update_download_failed">Не удалось скачать обновление</string>
++    <!-- B9c: принудительная тёмная тема для сайта (меню -> раздел «Сайт») -->
++    <string name="menu_site_force_dark">Тёмная тема для сайта</string>
++    <string name="site_force_dark_title">Тёмная тема для сайта</string>
++    <string name="site_force_dark_body">Сайт: %1$s\nСветлые страницы затемняются движком, фотографии не инвертируются. Сайты со своей тёмной темой не трогаем.</string>
++    <string name="site_force_dark_default">Как в настройках</string>
++    <string name="site_force_dark_default_on">Сейчас включена для всех сайтов</string>
++    <string name="site_force_dark_default_off">Сейчас выключена для всех сайтов</string>
++    <string name="site_force_dark_on">Всегда тёмная</string>
++    <string name="site_force_dark_off">Всегда светлая</string>
++    <string name="site_force_dark_applied">Применено к сайту</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 60fa9a2b840..3c6c6fa06be 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -438,8 +438,10 @@
+     <string name="settings_theme_sailor_paper_sub">Warm paper + coral</string>
+     <string name="settings_accent_coral">Coral</string>
+     <string name="settings_force_dark">Force dark websites</string>
+-    <string name="settings_force_dark_on">On</string>
++    <string name="settings_force_dark_on">On for all sites</string>
+     <string name="settings_force_dark_off">Off</string>
++    <string name="settings_force_dark_applied_on">Dark theme for websites is on</string>
++    <string name="settings_force_dark_applied_off">Dark theme for websites is off</string>
+     <string name="settings_gpc">Global Privacy Control (GPC)</string>
+     <string name="settings_gpc_on">On</string>
+     <string name="settings_gpc_off">Off</string>
+@@ -750,4 +752,14 @@
+     <string name="extensions_update_button">Update</string>
+     <string name="extensions_update_downloading">Downloading update %1$s…</string>
+     <string name="extensions_update_download_failed">Couldn’t download the update</string>
++    <!-- B9c: force-dark per site (drawer -> Site) -->
++    <string name="menu_site_force_dark">Dark theme for this site</string>
++    <string name="site_force_dark_title">Dark theme for this site</string>
++    <string name="site_force_dark_body">Site: %1$s\nLight pages are darkened by the engine; photos are not inverted. Sites with their own dark theme are left alone.</string>
++    <string name="site_force_dark_default">Follow the global setting</string>
++    <string name="site_force_dark_default_on">Currently on for all sites</string>
++    <string name="site_force_dark_default_off">Currently off for all sites</string>
++    <string name="site_force_dark_on">Always dark</string>
++    <string name="site_force_dark_off">Always light</string>
++    <string name="site_force_dark_applied">Applied to this site</string>
+ </resources>
