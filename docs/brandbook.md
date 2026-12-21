@@ -1,3 +1,5 @@
+English version: [brandbook.en.md](brandbook.en.md)
+
 # Брендбук Limes
 
 Браузер TenLux · неофициальная сборка на движке Ladybird · версия 0.3.5 → большой апдейт 2026.51

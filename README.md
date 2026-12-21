@@ -9,7 +9,7 @@ The engine stays truthfully described as the Ladybird engine (BSD-2-Clause).
 **Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.**
 This is an **alpha** made by [TenLux](https://tenlux.tech), a small studio in Khabarovsk. It is not
 an official Ladybird project and we do not speak for the Ladybird developers. See [NOTICE](NOTICE)
-and the [brand book](docs/brandbook.md).
+and the [brand book](docs/brandbook.en.md) ([Russian version](docs/brandbook.md)).
 
 [![Patch series](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml/badge.svg)](https://github.com/TenLux-dev/ladybird-android/actions/workflows/patch-series.yml)
 * Latest release: **Limes 0.4.5** (21 December 2026) — [release v0.4.5](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.4.5).
