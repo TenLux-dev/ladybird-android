@@ -1,0 +1,34 @@
+// https://html.spec.whatwg.org/multipage/webappapis.html#timerhandler
+typedef (DOMString or Function or TrustedScript) TimerHandler;
+
+// FIXME: Support VoidFunction in the IDL parser
+callback VoidFunction = undefined ();
+
+// https://html.spec.whatwg.org/multipage/webappapis.html#windoworworkerglobalscope
+interface mixin WindowOrWorkerGlobalScope {
+    [Replaceable, ImplementedIn=Rust] readonly attribute USVString origin;
+    [ImplementedIn=Rust] readonly attribute boolean isSecureContext;
+    [ImplementedIn=Rust] readonly attribute boolean crossOriginIsolated;
+
+    [ImplementedIn=Rust] undefined reportError(any e);
+
+    // base64 utility methods
+    [ImplementedIn=Rust] DOMString btoa(DOMString data);
+    [ImplementedIn=Rust] ByteString atob(DOMString data);
+
+    // timers
+    [ImplementedIn=Rust] long setTimeout(TimerHandler handler, optional long timeout = 0, any... arguments);
+    [ImplementedIn=Rust] undefined clearTimeout(optional long id = 0);
+    [ImplementedIn=Rust] long setInterval(TimerHandler handler, optional long timeout = 0, any... arguments);
+    [ImplementedIn=Rust] undefined clearInterval(optional long id = 0);
+
+    // microtask queuing
+    [ImplementedIn=Rust] undefined queueMicrotask(VoidFunction callback);
+
+    // ImageBitmap
+    [CreatesPromise, ImplementedIn=Rust, ImplementedAs=create_image_bitmap] Promise<ImageBitmap> createImageBitmap(ImageBitmapSource image, optional ImageBitmapOptions options = {});
+    [CreatesPromise, ImplementedIn=Rust, ImplementedAs=create_image_bitmap_with_source_rectangle] Promise<ImageBitmap> createImageBitmap(ImageBitmapSource image, long sx, long sy, long sw, long sh, optional ImageBitmapOptions options = {});
+
+    // structured cloning
+    [ImplementedIn=Rust] any structuredClone(any value, optional StructuredSerializeOptions options = {});
+};

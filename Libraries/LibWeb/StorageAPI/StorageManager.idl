@@ -1,0 +1,18 @@
+// https://storage.spec.whatwg.org/#storagemanager
+[SecureContext, Exposed=(Window,Worker), ImplementedIn=Rust]
+interface StorageManager {
+    Promise<boolean> persisted();
+    [Exposed=Window] Promise<boolean> persist();
+
+    // FIXME: This should also be exposed to Workers
+    [Exposed=Window] Promise<StorageEstimate> estimate();
+
+    // https://fs.spec.whatwg.org/#dom-storagemanager-getdirectory
+    Promise<FileSystemDirectoryHandle> getDirectory();
+};
+
+// https://storage.spec.whatwg.org/#dictdef-storageestimate
+dictionary StorageEstimate {
+    unsigned long long usage;
+    unsigned long long quota;
+};

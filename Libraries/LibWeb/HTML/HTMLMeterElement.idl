@@ -1,0 +1,13 @@
+// https://html.spec.whatwg.org/multipage/form-elements.html#htmlmeterelement
+[Exposed=Window]
+interface HTMLMeterElement : HTMLElement {
+    [HTMLConstructor] constructor();
+
+    [CEReactions, ImplementedIn=Rust] attribute double value;
+    [CEReactions, ImplementedIn=Rust] attribute double min;
+    [CEReactions, ImplementedIn=Rust] attribute double max;
+    [CEReactions, ImplementedIn=Rust] attribute double low;
+    [CEReactions, ImplementedIn=Rust] attribute double high;
+    [CEReactions, ImplementedIn=Rust] attribute double optimum;
+    [ImplementedIn=Rust, CppGetter] readonly attribute NodeList labels;
+};

@@ -1,0 +1,409 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+//! Generates Rust bytecode instruction types from Flap.
+//!
+//! The generated code lives in $OUT_DIR/instruction_generated.rs and is
+//! included! from src/bytecode/instruction.rs.
+
+use flapc::metadata::Field;
+use flapc::metadata::InstructionDefinition;
+use flapc::metadata::SpecializationConstraint;
+use flapc::rust_bytecode::GeneratorResult;
+use flapc::rust_bytecode::InstructionSet;
+use flapc::rust_bytecode::count_field_name;
+use flapc::rust_bytecode::generate_field_reads;
+use flapc::rust_bytecode::generate_instruction_is_terminator_from_opcode;
+use flapc::rust_bytecode::generate_instruction_length_from_bytes;
+use flapc::rust_bytecode::generate_instruction_name_from_opcode;
+use flapc::rust_bytecode::generate_num_opcodes_const;
+use flapc::rust_bytecode::generate_opcode_enum;
+use flapc::rust_bytecode::generate_typed_instructions;
+use flapc::rust_bytecode::rust_field_name;
+use flapc::rust_bytecode::scaled;
+use std::fs;
+use std::io::Write;
+use std::path::Path;
+
+/// Path prefix of the `read_u32` / `read_u64` helpers used by generated field reads.
+const READER: &str = "super::operand::";
+
+fn generate_rust_code(mut w: impl Write, instruction_set: &InstructionSet) -> Result<(), Box<dyn std::error::Error>> {
+    let ops = &instruction_set.ops;
+    writeln!(w, "// @generated from Libraries/LibJS/Interpreter/interpreter.flap")?;
+    writeln!(w, "// Do not edit manually.")?;
+    writeln!(w)?;
+    writeln!(w, "use super::operand::*;")?;
+    writeln!(w)?;
+
+    generate_opcode_enum(&mut w, ops)?;
+    generate_num_opcodes_const(&mut w, ops)?;
+    generate_instruction_length_from_bytes(&mut w, ops, "super::operand::InstructionLengthError")?;
+    generate_instruction_name_from_opcode(&mut w, ops)?;
+    generate_instruction_dump_from_bytes(&mut w, ops)?;
+    generate_visit_labels_from_bytes(&mut w, ops)?;
+    generate_visit_operands_from_bytes(&mut w, ops)?;
+    generate_instruction_is_terminator_from_opcode(&mut w, ops)?;
+    generate_typed_instructions(
+        &mut w,
+        ops,
+        "typed",
+        "crate::bytecode::codegen::emitter::BlockEncoder<'_>",
+        |w, op| generate_specializations(w, op, instruction_set),
+    )?;
+
+    Ok(())
+}
+
+/// Try the most specific forms first, falling back to the ordinary encoding.
+fn generate_specializations(
+    mut w: impl Write,
+    op: &InstructionDefinition,
+    instruction_set: &InstructionSet,
+) -> GeneratorResult {
+    // Keep emitting plain moves, even for undefined.
+    if op.name == "Mov" {
+        return Ok(());
+    }
+    let mut forms = instruction_set
+        .specializations
+        .iter()
+        .filter(|(specialization, _)| specialization.bytecode == op.name)
+        .collect::<Vec<_>>();
+    forms.sort_by_key(|(specialization, _)| std::cmp::Reverse(specialization.parameters.len()));
+    for (specialization, specialized) in forms {
+        let is_constant = |name: &str| specialization.parameters.iter().any(|parameter| parameter.name == name);
+        let conditions = specialization
+            .parameters
+            .iter()
+            .map(|parameter| {
+                let name = &parameter.name;
+                match parameter.constraint {
+                    SpecializationConstraint::Int32 => {
+                        format!("let Some({name}) = encoder.constants.get_int32(self.{name})")
+                    }
+                    SpecializationConstraint::Undefined => format!(
+                        "matches!(encoder.constants.get(self.{name}), Some(crate::bytecode::executable_data::ConstantValue::Undefined))"
+                    ),
+                }
+            })
+            .collect::<Vec<_>>();
+        let values = specialized
+            .definition
+            .fields
+            .iter()
+            .map(|field| rust_field_name(&field.name))
+            .map(|name| {
+                if is_constant(&name) {
+                    name
+                } else {
+                    format!("{name}: self.{name}")
+                }
+            })
+            .collect::<Vec<_>>();
+        writeln!(w, "        if {} {{", conditions.join(" && "))?;
+        writeln!(
+            w,
+            "            {} {{ {} }}.encode(encoder);",
+            specialized.definition.name,
+            values.join(", ")
+        )?;
+        writeln!(w, "            return;")?;
+        writeln!(w, "        }}")?;
+    }
+    Ok(())
+}
+
+fn generate_instruction_dump_from_bytes(
+    mut w: impl Write,
+    ops: &[InstructionDefinition],
+) -> Result<(), Box<dyn std::error::Error>> {
+    writeln!(w, "#[cfg(not(test))]")?;
+    writeln!(w, "#[allow(unused_variables)]")?;
+    writeln!(
+        w,
+        "pub fn dump_instruction_from_bytes(opcode: u8, bytes: &[u8], at: usize, dumper: &mut super::dump::BytecodeDumper<'_>) {{"
+    )?;
+    writeln!(w, "    match opcode {{")?;
+
+    for (i, op) in ops.iter().enumerate() {
+        writeln!(w, "        {i} => {{")?;
+        generate_field_reads(&mut w, op, READER)?;
+        writeln!(w, "            dumper.begin_instruction(\"{}\");", op.name)?;
+
+        for (index, f) in op.fields.iter().enumerate() {
+            if f.name == "m_length"
+                || f.name == "m_cache"
+                || op.array.as_ref().is_some_and(|array| array.count_field_index == index)
+            {
+                continue;
+            }
+
+            let ty = f.ty.trim();
+            let rname = rust_field_name(&f.name);
+            if f.is_array {
+                let array = op.array.as_ref().expect("Flap validates the trailing array");
+                let count = rust_field_name(&op.fields[array.count_field_index].name);
+                let offset = array.offset;
+                let printer = match ty {
+                    "Operand" => "append_operand_list",
+                    "Optional<Operand>" => "append_optional_operand_list",
+                    "Value" => "append_value_list",
+                    "Label" => "append_label_list",
+                    "Optional<Label>" => "append_optional_label_list",
+                    _ => continue,
+                };
+                writeln!(w, "            if {count} != 0 {{")?;
+                writeln!(
+                    w,
+                    "                dumper.append_piece(|dumper| dumper.{printer}(\"{rname}\", bytes, at + {offset}, {count} as usize));"
+                )?;
+                writeln!(w, "            }}")?;
+                continue;
+            }
+
+            match ty {
+                "Operand" => writeln!(
+                    w,
+                    "            dumper.append_piece(|dumper| dumper.append_operand(\"{rname}\", {rname}));"
+                )?,
+                "Optional<Operand>" => {
+                    writeln!(w, "            if let Some({rname}) = {rname} {{")?;
+                    writeln!(
+                        w,
+                        "                dumper.append_piece(|dumper| dumper.append_operand(\"{rname}\", {rname}));"
+                    )?;
+                    writeln!(w, "            }}")?;
+                }
+                "Label" => writeln!(
+                    w,
+                    "            dumper.append_piece(|dumper| dumper.append_label(\"{rname}\", {rname}.0));"
+                )?,
+                "Optional<Label>" => {
+                    writeln!(w, "            if let Some({rname}) = {rname} {{")?;
+                    writeln!(
+                        w,
+                        "                dumper.append_piece(|dumper| dumper.append_label(\"{rname}\", {rname}.0));"
+                    )?;
+                    writeln!(w, "            }}")?;
+                }
+                "PropertyKeyTableIndex" => {
+                    writeln!(
+                        w,
+                        "            dumper.append_piece(|dumper| dumper.append_property_key_quoted({rname}.0));"
+                    )?;
+                }
+                "IdentifierTableIndex" => {
+                    writeln!(
+                        w,
+                        "            dumper.append_piece(|dumper| dumper.append_identifier_quoted({rname}.0));"
+                    )?;
+                }
+                "Optional<IdentifierTableIndex>" => {
+                    let mut property_key_field = None;
+                    let mut property_operand_field = None;
+                    for other in &op.fields {
+                        if other.ty.trim() == "PropertyKeyTableIndex" {
+                            property_key_field = Some(rust_field_name(&other.name));
+                            break;
+                        }
+                        if other.ty.trim() == "Operand" && other.name == "m_property" {
+                            property_operand_field = Some(rust_field_name(&other.name));
+                            break;
+                        }
+                    }
+
+                    writeln!(w, "            if let Some({rname}) = {rname} {{")?;
+                    if let Some(property_key_field) = property_key_field {
+                        writeln!(w, "                dumper.append(\" \\u{{1b}}[37;1m(\");")?;
+                        writeln!(w, "                dumper.append_identifier_plain({rname}.0);")?;
+                        writeln!(w, "                dumper.append(\".\");")?;
+                        writeln!(
+                            w,
+                            "                dumper.append_property_key_plain({property_key_field}.0);"
+                        )?;
+                        writeln!(w, "                dumper.append(\")\\u{{1b}}[0m\");")?;
+                    } else if let Some(property_operand_field) = property_operand_field {
+                        writeln!(w, "                dumper.append(\" \\u{{1b}}[37;1m(\");")?;
+                        writeln!(w, "                dumper.append_identifier_plain({rname}.0);")?;
+                        writeln!(w, "                dumper.append(\"[\\u{{1b}}[0m\");")?;
+                        writeln!(
+                            w,
+                            "                dumper.append_operand(\"\", {property_operand_field});"
+                        )?;
+                        writeln!(w, "                dumper.append(\"\\u{{1b}}[37;1m])\\u{{1b}}[0m\");")?;
+                    } else if op.name == "GetLength" {
+                        writeln!(w, "                dumper.append(\" \\u{{1b}}[37;1m(\");")?;
+                        writeln!(w, "                dumper.append_identifier_plain({rname}.0);")?;
+                        writeln!(w, "                dumper.append(\".length)\\u{{1b}}[0m\");")?;
+                    } else {
+                        writeln!(w, "                dumper.append(\" \\u{{1b}}[37;1m(\");")?;
+                        writeln!(w, "                dumper.append_identifier_plain({rname}.0);")?;
+                        writeln!(w, "                dumper.append(\")\\u{{1b}}[0m\");")?;
+                    }
+                    writeln!(w, "            }}")?;
+                }
+                "StringTableIndex" => writeln!(
+                    w,
+                    "            dumper.append_piece(|dumper| dumper.append_string({rname}.0));"
+                )?,
+                "Optional<StringTableIndex>" => {
+                    writeln!(w, "            if let Some({rname}) = {rname} {{")?;
+                    writeln!(
+                        w,
+                        "                dumper.append_piece(|dumper| dumper.append_string({rname}.0));"
+                    )?;
+                    writeln!(w, "            }}")?;
+                }
+                "bool" => writeln!(
+                    w,
+                    "            dumper.append_piece(|dumper| dumper.append_bool(\"{rname}\", {rname}));"
+                )?,
+                "PutKind" => writeln!(
+                    w,
+                    "            dumper.append_piece(|dumper| dumper.append_put_kind(\"{rname}\", {rname}));"
+                )?,
+                "ArithFeedbackIndex"
+                | "ValueFeedbackIndex"
+                | "CallFeedbackIndex"
+                | "KeyedFeedbackIndex"
+                | "PropertyLookupCacheIndex"
+                | "ProfiledPropertyLookupCacheIndex"
+                | "GlobalVariableCacheIndex"
+                | "EnvironmentCoordinateCacheIndex"
+                | "ObjectShapeCacheIndex" => writeln!(
+                    w,
+                    "            dumper.append_piece(|dumper| dumper.append_number(\"{rname}\", {rname}));"
+                )?,
+                _ if rname == "shared_function_data_index" => {
+                    writeln!(
+                        w,
+                        "            dumper.append_piece(|dumper| dumper.append_number(\"{rname}\", {rname}));"
+                    )?;
+                    writeln!(w, "            dumper.append_function_name({rname});")?;
+                }
+                "i32" | "u32" | "u64" | "u8" | "u16" => writeln!(
+                    w,
+                    "            dumper.append_piece(|dumper| dumper.append_number(\"{rname}\", {rname}));"
+                )?,
+                _ => {}
+            }
+        }
+
+        writeln!(w, "        }}")?;
+    }
+
+    writeln!(w, "        _ => unreachable!(\"unknown bytecode opcode\"),")?;
+    writeln!(w, "    }}")?;
+    writeln!(w, "}}")?;
+    writeln!(w)?;
+    Ok(())
+}
+
+/// Emit the function that finds every operand of the instruction at an offset, for the code that rewrites what
+/// has been assembled. It calls the visitor with the offset of the operand and whether the instruction reads it,
+/// writes it, and may leave it out.
+fn generate_visit_operands_from_bytes(
+    mut w: impl Write,
+    ops: &[InstructionDefinition],
+) -> Result<(), Box<dyn std::error::Error>> {
+    writeln!(w, "#[allow(unused_variables)]")?;
+    writeln!(
+        w,
+        "pub fn visit_operands_from_bytes(opcode: u8, bytes: &[u8], at: usize, visitor: &mut dyn FnMut(usize, bool, bool, bool)) {{"
+    )?;
+    writeln!(w, "    match opcode {{")?;
+    for (i, op) in ops.iter().enumerate() {
+        let operand_fields: Vec<&Field> = op
+            .fields
+            .iter()
+            .filter(|f| f.ty == "Operand" || f.ty == "Optional<Operand>")
+            .collect();
+        if operand_fields.is_empty() {
+            continue;
+        }
+        writeln!(w, "        {i} => {{")?;
+        generate_field_reads(&mut w, op, READER)?;
+        for f in operand_fields {
+            let offset = op.layout.field_offsets[&f.name];
+            let reads = f.mode != flapc::metadata::ParameterMode::Out;
+            let writes = f.mode != flapc::metadata::ParameterMode::In;
+            let optional = f.ty != "Operand";
+            if f.is_array {
+                let count = rust_field_name(count_field_name(op, f));
+                let element_size = op.array.as_ref().expect("array metadata").element_size;
+                writeln!(w, "            for index in 0..{count} as usize {{")?;
+                let element_offset = scaled("index", element_size);
+                writeln!(
+                    w,
+                    "                visitor(at + {offset} + {element_offset}, {reads}, {writes}, {optional});"
+                )?;
+                writeln!(w, "            }}")?;
+            } else {
+                writeln!(w, "            visitor(at + {offset}, {reads}, {writes}, {optional});")?;
+            }
+        }
+        writeln!(w, "        }}")?;
+    }
+    writeln!(w, "        _ => {{}}")?;
+    writeln!(w, "    }}")?;
+    writeln!(w, "}}")?;
+    writeln!(w)?;
+    Ok(())
+}
+
+fn generate_visit_labels_from_bytes(
+    mut w: impl Write,
+    ops: &[InstructionDefinition],
+) -> Result<(), Box<dyn std::error::Error>> {
+    writeln!(w, "#[allow(unused_variables)]")?;
+    writeln!(
+        w,
+        "pub fn visit_labels_from_bytes(opcode: u8, bytes: &[u8], at: usize, visitor: &mut dyn FnMut(u32)) {{"
+    )?;
+    writeln!(w, "    match opcode {{")?;
+
+    for (i, op) in ops.iter().enumerate() {
+        let label_fields: Vec<&Field> = op
+            .fields
+            .iter()
+            .filter(|f| f.ty == "Label" || f.ty == "Optional<Label>")
+            .collect();
+        if label_fields.is_empty() {
+            continue;
+        }
+        writeln!(w, "        {i} => {{")?;
+        generate_field_reads(&mut w, op, READER)?;
+        for f in label_fields {
+            let rname = rust_field_name(&f.name);
+            if f.ty == "Label" {
+                writeln!(w, "            visitor({rname}.0);")?;
+            } else {
+                writeln!(
+                    w,
+                    "            if let Some({rname}) = {rname} {{ visitor({rname}.0); }}"
+                )?;
+            }
+        }
+        writeln!(w, "        }}")?;
+    }
+
+    writeln!(w, "        _ => {{}}")?;
+    writeln!(w, "    }}")?;
+    writeln!(w, "}}")?;
+    writeln!(w)?;
+    Ok(())
+}
+
+pub fn generate(flap_path: &Path, out_dir: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true) // empties contents of the file
+        .open(out_dir.join("instruction_generated.rs"))?;
+    let instruction_set = InstructionSet::load(flap_path)?;
+    generate_rust_code(file, &instruction_set)
+}

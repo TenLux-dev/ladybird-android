@@ -1,0 +1,103 @@
+// https://html.spec.whatwg.org/multipage/semantics.html#htmlelement
+[Exposed=Window]
+interface HTMLElement : Element {
+
+    [HTMLConstructor] constructor();
+
+    // metadata attributes
+    [Reflect, CEReactions] attribute DOMString title;
+    [Reflect, CEReactions] attribute DOMString lang;
+    [CEReactions, ImplementedIn=Rust] attribute boolean translate;
+    [CEReactions, ImplementedIn=Rust] attribute DOMString dir;
+
+    // user interaction
+    [CEReactions, ImplementedIn=Rust] attribute (boolean or unrestricted double or DOMString)? hidden;
+    [Reflect, CEReactions] attribute boolean inert;
+    [ImplementedIn=Rust] undefined click();
+    [Reflect=accesskey, CEReactions] attribute DOMString accessKey;
+    [ImplementedIn=Rust] readonly attribute DOMString accessKeyLabel;
+    [CEReactions, ImplementedIn=Rust] attribute boolean draggable;
+    [CEReactions, ImplementedIn=Rust] attribute boolean spellcheck;
+    [CEReactions, ImplementedIn=Rust] attribute DOMString writingSuggestions;
+    [CEReactions, ImplementedIn=Rust] attribute DOMString autocapitalize;
+    [CEReactions, ImplementedIn=Rust] attribute boolean autocorrect;
+
+    // scoped custom element registries
+    [CEReactions, Reflect=customelementregistry] attribute DOMString htmlCustomElementRegistry;
+
+    [LegacyNullToEmptyString, CEReactions, ImplementedIn=Rust] attribute DOMString innerText;
+    [LegacyNullToEmptyString, CEReactions, ImplementedIn=Rust] attribute DOMString outerText;
+
+    [ImplementedIn=Rust] ElementInternals attachInternals();
+
+    // The popover API
+    [ImplementedIn=Rust] undefined showPopover(optional ShowPopoverOptions options = {});
+    [ImplementedIn=Rust] undefined hidePopover();
+    [ImplementedIn=Rust] boolean togglePopover(optional (TogglePopoverOptions or boolean) options = {});
+    [CEReactions, ImplementedIn=Rust] attribute DOMString? popover;
+
+    [CEReactions, Reflect, ReflectRange=(0, 8)] attribute unsigned long headingOffset;
+    [CEReactions, Reflect] attribute boolean headingReset;
+
+    // https://drafts.csswg.org/cssom-view/#extensions-to-the-htmlelement-interface
+    [ImplementedIn=Rust] readonly attribute Element? scrollParent;
+    [ImplementedIn=Rust] readonly attribute Element? offsetParent;
+    [ImplementedIn=Rust] readonly attribute long offsetTop;
+    [ImplementedIn=Rust] readonly attribute long offsetLeft;
+    [ImplementedIn=Rust] readonly attribute long offsetWidth;
+    [ImplementedIn=Rust] readonly attribute long offsetHeight;
+
+};
+
+// https://html.spec.whatwg.org/multipage/interaction.html#focusoptions
+dictionary FocusOptions {
+    boolean preventScroll = false;
+    boolean focusVisible;
+};
+
+// https://html.spec.whatwg.org/multipage/dom.html#showpopoveroptions
+dictionary ShowPopoverOptions {
+    HTMLElement source;
+};
+
+// https://html.spec.whatwg.org/multipage/dom.html#togglepopoveroptions
+dictionary TogglePopoverOptions : ShowPopoverOptions {
+    boolean force;
+};
+
+HTMLElement includes GlobalEventHandlers;
+HTMLElement includes ElementContentEditable;
+HTMLElement includes HTMLOrSVGOrMathMLElement;
+
+// https://html.spec.whatwg.org/multipage/interaction.html#attr-enterkeyhint
+enum EnterKeyHint {
+    "enter",
+    "done",
+    "go",
+    "next",
+    "previous",
+    "search",
+    "send"
+};
+
+// https://html.spec.whatwg.org/multipage/interaction.html#attr-inputmode
+enum InputMode {
+    "none",
+    "text",
+    "tel",
+    "url",
+    "email",
+    "numeric",
+    "decimal",
+    "search"
+};
+
+// https://html.spec.whatwg.org/multipage/interaction.html#elementcontenteditable
+interface mixin ElementContentEditable {
+    [CEReactions, ImplementedIn=Rust] attribute DOMString contentEditable;
+    [Reflect=enterkeyhint, Enumerated=EnterKeyHint, CEReactions] attribute DOMString enterKeyHint;
+    [ImplementedIn=Rust] readonly attribute boolean isContentEditable;
+    [Reflect=inputmode, Enumerated=InputMode, CEReactions] attribute DOMString inputMode;
+};
+
+HTMLElement includes ElementCSSInlineStyle;

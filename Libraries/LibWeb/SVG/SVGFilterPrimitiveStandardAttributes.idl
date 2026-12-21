@@ -1,0 +1,8 @@
+// https://drafts.csswg.org/filter-effects-1/#InterfaceSVGFilterPrimitiveStandardAttributes
+interface mixin SVGFilterPrimitiveStandardAttributes {
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLength x;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLength y;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLength width;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLength height;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedString result;
+};

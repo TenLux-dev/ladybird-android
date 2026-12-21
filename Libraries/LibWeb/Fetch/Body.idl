@@ -1,0 +1,12 @@
+// https://fetch.spec.whatwg.org/#body
+interface mixin Body {
+    readonly attribute ReadableStream? body;
+    readonly attribute boolean bodyUsed;
+    [CreatesPromise, NewObject] Promise<ArrayBuffer> arrayBuffer();
+    [CreatesPromise, NewObject] Promise<Blob> blob();
+    [CreatesPromise, NewObject] Promise<Uint8Array> bytes();
+    [CreatesPromise, NewObject] Promise<FormData> formData();
+    [CreatesPromise, NewObject] Promise<any> json();
+    [CreatesPromise, NewObject] Promise<USVString> text();
+    [NewObject] ReadableStream textStream();
+};

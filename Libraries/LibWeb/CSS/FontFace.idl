@@ -1,0 +1,41 @@
+dictionary FontFaceDescriptors {
+    CSSOMString style = "normal";
+    CSSOMString weight = "normal";
+    CSSOMString width;
+    CSSOMString stretch = "normal";
+    CSSOMString unicodeRange = "U+0-10FFFF";
+    CSSOMString featureSettings = "normal";
+    CSSOMString variationSettings = "normal";
+    CSSOMString display = "auto";
+    CSSOMString ascentOverride = "normal";
+    CSSOMString descentOverride = "normal";
+    CSSOMString lineGapOverride = "normal";
+    CSSOMString sizeAdjust = "100%";
+};
+
+enum FontFaceLoadStatus { "unloaded", "loading", "loaded", "error" };
+
+// https://drafts.csswg.org/css-font-loading/#fontface-interface
+[Exposed=(Window,Worker)]
+interface FontFace {
+    // FIXME: BufferSource usage needs https://github.com/w3c/csswg-drafts/pull/10309
+    [NeedsSettingsObject] constructor(CSSOMString family, (CSSOMString or BufferSource) source, optional FontFaceDescriptors descriptors = {});
+    [ImplementedIn=Rust] attribute CSSOMString family;
+    [ImplementedIn=Rust] attribute CSSOMString style;
+    [ImplementedIn=Rust] attribute CSSOMString weight;
+    [ImplementedAs=stretch, ImplementedIn=Rust] attribute CSSOMString width;
+    [ImplementedIn=Rust] attribute CSSOMString stretch;
+    [ImplementedIn=Rust] attribute CSSOMString unicodeRange;
+    [ImplementedIn=Rust] attribute CSSOMString featureSettings;
+    [ImplementedIn=Rust] attribute CSSOMString variationSettings;
+    [ImplementedIn=Rust] attribute CSSOMString display;
+    [ImplementedIn=Rust] attribute CSSOMString ascentOverride;
+    [ImplementedIn=Rust] attribute CSSOMString descentOverride;
+    [ImplementedIn=Rust] attribute CSSOMString lineGapOverride;
+    [ImplementedIn=Rust] attribute CSSOMString sizeAdjust;
+
+    [ImplementedIn=Rust] readonly attribute FontFaceLoadStatus status;
+
+    [ImplementedIn=Rust] Promise<FontFace> load();
+    [ImplementedIn=Rust] readonly attribute Promise<FontFace> loaded;
+};

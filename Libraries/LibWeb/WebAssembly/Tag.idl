@@ -1,0 +1,11 @@
+// https://webassembly.github.io/spec/js-api/#dictdef-tagtype
+dictionary TagType {
+    required sequence<ValueType> parameters;
+};
+
+// https://webassembly.github.io/spec/js-api/#tag
+// AD-HOC: Script of another wrapper world gets a clone of the object, or null, never a wrapper of it.
+[LegacyNamespace=WebAssembly, Exposed=*, ImplementedIn=Rust, NotSharedAcrossWorlds]
+interface Tag {
+    constructor(TagType type);
+};

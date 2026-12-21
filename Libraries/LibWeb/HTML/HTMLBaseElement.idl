@@ -1,0 +1,10 @@
+// https://html.spec.whatwg.org/multipage/semantics.html#htmlbaseelement
+[Exposed=Window]
+interface HTMLBaseElement : HTMLElement {
+
+    [HTMLConstructor] constructor();
+
+    [CEReactions, ImplementedIn=Rust] attribute USVString href;
+    [CEReactions, Reflect] attribute DOMString target;
+
+};

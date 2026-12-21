@@ -1,0 +1,9 @@
+// https://svgwg.org/svg2-draft/text.html#InterfaceSVGTextPositioningElement
+[Exposed=Window]
+interface SVGTextPositioningElement : SVGTextContentElement {
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLengthList x;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLengthList y;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLengthList dx;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedLengthList dy;
+    [SameObject, ImplementedIn=Rust] readonly attribute SVGAnimatedNumberList rotate;
+};

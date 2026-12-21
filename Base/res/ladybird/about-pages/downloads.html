@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <title>Downloads</title>
+        <link rel="icon" type="image/svg+xml" href="resource://icons/16x16/page-downloads.svg" />
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/ladybird.css" />
+        <link rel="stylesheet" type="text/css" href="resource://ladybird/about-pages/webui.css" />
+        <style>
+            body {
+                max-width: 760px;
+                padding: 30px 24px;
+            }
+
+            header {
+                padding: 0 8px;
+            }
+
+            .downloads-empty {
+                color: var(--muted);
+                padding: 36px 12px;
+                text-align: center;
+            }
+
+            .downloads-list {
+                display: flex;
+                flex-direction: column;
+                gap: 2px;
+            }
+
+            .download-entry {
+                position: relative;
+                display: grid;
+                grid-template-columns: auto minmax(0, 1fr) auto;
+                align-items: center;
+                gap: 14px;
+
+                padding: 10px 8px 10px 12px;
+                border-radius: 8px;
+            }
+
+            .download-entry.openable:is(:hover, :focus-within) {
+                background-color: var(--control);
+            }
+
+            .download-icon {
+                position: relative;
+                width: 28px;
+                height: 34px;
+                color: var(--muted);
+            }
+
+            .download-icon svg {
+                position: absolute;
+                inset: 0;
+                width: 100%;
+                height: 100%;
+            }
+
+            .download-icon path {
+                fill: var(--tile);
+                stroke: var(--separator);
+            }
+
+            .download-extension {
+                position: absolute;
+                inset-inline: 0;
+                bottom: 6px;
+
+                overflow: hidden;
+                text-align: center;
+                font-size: 8px;
+                font-weight: 700;
+                letter-spacing: 0.02em;
+            }
+
+            .download-main {
+                display: flex;
+                flex-direction: column;
+                gap: 4px;
+                min-width: 0;
+            }
+
+            .download-name {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+
+                color: var(--text);
+                background: none;
+                border: none;
+                padding: 0;
+
+                font: inherit;
+                font-size: 13px;
+                font-weight: 600;
+                text-align: left;
+            }
+
+            .download-name:enabled {
+                cursor: pointer;
+            }
+
+            .download-name:enabled::after {
+                content: "";
+                position: absolute;
+                inset: 0;
+                border-radius: 8px;
+            }
+
+            .download-name:focus-visible {
+                box-shadow: none;
+            }
+
+            .download-name:focus-visible::after {
+                box-shadow:
+                    0 0 0 1px var(--focus-edge),
+                    0 0 0 3px var(--focus-ring);
+            }
+
+            .download-entry.missing .download-name {
+                color: var(--muted);
+                text-decoration: line-through;
+            }
+
+            .download-entry:is(.missing, .canceled, .failed) .download-icon {
+                opacity: 0.5;
+            }
+
+            .download-progress {
+                position: relative;
+                height: 4px;
+                margin: 2px 0;
+
+                background-color: var(--control);
+                border-radius: 2px;
+                overflow: hidden;
+            }
+
+            .download-progress-fill {
+                position: absolute;
+                inset-block: 0;
+                background-color: var(--accent);
+            }
+
+            .download-entry.paused .download-progress-fill {
+                background-color: var(--muted);
+            }
+
+            .download-details {
+                overflow: hidden;
+                text-overflow: ellipsis;
+                white-space: nowrap;
+
+                color: var(--muted);
+                font-size: 12px;
+                font-variant-numeric: tabular-nums;
+            }
+
+            .download-error {
+                color: var(--error);
+            }
+
+            .download-actions {
+                position: relative;
+
+                display: flex;
+                align-items: center;
+                gap: 2px;
+            }
+
+            .download-action {
+                display: flex;
+                align-items: center;
+                justify-content: center;
+
+                width: 28px;
+                height: 28px;
+
+                color: var(--muted);
+                background: none;
+                border: none;
+                border-radius: 6px;
+
+                cursor: pointer;
+            }
+
+            .download-action:hover {
+                color: var(--text);
+                background-color: var(--control);
+            }
+
+            .download-action:active {
+                background-color: var(--control-pressed);
+            }
+
+            .download-action svg {
+                width: 16px;
+                height: 16px;
+            }
+
+            .download-buttons {
+                display: flex;
+                gap: 2px;
+            }
+
+            .download-menu-toggle {
+                opacity: 0;
+            }
+
+            .download-entry:is(:hover, :focus-within) .download-menu-toggle,
+            .download-menu-toggle[aria-expanded="true"] {
+                opacity: 1;
+            }
+
+            .menu-item {
+                height: 26px;
+                padding: 0 10px;
+                border-radius: 5px;
+            }
+        </style>
+    </head>
+    <body>
+        <header>
+            <h1>Downloads</h1>
+            <button id="prune-inactive-downloads" class="secondary-button" disabled>Clear finished</button>
+        </header>
+
+        <div id="downloads-empty" class="downloads-empty hidden">Files you download will show up here.</div>
+        <div id="downloads-list" class="downloads-list"></div>
+
+        <script type="module">
+            const downloadsEmpty = document.querySelector("#downloads-empty");
+            const downloadsList = document.querySelector("#downloads-list");
+            const pruneInactiveDownloadsButton = document.querySelector("#prune-inactive-downloads");
+
+            const fileIcon = `
+                <svg viewBox="0 0 28 34" aria-hidden="true">
+                    <path d="M4.5 0.5h13l10 10v19a4 4 0 0 1-4 4h-19a4 4 0 0 1-4-4v-25a4 4 0 0 1 4-4z" />
+                    <path d="M17.5 0.5v6a4 4 0 0 0 4 4h6" />
+                </svg>`;
+
+            const actionIcons = {
+                cancel: `<path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />`,
+                pause: `<path d="M5.75 3.75v8.5M10.25 3.75v8.5" />`,
+                resume: `<path d="M5 3.5v9l7.5-4.5z" fill="currentColor" />`,
+                retry: `<path d="M13.41 9a5.5 5.5 0 0 1-5.41 4.5a5.5 5.5 0 1 1 3.89-9.39L13.5 5.5M13.5 2v3.5H10" />`,
+                more: `<g fill="currentColor" stroke="none"><circle cx="3.5" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="12.5" cy="8" r="1.25" /></g>`,
+                folder: `<path d="M1.75 4.25a1.5 1.5 0 0 1 1.5-1.5h2.9l1.6 1.75h5a1.5 1.5 0 0 1 1.5 1.5v5.75a1.5 1.5 0 0 1-1.5 1.5H3.25a1.5 1.5 0 0 1-1.5-1.5z" />`,
+            };
+
+            const sizeFormatter = new Intl.NumberFormat([], {
+                maximumFractionDigits: 1,
+            });
+            const sizeUnits = [
+                { divisor: 1, suffix: "bytes" },
+                { divisor: 1000, suffix: "KB" },
+                { divisor: 1000 ** 2, suffix: "MB" },
+                { divisor: 1000 ** 3, suffix: "GB" },
+                { divisor: 1000 ** 4, suffix: "TB" },
+            ];
+
+            let downloadsLoaded = false;
+            let openMenuToggle = null;
+            const downloadRows = new Map();
+
+            function createElement(tagName, properties = {}, children = []) {
+                const element = document.createElement(tagName);
+                Object.assign(element, properties);
+                element.append(...children);
+                return element;
+            }
+
+            function unitForDownloadSize(size) {
+                for (let i = sizeUnits.length - 1; i > 0; --i) {
+                    if (size >= sizeUnits[i].divisor) return sizeUnits[i];
+                }
+                return sizeUnits[0];
+            }
+
+            function sizeLabel(size) {
+                const unit = unitForDownloadSize(size);
+                return `${sizeFormatter.format(size / unit.divisor)} ${unit.suffix}`;
+            }
+
+            function downloadedSizeLabel(download) {
+                if (!download.totalSize) return sizeLabel(download.downloadedSize);
+
+                const unit = unitForDownloadSize(download.totalSize);
+                const downloadedSize = Math.min(download.downloadedSize, download.totalSize);
+                return `${sizeFormatter.format(downloadedSize / unit.divisor)} of ${sizeFormatter.format(download.totalSize / unit.divisor)} ${unit.suffix}`;
+            }
+
+            function fromHostOf(download) {
+                const host = URL.parse(download.url)?.hostname;
+                return host ? ` from ${host}` : "";
+            }
+
+            function isActive(download) {
+                return download.status === "in-progress" || download.status === "paused";
+            }
+
+            function isOpenable(download) {
+                return download.status === "completed" && !download.fileIsMissing;
+            }
+
+            function detailsOf(download) {
+                if (download.status === "in-progress") {
+                    if (download.isWaitingToRetry)
+                        return [`Waiting to retry, ${downloadedSizeLabel(download)} downloaded`];
+
+                    const details = [downloadedSizeLabel(download)];
+                    if (download.bytesPerSecond > 0) details.push(` at ${sizeLabel(download.bytesPerSecond)}/s`);
+                    if (download.timeRemaining) details.push(`, ${download.timeRemaining}`);
+                    return details;
+                }
+
+                if (download.status === "paused")
+                    return [
+                        download.error ? `Paused: ${download.error}` : `Paused at ${downloadedSizeLabel(download)}`,
+                    ];
+
+                if (download.status === "failed") {
+                    const failed = createElement("span", { className: "download-error", textContent: "Failed" });
+                    return [failed, download.error ? `: ${download.error}` : ` to download${fromHostOf(download)}`];
+                }
+
+                if (download.status === "canceled") return [`Canceled download${fromHostOf(download)}`];
+
+                if (download.fileIsMissing) return [`File${fromHostOf(download)} moved or deleted`];
+
+                const details = [sizeLabel(download.downloadedSize), fromHostOf(download)];
+                if (download.folder) details.push(` in ${download.folder}`);
+                return details;
+            }
+
+            function updateProgress(progress, download) {
+                progress.hidden = !isActive(download) || !download.totalSize;
+                if (progress.hidden) return;
+
+                const totalSize = download.totalSize;
+                const downloadedSize = Math.min(download.downloadedSize, totalSize);
+                progress.setAttribute("aria-valuenow", `${Math.floor((downloadedSize / totalSize) * 100)}`);
+
+                const ranges =
+                    download.segments?.length > 1
+                        ? download.segments.map(segment => [segment.start, Math.min(segment.next, segment.end + 1)])
+                        : [[0, downloadedSize]];
+
+                while (progress.children.length > ranges.length) progress.lastChild.remove();
+                while (progress.children.length < ranges.length)
+                    progress.append(createElement("div", { className: "download-progress-fill" }));
+
+                ranges.forEach(([start, end], index) => {
+                    const fill = progress.children[index];
+                    fill.style.left = `${(start / totalSize) * 100}%`;
+                    fill.style.width = `${(Math.max(end - start, 0) / totalSize) * 100}%`;
+                });
+            }
+
+            function createIconButton(className, action, label) {
+                const button = createElement("button", { className, title: label, ariaLabel: label });
+                button.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${actionIcons[action]}</svg>`;
+                return button;
+            }
+
+            function closeOpenMenu() {
+                if (!openMenuToggle) return;
+
+                openMenuToggle.nextElementSibling.classList.add("hidden");
+                openMenuToggle.setAttribute("aria-expanded", "false");
+                openMenuToggle = null;
+            }
+
+            function createMenuItem(label, message, downloadId) {
+                return createElement("button", {
+                    className: "menu-item",
+                    role: "menuitem",
+                    textContent: label,
+                    onclick: () => {
+                        closeOpenMenu();
+                        ladybird.sendMessage(message, { id: downloadId });
+                    },
+                });
+            }
+
+            function createDownloadMenu(download) {
+                const toggle = createIconButton("download-action download-menu-toggle", "more", "More actions");
+                toggle.setAttribute("aria-haspopup", "menu");
+                toggle.setAttribute("aria-expanded", "false");
+
+                const removeItem = createMenuItem("Remove from list", "removeDownload", download.id);
+                removeItem.classList.add("download-remove");
+
+                const dropdown = createElement("div", { className: "menu-dropdown hidden", role: "menu" }, [
+                    createMenuItem("Copy link", "copyDownloadLink", download.id),
+                    removeItem,
+                ]);
+
+                toggle.addEventListener("click", event => {
+                    event.stopPropagation();
+
+                    const wasOpen = openMenuToggle === toggle;
+                    closeOpenMenu();
+                    if (wasOpen) return;
+
+                    dropdown.classList.remove("hidden");
+                    toggle.setAttribute("aria-expanded", "true");
+                    openMenuToggle = toggle;
+                });
+
+                return createElement("div", { className: "download-menu" }, [toggle, dropdown]);
+            }
+
+            function updateActions(actions, download) {
+                const state = `${download.status} ${download.canResume} ${download.canRetry} ${download.fileIsMissing}`;
+                if (actions.dataset.state === state) return;
+                actions.dataset.state = state;
+
+                const buttons = [];
+                const addButton = (action, label, message) => {
+                    const button = createIconButton("download-action", action, label);
+                    button.onclick = () => ladybird.sendMessage(message, { id: download.id });
+                    buttons.push(button);
+                    return button;
+                };
+                if (download.status === "in-progress" && download.canResume)
+                    addButton("pause", "Pause", "pauseDownload");
+                if (download.status === "paused") addButton("resume", "Resume", "resumeDownload");
+                if (isActive(download)) addButton("cancel", "Cancel", "cancelDownload");
+                if (download.canRetry) addButton("retry", "Retry", "retryDownload");
+                if (isOpenable(download))
+                    addButton("folder", "Show in folder", "showDownloadInFolder").title = download.directory;
+
+                actions.replaceChildren(...buttons);
+            }
+
+            function createDownloadRow(download) {
+                const icon = createElement("div", { className: "download-icon" }, [
+                    createElement("span", { className: "download-extension" }),
+                ]);
+                icon.insertAdjacentHTML("afterbegin", fileIcon);
+
+                const name = createElement("button", {
+                    className: "download-name",
+                    onclick: () => ladybird.sendMessage("openDownload", { id: download.id }),
+                });
+
+                const progress = createElement("div", { className: "download-progress" });
+                progress.setAttribute("role", "progressbar");
+                progress.setAttribute("aria-valuemin", "0");
+                progress.setAttribute("aria-valuemax", "100");
+
+                return createElement("div", { className: "download-entry" }, [
+                    icon,
+                    createElement("div", { className: "download-main" }, [
+                        name,
+                        progress,
+                        createElement("div", { className: "download-details" }),
+                    ]),
+                    createElement("div", { className: "download-actions" }, [
+                        createElement("div", { className: "download-buttons" }),
+                        createDownloadMenu(download),
+                    ]),
+                ]);
+            }
+
+            function updateDownload(download) {
+                let row = downloadRows.get(download.id);
+                if (!row) {
+                    row = createDownloadRow(download);
+                    downloadRows.set(download.id, row);
+                }
+                row.className = `download-entry ${download.status}`;
+                row.title = download.url;
+                const openable = isOpenable(download);
+                row.classList.toggle("missing", download.fileIsMissing);
+                row.classList.toggle("openable", openable);
+
+                row.querySelector(".download-extension").textContent =
+                    download.extension.length <= 4 ? download.extension.toUpperCase() : "";
+
+                const name = row.querySelector(".download-name");
+                name.textContent = download.fileName;
+                name.disabled = !openable;
+
+                updateProgress(row.querySelector(".download-progress"), download);
+                row.querySelector(".download-details").replaceChildren(...detailsOf(download));
+                row.querySelector(".download-remove").classList.toggle("hidden", isActive(download));
+                row.querySelector(".download-menu-toggle").ariaLabel = `Actions for ${download.fileName}`;
+                updateActions(row.querySelector(".download-buttons"), download);
+            }
+
+            function removeDownload(id) {
+                downloadRows.get(id)?.remove();
+                downloadRows.delete(id);
+            }
+
+            function render() {
+                const ids = [...downloadRows.keys()].sort((a, b) => b - a);
+                ids.forEach((id, index) => {
+                    const row = downloadRows.get(id);
+                    const current = downloadsList.children[index];
+                    if (row !== current) downloadsList.insertBefore(row, current ?? null);
+                });
+                pruneInactiveDownloadsButton.disabled = !downloadsList.querySelector(
+                    ".download-entry:not(.in-progress, .paused)"
+                );
+                downloadsEmpty.classList.toggle("hidden", !downloadsLoaded || downloadRows.size > 0);
+            }
+
+            document.addEventListener("click", event => {
+                if (openMenuToggle && !openMenuToggle.nextElementSibling.contains(event.target)) closeOpenMenu();
+            });
+            document.addEventListener("keydown", event => {
+                if (event.key === "Escape") closeOpenMenu();
+            });
+
+            pruneInactiveDownloadsButton.addEventListener("click", () => {
+                ladybird.sendMessage("pruneInactiveDownloads");
+            });
+
+            document.addEventListener("WebUILoaded", () => {
+                ladybird.sendMessage("loadDownloads");
+            });
+
+            // A downloaded file can be moved or deleted while the page is out of sight.
+            document.addEventListener("visibilitychange", () => {
+                if (!document.hidden) ladybird.sendMessage("loadDownloads");
+            });
+            window.addEventListener("focus", () => ladybird.sendMessage("loadDownloads"));
+
+            document.addEventListener("WebUIMessage", event => {
+                const { name, data } = event.detail;
+                if (name === "loadDownloads") {
+                    const ids = new Set(data.map(download => download.id));
+                    for (const id of downloadRows.keys()) {
+                        if (!ids.has(id)) removeDownload(id);
+                    }
+                    for (const download of data) updateDownload(download);
+                    downloadsLoaded = true;
+                } else if (name === "downloadAdded" || name === "downloadUpdated") {
+                    updateDownload(data);
+                } else if (name === "downloadRemoved") {
+                    removeDownload(data);
+                }
+                render();
+            });
+        </script>
+    </body>
+</html>

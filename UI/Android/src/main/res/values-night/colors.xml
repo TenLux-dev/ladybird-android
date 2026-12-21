@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ночные значения палитры Lucent: тёмная тема не должна брать светлые
+     цвета из values (из-за этого адресная строка и значки были белыми). -->
+<resources>
+    <color name="lucent_bg">@color/lucent_dark_bg</color>
+    <color name="lucent_surface">@color/lucent_dark_surface</color>
+    <color name="lucent_sheet">@color/lucent_dark_sheet</color>
+    <color name="lucent_field">@color/lucent_dark_field</color>
+    <color name="lucent_line">@color/lucent_dark_line</color>
+    <color name="lucent_text">@color/lucent_dark_text</color>
+    <color name="lucent_dim">@color/lucent_dark_dim</color>
+    <color name="lucent_accent">@color/lucent_dark_accent</color>
+    <color name="lucent_accent_dim">@color/lucent_dark_accent_dim</color>
+    <color name="lucent_ripple">#33FFFFFF</color>
+</resources>

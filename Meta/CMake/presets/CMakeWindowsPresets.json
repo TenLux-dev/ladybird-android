@@ -1,0 +1,78 @@
+{
+  "version": 6,
+  "include": [
+    "CMakeBasePresets.json"
+  ],
+  "configurePresets": [
+    {
+      "hidden": true,
+      "name": "windows_base",
+      "inherits": "base",
+      "architecture": {
+        "value": "x64",
+        "strategy": "external"
+      },
+      "cacheVariables": {
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl"
+      },
+      "vendor": {
+        "microsoft.com/VisualStudioSettings/CMake/1.0": {
+          "intelliSenseMode": "windows-clang-x64"
+        }
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "Release",
+      "inherits": [
+        "windows_base",
+        "Release_base"
+      ]
+    },
+    {
+      "name": "Debug",
+      "inherits": [
+        "windows_base",
+        "Debug_base"
+      ]
+    },
+    {
+      "name": "Sanitizer",
+      "inherits": [
+        "windows_base",
+        "Sanitizer_base"
+      ],
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "Distribution",
+      "inherits": [
+        "windows_base",
+        "Distribution_base"
+      ]
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "Distribution",
+      "inherits": "base",
+      "configurePreset": "Distribution",
+      "displayName": "Distribution Build",
+      "description": "Build the project for distribution"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "Distribution",
+      "inherits": "base",
+      "configurePreset": "Distribution"
+    }
+  ]
+}

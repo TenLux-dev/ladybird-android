@@ -1,0 +1,226 @@
+/*
+ * Copyright (c) 2021, Andreas Kling <andreas@ladybird.org>
+ * Copyright (c) 2021-2023, Linus Groh <linusg@serenityos.org>
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/Optional.h>
+#include <AK/Try.h>
+#include <AK/TypeCasts.h>
+#include <AK/Variant.h>
+#include <LibJS/Export.h>
+#include <LibJS/Runtime/Value.h>
+
+namespace JS {
+
+// 6.2.3 The Completion Record Specification Type, https://tc39.es/ecma262/#sec-completion-record-specification-type
+class [[nodiscard]] JS_API Completion {
+public:
+    enum class Type {
+        Normal,
+        Break,
+        Continue,
+        Return,
+        Throw,
+    };
+
+    ALWAYS_INLINE constexpr Completion(Type type, Value value)
+        : m_type(type)
+        , m_value(value)
+    {
+        ASSERT(!value.is_special_empty_value());
+    }
+
+    // 5.2.3.1 Implicit Completion Values, https://tc39.es/ecma262/#sec-implicit-completion-values
+    // Not `explicit` on purpose.
+    ALWAYS_INLINE constexpr Completion(Value value)
+        : Completion(Type::Normal, value)
+    {
+    }
+
+    ALWAYS_INLINE constexpr Completion()
+        : Completion(js_undefined())
+    {
+    }
+
+    Completion(Completion const&) = default;
+    Completion& operator=(Completion const&) = default;
+    Completion(Completion&&) = default;
+    Completion& operator=(Completion&&) = default;
+
+    [[nodiscard]] constexpr Type type() const { return m_type; }
+    [[nodiscard]] constexpr Value& value() { return m_value; }
+    [[nodiscard]] constexpr Value const& value() const { return m_value; }
+
+    // These are for compatibility with the TRY() macro in AK.
+    [[nodiscard]] constexpr bool is_error() const { return m_type == Type::Throw; }
+    [[nodiscard]] constexpr Value release_value() { return m_value; }
+    constexpr Completion release_error()
+    {
+        VERIFY(is_error());
+        return { m_type, release_value() };
+    }
+
+    void visit_edges(Cell::Visitor& visitor)
+    {
+        visitor.visit(m_value);
+    }
+
+private:
+    Type m_type { Type::Normal }; // [[Type]]
+    Value m_value;                // [[Value]]
+    // NOTE: We don't need the [[Target]] slot since control flow is handled in bytecode.
+};
+
+struct ErrorValue {
+    Value error;
+
+    void visit_edges(Cell::Visitor& visitor)
+    {
+        visitor.visit(error);
+    }
+};
+
+template<typename ValueType>
+requires(!IsLvalueReference<ValueType>)
+class [[nodiscard]] ThrowCompletionOr {
+public:
+    ALWAYS_INLINE ThrowCompletionOr()
+    requires(IsSame<ValueType, Empty>)
+        : m_value_or_error(Empty {})
+    {
+    }
+
+    // Not `explicit` on purpose so that `return vm.throw_completion<Error>(...);` is possible.
+    ALWAYS_INLINE ThrowCompletionOr(Completion throw_completion)
+        : m_value_or_error(ErrorValue { throw_completion.release_error().value() })
+    {
+    }
+
+    // Not `explicit` on purpose so that `return value;` is possible.
+    ALWAYS_INLINE ThrowCompletionOr(ValueType value)
+        : m_value_or_error(move(value))
+    {
+        if constexpr (IsSame<ValueType, Value>) {
+            ASSERT(!m_value_or_error.template get<ValueType>().is_special_empty_value());
+        }
+    }
+
+    ALWAYS_INLINE ThrowCompletionOr(ThrowCompletionOr const&) = default;
+    ALWAYS_INLINE ThrowCompletionOr& operator=(ThrowCompletionOr const&) = default;
+    ALWAYS_INLINE ThrowCompletionOr(ThrowCompletionOr&&) = default;
+    ALWAYS_INLINE ThrowCompletionOr& operator=(ThrowCompletionOr&&) = default;
+
+    ALWAYS_INLINE ThrowCompletionOr(OptionalNone value)
+        : m_value_or_error(ValueType { value })
+    {
+    }
+
+    // Allows implicit construction of ThrowCompletionOr<T> from a type U if T(U) is a supported constructor.
+    // Most commonly: Value from Object* or similar, so we can omit the curly braces from "return { TRY(...) };".
+    // Disabled for POD types to avoid weird conversion shenanigans.
+    template<typename WrappedValueType>
+    ALWAYS_INLINE ThrowCompletionOr(WrappedValueType&& value)
+    requires(!IsPOD<ValueType> && IsConstructible<ValueType, WrappedValueType &&>)
+        : m_value_or_error(ValueType { forward<WrappedValueType>(value) })
+    {
+    }
+
+    [[nodiscard]] bool is_throw_completion() const { return m_value_or_error.template has<ErrorValue>(); }
+    [[nodiscard]] Completion throw_completion() const { return error(); }
+    [[nodiscard]] Value error_value() const { return m_value_or_error.template get<ErrorValue>().error; }
+
+    [[nodiscard]] bool has_value() const
+    requires(!IsSame<ValueType, Empty>)
+    {
+        return m_value_or_error.template has<ValueType>();
+    }
+    [[nodiscard]] ValueType const& value() const
+    requires(!IsSame<ValueType, Empty>)
+    {
+        return m_value_or_error.template get<ValueType>();
+    }
+
+    // These are for compatibility with the TRY() macro in AK.
+    [[nodiscard]] bool is_error() const { return m_value_or_error.template has<ErrorValue>(); }
+    [[nodiscard]] ValueType release_value() { return move(m_value_or_error.template get<ValueType>()); }
+    Completion error() const { return Completion { Completion::Type::Throw, m_value_or_error.template get<ErrorValue>().error }; }
+    Completion release_error()
+    {
+        auto error = move(m_value_or_error.template get<ErrorValue>());
+        return Completion { Completion::Type::Throw, error.error };
+    }
+
+    void visit_edges(Cell::Visitor& visitor)
+    {
+        m_value_or_error.visit(
+            [&](ValueType& value) {
+                if constexpr (IsSame<ValueType, Value>) {
+                    visitor.visit(value);
+                } else if constexpr (requires { value.visit_edges(visitor); }) {
+                    value.visit_edges(visitor);
+                }
+            },
+            [&](ErrorValue& error) {
+                error.visit_edges(visitor);
+            });
+    }
+
+private:
+    friend struct RawNativeFunctionResultLayout;
+
+    Variant<ValueType, ErrorValue> m_value_or_error;
+};
+
+template<>
+class [[nodiscard]] ThrowCompletionOr<void> {
+public:
+    ALWAYS_INLINE ThrowCompletionOr()
+        : m_value(js_special_empty_value())
+    {
+    }
+
+    ALWAYS_INLINE ThrowCompletionOr(Empty)
+        : m_value(js_special_empty_value())
+    {
+    }
+
+    // Not `explicit` on purpose so that `return vm.throw_completion<Error>(...);` is possible.
+    ALWAYS_INLINE ThrowCompletionOr(Completion throw_completion)
+        : m_value(throw_completion.release_error().value())
+    {
+    }
+
+    ALWAYS_INLINE ThrowCompletionOr(ThrowCompletionOr const&) = default;
+    ALWAYS_INLINE ThrowCompletionOr& operator=(ThrowCompletionOr const&) = default;
+    ALWAYS_INLINE ThrowCompletionOr(ThrowCompletionOr&&) = default;
+    ALWAYS_INLINE ThrowCompletionOr& operator=(ThrowCompletionOr&&) = default;
+
+    [[nodiscard]] bool is_throw_completion() const { return !m_value.is_special_empty_value(); }
+    [[nodiscard]] Completion throw_completion() const { return error(); }
+    [[nodiscard]] Value error_value() const { return m_value; }
+
+    // These are for compatibility with the TRY() macro in AK.
+    [[nodiscard]] bool is_error() const { return !m_value.is_special_empty_value(); }
+    Empty release_value() { return {}; }
+    Completion error() const { return Completion { Completion::Type::Throw, m_value }; }
+    Completion release_error() { return error(); }
+
+    void visit_edges(Cell::Visitor& visitor)
+    {
+        visitor.visit(m_value);
+    }
+
+private:
+    Value m_value;
+};
+
+// 6.2.4.2 ThrowCompletion ( value ), https://tc39.es/ecma262/#sec-throwcompletion
+JS_API COLD Completion throw_completion(Value);
+
+JS_API void set_log_all_js_exceptions(bool enabled);
+
+}

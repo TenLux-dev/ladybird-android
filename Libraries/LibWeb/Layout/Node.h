@@ -1,0 +1,381 @@
+/*
+ * Copyright (c) 2018-2025, Andreas Kling <andreas@ladybird.org>
+ * Copyright (c) 2025, Jelle Raaijmakers <jelle@ladybird.org>
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/NonnullRefPtr.h>
+#include <AK/OwnPtr.h>
+#include <AK/Vector.h>
+#include <AK/WeakPtr.h>
+#include <AK/Weakable.h>
+#include <AK/kmalloc.h>
+#include <LibGC/Cell.h>
+#include <LibGC/Weak.h>
+#include <LibWeb/CSS/ComputedValues.h>
+#include <LibWeb/CSS/StyleEngineIdentifiers.h>
+#include <LibWeb/DOM/NodeIdentity.h>
+#include <LibWeb/Export.h>
+#include <LibWeb/Forward.h>
+#include <LibWeb/Layout/NodeArena.h>
+#include <LibWeb/Layout/TreeBuilderRustFFI.h>
+#include <LibWeb/Painting/PaintFacts.h>
+#include <LibWeb/TreeTraversal.h>
+
+namespace Web::CSS {
+
+class InstalledStyle;
+
+}
+
+namespace Web::Layout {
+
+static_assert(sizeof(Compositing::RustFFI::NodeSlotId) == sizeof(u32));
+static_assert(offsetof(Compositing::RustFFI::NodeSlotId, index) == 0);
+
+static_assert(sizeof(RustFFI::NodeKind) == sizeof(u8));
+static_assert(sizeof(RustFFI::NodeFlag) == sizeof(u32));
+
+enum class BindToPreparedArenaSlot {
+    Yes,
+};
+
+class WEB_API Node : public Weakable<Node> {
+public:
+    AK_ALLOC_WITH_KMALLOC_PARTITION(HeapPartition::Layout);
+
+    virtual ~Node();
+    static void delete_arena_owned_shell(Node&);
+
+    static Compositing::RustFFI::NodeSlotId slot_id(Node const*);
+    RustFFI::NodeKind kind() const { return m_kind; }
+    NodeArena& node_arena() const { return *m_arena; }
+    RustFFI::DocumentHost* document_host() const;
+    // The read this node was reached in, which it lends the calls the host makes about its document: a layout node is
+    // reached only through an entry that takes a read, which took the document's frame in.
+    BegunRead const& held_read() const { return *RustFFI::layout_row_read_of_held_node(document_host()); }
+
+    Node* parent_ptr() { return linked_node(RustFFI::FfiNodeLink::Parent); }
+    Node const* parent_ptr() const { return linked_node(RustFFI::FfiNodeLink::Parent); }
+    Node* first_child_ptr() { return linked_node(RustFFI::FfiNodeLink::FirstChild); }
+    Node const* first_child_ptr() const { return linked_node(RustFFI::FfiNodeLink::FirstChild); }
+    Node* next_sibling_ptr() { return linked_node(RustFFI::FfiNodeLink::NextSibling); }
+    Node const* next_sibling_ptr() const { return linked_node(RustFFI::FfiNodeLink::NextSibling); }
+    bool has_children() const { return first_child_ptr() != nullptr; }
+
+    Node* first_child() { return first_child_ptr(); }
+    Node const* first_child() const { return first_child_ptr(); }
+    Node* next_sibling() { return next_sibling_ptr(); }
+    Node const* next_sibling() const { return next_sibling_ptr(); }
+
+    template<typename Callback>
+    TraversalDecision for_each_in_inclusive_subtree(Callback callback) const
+    {
+        return traverse_preorder(*this, IncludeTraversalRoot::Yes, callback);
+    }
+
+    template<typename Callback>
+    TraversalDecision for_each_in_inclusive_subtree(Callback callback)
+    {
+        return traverse_preorder(*this, IncludeTraversalRoot::Yes, callback);
+    }
+
+    template<typename U, typename Callback>
+    TraversalDecision for_each_in_inclusive_subtree_of_type(Callback callback)
+    {
+        return for_each_in_inclusive_subtree([callback = move(callback)](Node& node) {
+            if (auto* node_of_type = as_if<U>(node))
+                return callback(*node_of_type);
+            return TraversalDecision::Continue;
+        });
+    }
+
+    template<typename U, typename Callback>
+    TraversalDecision for_each_in_inclusive_subtree_of_type(Callback callback) const
+    {
+        return for_each_in_inclusive_subtree([callback = move(callback)](Node const& node) {
+            if (auto const* node_of_type = as_if<U>(node))
+                return callback(*node_of_type);
+            return TraversalDecision::Continue;
+        });
+    }
+
+    template<typename U, typename Callback>
+    void for_each_child_of_type(Callback callback)
+    {
+        for (auto* node = first_child_ptr(); node; node = node->next_sibling_ptr()) {
+            auto* node_of_type = as_if<U>(*node);
+            if (!node_of_type)
+                continue;
+            if (callback(*node_of_type) == IterationDecision::Break)
+                return;
+        }
+    }
+
+    template<typename U, typename Callback>
+    void for_each_child_of_type(Callback callback) const
+    {
+        return const_cast<Node&>(*this).template for_each_child_of_type<U>(move(callback));
+    }
+
+    bool is_anonymous() const { return has_identity_flag<RustFFI::NodeFlag::Anonymous>(); }
+    bool is_body() const { return has_identity_flag<RustFFI::NodeFlag::IsBody>(); }
+    DOM::Node const* dom_node() const;
+    DOM::Node* dom_node();
+    // The identity of the DOM node this row belongs to, which names nothing for an anonymous row
+    // and for a row whose node has left the tree.
+    DOM::NodeIdentity dom_node_identity() const;
+
+    GC::Ptr<DOM::Element const> pseudo_element_generator() const;
+    GC::Ptr<DOM::Element> pseudo_element_generator();
+    DOM::NodeIdentity pseudo_element_generator_identity() const;
+
+    bool needs_compositor_effects_layer() const { return has_compositor_animation_frame(RustFFI::CompositorAnimationFrameKind::Opacity); }
+    void set_needs_compositor_effects_layer(bool value) { set_needs_compositor_animation_frame(RustFFI::CompositorAnimationFrameKind::Opacity, value); }
+    bool needs_compositor_background_color_frame() const { return has_compositor_animation_frame(RustFFI::CompositorAnimationFrameKind::BackgroundColor); }
+    void set_needs_compositor_background_color_frame(bool value) { set_needs_compositor_animation_frame(RustFFI::CompositorAnimationFrameKind::BackgroundColor, value); }
+
+    bool is_generated_for_pseudo_element() const { return generated_for() != 0; }
+    Optional<CSS::PseudoElement> generated_for_pseudo_element() const
+    {
+        if (!is_generated_for_pseudo_element())
+            return {};
+        return static_cast<CSS::PseudoElement>(generated_for() - 1);
+    }
+    bool is_generated_for_before_pseudo_element() const { return generated_for() == encode_generated_for(CSS::PseudoElement::Before); }
+    bool is_generated_for_after_pseudo_element() const { return generated_for() == encode_generated_for(CSS::PseudoElement::After); }
+    bool is_generated_for_backdrop_pseudo_element() const { return generated_for() == encode_generated_for(CSS::PseudoElement::Backdrop); }
+    static constexpr u8 encode_generated_for(CSS::PseudoElement pseudo_element)
+    {
+        static_assert(static_cast<u8>(CSS::PseudoElement::UnknownWebKit) < 0xff);
+        return static_cast<u8>(pseudo_element) + 1;
+    }
+
+    // The StyleNodeID of the element or text node this row is bound to, or of the element it is
+    // generated for, or 0.
+    CSS::StyleNodeID style_node_id() const;
+    // The StyleNodeID a row bound to this DOM node records, or 0 for a node that has none.
+    static CSS::StyleNodeID style_node_of(DOM::Node const*);
+    static void dom_node_style_node_changed(DOM::Node&, CSS::StyleNodeID old_style_node);
+
+    DOM::Document& document();
+    DOM::Document const& document() const;
+
+    bool has_style() const { return has_flag(RustFFI::NodeFlag::HasStyle); }
+    bool has_style_or_parent_with_style() const;
+
+    // These optimize hot is<T> variants for the surviving layout classes where dynamic_cast is too slow.
+    bool is_box() const { return !(RustFFI::NON_BOX_NODE_KINDS & (1ull << to_underlying(kind()))); }
+    bool is_text_node() const { return kind() == RustFFI::NodeKind::TextNode || kind() == RustFFI::NodeKind::GeneratedTextNode; }
+    bool is_viewport() const { return kind() == RustFFI::NodeKind::Viewport; }
+    virtual bool is_node_with_style() const { return false; }
+
+    bool is_inline_node() const { return kind() == RustFFI::NodeKind::InlineNode; }
+    bool is_table_wrapper() const { return kind() == RustFFI::NodeKind::TableWrapper; }
+
+    template<typename T>
+    bool fast_is() const = delete;
+
+    // The arena finds the containing block by walking up the layout tree; it is always a Box or null.
+    [[nodiscard]] NodeWithStyle const* containing_block() const;
+    [[nodiscard]] NodeWithStyle* containing_block();
+
+    Gfx::Font const& first_available_font() const;
+
+    NodeWithStyle* parent();
+    NodeWithStyle const* parent() const;
+
+    static u8 dom_paint_facts_of(DOM::Node const*);
+
+    Node(DOM::Document&, BindToPreparedArenaSlot, Compositing::RustFFI::NodeSlotId, RustFFI::NodeKind);
+
+protected:
+    bool has_flag(RustFFI::NodeFlag flag) const;
+
+    // A flag that says what node the row stands for, which installing a style never changes, so reading it waits for
+    // no rows to be published again after one.
+    template<RustFFI::NodeFlag flag>
+    bool has_identity_flag() const
+    {
+        static_assert(flag == RustFFI::NodeFlag::Anonymous || flag == RustFFI::NodeFlag::IsBody || flag == RustFFI::NodeFlag::IsDocumentElement);
+        return (RustFFI::layout_row_identity_flags(document_host(), m_slot) & static_cast<u32>(flag)) != 0;
+    }
+
+    bool has_compositor_animation_frame(RustFFI::CompositorAnimationFrameKind kind) const
+    {
+        return RustFFI::layout_row_has_compositor_animation_frame(document_host(), m_slot, kind);
+    }
+
+    void set_needs_compositor_animation_frame(RustFFI::CompositorAnimationFrameKind kind, bool value)
+    {
+        RustFFI::render_state_set_node_needs_compositor_animation_frame(m_arena->host(), m_slot, kind, value);
+    }
+
+    void set_flag(RustFFI::NodeFlag flag, bool value)
+    {
+        RustFFI::render_state_set_node_flag(document_host(), m_slot, flag, value);
+    }
+
+private:
+    friend class NodeWithStyle;
+
+    Node* linked_node(RustFFI::FfiNodeLink link) const;
+
+    Node* containing_block_node_if_live() const
+    {
+        return static_cast<Node*>(RustFFI::layout_row_containing_block_shell_if_live(document_host(), m_slot));
+    }
+
+    u8 generated_for() const { return RustFFI::layout_row_generated_for(document_host(), m_slot); }
+
+    NonnullRefPtr<NodeArena> m_arena;
+    Compositing::RustFFI::NodeSlotId m_slot;
+    RustFFI::NodeKind m_kind { RustFFI::NodeKind::Unset };
+    bool m_arena_is_destroying_shell { false };
+};
+
+template<typename T, typename... Args>
+T& allocate_layout_node(Args&&... args)
+{
+    return *new T(forward<Args>(args)...);
+}
+
+class WEB_API NodeWithStyle : public Node {
+public:
+    NodeWithStyle(DOM::Document&, BindToPreparedArenaSlot, Compositing::RustFFI::NodeSlotId, RustFFI::NodeKind);
+
+    virtual ~NodeWithStyle() override;
+
+    CSS::StyleRecordID style_record_identity() const { return m_style_record_identity; }
+
+    template<typename StyleGroup>
+    StyleGroup const& style_group() const
+    {
+        return CSS::style_record_group<StyleGroup>(m_style_record);
+    }
+    // The inherited longhands the style holds as bits, and its effective zoom.
+    CSS::ComputedValuesFFI::InheritedSetValues const& inherited_set_values() const { return CSS::style_record_inherited_values(m_style_record); }
+
+    CSS::Display display() const { return CSS::display_from_ffi_display(style_group<CSS::ComputedValues::BoxValues>().display); }
+    CSS::ComputedValuesFFI::ResetBits reset_bits() const { return CSS::style_record_reset_bits(m_style_record); }
+    CSS::Positioning position() const { return CSS::position_from_reset_bits(reset_bits()); }
+    CSS::Overflow overflow_x() const { return CSS::overflow_x_from_reset_bits(reset_bits()); }
+    CSS::Overflow overflow_y() const { return CSS::overflow_y_from_reset_bits(reset_bits()); }
+    CSS::ContentVisibility content_visibility() const { return static_cast<CSS::ContentVisibility>(style_group<CSS::ComputedValues::MiscLayoutValues>().content_visibility); }
+    CSS::Direction direction() const { return CSS::direction_from_inherited_bits(inherited_set_values().bits); }
+    CSS::WritingMode writing_mode() const { return CSS::writing_mode_from_inherited_bits(inherited_set_values().bits); }
+    CSS::Visibility visibility() const { return CSS::visibility_from_inherited_bits(inherited_set_values().bits); }
+    // https://drafts.csswg.org/css-ui-4/#caret-color
+    // auto: "User agents should use currentColor." It computes to auto, so the box's own color is read here.
+    Color caret_color() const
+    {
+        return style_group<CSS::ComputedValues::InheritedUIValues>().caret_color_value(color());
+    }
+    CSS::PreferredColorScheme color_scheme() const { return style_group<CSS::ComputedValues::InheritedUIValues>().color_scheme_value(); }
+    ReadonlySpan<Utf16FlyString> color_schemes() const { return style_group<CSS::ComputedValues::InheritedUIValues>().color_schemes_span(); }
+    bool color_scheme_only() const { return style_group<CSS::ComputedValues::InheritedUIValues>().color_scheme_only; }
+    ReadonlySpan<CSS::ComputedValuesFFI::ComputedCursor> cursor() const { return style_group<CSS::ComputedValues::InheritedUIValues>().cursor_span(); }
+    // One value per cursor, null where the cursor is a keyword.
+    ReadonlySpan<RefPtr<CSS::CursorStyleValue const>> cursor_style_values() const;
+    CSS::PointerEvents pointer_events() const { return CSS::pointer_events_from_inherited_bits(inherited_set_values().bits); }
+    Optional<Utf16FlyString> view_transition_name() const { return style_group<CSS::ComputedValues::MiscInteractionValues>().view_transition_name_value(); }
+    Color background_color() const { return style_group<CSS::ComputedValues::BackgroundValues>().background_color_value(color()); }
+    bool has_background_image() const { return style_group<CSS::ComputedValues::BackgroundValues>().has_background_image(); }
+    // The computed backdrop-filter list, or a null handle for none.
+    CSS::RustStyleValueHandle backdrop_filter() const
+    {
+        auto const* list = static_cast<CSS::StyleValueFFI::StyleValueData const*>(style_group<CSS::ComputedValues::EffectsValues>().backdrop_filter.filter_list.pointer);
+        return list ? CSS::RustStyleValueHandle::retained(list) : CSS::RustStyleValueHandle {};
+    }
+    CSS::MixBlendMode mix_blend_mode() const { return style_group<CSS::ComputedValues::EffectsValues>().mix_blend_mode_value(); }
+    float opacity() const { return style_group<CSS::ComputedValues::EffectsValues>().opacity; }
+    Color color() const { return style_group<CSS::ComputedValues::InheritedTextValues>().color_value(); }
+    Gfx::FontCascadeList const& font_list() const { return style_group<CSS::ComputedValues::FontValues>().font_list_value(); }
+
+    bool is_positioned() const;
+    bool is_absolutely_positioned() const;
+    bool is_fixed_position() const;
+    bool is_sticky_position() const;
+
+    void apply_style(CSS::StyleRecordID);
+    void attach_style_resources();
+    // Like attach_style_resources(), where the style engine answered whether `style_record` holds image values.
+    void attach_style_resources(CSS::StyleRecordID style_record, Painting::StyleHoldsImageValues);
+
+    Gfx::Font const& first_available_font() const;
+
+    bool is_scroll_container() const;
+
+    void set_computed_values(Layout::BegunRead const& read, NonnullRefPtr<CSS::ComputedValues const>);
+    // Takes the record its DOM target installed, where it followed the target's record. The target still holds the
+    // record it held before until the engine takes the new one in, so the render state compares the two.
+    void set_style_record_identity(CSS::InstalledStyle const&);
+    // Whether the row shows a style the arena derived from its node's record, such as a body whose overflow went to
+    // the viewport. set_style_record_identity() leaves such a row as it is, and only apply_style() derives it again.
+    bool has_layout_derived_style() const { return m_has_layout_derived_style; }
+    void refresh_style_from_arena(CSS::StyleRecordID, CSS::ComputedValuesFFI::StyleRecordGroups const* payloads, bool derived, bool should_attach_resources);
+    // The pin lives on the node's arena row and is released with it, so
+    // Document::tear_down_layout_tree() must free the layout root before the document's style
+    // engine goes away. Every document destruction path goes through that teardown.
+    void pin_style_record_for_cxx_consumers();
+    void release_pinned_style_record();
+
+private:
+    // NB: These take the style of the record where the caller holds it, which spares asking the engine for it.
+    bool keeps_style_until_rebuilt(CSS::StyleRecordID, CSS::InstalledStyle const* = nullptr);
+    virtual bool is_node_with_style() const final { return true; }
+
+    void publish_style_record_to_node_data(CSS::InstalledStyle const* = nullptr);
+    void adopt_style_record_installed_by_render_state(CSS::InstalledStyle const* = nullptr);
+    void did_update_style_record();
+
+    void clear_style_value_caches();
+    CSS::ComputedValuesFFI::StyleRecordGroups const* m_style_record { nullptr };
+    // Whether the row holds a pin of its style record for C++'s readers, which only this layout node takes and drops.
+    bool m_style_record_pinned_for_cxx_consumers { false };
+    // Whether the arena derived the row's style record. Only this layout node publishes a record of its node to the row
+    // or has the arena adopt one it derived, and a job that derives one tells the layout node.
+    bool m_has_layout_derived_style { false };
+    CSS::StyleRecordID m_style_record_identity;
+    mutable Optional<Vector<RefPtr<CSS::CursorStyleValue const>>> m_cursor_style_values;
+};
+
+template<>
+inline bool Node::fast_is<NodeWithStyle>() const { return is_node_with_style(); }
+
+inline bool Node::has_style_or_parent_with_style() const
+{
+    return has_style() || (parent() != nullptr && parent()->has_style_or_parent_with_style());
+}
+
+inline Gfx::Font const& Node::first_available_font() const
+{
+    VERIFY(has_style_or_parent_with_style());
+    if (has_style())
+        return static_cast<NodeWithStyle const*>(this)->first_available_font();
+    return parent()->first_available_font();
+}
+
+inline NodeWithStyle const* Node::parent() const
+{
+    return static_cast<NodeWithStyle const*>(parent_ptr());
+}
+
+inline NodeWithStyle* Node::parent()
+{
+    return static_cast<NodeWithStyle*>(parent_ptr());
+}
+
+inline Gfx::Font const& NodeWithStyle::first_available_font() const
+{
+    return font_list().first_available_font();
+}
+
+// Whether the render side installed `style_record_identity` in the row of `node` ahead of the host, with the relayout
+// and the repaint the move asks for, as it installs a style update.
+bool style_record_installed_by_render_state(NodeWithStyle const& node, CSS::StyleRecordID style_record_identity);
+
+}

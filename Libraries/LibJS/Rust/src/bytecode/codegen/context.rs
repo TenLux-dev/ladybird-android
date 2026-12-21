@@ -1,0 +1,360 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+//! The state of a compile. [`CodegenContext`] holds everything with memory of its own, which every compile of a thread
+//! reuses, and [`Generator`] the rest of what one compile needs.
+
+use std::cell::Cell;
+use std::mem::ManuallyDrop;
+use std::sync::Arc;
+
+use crate::ast::FunctionKind;
+use crate::ast::Name;
+use crate::ast::SyntaxTree;
+use crate::bytecode::constant::AbstractOperationKind;
+use crate::bytecode::constant::WellKnownSymbolKind;
+use crate::bytecode::executable_data::ConstantValue;
+use crate::bytecode::executable_data::ExecutableCacheCounts;
+use crate::bytecode::executable_data::PendingClassBlueprint;
+use crate::bytecode::instruction::typed as op;
+use crate::bytecode::operand::*;
+use crate::bytecode::source_map::SourceOffset;
+use crate::parser::EnclosingCode;
+use crate::utf16::Utf16View;
+
+use super::constants::ConstantTable;
+use super::environment::BindingLocation;
+use super::environment::EnclosingEnvironmentScope;
+use super::environment::EnvironmentCoordinateScope;
+use super::names::NameClass;
+use super::names::NameTables;
+
+/// The most entries that a table keeps its memory for when the next compile takes over.
+pub(super) const MAXIMUM_SPARE_CAPACITY: usize = 1024;
+
+const MAXIMUM_SPARE_BYTECODE_SIZE: usize = 64 * 1024;
+
+/// Feedback slot indices are encoded as u16. Sites beyond the last index share
+/// it, which only merges their feedback.
+const MAX_FEEDBACK_SLOT_COUNT: u32 = u16::MAX as u32 + 1;
+
+/// Everything of a compile that has memory of its own, which stays around for the next compile on the thread. It resets
+/// by clearing and by moving on to a new generation, never by allocating anew.
+#[derive(Default)]
+pub struct CodegenContext {
+    pub(super) stream: super::stream::Stream,
+    pub(super) scope: super::scope::CodeScope,
+    pub(super) constants: ConstantTable,
+    pub(super) names: NameTables,
+
+    pub(super) environment_coordinate_scope_stack: Vec<EnvironmentCoordinateScope>,
+    pub(super) initialized_locals: Vec<bool>,
+    pub(super) annexb_function_names: Vec<Name>,
+
+    /// The memo of what `binding_location_for_identifier()` found, by identifier, while `environment_generation` stays.
+    pub(super) binding_locations: Vec<(u32, Option<BindingLocation>)>,
+    /// What moves on whenever an environment or a binding of one comes or goes.
+    pub(super) environment_generation: u32,
+    /// The values of the NewPrimitiveArray being put together.
+    pub(super) primitive_values: Vec<u64>,
+}
+
+impl CodegenContext {
+    /// Drops what the last compile left, so that the next one starts from nothing.
+    fn clear(&mut self) {
+        self.environment_coordinate_scope_stack.clear();
+        self.initialized_locals.clear();
+        self.annexb_function_names.clear();
+        self.environment_generation = self.environment_generation.wrapping_add(1);
+        self.stream.clear();
+        self.scope.clear();
+        self.constants.clear();
+        self.names.clear();
+    }
+}
+
+thread_local! {
+    /// The context of this thread. A compile nested in another one finds nothing here and starts from nothing.
+    static SPARE_CONTEXT: Cell<Option<Box<CodegenContext>>> = const { Cell::new(None) };
+}
+
+/// The state of generating code for one function.
+pub struct Generator<'t> {
+    pub(super) tree: &'t SyntaxTree<'t>,
+    pub(super) context: ManuallyDrop<Box<CodegenContext>>,
+
+    pub(super) current_source_offset: SourceOffset,
+    pub(super) strict: bool,
+    /// Whether the code can change the running lexical environment. Without that, nothing saves or restores it.
+    pub(super) creates_environment: bool,
+    pub(super) stack_limit: usize,
+
+    pub(super) this_value_needs_resolution: bool,
+    pub(super) enclosing_function_kind: FunctionKind,
+    pub(super) builtin_abstract_operations_enabled: bool,
+    pub(super) eager_compile_direct_iifes: bool,
+    pub(super) contains_direct_call_to_eval_in_non_strict_mode: bool,
+    /// Whether the code makes private or variable environments, so that it starts with `EnterWithOwnEnvironments`.
+    pub(super) keeps_own_environments: bool,
+    /// Whether the code is a sloppy function that uses its this value, which its callers pass as it is, so that it
+    /// starts with `EnterCoercingThis`.
+    pub(super) coerces_this: bool,
+    pub(super) enclosing_environment_scope: Option<Arc<EnclosingEnvironmentScope>>,
+    pub(super) variable_environment_coordinate_scope_index: Option<usize>,
+    /// The code around the function, if this is no program.
+    pub(super) enclosing_code: Option<Arc<EnclosingCode>>,
+
+    pub(super) class_blueprints: Vec<PendingClassBlueprint>,
+
+    pub(super) cache_counts: ExecutableCacheCounts,
+}
+
+// A dead segment discards the instruction and its placeholder index. Emission into a live function head
+// uses that segment's own cursor and reserves slots as usual.
+macro_rules! next_cache_method {
+    ($method:ident, $field:ident) => {
+        #[inline(always)]
+        pub(super) fn $method(&mut self) -> u32 {
+            if self.is_stream_dead() {
+                return 0;
+            }
+            let index = self.cache_counts.$field;
+            self.cache_counts.$field += 1;
+            index
+        }
+    };
+}
+
+macro_rules! next_shared_cache_method {
+    ($method:ident, $field:ident) => {
+        #[inline(always)]
+        pub(super) fn $method(&mut self) -> u32 {
+            if self.is_stream_dead() {
+                return 0;
+            }
+            let index = self.cache_counts.$field.min(UNCACHED_SITE);
+            self.cache_counts.$field = index + 1;
+            index
+        }
+    };
+}
+
+macro_rules! next_feedback_slot_method {
+    ($method:ident, $field:ident) => {
+        #[inline(always)]
+        pub(super) fn $method(&mut self) -> u16 {
+            if self.is_stream_dead() {
+                return 0;
+            }
+            let index = u16::try_from(self.cache_counts.$field).unwrap_or(u16::MAX);
+            self.cache_counts.$field = (self.cache_counts.$field + 1).min(MAX_FEEDBACK_SLOT_COUNT);
+            index
+        }
+    };
+}
+
+impl Drop for Generator<'_> {
+    fn drop(&mut self) {
+        // SAFETY: This is the last that anything sees of the context.
+        let mut context = unsafe { ManuallyDrop::take(&mut self.context) };
+        // NB: Free an outsized context rather than keep its memory for good.
+        if context.stream.bytecode_capacity() > MAXIMUM_SPARE_BYTECODE_SIZE {
+            return;
+        }
+        context.clear();
+        SPARE_CONTEXT.set(Some(context));
+    }
+}
+
+impl<'t> Generator<'t> {
+    pub(super) fn new(
+        tree: &'t SyntaxTree<'t>,
+        enclosing_code: Option<Arc<EnclosingCode>>,
+        stack_limit: usize,
+    ) -> Self {
+        let mut context = SPARE_CONTEXT.take().unwrap_or_default();
+        context.names.begin_compile(&tree.script);
+        Self {
+            tree,
+            context: ManuallyDrop::new(context),
+            current_source_offset: SourceOffset::NONE,
+            strict: false,
+            creates_environment: true,
+            stack_limit,
+            this_value_needs_resolution: true,
+            enclosing_function_kind: FunctionKind::Normal,
+            builtin_abstract_operations_enabled: false,
+            eager_compile_direct_iifes: false,
+            contains_direct_call_to_eval_in_non_strict_mode: false,
+            keeps_own_environments: false,
+            coerces_this: false,
+            enclosing_environment_scope: None,
+            variable_environment_coordinate_scope_index: None,
+            enclosing_code,
+            class_blueprints: Vec::new(),
+            cache_counts: ExecutableCacheCounts::default(),
+        }
+    }
+
+    // --- Function kind queries ---
+
+    pub(super) fn is_in_generator_function(&self) -> bool {
+        matches!(
+            self.enclosing_function_kind,
+            FunctionKind::Generator | FunctionKind::AsyncGenerator
+        )
+    }
+
+    pub(super) fn is_in_async_generator_function(&self) -> bool {
+        self.enclosing_function_kind == FunctionKind::AsyncGenerator
+    }
+
+    pub(super) fn is_in_generator_or_async_function(&self) -> bool {
+        self.enclosing_function_kind != FunctionKind::Normal
+    }
+
+    // --- Constant pool ---
+
+    #[inline(always)]
+    pub(super) fn add_constant_number(&mut self, value: f64) -> Operand {
+        self.context.constants.add_number(value)
+    }
+
+    #[inline(always)]
+    pub(super) fn add_constant_i32(&mut self, value: i32) -> Operand {
+        self.add_constant_number(f64::from(value))
+    }
+
+    #[inline(always)]
+    pub(super) fn add_constant_null(&mut self) -> Operand {
+        self.context.constants.add_null()
+    }
+
+    #[inline(always)]
+    pub(super) fn add_constant_undefined(&mut self) -> Operand {
+        self.context.constants.add_undefined()
+    }
+
+    /// A constant of the string `text`.
+    #[inline(always)]
+    pub(super) fn add_constant_string_view(&mut self, text: Utf16View<'_>) -> Operand {
+        let context = &mut *self.context;
+        context.constants.add_string_view(text, &mut context.names)
+    }
+
+    pub(super) fn add_constant_bigint(&mut self, value: String) -> Operand {
+        self.context.constants.add_bigint(value)
+    }
+
+    pub(super) fn add_constant_well_known_symbol(&mut self, symbol: WellKnownSymbolKind) -> Operand {
+        self.context.constants.add_well_known_symbol(symbol)
+    }
+
+    pub(super) fn add_constant_abstract_operation(&mut self, operation: AbstractOperationKind) -> Operand {
+        self.context.constants.add_abstract_operation(operation)
+    }
+
+    // --- Table interning ---
+
+    #[inline(always)]
+    pub(super) fn intern_identifier(&mut self, name: Name) -> IdentifierTableIndex {
+        self.context.names.intern_identifier(self.tree, name)
+    }
+
+    pub(super) fn intern_identifier_text(&mut self, text: Utf16View<'_>) -> IdentifierTableIndex {
+        self.context.names.intern_identifier_text(self.tree, text)
+    }
+
+    #[inline(always)]
+    pub(super) fn intern_property_key(&mut self, name: Name) -> PropertyKeyTableIndex {
+        self.context.names.intern_property_key(self.tree, name)
+    }
+
+    pub(super) fn intern_property_key_text(&mut self, text: Utf16View<'_>) -> PropertyKeyTableIndex {
+        self.context.names.intern_property_key_text(self.tree, text)
+    }
+
+    pub(super) fn intern_string_text(&mut self, text: Utf16View<'_>) -> StringTableIndex {
+        self.context.names.intern_string_text(self.tree, text)
+    }
+
+    #[inline(always)]
+    pub(super) fn name_class(&mut self, name: Name) -> NameClass {
+        self.context.names.class_of(self.tree, name)
+    }
+
+    /// Whether generating code for something any deeper in the tree makes no sense: the code may overflow the stack, or
+    /// is a lost cause already.
+    #[inline(always)]
+    pub(super) fn should_stop_generating(&mut self) -> bool {
+        let marker = 0u8;
+        (&raw const marker as usize) < self.stack_limit
+    }
+
+    /// If `operand` is a constant string that is not an array index, intern it as a property key and return the index.
+    pub(super) fn try_constant_string_to_property_key(&mut self, operand: Operand) -> Option<PropertyKeyTableIndex> {
+        let context = &mut *self.context;
+        let ConstantValue::String(string) = context.constants.get(operand)? else {
+            return None;
+        };
+        // NB: An array-index string is a number as a property key, so it can't be accessed by name.
+        let text = Utf16View::of_string(string);
+        if text.as_array_index().is_some() {
+            return None;
+        }
+        Some(context.names.intern_property_key_text(self.tree, text))
+    }
+
+    // --- Instruction emission ---
+
+    /// Emit a Mov instruction (optimized away if src == dst).
+    #[inline(always)]
+    pub(super) fn emit_mov(&mut self, dst: Operand, src: Operand) {
+        if dst != src {
+            self.put(op::Mov { dst, src });
+        }
+    }
+
+    // --- Cache index allocation ---
+
+    next_shared_cache_method!(next_property_lookup_cache, property_lookup);
+    next_shared_cache_method!(next_global_variable_cache, global_variable);
+    next_shared_cache_method!(next_environment_coordinate_cache, environment_coordinate);
+    next_cache_method!(next_template_object_cache, template_object);
+    next_shared_cache_method!(next_object_shape_cache, object_shape);
+    next_cache_method!(next_object_property_iterator_cache, object_property_iterator);
+    next_cache_method!(next_environment_shape_cache, environment_shape);
+    next_feedback_slot_method!(next_arith_feedback, arith_feedback);
+    next_feedback_slot_method!(next_value_feedback, value_feedback);
+    next_feedback_slot_method!(next_call_feedback, call_feedback);
+    next_feedback_slot_method!(next_keyed_feedback, keyed_feedback);
+
+    // --- Local variable initialization tracking ---
+
+    #[inline(always)]
+    pub(super) fn is_local_initialized(&self, index: u32) -> bool {
+        self.context
+            .initialized_locals
+            .get(index as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Whether a local starts out uninitialized. Besides what a declaration binds lexically, that goes for the names of a
+    /// binding pattern of a parameter or a catch clause: initializers in the pattern can read them before they are bound.
+    #[inline(always)]
+    pub(super) fn local_has_temporal_dead_zone(&self, index: u32) -> bool {
+        self.context.scope.is_local_lexical(index)
+    }
+
+    pub(super) fn mark_local_initialized(&mut self, index: u32) {
+        let index = index as usize;
+        if index >= self.context.initialized_locals.len() {
+            self.context.initialized_locals.resize(index + 1, false);
+        }
+        self.context.initialized_locals[index] = true;
+    }
+}

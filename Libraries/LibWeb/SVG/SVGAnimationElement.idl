@@ -1,0 +1,21 @@
+// https://svgwg.org/specs/animations/#InterfaceSVGAnimationElement
+[Exposed=Window, RustBindings]
+interface SVGAnimationElement : SVGElement {
+
+    [ImplementedIn=Rust] readonly attribute SVGElement? targetElement;
+
+    attribute EventHandler onbegin;
+    attribute EventHandler onend;
+    attribute EventHandler onrepeat;
+
+    [ImplementedIn=Rust] float getStartTime();
+    [ImplementedIn=Rust] float getCurrentTime();
+    [ImplementedIn=Rust] float getSimpleDuration();
+
+    [ImplementedIn=Rust] undefined beginElement();
+    [ImplementedIn=Rust] undefined beginElementAt(float offset);
+    [ImplementedIn=Rust] undefined endElement();
+    [ImplementedIn=Rust] undefined endElementAt(float offset);
+};
+
+// FIXME: SVGAnimationElement includes SVGTests;

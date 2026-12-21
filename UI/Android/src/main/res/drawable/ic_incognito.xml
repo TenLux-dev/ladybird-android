@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Инкогнито: шляпа-федора с полями, очки и силуэт плаща. Material-стиль, 24dp, цвет задаёт tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Тулейка федоры с вмятиной сверху. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M7.4,3.8C8.2,3.1 9.4,2.8 10.4,2.8C10.8,3.4 11.3,3.7 12,3.7C12.7,3.7 13.2,3.4 13.6,2.8C14.6,2.8 15.8,3.1 16.6,3.8L17.8,9.4H6.2Z" />
+    <!-- Широкие поля. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M2.2,9.9C2.2,9.1 4.4,8.8 6.5,8.8H17.5C19.6,8.8 21.8,9.1 21.8,9.9C21.8,11 18.8,11.5 14,11.5H10C5.2,11.5 2.2,11 2.2,9.9Z" />
+    <!-- Тёмные очки: два стекла и перемычка. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M5.2,14.1A2.4,1.85 0 1,0 10,14.1A2.4,1.85 0 1,0 5.2,14.1ZM14,14.1A2.4,1.85 0 1,0 18.8,14.1A2.4,1.85 0 1,0 14,14.1ZM9.4,13.3H14.6V14.1H9.4Z" />
+    <!-- Плечи и ворот плаща. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4.8,22.6C4.8,20 6.8,18.4 9.6,17.5L10.5,16.4L12,19L13.5,16.4L14.4,17.5C17.2,18.4 19.2,20 19.2,22.6Z" />
+</vector>

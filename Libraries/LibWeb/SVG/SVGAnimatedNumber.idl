@@ -1,0 +1,6 @@
+// https://svgwg.org/svg2-draft/types.html#InterfaceSVGAnimatedNumber
+[Exposed=Window, ImplementedIn=Rust]
+interface SVGAnimatedNumber {
+    attribute float baseVal;
+    readonly attribute float animVal;
+};

@@ -1,0 +1,10 @@
+// https://html.spec.whatwg.org/multipage/form-elements.html#htmlprogresselement
+[Exposed=Window]
+interface HTMLProgressElement : HTMLElement {
+    [HTMLConstructor] constructor();
+
+    [CEReactions, ImplementedIn=Rust] attribute double value;
+    [CEReactions, ImplementedIn=Rust] attribute double max;
+    [ImplementedIn=Rust] readonly attribute double position;
+    [ImplementedIn=Rust, CppGetter] readonly attribute NodeList labels;
+};

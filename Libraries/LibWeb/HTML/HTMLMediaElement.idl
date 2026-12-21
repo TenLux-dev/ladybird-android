@@ -1,0 +1,79 @@
+// https://html.spec.whatwg.org/multipage/media.html#attr-media-preload
+[MissingValueDefault=metadata, InvalidValueDefault=metadata]
+enum Preload {
+    "auto",
+    "none",
+    "metadata"
+};
+
+// https://html.spec.whatwg.org/multipage/media.html#canplaytyperesult
+enum CanPlayTypeResult {
+    "",
+    "maybe",
+    "probably"
+};
+
+typedef (MediaStream or MediaSource or Blob) MediaProvider;
+
+// https://html.spec.whatwg.org/multipage/media.html#htmlmediaelement
+[Exposed=Window]
+interface HTMLMediaElement : HTMLElement {
+
+    // error state
+    [ImplementedIn=Rust, CppGetter] readonly attribute MediaError? error;
+
+    // network state
+    // FIXME: "Reflect, URL" should be "ReflectURL".
+    [CEReactions, Reflect, URL] attribute USVString src;
+    [ImplementedIn=Rust] attribute MediaProvider? srcObject;
+    [ImplementedIn=Rust] readonly attribute USVString currentSrc;
+    [CEReactions, Reflect=crossorigin, Enumerated=CORSSettingsAttribute] attribute DOMString? crossOrigin;
+    const unsigned short NETWORK_EMPTY = 0;
+    const unsigned short NETWORK_IDLE = 1;
+    const unsigned short NETWORK_LOADING = 2;
+    const unsigned short NETWORK_NO_SOURCE = 3;
+    [ImplementedIn=Rust] readonly attribute unsigned short networkState;
+    [CEReactions, Reflect, Enumerated=Preload] attribute DOMString preload;
+    [ImplementedIn=Rust, CppGetter] readonly attribute TimeRanges buffered;
+    [ImplementedIn=Rust] undefined load();
+    [ImplementedIn=Rust] CanPlayTypeResult canPlayType(DOMString type);
+
+    // ready state
+    const unsigned short HAVE_NOTHING = 0;
+    const unsigned short HAVE_METADATA = 1;
+    const unsigned short HAVE_CURRENT_DATA = 2;
+    const unsigned short HAVE_FUTURE_DATA = 3;
+    const unsigned short HAVE_ENOUGH_DATA = 4;
+    [ImplementedIn=Rust] readonly attribute unsigned short readyState;
+    [ImplementedIn=Rust] readonly attribute boolean seeking;
+
+    // playback state
+    [ImplementedIn=Rust] attribute double currentTime;
+    [ImplementedIn=Rust] undefined fastSeek(double time);
+    [ImplementedIn=Rust] readonly attribute unrestricted double duration;
+    [ImplementedIn=Rust] object getStartDate();
+    [ImplementedIn=Rust] readonly attribute boolean paused;
+    [ImplementedIn=Rust] attribute double defaultPlaybackRate;
+    [ImplementedIn=Rust] attribute double playbackRate;
+    [FIXME] attribute boolean preservesPitch;
+    [ImplementedIn=Rust, CppGetter] readonly attribute TimeRanges played;
+    [ImplementedIn=Rust, CppGetter] readonly attribute TimeRanges seekable;
+    [ImplementedIn=Rust] readonly attribute boolean ended;
+    [CEReactions, Reflect] attribute boolean autoplay;
+    [CEReactions, Reflect] attribute boolean loop;
+    [CreatesPromise, ImplementedIn=Rust] Promise<undefined> play();
+    [ImplementedIn=Rust] undefined pause();
+
+    // controls
+    [CEReactions, Reflect] attribute boolean controls;
+    [ImplementedIn=Rust] attribute double volume;
+    [ImplementedIn=Rust] attribute boolean muted;
+    [CEReactions, Reflect="muted"] attribute boolean defaultMuted;
+    [FIXME, CEReactions] attribute DOMString loading;
+
+    // tracks
+    [SameObject, ImplementedIn=Rust, CppGetter] readonly attribute AudioTrackList audioTracks;
+    [SameObject, ImplementedIn=Rust, CppGetter] readonly attribute VideoTrackList videoTracks;
+    [SameObject, ImplementedIn=Rust, CppGetter] readonly attribute TextTrackList textTracks;
+    [ImplementedIn=Rust] TextTrack addTextTrack(TextTrackKind kind, optional DOMString label = "", optional DOMString language = "");
+};

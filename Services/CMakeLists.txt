@@ -1,0 +1,23 @@
+add_subdirectory(AudioServer)
+# Android: CameraServer собирается как сервис-процесс (CameraServerService.kt) с синтетическим
+# бэкендом (перечисление камер + поток кадров есть, железо не открываем — Camera2 NDK позже).
+add_subdirectory(CameraServer)
+add_subdirectory(Compositor)
+add_subdirectory(Hub)
+add_subdirectory(ImageDecoder)
+add_subdirectory(MediaServer)
+if (APPLE)
+    add_subdirectory(ProcessReaper)
+endif()
+add_subdirectory(RequestServer)
+add_subdirectory(SystemProbe)
+add_subdirectory(VideoDecoderServer)
+add_subdirectory(WebContent)
+add_subdirectory(WebDriver)
+add_subdirectory(WebRTCClient)
+
+if (LINUX)
+    foreach (helper IN LISTS ladybird_helper_processes)
+        target_sources(${helper} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/LeakSanitizer.cpp)
+    endforeach()
+endif()

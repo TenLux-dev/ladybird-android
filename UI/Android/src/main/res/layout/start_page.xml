@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Нативная стартовая страница: поиск, частые сайты, недавно (токены Lucent, тёмная тема). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="?attr/lucent_bg"
+    android:paddingStart="18dp"
+    android:paddingEnd="18dp"
+    tools:context=".LadybirdActivity">
+
+    <TextView
+        android:id="@+id/start_brand"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="30dp"
+        android:text="@string/start_brand"
+        android:textColor="?attr/lucent_text"
+        android:textSize="30sp"
+        android:visibility="gone" />
+
+    <EditText
+        android:id="@+id/start_search"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:layout_marginTop="34dp"
+        android:background="@drawable/start_search_bg"
+        android:drawableStart="@drawable/ic_search"
+        android:drawablePadding="10dp"
+        android:hint="@string/url_edit_default"
+        android:imeOptions="actionGo"
+        android:inputType="textUri"
+        android:autofillHints="url"
+        android:paddingStart="16dp"
+        android:paddingEnd="16dp"
+        android:singleLine="true"
+        android:textColor="?attr/lucent_text"
+        android:textColorHint="?attr/lucent_dim"
+        android:textSize="15sp" />
+
+    <TextView
+        android:id="@+id/start_tiles_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="28dp"
+        android:layout_marginBottom="12dp"
+        android:letterSpacing="0.08"
+        android:text="@string/start_frequent"
+        android:textColor="?attr/lucent_dim"
+        android:textSize="11.5sp" />
+
+    <LinearLayout
+        android:id="@+id/start_tiles"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+
+    <TextView
+        android:id="@+id/start_recent_title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="30dp"
+        android:layout_marginBottom="12dp"
+        android:letterSpacing="0.08"
+        android:text="@string/start_recent"
+        android:textColor="?attr/lucent_dim"
+        android:textSize="11.5sp" />
+
+    <LinearLayout
+        android:id="@+id/start_recent"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical" />
+
+</LinearLayout>

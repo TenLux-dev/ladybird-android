@@ -1,0 +1,7 @@
+# Gradle и CMake артефакты
+build/
+.cxx/
+.gradle/
+.kotlin/
+local.properties
+*.apk

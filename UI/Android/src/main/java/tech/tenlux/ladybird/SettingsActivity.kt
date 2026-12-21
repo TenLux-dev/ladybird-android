@@ -1,0 +1,1347 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+package tech.tenlux.ladybird
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * Полноэкранный экран настроек в стиле Lucent: секции с карточками и строками.
+ * Раньше настройки были одной «шторкой» из трёх пунктов.
+ */
+class SettingsActivity : Activity() {
+    private lateinit var visitStore: VisitStore
+    private lateinit var body: LinearLayout
+    // 0.2.6: дев-режим — 5 тапов по версии открывают тумблеры WebGL/GPU.
+    private var versionTaps = 0
+    private var lastVersionTapAt = 0L
+
+    private val colorBg by lazy { ThemeHelper.palette(this).bg }
+    private val colorCard by lazy { ThemeHelper.palette(this).sheet }
+    private val colorLine by lazy { ThemeHelper.palette(this).line }
+    private val colorText by lazy { ThemeHelper.palette(this).text }
+    private val colorDim by lazy { ThemeHelper.palette(this).dim }
+    private val colorAccent by lazy { ThemeHelper.palette(this).accent }
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(ThemeHelper.wrap(LocaleHelper.wrap(newBase)))
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        android.util.Log.w("Ladybird", "THEME-DIAG: режим=${ThemeHelper.mode(this)} uiMode=${resources.configuration.uiMode} ночь=${resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK} цвет_фона=0x${Integer.toHexString(colorBg)}")
+
+        setTheme(ThemeHelper.themeRes(this))
+        super.onCreate(savedInstanceState)
+        ThemeHelper.applySystemBars(this)
+        window.statusBarColor = colorBg
+        window.navigationBarColor = colorBg
+        visitStore = VisitStore(this)
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(colorBg)
+        }
+
+        root.addView(buildTopBar())
+
+        body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(28))
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        setContentView(root)
+        rebuild()
+    }
+
+    private fun buildTopBar(): LinearLayout {
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(12), dp(16), dp(8))
+            setBackgroundColor(colorBg)
+        }
+        val back = ImageView(this).apply {
+            setImageResource(R.drawable.ic_arrow_back)
+            setColorFilter(colorText)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            alpha = 0.9f
+            contentDescription = getString(R.string.settings_back)
+            layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
+            setOnClickListener { finish() }
+        }
+        bar.addView(back)
+        bar.addView(
+            TextView(this).apply {
+                text = getString(R.string.settings_title)
+                setTextColor(colorText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            }
+        )
+        return bar
+    }
+
+    // B7-lang: подписка на статусы языковых пакетов, чтобы подпись «Языки» была актуальной.
+    private val translateStatusListener: (String, TranslateEngine.Status) -> Unit = { _, _ ->
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed && ::body.isInitialized) rebuild()
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        TranslateEngine.addListener(translateStatusListener)
+        TranslateEngine.refresh(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        TranslateEngine.removeListener(translateStatusListener)
+    }
+
+    private fun rebuild() {
+        body.removeAllViews()
+
+        body.addView(section(getString(R.string.settings_section_search)))
+        body.addView(
+            row(
+                title = getString(R.string.settings_search_engine),
+                subtitle = SearchEngine.active(this).title,
+                iconRes = R.drawable.ic_search,
+            ) { showSearchEngineSheet() }
+        )
+
+        body.addView(section(getString(R.string.settings_section_view)))
+        body.addView(
+            row(
+                title = getString(R.string.settings_start_page),
+                subtitle = if (BrowserPrefs.isMinimalStartPage(this)) getString(R.string.settings_start_minimal_short) else getString(R.string.settings_start_full_short),
+                iconRes = R.drawable.ic_home,
+            ) { showStartPageSheet() }
+        )
+
+        // B7-lang: одна строка «Языки» — язык интерфейса (системный / English / Русский) и
+        // языковые пакеты локального перевода ru ⇄ en на одном экране.
+        body.addView(
+            row(
+                title = getString(R.string.settings_languages),
+                subtitle = languagesSubtitle(),
+                iconRes = R.drawable.ic_translate,
+            ) { startActivity(Intent(this, TranslateActivity::class.java)) }
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_theme),
+                subtitle = themeSubtitle(),
+                iconRes = R.drawable.ic_theme,
+            ) { showThemeSheet() }
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_accent),
+                subtitle = accentSubtitle(),
+                iconRes = R.drawable.ic_palette,
+            ) { showAccentSheet() }
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_site_version),
+                subtitle = if (BrowserPrefs.isDesktopMode(this)) getString(R.string.settings_site_version_full_sub) else getString(R.string.settings_site_version_mobile_sub),
+                iconRes = R.drawable.ic_desktop,
+            ) { showDesktopModeSheet() }
+        )
+        // 0.3.2 (gpu-cpu-149): аппаратное ускорение — пользовательский тумблер GPU-композитора.
+        // По умолчанию включено (Skia Ganesh/Vulkan + zero-copy AHB); тап переключает
+        // gpu-compositor-off.flag и перезапускает браузер, чтобы новый режим применился.
+        body.addView(
+            row(
+                title = getString(R.string.settings_gpu_compositor),
+                subtitle = if (isGpuCompositorEnabled()) getString(R.string.settings_gpu_compositor_on) else getString(R.string.settings_gpu_compositor_off),
+                iconRes = R.drawable.ic_bolt,
+            ) { toggleGpuCompositor() },
+        )
+        // 0.3.1: выгрузка неактивных вкладок — освобождает память, при возврате вкладка перезагрузится.
+        body.addView(
+            row(
+                title = getString(R.string.settings_discard_tabs),
+                subtitle = discardTabsSubtitle(),
+                iconRes = R.drawable.ic_layers,
+            ) { showDiscardTabsSheet() },
+        )
+
+        // v189: настройки читалки — те же глобальные BrowserPrefs, что меняют кнопки A−/A+/тема
+        // в самой читалке. Применяются к новым статьям и при восстановлении после перезапуска.
+        body.addView(section(getString(R.string.settings_section_reader)))
+        body.addView(
+            row(
+                title = getString(R.string.settings_reader_font),
+                subtitle = readerFontSubtitle(),
+                iconRes = R.drawable.ic_article,
+            ) { showReaderFontSheet() },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_reader_theme),
+                subtitle = ReaderMode.themeLabel(this, BrowserPrefs.readerTheme(this)),
+                iconRes = R.drawable.ic_theme,
+            ) { showReaderThemeSheet() },
+        )
+
+        body.addView(section(getString(R.string.settings_section_privacy)))
+        body.addView(
+            row(
+                title = getString(R.string.settings_adblock),
+                subtitle = if (ContentBlocker.isEnabled(this)) getString(R.string.settings_adblock_on) else getString(R.string.settings_adblock_off),
+                iconRes = R.drawable.ic_shield,
+            ) { showAdblockSheet() },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_extensions),
+                subtitle = getString(R.string.extensions_install_from_file),
+                iconRes = R.drawable.ic_apps,
+            ) { startActivity(Intent(this, ExtensionsActivity::class.java)) },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.site_permissions_title),
+                subtitle = getString(R.string.site_permissions_sub),
+                iconRes = R.drawable.ic_permissions,
+            ) { startActivity(Intent(this, SitePermissionsActivity::class.java)) },
+        )
+        // pw-137 (M1): локальный менеджер паролей — отдельный экран (exported=false, FLAG_SECURE).
+        body.addView(
+            row(
+                title = getString(R.string.settings_passwords),
+                subtitle = getString(R.string.settings_passwords_sub),
+                iconRes = R.drawable.ic_key,
+            ) { startActivity(Intent(this, PasswordsActivity::class.java)) },
+        )
+        // B5: закладки — локальный импорт/экспорт файлом через SAF (без облака).
+        body.addView(
+            row(
+                title = getString(R.string.settings_bookmarks),
+                subtitle = getString(R.string.settings_bookmarks_sub),
+                iconRes = R.drawable.ic_bookmarks,
+            ) { startActivity(Intent(this, BookmarksActivity::class.java)) },
+        )
+        // B8b: источник паролей для автозаполнения веб-форм. По умолчанию — локальное хранилище;
+        // TenVault — только по явному выбору (аренда 60 с с подтверждением в TenVault).
+        body.addView(
+            row(
+                title = getString(R.string.settings_password_source),
+                subtitle = if (PasswordBackendPrefs.isTenVaultEnabled(this)) getString(R.string.settings_password_source_tenvault) else getString(R.string.settings_password_source_local),
+                iconRes = R.drawable.ic_shield_check,
+            ) { showPasswordSourceSheet() },
+        )
+
+        body.addView(
+            row(
+                title = getString(R.string.settings_force_dark),
+                subtitle = if (EngineSettings.isForceDarkEnabled(this)) getString(R.string.settings_force_dark_on) else getString(R.string.settings_force_dark_off),
+                iconRes = R.drawable.ic_dark_mode,
+            ) { toggleForceDark() },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_gpc),
+                subtitle = if (EngineSettings.isGpcEnabled(this)) getString(R.string.settings_gpc_on) else getString(R.string.settings_gpc_off),
+                iconRes = R.drawable.ic_visibility_off,
+            ) { toggleFeature { EngineSettings.setGpcEnabled(this, !EngineSettings.isGpcEnabled(this)) } },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_autoplay),
+                subtitle = if (EngineSettings.autoplayPolicy(this) == EngineSettings.AUTOPLAY_ALLOW) getString(R.string.settings_autoplay_on) else getString(R.string.settings_autoplay_off),
+                iconRes = R.drawable.ic_play_circle,
+            ) { toggleFeature {
+                val allow = EngineSettings.autoplayPolicy(this) != EngineSettings.AUTOPLAY_ALLOW
+                EngineSettings.setAutoplayPolicy(this, if (allow) EngineSettings.AUTOPLAY_ALLOW else EngineSettings.AUTOPLAY_BLOCK)
+            } },
+        )
+        // 0.3.1: Secure DNS (DNS over TLS / DNS over HTTPS) + fallback. Оба пишут в Settings.json, применяются после перезапуска.
+        body.addView(
+            row(
+                title = getString(R.string.settings_secure_dns),
+                subtitle = dnsSubtitle(),
+                iconRes = R.drawable.ic_shield_check,
+            ) { showSecureDnsSheet() },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_dns_fallback),
+                subtitle = if (EngineSettings.isDnsFallbackEnabled(this)) getString(R.string.settings_dns_fallback_on) else getString(R.string.settings_dns_fallback_off),
+                iconRes = R.drawable.ic_dns,
+            ) {
+                val enabled = !EngineSettings.isDnsFallbackEnabled(this)
+                EngineSettings.setDnsFallbackEnabled(this, enabled)
+                showDnsRestartPrompt(null)
+            },
+        )
+
+        // 0.3.1: «Загрузки» — число потоков на загрузку (FileDownloader: MaximumConnectionsPerDownload).
+        body.addView(section(getString(R.string.settings_section_downloads)))
+        body.addView(
+            row(
+                title = getString(R.string.settings_download_threads),
+                subtitle = downloadThreadsSubtitle(),
+                iconRes = R.drawable.ic_speed,
+            ) { showDownloadThreadsSheet() },
+        )
+
+        body.addView(section(getString(R.string.settings_section_data)))
+        body.addView(
+            row(
+                title = getString(R.string.settings_clear_history),
+                subtitle = getString(R.string.settings_history_count, visitStore.frequent(500).size),
+                iconRes = R.drawable.ic_delete,
+            ) { confirmClearVisits() }
+        )
+
+        body.addView(section(getString(R.string.settings_section_about)))
+        // Limes: строка бренда; «Движок» и дисклеймер «Неофициальная сборка» ниже остаются как есть.
+        body.addView(row(getString(R.string.app_name), subtitle = getString(R.string.settings_brand_tagline), iconRes = R.drawable.ic_globe))
+        body.addView(row(getString(R.string.settings_version), subtitle = versionName(), iconRes = R.drawable.ic_info) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastVersionTapAt > 3000) versionTaps = 0
+            lastVersionTapAt = now
+            versionTaps++
+            if (versionTaps >= 5) {
+                versionTaps = 0
+                showDeveloperSheet()
+            }
+        })
+        body.addView(row(getString(R.string.settings_package), subtitle = packageName, iconRes = R.drawable.ic_apps))
+        body.addView(row(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value), iconRes = R.drawable.ic_memory))
+        // 0.3.5: дисклеймер — неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.
+        body.addView(row(getString(R.string.settings_unofficial_title), subtitle = getString(R.string.settings_unofficial), iconRes = R.drawable.ic_info))
+        body.addView(
+            row(
+                title = getString(R.string.settings_default_browser),
+                subtitle = if (isDefaultBrowser()) getString(R.string.settings_default_browser_yes) else getString(R.string.settings_default_browser_no),
+                iconRes = R.drawable.ic_check_circle,
+            ) { requestDefaultBrowser() },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_diagnostics),
+                subtitle = getString(R.string.settings_diagnostics_sub),
+                iconRes = R.drawable.ic_pulse,
+            ) { startActivity(android.content.Intent(this, DiagnosticsActivity::class.java)) },
+        )
+        // 116: на Transsion (Tecno/Infinix/itel) — пункт «Фоновая работа»: та же шторка
+        // (автозапуск + батарея), что и при первом запуске.
+        if (LucentDialogs.isTranssion()) {
+            body.addView(
+                row(
+                    title = getString(R.string.settings_bg_work),
+                    subtitle = getString(R.string.settings_bg_work_sub),
+                    iconRes = R.drawable.ic_battery,
+                ) { LucentDialogs.bgWorkSheet(this) },
+            )
+        }
+        if (!BuildConfig.IZZY_BUILD) {
+            body.addView(
+                row(
+                    title = getString(R.string.settings_updates),
+                    subtitle = getString(R.string.settings_updates_sub, versionName()),
+                    iconRes = R.drawable.ic_refresh,
+                ) { checkForUpdates() }
+            )
+        }
+        // 168: «Обратная связь» — шторка с баг-репортом, обсуждениями, ВКонтакте и сайтом.
+        // Каждый пункт открывает ссылку через openUrl() (LadybirdActivity + finish()).
+        body.addView(
+            row(
+                title = getString(R.string.settings_feedback),
+                subtitle = getString(R.string.settings_feedback_sub),
+                iconRes = R.drawable.ic_feedback,
+            ) { showFeedbackSheet() },
+        )
+        body.addView(
+            row(
+                title = getString(R.string.settings_source_code),
+                subtitle = "github.com/LadybirdBrowser/ladybird",
+                iconRes = R.drawable.ic_code,
+            ) { openUrl("https://github.com/LadybirdBrowser/ladybird") }
+        )
+    }
+
+    // 0.2.6: дев-режим (тап «Версия» 5 раз) — тумблеры WebGL и GPU-композитора через флаг-файлы.
+    private fun devFlagsDir(): java.io.File = getExternalFilesDir(null) ?: filesDir
+
+    private fun showDeveloperSheet() {
+        val dir = devFlagsDir()
+        val webglOff = java.io.File(dir, "webgl-off.flag").exists()
+        val gpuOff = java.io.File(dir, "gpu-compositor-off.flag").exists()
+        // 0.2.9: seccomp-фильтр WebContent включён по умолчанию; тумблер пишет off-флаг (выключить).
+        val sandboxOn = !java.io.File(dir, "sandbox-webcontent-off.flag").exists()
+        // 188: подсчёт errno-отказов песочницы (W^X/deny) в общей статистике «Песочницы на виду»; по умолчанию выкл.
+        val sandboxCountOn = java.io.File(dir, "sandbox-count.flag").exists()
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_dev_title),
+            listOf(
+                LucentDialogs.Item(getString(if (webglOff) R.string.settings_dev_webgl_off else R.string.settings_dev_webgl_on), iconRes = R.drawable.ic_globe),
+                LucentDialogs.Item(getString(if (gpuOff) R.string.settings_dev_gpu_off else R.string.settings_dev_gpu_on), iconRes = R.drawable.ic_memory),
+                LucentDialogs.Item(getString(if (sandboxOn) R.string.settings_dev_sandbox_on else R.string.settings_dev_sandbox_off), iconRes = R.drawable.ic_shield),
+                LucentDialogs.Item(getString(R.string.settings_dev_gpu_reset), iconRes = R.drawable.ic_refresh),
+                // 187: «Песочница на виду» — только для опытных, вход из дев-шторки.
+                LucentDialogs.Item(getString(R.string.settings_dev_sandbox_panel), iconRes = R.drawable.ic_pulse),
+                // 188: тумблер файла files/sandbox-count.flag (включает подсчёт W^X/deny-отказов с trap-обработкой).
+                LucentDialogs.Item(getString(if (sandboxCountOn) R.string.settings_dev_sandbox_count_on else R.string.settings_dev_sandbox_count_off), iconRes = R.drawable.ic_shield),
+                LucentDialogs.Item(getString(R.string.settings_dev_close), iconRes = R.drawable.ic_close),
+            ),
+        ) { index ->
+            when (index) {
+                0 -> {
+                    val f = java.io.File(dir, "webgl-off.flag")
+                    if (f.exists()) f.delete() else f.createNewFile()
+                    toastRestartHint()
+                    showDeveloperSheet()
+                }
+                1 -> {
+                    val off = java.io.File(dir, "gpu-compositor-off.flag")
+                    if (off.exists()) {
+                        off.delete()
+                        java.io.File(dir, "gpu-compositor-failed.flag").delete()
+                    } else {
+                        off.createNewFile()
+                    }
+                    toastRestartHint()
+                    showDeveloperSheet()
+                }
+                2 -> {
+                    val off = java.io.File(dir, "sandbox-webcontent-off.flag")
+                    if (off.exists()) off.delete() else off.createNewFile()
+                    // старый флаг включения больше не нужен
+                    java.io.File(dir, "sandbox-webcontent.flag").delete()
+                    toastRestartHint()
+                    showDeveloperSheet()
+                }
+                3 -> {
+                    java.io.File(dir, "gpu-compositor-off.flag").delete()
+                    java.io.File(dir, "gpu-compositor-failed.flag").delete()
+                    java.io.File(dir, "gpu-compositor-on.flag").delete()
+                    toastRestartHint()
+                    showDeveloperSheet()
+                }
+                4 -> startActivity(android.content.Intent(this, SandboxActivity::class.java))
+                5 -> {
+                    val f = java.io.File(dir, "sandbox-count.flag")
+                    if (f.exists()) f.delete() else f.createNewFile()
+                    toastRestartHint()
+                    showDeveloperSheet()
+                }
+            }
+        }
+    }
+
+    private fun toastRestartHint() {
+        android.widget.Toast.makeText(this, getString(R.string.settings_dev_restart_hint), android.widget.Toast.LENGTH_SHORT).show()
+    }
+
+    private fun showAdblockSheet() {
+        val enabled = ContentBlocker.isEnabled(this)
+        val lists = ContentBlocker.lists(this)
+        val totalBytes = lists.sumOf { it.bytes }
+        val subtitle = if (totalBytes > 0L)
+            getString(R.string.settings_adblock_lists, formatMegabytes(totalBytes))
+        else
+            getString(R.string.settings_adblock_lists_empty)
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_adblock),
+            listOf(
+                LucentDialogs.Item(getString(if (enabled) R.string.settings_adblock_disable else R.string.settings_adblock_enable), iconRes = R.drawable.ic_shield, accent = !enabled),
+                LucentDialogs.Item(getString(R.string.settings_adblock_refresh), subtitle = subtitle, iconRes = R.drawable.ic_refresh),
+                LucentDialogs.Item(getString(R.string.action_cancel), iconRes = R.drawable.ic_close),
+            ),
+        ) { index ->
+            when (index) {
+                0 -> {
+                    ContentBlocker.setEnabled(this, !enabled)
+                    android.widget.Toast.makeText(
+                        this,
+                        if (enabled) getString(R.string.settings_adblock_disabled_toast) else getString(R.string.settings_adblock_enabled_toast),
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                    recreate()
+                }
+                1 -> {
+                    ContentBlocker.setEnabled(this, true)
+                    ContentBlocker.refreshLists(this) {
+                        runOnUiThread {
+                            android.widget.Toast.makeText(this, getString(R.string.settings_adblock_refreshed), android.widget.Toast.LENGTH_SHORT).show()
+                            recreate()
+                        }
+                    }
+                    android.widget.Toast.makeText(this, getString(R.string.settings_adblock_refreshing), android.widget.Toast.LENGTH_SHORT).show()
+                    recreate()
+                }
+            }
+        }
+    }
+
+    /** Применяет фичу, пишущую в Settings.json движка: подсказка о перезапуске + обновление подписи. */
+    private fun toggleFeature(write: () -> Unit) {
+        write()
+        android.widget.Toast.makeText(this, getString(R.string.settings_dev_restart_hint), android.widget.Toast.LENGTH_SHORT).show()
+        recreate()
+    }
+
+    /**
+     * B9c: глобальный force-dark. В отличие от остальных фич из Settings.json применяется к
+     * работающему движку сразу (ForceDarkBridge → Settings::set_content_settings): перезапуск не
+     * нужен, открытые вкладки перекрашиваются, новые получают настройку с первого кадра. Если движок
+     * ещё не поднят — пишем в файл и показываем прежнюю подсказку про перезапуск. Для отдельного
+     * сайта — «Тёмная тема для сайта» в меню браузера.
+     */
+    private fun toggleForceDark() {
+        val enabled = !EngineSettings.isForceDarkEnabled(this)
+        val applied = EngineSettings.applyForceDark(this, enabled, EngineSettings.forceDarkOverrides(this))
+        val message = if (applied) {
+            getString(if (enabled) R.string.settings_force_dark_applied_on else R.string.settings_force_dark_applied_off)
+        } else {
+            getString(R.string.settings_dev_restart_hint)
+        }
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+        recreate()
+    }
+
+    // ------------------------------------------------------------------
+    // 0.3.2 (gpu-cpu-149): аппаратное ускорение — пользовательский тумблер GPU-композитора.
+    // Нативный выбор (SkiaVulkanTest::create_backend_context): gpu-compositor-failed.flag —
+    // всегда CPU; gpu-compositor-on.flag — GPU даже при off-флаге; gpu-compositor-off.flag —
+    // принудительный CPU; без флагов — GPU по умолчанию. Флаги читаются один раз при старте
+    // процессов, поэтому переключение перезапускает браузер целиком.
+    // ------------------------------------------------------------------
+
+    /** Включён ли GPU-композитор сейчас (та же приоритетность, что у нативного кода). */
+    private fun isGpuCompositorEnabled(): Boolean {
+        val dir = devFlagsDir()
+        val onFlag = java.io.File(dir, "gpu-compositor-on.flag").exists()
+        val offFlag = java.io.File(dir, "gpu-compositor-off.flag").exists()
+        val failedFlag = java.io.File(dir, "gpu-compositor-failed.flag").exists()
+        return !failedFlag && (onFlag || !offFlag)
+    }
+
+    /** Переключает аппаратное ускорение: пишет/убирает gpu-compositor-off.flag и перезапускает браузер. */
+    private fun toggleGpuCompositor() {
+        val dir = devFlagsDir()
+        if (isGpuCompositorEnabled()) {
+            // Выключаем: принудительный CPU-fallback. Отладочный on-флаг сильнее off-флага —
+            // убираем его, иначе тумблер не сработал бы.
+            java.io.File(dir, "gpu-compositor-on.flag").delete()
+            java.io.File(dir, "gpu-compositor-off.flag").createNewFile()
+        } else {
+            // Включаем: снимаем аварийный выключатель, on-флаг и след прошлой потери GPU-контекста.
+            java.io.File(dir, "gpu-compositor-off.flag").delete()
+            java.io.File(dir, "gpu-compositor-on.flag").delete()
+            java.io.File(dir, "gpu-compositor-failed.flag").delete()
+        }
+        // Сессия уже сохранена в LadybirdActivity.onPause, пока открыт экран настроек.
+        LadybirdActivity.restartCurrentProcess(this)
+    }
+
+    /** Мегабайты для подписи списков: 2.9 МБ, 540 КБ и т. п. */
+    private fun formatMegabytes(bytes: Long): String {
+        return if (bytes >= 1_000_000L) String.format(java.util.Locale.US, "%.1f МБ", bytes / 1_000_000.0)
+        else String.format(java.util.Locale.US, "%d КБ", bytes / 1000)
+    }
+
+    /** Роль браузера по умолчанию (Android 10+). */
+    private fun isDefaultBrowser(): Boolean =
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val manager = getSystemService(android.app.role.RoleManager::class.java)
+            manager?.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER) == true
+        } else {
+            false
+        }
+
+    private fun requestDefaultBrowser() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q) {
+            android.widget.Toast.makeText(this, getString(R.string.settings_default_browser_old), android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        val manager = getSystemService(android.app.role.RoleManager::class.java)
+        if (manager == null || !manager.isRoleAvailable(android.app.role.RoleManager.ROLE_BROWSER)) {
+            android.widget.Toast.makeText(this, getString(R.string.settings_default_browser_unavailable), android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
+        if (manager.isRoleHeld(android.app.role.RoleManager.ROLE_BROWSER))
+            return
+        startActivityForResult(manager.createRequestRoleIntent(android.app.role.RoleManager.ROLE_BROWSER), REQUEST_DEFAULT_BROWSER)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_DEFAULT_BROWSER)
+            recreate()
+    }
+
+    private companion object {
+        const val REQUEST_DEFAULT_BROWSER = 1001
+        // 168: ссылки шторки «Обратная связь».
+        const val FEEDBACK_ISSUES_URL = "https://github.com/TenLux-dev/ladybird-android/issues/new/choose"
+        const val FEEDBACK_DISCUSSIONS_URL = "https://github.com/TenLux-dev/ladybird-android/discussions"
+        const val FEEDBACK_VK_URL = "https://vk.com/tenlux.tech"
+        const val FEEDBACK_SITE_URL = "https://tenlux.tech/ladybird/"
+    }
+
+    private fun section(title: String): TextView =
+        TextView(this).apply {
+            text = title.uppercase()
+            setTextColor(colorDim)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            letterSpacing = 0.06f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(dp(6), dp(18), dp(6), dp(8))
+        }
+
+    private fun row(title: String, subtitle: String? = null, iconRes: Int? = null, action: (() -> Unit)? = null): LinearLayout {
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(
+                TextView(this@SettingsActivity).apply {
+                    text = title
+                    setTextColor(colorText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                }
+            )
+            if (subtitle != null) {
+                addView(
+                    TextView(this@SettingsActivity).apply {
+                        text = subtitle
+                        setTextColor(colorDim)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                        setPadding(0, dp(4), 0, 0)
+                    }
+                )
+            }
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(16).toFloat()
+                setColor(colorCard)
+                setStroke(dp(1), colorLine)
+            }
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            isClickable = action != null
+            contentDescription = if (subtitle != null) "$title, $subtitle" else title
+        }
+        if (iconRes != null) {
+            container.addView(
+                ImageView(this).apply {
+                    setImageResource(iconRes)
+                    setColorFilter(colorAccent)
+                },
+                LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(14) },
+            )
+        }
+        container.addView(texts)
+        if (action != null) {
+            container.setOnClickListener { action() }
+            container.isFocusable = true
+        }
+        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        params.bottomMargin = dp(10)
+        container.layoutParams = params
+        return container
+    }
+
+    /** B7-lang: подпись строки «Языки» — «Русский · ru ⇄ en · готово офлайн». */
+    private fun languagesSubtitle(): String {
+        val status = when {
+            !TranslateEngine.isGmsAvailable(this) -> getString(R.string.languages_sub_no_gms)
+            TranslateEngine.LANGS.any { TranslateEngine.status(it).phase == TranslateEngine.Phase.DOWNLOADING } ->
+                getString(R.string.languages_sub_downloading)
+            TranslateEngine.LANGS.any {
+                val phase = TranslateEngine.status(it).phase
+                phase == TranslateEngine.Phase.UNKNOWN || phase == TranslateEngine.Phase.CHECKING
+            } -> getString(R.string.languages_sub_checking)
+            TranslateEngine.LANGS.all { TranslateEngine.status(it).phase == TranslateEngine.Phase.DOWNLOADED } ->
+                getString(R.string.languages_sub_ready)
+            TranslateEngine.LANGS.any { TranslateEngine.status(it).phase == TranslateEngine.Phase.DOWNLOADED } ->
+                getString(R.string.languages_sub_partial)
+            else -> getString(R.string.languages_sub_off)
+        }
+        return "${interfaceLanguageLabel()} · ru ⇄ en · $status"
+    }
+
+    /** B7-lang: язык интерфейса, который действует сейчас (для «Системный» — язык телефона). */
+    private fun interfaceLanguageLabel(): String = when (LocaleHelper.mode(this)) {
+        LocaleHelper.MODE_EN -> "English"
+        LocaleHelper.MODE_RU -> "Русский"
+        else -> when (resources.configuration.locales[0].language) {
+            "ru" -> "Русский"
+            "en" -> "English"
+            else -> getString(R.string.settings_language_system)
+        }
+    }
+
+    private fun showSearchEngineSheet() {
+        val engines = SearchEngine.engines
+        val activeId = SearchEngine.activeId(this)
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_search_engine_sheet),
+            engines.map { LucentDialogs.Item(it.title, iconRes = R.drawable.ic_search, checked = it.id == activeId) }
+        ) { index ->
+            SearchEngine.setActiveId(this, engines[index].id)
+            rebuild()
+        }
+    }
+
+    /**
+     * B8b: выбор источника автозаполнения паролей. Переключение — только флаг в
+     * [PasswordBackendPrefs]; локальный vault/ключи/индекс не мигрируют и не удаляются,
+     * возврат на «Локальное хранилище» полностью откатывает режим TenVault.
+     */
+    private fun showPasswordSourceSheet() {
+        val tenvault = PasswordBackendPrefs.isTenVaultEnabled(this)
+        val bridge = TenVaultBackend.isAvailable(this)
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_password_source),
+            listOf(
+                LucentDialogs.Item(
+                    getString(R.string.settings_password_source_local),
+                    subtitle = getString(R.string.settings_password_source_local_sub),
+                    iconRes = R.drawable.ic_lock,
+                    checked = !tenvault,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_password_source_tenvault),
+                    subtitle = if (bridge) getString(R.string.settings_password_source_tenvault_sub) else getString(R.string.settings_password_source_tenvault_missing),
+                    iconRes = R.drawable.ic_shield_check,
+                    checked = tenvault,
+                ),
+            ),
+        ) { index ->
+            PasswordBackendPrefs.setTenVaultEnabled(this, index == 1)
+            rebuild()
+        }
+    }
+
+    private fun showStartPageSheet() {
+        val minimal = BrowserPrefs.isMinimalStartPage(this)
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_start_page),
+            listOf(
+                LucentDialogs.Item(getString(R.string.settings_start_page_full), subtitle = getString(R.string.settings_start_page_full_sub), iconRes = R.drawable.ic_home, checked = !minimal),
+                LucentDialogs.Item(getString(R.string.settings_start_page_minimal), subtitle = getString(R.string.settings_start_page_minimal_sub), iconRes = R.drawable.ic_search, checked = minimal),
+            )
+        ) { index ->
+            BrowserPrefs.setStartPageStyle(
+                this,
+                if (index == 0) BrowserPrefs.START_PAGE_FULL else BrowserPrefs.START_PAGE_MINIMAL,
+            )
+            rebuild()
+        }
+    }
+
+    private fun themeSubtitle(): String = when (ThemeHelper.mode(this)) {
+        ThemeHelper.MODE_LIGHT -> getString(R.string.settings_theme_light)
+        ThemeHelper.MODE_DARK -> getString(R.string.settings_theme_dark)
+        ThemeHelper.MODE_AMOLED -> getString(R.string.settings_theme_amoled)
+        ThemeHelper.MODE_SAILOR_DARK -> getString(R.string.settings_theme_sailor_dark)
+        ThemeHelper.MODE_SAILOR_PAPER -> getString(R.string.settings_theme_sailor_paper)
+        else -> getString(R.string.settings_theme_system)
+    }
+
+    private fun showThemeSheet() {
+        val mode = ThemeHelper.mode(this)
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_theme),
+            listOf(
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_system),
+                    subtitle = getString(R.string.settings_theme_system_sub),
+                    iconRes = R.drawable.ic_theme,
+                    checked = mode == ThemeHelper.MODE_SYSTEM,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_light),
+                    subtitle = getString(R.string.settings_theme_light_sub),
+                    iconRes = R.drawable.ic_light_mode,
+                    checked = mode == ThemeHelper.MODE_LIGHT,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_dark),
+                    subtitle = getString(R.string.settings_theme_dark_sub),
+                    iconRes = R.drawable.ic_dark_mode,
+                    checked = mode == ThemeHelper.MODE_DARK,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_amoled),
+                    subtitle = getString(R.string.settings_theme_amoled_sub),
+                    iconRes = R.drawable.ic_contrast,
+                    checked = mode == ThemeHelper.MODE_AMOLED,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_sailor_dark),
+                    subtitle = getString(R.string.settings_theme_sailor_dark_sub),
+                    iconRes = R.drawable.ic_palette,
+                    checked = mode == ThemeHelper.MODE_SAILOR_DARK,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_sailor_paper),
+                    subtitle = getString(R.string.settings_theme_sailor_paper_sub),
+                    iconRes = R.drawable.ic_article,
+                    checked = mode == ThemeHelper.MODE_SAILOR_PAPER,
+                ),
+            ),
+        ) { index ->
+            val chosen = when (index) {
+                1 -> ThemeHelper.MODE_LIGHT
+                2 -> ThemeHelper.MODE_DARK
+                3 -> ThemeHelper.MODE_AMOLED
+                4 -> ThemeHelper.MODE_SAILOR_DARK
+                5 -> ThemeHelper.MODE_SAILOR_PAPER
+                else -> ThemeHelper.MODE_SYSTEM
+            }
+            // Акцент глобальный: выбор темы его не сбрасывает (смена темы меняет только палитру;
+            // если акцент в режиме «Авто», он сам следует дефолту новой темы).
+            ThemeHelper.setMode(this, chosen)
+            recreate()
+        }
+    }
+
+    private fun accentSubtitle(): String {
+        val chosen = ThemeHelper.accent(this)
+        if (chosen == ThemeHelper.ACCENT_AUTO)
+            return getString(R.string.settings_accent_auto)
+        return when (chosen) {
+            ThemeHelper.ACCENT_CYAN -> getString(R.string.settings_accent_cyan)
+            ThemeHelper.ACCENT_BLUE -> getString(R.string.settings_accent_blue)
+            ThemeHelper.ACCENT_VIOLET -> getString(R.string.settings_accent_violet)
+            ThemeHelper.ACCENT_GREEN -> getString(R.string.settings_accent_green)
+            ThemeHelper.ACCENT_AMBER -> getString(R.string.settings_accent_amber)
+            ThemeHelper.ACCENT_ROSE -> getString(R.string.settings_accent_rose)
+            ThemeHelper.ACCENT_CORAL -> getString(R.string.settings_accent_coral)
+            else -> String.format("#%06X", chosen and 0xFFFFFF)
+        }
+    }
+
+    private fun showAccentSheet() {
+        val swatches = listOf(
+            ThemeHelper.ACCENT_AUTO to R.string.settings_accent_auto,
+            ThemeHelper.ACCENT_CYAN to R.string.settings_accent_cyan,
+            ThemeHelper.ACCENT_BLUE to R.string.settings_accent_blue,
+            ThemeHelper.ACCENT_VIOLET to R.string.settings_accent_violet,
+            ThemeHelper.ACCENT_GREEN to R.string.settings_accent_green,
+            ThemeHelper.ACCENT_AMBER to R.string.settings_accent_amber,
+            ThemeHelper.ACCENT_ROSE to R.string.settings_accent_rose,
+            ThemeHelper.ACCENT_CORAL to R.string.settings_accent_coral,
+        )
+        val current = ThemeHelper.accent(this)
+        val effective = ThemeHelper.effectiveAccent(this)
+        val items = swatches.map { (color, labelRes) ->
+            val swatch = if (color == ThemeHelper.ACCENT_AUTO) effective else color
+            LucentDialogs.Item(
+                getString(labelRes),
+                checked = current == color,
+                swatch = swatch,
+            )
+        }.toMutableList()
+        val customSwatch = if (current == ThemeHelper.ACCENT_AUTO || swatches.any { it.first == current }) effective else current
+        items.add(LucentDialogs.Item(getString(R.string.settings_accent_custom), swatch = customSwatch))
+        LucentDialogs.sheet(this, getString(R.string.settings_accent), items) { index ->
+            if (index == swatches.size) {
+                showCustomAccentPicker()
+            } else {
+                val (color, _) = swatches[index]
+                ThemeHelper.setAccent(this, color)
+                recreate()
+            }
+        }
+    }
+
+    private fun showCustomAccentPicker() {
+        val initial = ThemeHelper.effectiveAccent(this)
+        LucentDialogs.colorPicker(this, initial, onPreview = {}, onDismiss = {}, onPick = { color ->
+            ThemeHelper.setAccent(this, color)
+            recreate()
+        })
+    }
+
+    private fun showDesktopModeSheet() {
+        val desktop = BrowserPrefs.isDesktopMode(this)
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_site_version),
+            listOf(
+                LucentDialogs.Item(getString(R.string.settings_mobile), subtitle = getString(R.string.settings_mobile_sub), iconRes = R.drawable.ic_smartphone, checked = !desktop),
+                LucentDialogs.Item(getString(R.string.settings_full), subtitle = getString(R.string.settings_full_sub), iconRes = R.drawable.ic_desktop, checked = desktop),
+            )
+        ) { index ->
+            BrowserPrefs.setDesktopMode(this, index == 1)
+            rebuild()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 0.3.1: выгрузка неактивных вкладок — «Выкл / 30 мин / 2 ч / 24 ч» (BrowserPrefs, без рестарта)
+    // ------------------------------------------------------------------
+
+    /** Подпись строки: текущий интервал + пояснение, что вкладка перезагрузится при возврате. */
+    private fun discardTabsSubtitle(): String {
+        val label = when (BrowserPrefs.discardInactiveMinutes(this)) {
+            BrowserPrefs.DISCARD_NEVER -> getString(R.string.settings_discard_tabs_off)
+            BrowserPrefs.DISCARD_30_MIN -> getString(R.string.settings_discard_tabs_30m)
+            BrowserPrefs.DISCARD_2_HOURS -> getString(R.string.settings_discard_tabs_2h)
+            else -> getString(R.string.settings_discard_tabs_24h)
+        }
+        return getString(R.string.settings_discard_tabs_sub, label)
+    }
+
+    private fun showDiscardTabsSheet() {
+        val current = BrowserPrefs.discardInactiveMinutes(this)
+        val options = listOf(
+            BrowserPrefs.DISCARD_NEVER to R.string.settings_discard_tabs_off,
+            BrowserPrefs.DISCARD_30_MIN to R.string.settings_discard_tabs_30m,
+            BrowserPrefs.DISCARD_2_HOURS to R.string.settings_discard_tabs_2h,
+            BrowserPrefs.DISCARD_24_HOURS to R.string.settings_discard_tabs_24h,
+        )
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_discard_tabs),
+            options.map { (minutes, labelRes) ->
+                LucentDialogs.Item(
+                    getString(labelRes),
+                    iconRes = if (minutes == BrowserPrefs.DISCARD_NEVER) R.drawable.ic_block else R.drawable.ic_timer,
+                    checked = minutes == current,
+                )
+            },
+            body = getString(R.string.settings_discard_tabs_hint),
+        ) { index ->
+            val chosen = options.getOrNull(index)?.first ?: return@sheet
+            // Настройка читается LadybirdActivity на каждом тике таймера/onResume/onTrimMemory —
+            // применяется без перезапуска. «Выкл» полностью отключает автоматическую выгрузку.
+            BrowserPrefs.setDiscardInactiveMinutes(this, chosen)
+            rebuild()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // v189: режим чтения — размер шрифта (15…26 px) и тема (auto / light / sepia / dark).
+    // Значения общие с читалкой (BrowserPrefs), без перезапуска приложения.
+    // ------------------------------------------------------------------
+
+    private fun readerFontSubtitle(): String =
+        getString(R.string.settings_reader_font_sub, BrowserPrefs.readerFontPx(this))
+
+    private fun showReaderFontSheet() {
+        val current = BrowserPrefs.readerFontPx(this)
+        val sizes = (BrowserPrefs.READER_FONT_MIN_PX..BrowserPrefs.READER_FONT_MAX_PX).toList()
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_reader_font),
+            sizes.map { px ->
+                LucentDialogs.Item(
+                    getString(R.string.settings_reader_font_item, px),
+                    iconRes = R.drawable.ic_article,
+                    checked = px == current,
+                )
+            },
+            body = getString(R.string.settings_reader_font_hint),
+        ) { index ->
+            val chosen = sizes.getOrNull(index) ?: return@sheet
+            BrowserPrefs.setReaderFontPx(this, chosen)
+            rebuild()
+        }
+    }
+
+    private fun showReaderThemeSheet() {
+        val current = BrowserPrefs.readerTheme(this)
+        val options = listOf(
+            ReaderMode.READER_THEME_AUTO,
+            ReaderMode.READER_THEME_LIGHT,
+            ReaderMode.READER_THEME_SEPIA,
+            ReaderMode.READER_THEME_DARK,
+        )
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_reader_theme),
+            options.map { theme ->
+                LucentDialogs.Item(
+                    ReaderMode.themeLabel(this, theme),
+                    subtitle = if (theme == ReaderMode.READER_THEME_AUTO) getString(R.string.settings_reader_theme_auto_sub) else null,
+                    iconRes = R.drawable.ic_theme,
+                    checked = theme == current,
+                )
+            },
+            body = getString(R.string.settings_reader_theme_hint),
+        ) { index ->
+            val chosen = options.getOrNull(index) ?: return@sheet
+            BrowserPrefs.setReaderTheme(this, chosen)
+            rebuild()
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 0.3.1: Secure DNS — выбор сервера (system / Cloudflare / Google / Quad9 / свой) и fallback
+    // 0.3.2 (doh-136): добавлены DoH-пресеты; у каждого пункта (DoH или DoT) своя галочка.
+    // ------------------------------------------------------------------
+
+    /** Пресеты шторки Secure DNS: транспорт + сервер. «Выкл» и «Свой сервер» сюда не входят. */
+    private enum class DnsPreset {
+        CLOUDFLARE_DOH, GOOGLE_DOH, QUAD9_DOH,
+        CLOUDFLARE_DOT, GOOGLE_DOT, QUAD9_DOT,
+    }
+
+    /**
+     * Какой пресет сейчас выбран. DoH узнаём по type=https + port=443 + path=/dns-query (ровно то,
+     * что пишет setCustomDoh; иначе движок бы ушёл на system DNS), DoT — по type=tls + port=853.
+     * Флаг auto на выбор не влияет: движок использует его только для отображения DDR.
+     */
+    private fun dnsPreset(dns: EngineSettings.DnsConfig): DnsPreset? {
+        if (!dns.isCustom || dns.dnssec) return null
+        if (dns.type == EngineSettings.DNS_TYPE_HTTPS &&
+            dns.port == EngineSettings.DNS_DOH_PORT &&
+            dns.path == EngineSettings.DNS_DOH_PATH
+        ) {
+            return when (dns.server) {
+                EngineSettings.DNS_DOH_CLOUDFLARE -> DnsPreset.CLOUDFLARE_DOH
+                EngineSettings.DNS_DOH_GOOGLE -> DnsPreset.GOOGLE_DOH
+                EngineSettings.DNS_DOH_QUAD9 -> DnsPreset.QUAD9_DOH
+                else -> null
+            }
+        }
+        if (dns.type == EngineSettings.DNS_TYPE_TLS && dns.port == EngineSettings.DNS_DEFAULT_PORT) {
+            return when (dns.server) {
+                EngineSettings.DNS_CLOUDFLARE -> DnsPreset.CLOUDFLARE_DOT
+                EngineSettings.DNS_GOOGLE -> DnsPreset.GOOGLE_DOT
+                EngineSettings.DNS_QUAD9 -> DnsPreset.QUAD9_DOT
+                else -> null
+            }
+        }
+        return null
+    }
+
+    /** DoH-адрес для подсказки в шторке: cloudflare-dns.com:443/dns-query. */
+    private fun dohAddress(host: String): String =
+        formatHostPort(host, EngineSettings.DNS_DOH_PORT) + EngineSettings.DNS_DOH_PATH
+
+    /** Адрес для подписи: host:port, а для DoH ещё и path (cloudflare-dns.com:443/dns-query). */
+    private fun formatDnsAddress(dns: EngineSettings.DnsConfig): String {
+        val hostPort = formatHostPort(dns.server, dns.port)
+        return if (dns.type == EngineSettings.DNS_TYPE_HTTPS && dns.path.isNotEmpty()) hostPort + dns.path else hostPort
+    }
+
+    /** IPv6 в адресе сервера — в скобках, иначе host:port неоднозначен. */
+    private fun formatHostPort(host: String, port: Int): String =
+        if (host.contains(':')) "[$host]:$port" else "$host:$port"
+
+    /** Подпись строки «Secure DNS»: «Выкл» для system, имя пресета либо «Свой сервер: host:port[/path]». */
+    private fun dnsSubtitle(): String {
+        val dns = EngineSettings.dnsSettings(this)
+        if (!dns.isCustom) return getString(R.string.settings_secure_dns_off)
+        return when (dnsPreset(dns)) {
+            DnsPreset.CLOUDFLARE_DOH -> getString(R.string.settings_secure_dns_cloudflare_doh)
+            DnsPreset.GOOGLE_DOH -> getString(R.string.settings_secure_dns_google_doh)
+            DnsPreset.QUAD9_DOH -> getString(R.string.settings_secure_dns_quad9_doh)
+            DnsPreset.CLOUDFLARE_DOT -> getString(R.string.settings_secure_dns_cloudflare)
+            DnsPreset.GOOGLE_DOT -> getString(R.string.settings_secure_dns_google)
+            DnsPreset.QUAD9_DOT -> getString(R.string.settings_secure_dns_quad9)
+            null -> getString(R.string.settings_secure_dns_custom_sub, formatDnsAddress(dns))
+        }
+    }
+
+    private fun showSecureDnsSheet() {
+        val dns = EngineSettings.dnsSettings(this)
+        val preset = if (dns.isCustom) dnsPreset(dns) else null
+        val custom = dns.isCustom && preset == null
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_secure_dns),
+            listOf(
+                LucentDialogs.Item(getString(R.string.settings_secure_dns_off), iconRes = R.drawable.ic_block, checked = !dns.isCustom),
+                LucentDialogs.Item(
+                    getString(R.string.settings_secure_dns_cloudflare_doh),
+                    subtitle = dohAddress(EngineSettings.DNS_DOH_CLOUDFLARE),
+                    iconRes = R.drawable.ic_dns_cloudflare,
+                    checked = preset == DnsPreset.CLOUDFLARE_DOH,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_secure_dns_google_doh),
+                    subtitle = dohAddress(EngineSettings.DNS_DOH_GOOGLE),
+                    iconRes = R.drawable.ic_dns_google,
+                    checked = preset == DnsPreset.GOOGLE_DOH,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_secure_dns_quad9_doh),
+                    subtitle = dohAddress(EngineSettings.DNS_DOH_QUAD9),
+                    iconRes = R.drawable.ic_dns_quad9,
+                    checked = preset == DnsPreset.QUAD9_DOH,
+                ),
+                LucentDialogs.Item(getString(R.string.settings_secure_dns_cloudflare_dot), iconRes = R.drawable.ic_dns_cloudflare, checked = preset == DnsPreset.CLOUDFLARE_DOT),
+                LucentDialogs.Item(getString(R.string.settings_secure_dns_google_dot), iconRes = R.drawable.ic_dns_google, checked = preset == DnsPreset.GOOGLE_DOT),
+                LucentDialogs.Item(getString(R.string.settings_secure_dns_quad9_dot), iconRes = R.drawable.ic_dns_quad9, checked = preset == DnsPreset.QUAD9_DOT),
+                LucentDialogs.Item(
+                    getString(R.string.settings_secure_dns_custom),
+                    subtitle = if (custom) formatDnsAddress(dns) else null,
+                    iconRes = R.drawable.ic_dns,
+                    checked = custom,
+                ),
+            ),
+        ) { index ->
+            when (index) {
+                0 -> {
+                    EngineSettings.setSystemDns(this)
+                    showDnsRestartPrompt()
+                }
+                1 -> {
+                    EngineSettings.setCustomDoh(this, EngineSettings.DNS_DOH_CLOUDFLARE)
+                    showDnsRestartPrompt()
+                }
+                2 -> {
+                    EngineSettings.setCustomDoh(this, EngineSettings.DNS_DOH_GOOGLE)
+                    showDnsRestartPrompt()
+                }
+                3 -> {
+                    EngineSettings.setCustomDoh(this, EngineSettings.DNS_DOH_QUAD9)
+                    showDnsRestartPrompt()
+                }
+                4 -> {
+                    EngineSettings.setCustomDns(this, EngineSettings.DNS_CLOUDFLARE)
+                    showDnsRestartPrompt()
+                }
+                5 -> {
+                    EngineSettings.setCustomDns(this, EngineSettings.DNS_GOOGLE)
+                    showDnsRestartPrompt()
+                }
+                6 -> {
+                    EngineSettings.setCustomDns(this, EngineSettings.DNS_QUAD9)
+                    showDnsRestartPrompt()
+                }
+                7 -> promptCustomDnsServer()
+            }
+        }
+    }
+
+    private fun promptCustomDnsServer() {
+        val current = EngineSettings.dnsSettings(this)
+        // «Свой сервер» — это DoT (host:port, порт по умолчанию 853). Если сейчас выбран DoH,
+        // не подставляем его https-адрес как DoT: иначе Cloudflare по умолчанию уехал бы на :443.
+        val initial = if (current.isCustom && current.type != EngineSettings.DNS_TYPE_HTTPS) {
+            formatHostPort(current.server, current.port)
+        } else {
+            formatHostPort(EngineSettings.DNS_CLOUDFLARE, EngineSettings.DNS_DEFAULT_PORT)
+        }
+        LucentDialogs.prompt(
+            this,
+            getString(R.string.settings_secure_dns_custom_title),
+            getString(R.string.settings_secure_dns_custom_message),
+            initial,
+        ) { value ->
+            if (value == null) {
+                rebuild()
+                return@prompt
+            }
+            val parsed = parseDnsServer(value)
+            if (parsed == null) {
+                android.widget.Toast.makeText(this, getString(R.string.settings_secure_dns_custom_invalid), android.widget.Toast.LENGTH_LONG).show()
+                promptCustomDnsServer()
+                return@prompt
+            }
+            EngineSettings.setCustomDns(this, parsed.first, parsed.second)
+            showDnsRestartPrompt()
+        }
+    }
+
+    /**
+     * Разбирает ввод «host», «host:port», «[ipv6]:port», «ipv6». Без порта — 853 (DNS over TLS).
+     * Возвращает null, если строка не похожа на адрес DNS-сервера.
+     */
+    private fun parseDnsServer(raw: String): Pair<String, Int>? {
+        val text = raw.trim()
+        if (text.isEmpty()) return null
+        var host = text
+        var port = EngineSettings.DNS_DEFAULT_PORT
+        if (text.startsWith("[")) {
+            val close = text.indexOf(']')
+            if (close <= 1) return null
+            host = text.substring(1, close)
+            val rest = text.substring(close + 1)
+            if (rest.isNotEmpty()) {
+                if (!rest.startsWith(":")) return null
+                port = rest.substring(1).toIntOrNull() ?: return null
+            }
+        } else {
+            val first = text.indexOf(':')
+            if (first > 0 && first == text.lastIndexOf(':')) {
+                host = text.substring(0, first)
+                port = text.substring(first + 1).toIntOrNull() ?: return null
+            }
+        }
+        if (host.isEmpty() || host.length > 253 || port !in 1..65535) return null
+        // Только буквы/цифры/точка/дефис/подчёркивание/двоеточие (IPv6): без схемы, пути и пробелов.
+        if (!host.all { it.isLetterOrDigit() || it == '.' || it == '-' || it == '_' || it == ':' }) return null
+        return host to port
+    }
+
+    /**
+     * После записи DNS-настройки: «Применится после перезапуска браузера» + «Перезапустить сейчас» / «Позже».
+     * summary — что именно выбрано (для строки-пояснения); null — не показывать.
+     */
+    private fun showDnsRestartPrompt(summary: String? = dnsSubtitle()) {
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_dns_restart_title),
+            listOf(
+                LucentDialogs.Item(getString(R.string.settings_dns_restart_message), subtitle = summary, iconRes = R.drawable.ic_info),
+                LucentDialogs.Item(getString(R.string.settings_dns_restart_now), iconRes = R.drawable.ic_refresh, accent = true),
+                LucentDialogs.Item(getString(R.string.settings_dns_restart_later), iconRes = R.drawable.ic_timer),
+            ),
+            onDismiss = { rebuild() },
+        ) { index ->
+            when (index) {
+                // Сессия уже сохранена в LadybirdActivity.onPause, пока открыт экран настроек.
+                1 -> LadybirdActivity.restartCurrentProcess(this)
+                else -> rebuild()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // 0.3.1: «Загрузки» — потоки на загрузку (SharedPreferences + живой Settings движка)
+    // ------------------------------------------------------------------
+
+    private fun downloadThreadsLabel(value: Int): String = when (value) {
+        BrowserPrefs.DOWNLOAD_THREADS_AUTO -> getString(R.string.settings_download_threads_auto)
+        else -> getString(R.string.settings_download_threads_n, value)
+    }
+
+    private fun downloadThreadsSubtitle(): String =
+        getString(R.string.settings_download_threads_sub, downloadThreadsLabel(BrowserPrefs.downloadThreads(this)))
+
+    private fun showDownloadThreadsSheet() {
+        val current = BrowserPrefs.downloadThreads(this)
+        val options = listOf(
+            1 to R.string.settings_download_threads_n,
+            2 to R.string.settings_download_threads_n,
+            4 to R.string.settings_download_threads_n,
+            BrowserPrefs.DOWNLOAD_THREADS_AUTO to R.string.settings_download_threads_auto,
+        )
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_download_threads),
+            options.map { (value, labelRes) ->
+                val label = if (value == BrowserPrefs.DOWNLOAD_THREADS_AUTO) getString(labelRes) else getString(labelRes, value)
+                LucentDialogs.Item(label, iconRes = R.drawable.ic_speed, checked = value == current)
+            },
+            body = getString(R.string.settings_download_threads_hint),
+        ) { index ->
+            val chosen = options.getOrNull(index)?.first ?: return@sheet
+            BrowserPrefs.setDownloadThreads(this, chosen)
+            // Применяем сразу к живому Settings движка (в памяти), без перезапуска: действует на новые
+            // загрузки, уже идущие сохраняют своё число соединений.
+            DownloadsRepo.applyEngineSettings(this)
+            rebuild()
+        }
+    }
+
+    private fun confirmClearVisits() {
+        LucentDialogs.confirm(
+            this,
+            getString(R.string.settings_clear_history_confirm),
+            getString(R.string.settings_clear_history_message),
+            getString(R.string.settings_clear),
+        ) {
+            visitStore.clear()
+            java.io.File(filesDir, "favicons").deleteRecursively()
+            rebuild()
+        }
+    }
+
+    /**
+     * 168: шторка «Обратная связь». LucentDialogs.sheet сам закрывает диалог перед вызовом onPick
+     * (picked = true, поэтому onDismiss не срабатывает), а openUrl() запускает LadybirdActivity
+     * с ACTION_VIEW и вызывает finish() — настройки и шторка закрываются, «Назад» возвращает в браузер.
+     */
+    private fun showFeedbackSheet() {
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_feedback),
+            listOf(
+                LucentDialogs.Item(getString(R.string.settings_feedback_bug), iconRes = R.drawable.ic_bug),
+                LucentDialogs.Item(getString(R.string.settings_feedback_discussions), iconRes = R.drawable.ic_forum),
+                LucentDialogs.Item(getString(R.string.settings_feedback_vk), iconRes = R.drawable.ic_vk),
+                LucentDialogs.Item(getString(R.string.settings_feedback_site), iconRes = R.drawable.ic_globe),
+            ),
+        ) { index ->
+            when (index) {
+                0 -> openUrl(FEEDBACK_ISSUES_URL)
+                1 -> openUrl(FEEDBACK_DISCUSSIONS_URL)
+                2 -> openUrl(FEEDBACK_VK_URL)
+                3 -> openUrl(FEEDBACK_SITE_URL)
+            }
+        }
+    }
+
+    private fun openUrl(url: String) {
+        startActivity(
+            Intent(this, LadybirdActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .setData(Uri.parse(url))
+        )
+        finish()
+    }
+
+    private fun checkForUpdates() {
+        android.widget.Toast.makeText(this, getString(R.string.update_checking), android.widget.Toast.LENGTH_SHORT).show()
+        Thread({
+            val result = UpdateChecker.check(applicationContext, force = true)
+            runOnUiThread {
+                val update = result.update
+                if (update == null) {
+                    val message = result.error ?: getString(R.string.update_no_updates, UpdateChecker.currentVersionName(this))
+                    android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                LucentDialogs.changelogSheet(
+                    this,
+                    title = getString(R.string.update_available_title, update.versionName),
+                    subtitle = getString(R.string.update_you_have, UpdateChecker.currentVersionName(this)),
+                    lines = update.changelog,
+                    primary = getString(R.string.update_download_install),
+                    later = getString(R.string.update_later),
+                    onPrimary = { UpdateInstaller.downloadAndInstall(this, update) },
+                )
+            }
+        }, "update-check").start()
+    }
+
+    private fun versionName(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (error: Exception) {
+        "?"
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
