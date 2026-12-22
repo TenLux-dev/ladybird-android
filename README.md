@@ -689,3 +689,7 @@ with the Ladybird Browser Initiative; not an official Ladybird release. The Lime
 globe-and-orbit icon, the Android shell, the UI, the skins and the site are TenLux originals
 (© 2026 TenLux). See [NOTICE](NOTICE): Portions © 2026 TenLux. Ladybird engine © 2018-present the
 Ladybird developers, BSD-2-Clause.
+
+## Support the project
+
+Limes is free and open source. If it is useful to you, you can support its development via Lava: [Support the project (English)](https://tenlux.tech/limes/support/en/) · [Поддержать проект (русский)](https://tenlux.tech/limes/support/).
