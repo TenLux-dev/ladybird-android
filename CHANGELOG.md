@@ -4,6 +4,40 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.4.7 — 2026-12-24
+
+Русская версия: [docs/release-notes-0.4.7-ru.md](docs/release-notes-0.4.7-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Limes 0.4.7 — a focused performance-and-fix release on top of Limes 0.4.6: faster Array operations (bulk `splice`, packed `includes`/`lastIndexOf`/`unshift`), a GC with an adaptive ceiling for heavy pages, a touch fix so swipes no longer open links, and a WAM probe heuristic. Everything from 0.4.6 and 0.4.5 is included.
+
+- **Array: `splice` — bulk move.** The tail shift in the packed fast path is now one `core::ptr::copy` with the tail cleared; p1 Sieve: 19.7 → 1.3–1.7 s (10–15×), the whole microbench: 20.6 → 2.0–2.3 s. Before the fix: ~1.8 billion element-by-element moves per iteration.
+- **Local Array test.** GPUScore-compatible scenario: Tecno 70.3 → 8.16 s (×8.6); Moto 50–82 → 10.79 s; Array page start 19.9 → 2.47 s (r16) and 3.16 s (r17, Moto), 1.0 s (Tecno). The full 0.4.7 Overall was not re-measured.
+- **`includes` and `lastIndexOf`.** Packed fast paths (SameValueZero / IsStrictlyEqual): `includes` 162.6 → 24.9 ms (Moto) / 23.0 (Tecno), `lastIndexOf` 189.7 → 15.6 / 14.4; p4 430 → 122 / 111 ms (Chrome 159 reference — 47). `find`/`findIndex` 58–64 ms are untouched.
+- **`unshift`.** One `ptr::copy` to the right plus copying the arguments in: 126.5 → 0.6 ms; p5 141 → 7.7 / 7.0 ms (Chrome reference — 3); `shift` 0.6; `splice-end` 0.4; `splice(mid,0,…)` 5.3–5.8 ms is left as is.
+- **Array semantics.** New `r17-array` — 67/67 on Moto and Tecno (includes/lastIndexOf: SameValueZero/NaN/−0/fromIndex/holes/sparse; unshift: many args, holey/sparse, frozen/preventExtensions/non-writable length → TypeError, subclass, 3000+100); `splice` — 55/55; `ta-semantics` 57/57, `ta-nursery-sem` 46/46, `ta-lazybuf-sem` 66/66, `webgl-texbuf` 17/17.
+- **`_timingsEl` is a page bug.** `TypeError: … appendChild on null "_timingsEl"` in GPUScore reproduces in Chrome 159 on the Moto with the same stack; the real test runs in an iframe. The engine fixed nothing there — and it does not affect the result.
+- **GC for heavy pages.** In `LibGC/Heap.cpp` the ceiling is now `max(fixed_max, 2 × live_cell_bytes)`: on pages with 68–105 MB live the GC no longer fires every 16 MB; for a small heap (x500) behaviour is unchanged.
+- **GC numbers.** Moto GPUScore, 130 s: threshold 204 MB, 99 collections / 3.79 s = 2.9% of the time with 1752 MB allocated. Google scroll: 12 collections / 971 ms → 7 / 572 ms (threshold 40–43 MB). The price: PSS on heavy pages can be higher by ~100–150 MB; one pause is still 100–160 ms.
+- **x500 and the soak.** Moto 103.4 / 105.0; Tecno 110.3 / 107.2. 5-minute soak, Moto: median 102.8, mean 101.9, p5 94.9, min 2.0 (a short pause), max 111.2, n=296; GC 4.1% (2379 collections, 12.45 s / 300 s), 0 lazybuf materialisations, 0 crashes. The 10-minute soak was not run.
+- **Swipe regression (P0) is fixed.** Slop is measured from `ACTION_DOWN`; UP beyond slop is a `touchcancel`, not a `touchend`; a short fast swipe flushes wheel/fling; a tap during inertia does not click; pinch UP → `touchcancel`; a single tap works.
+- **The Tecno quirk.** A 60 ms flick arrives as DOWN + UP with no MOVE at all; follow-up `8fcbd16d8be` checks UP relative to slop from the down point. Slow 4000/1500, normal 300, flick 60/120 + tap: click=0, scroll grows; single tap: click=1.
+- **Google.** Tecno: a series of swipes did not leave the page; a tap on a result opened `club.dns-shop.ru` (confirmed by the WAM probe). Moto: swipes did not leave the page; a tap opened an EtchDroid card (URL not checked). On 0.4.6 a slow 4000 ms swipe gave click=1 (link=13). FATAL/ANR — 0.
+- **WAM heuristic.** If “none” arrives more than 800 ms after the probe started (busy main thread), no retries are scheduled; fast pages keep both retries; the auto-probe after a URL change moved 900 → 1500 ms; ok/none/error logic and the PWA manifest are unchanged.
+- **WAM numbers.** GPUScore Moto: `probe-timeout` 0 (was 1–2), 9 probes over 130 s versus 18 over 150 s; Tecno: 0, 8 probes. `tenlux.tech/limes` — none with retries 0/1/2; `en.wikipedia.org` — ok, manifest “Wikipedia”.
+- **Checks.** r17-array 67/67, splice 55/55, ta-semantics 57/57, ta-nursery-sem 46/46, ta-lazybuf-sem 66/66, webgl-texbuf 17/17 (Moto and Tecno); x500; 5-minute soak; swipe matrix on Moto and Tecno; 0 crashes/FATAL/ANR/WebContent deaths.
+- **What is not in 0.4.7.** Bitwise (7.8–11.6 s) and Built-in (38–59 s) are not accelerated: JIT call IC/inlining and `try/catch` support are 0.4.8+; `find`/`findIndex` 58–64 ms; no WebGPU (Skipped); the 0.4.7 Overall was not re-measured; Test262 not run; pinch not tested on a device; no 10-minute soak.
+- **0.4.6 and 0.4.5 are included.** Full-resolution WebGL, JIT, GC tuning, nursery-lite and lazy `.buffer` are preserved; the functional limitations of 0.4.5 remain (Ozon antibot, no Widevine/DRM, signed Mozilla XPI only, translation requires GMS, TenVault read-only).
+- **Unofficial build.** Limes 0.4.7 is an unofficial build based on the Ladybird engine (BSD-2-Clause); not affiliated with the Ladybird Browser Initiative and not an official Ladybird release.
+
+- Known limitations: “×8” is the local Array test on the Tecno (70.3 → 8.16 s; Moto 50–82 → 10.79 s); the full 0.4.7 GPUScore Overall was not re-measured and the full site was not run. We are still slower than the Chrome 159 reference on p4/p5/Array, bitwise (7.8–11.6 vs 0.87 s) and built-in (38–59 vs 17.8 s); bitwise/built-in are not in 0.4.7 (JIT call IC/inlining and `try/catch` are 0.4.8+); `find`/`findIndex` 58–64 ms; `_timingsEl` is a GPUScore page bug (reproduces in Chrome 159); pinch was not tested on a device; PSS may be higher by ~100–150 MB on heavy pages (estimate); a long Tecno generic run with adaptive GC was not measured separately; 10-minute soak not run (5-minute only); no WebGPU (Skipped); Test262/host tests not run. 0.4.5/0.4.6 limitations still apply: Ozon antibot placeholder, no Widevine/DRM, signed Mozilla XPI only, translation requires GMS, PWA without push/background sync/WebAPK, TenVault read-only after confirmation.
+- APK: `limes-0.4.7-arm64.apk` — 93,014,585 bytes (88.7 MiB), versionCode 37, versionName 0.4.7, SHA-256 `c0617ebdf6e4a1606b553276cf440e4db5676de2e9db129c5436892a0b98aeea`; izzy `limes-0.4.7-izzy-arm64.apk` — 93,014,125 bytes (88.7 MiB), versionCode 1033, versionName 0.4.7-izzy, SHA-256 `889b2b666eeacc47f3d8248a63f99c6aa1132f948c444f0e2ad8527a60f050b6`; same TenLux certificate; installs over 0.4.6 with data kept; 45 native `.so`; `assets/ladybird-assets.zip` present in both.
+- Updater manifests `https://tenlux.tech/limes/latest.json` and `https://tenlux.tech/ladybird/latest.json` point to 0.4.7 (versionCode 37).
+- Built from `release/0.4.7` @ `83a5f8ecfa8e01b040567675bd5217b6275c07f1` (on top of 0.4.6); signed standard and izzy builds: standard `BUILD SUCCESSFUL` 4m 55s, izzy 1m 09s.
+- Public benchmarks: [Limes Bench](https://tenlux.tech/limes/lab/) — public tests and measurements.
+- Public patch series: `patches/` in this repository still covers 0.4.5 (46 patches); the 0.4.6 and 0.4.7 patch series are not yet published here.
+
 ## 0.4.6 — 2026-12-24
 
 Русская версия: [docs/release-notes-0.4.6-ru.md](docs/release-notes-0.4.6-ru.md).

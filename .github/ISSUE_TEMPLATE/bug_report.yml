@@ -30,7 +30,7 @@ body:
     attributes:
       label: Ladybird version
       description: "Settings → About browser → Version (versionName). You can get versionCode with `adb shell dumpsys package tech.tenlux.ladybird | grep -E 'versionName|versionCode'`."
-      placeholder: "Limes 0.4.6 (versionCode 36) — formerly Ladybird for Android 0.3.5 (versionCode 29)"
+      placeholder: "Limes 0.4.7 (versionCode 37) — formerly Ladybird for Android 0.3.5 (versionCode 29)"
     validations:
       required: true
   - type: dropdown
