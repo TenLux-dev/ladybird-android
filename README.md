@@ -1,3 +1,5 @@
+![Limes — Android browser on the Ladybird engine](docs/images/limes-social-1280x640.png)
+
 # Limes (formerly Ladybird for Android)
 
 **Limes** (TenLux Limes) is an independent browser from [TenLux](https://tenlux.tech), built on the
