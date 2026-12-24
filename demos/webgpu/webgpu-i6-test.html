@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGPU I6 — device.lost/destroy, error scopes for wgpu errors, mappedAtCreation, writeBuffer offsets, blend/cull/topology/loadOp (plain page, no flags)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0b0d14; color: #e8eaf0; font-family: sans-serif; }
+  body { padding: 22px 20px 420px 20px; }
+  .badge { display: inline-block; font-size: 18px; color: #0b0d14; background: #ffd60a; padding: 4px 12px; border-radius: 999px; margin-bottom: 12px; font-weight: bold; }
+  h1 { font-size: 32px; line-height: 1.15; margin: 0 0 10px 0; color: #ffffff; }
+  h1 .accent { color: #ffd60a; }
+  .lead { font-size: 20px; line-height: 1.35; color: #b9bfd0; margin: 0 0 16px 0; }
+  #gpu-wrap { width: 300px; height: 300px; margin: 0 auto 18px auto; border-radius: 18px; overflow: hidden; background: #06080e; box-shadow: 0 0 0 2px #2a3350, 0 14px 32px rgba(0,0,0,0.55); }
+  canvas { display: block; width: 300px; height: 300px; }
+  #out { font-family: monospace; font-size: 15px; line-height: 1.38; white-space: pre-wrap; word-break: break-word; background: #101728; border: 1px solid #26304d; border-radius: 12px; padding: 12px 14px; margin: 0 0 14px 0; color: #d8f5c9; }
+  .card { background: #141a2b; border: 1px solid #26304d; border-radius: 18px; padding: 15px 18px; margin: 0 0 12px 0; }
+  .card h2 { margin: 0 0 6px 0; font-size: 22px; color: #ffffff; }
+  .card p { margin: 0; font-size: 18px; line-height: 1.4; color: #aab2c6; }
+  code { color: #ffd60a; }
+</style>
+</head>
+<body>
+  <span class="badge">Limes 0.5 · WebGPU I6</span>
+  <h1>device.<span class="accent">lost</span> &amp; destroy · error scopes · mappedAtCreation · blend/cull</h1>
+  <p class="lead">Plain <code>&lt;canvas&gt;</code>, no flags. After the layer is up: wgpu validation errors (destroyed buffer, out-of-range writeBuffer/copy, wrong bind group, out-of-range draw, oversized texture) are captured by <code>pushErrorScope('validation')</code>/<code>popErrorScope()</code> → <code>GPUError</code>; <code>mappedAtCreation</code> + <code>getMappedRange</code> → <code>unmap</code> feeds a vertex buffer; <code>writeBuffer</code> dataOffset/size; <code>triangle-strip</code> + alpha <code>blend</code> + <code>cullMode:'back'</code>; second pass with <code>loadOp:'load'</code>; <code>device.lost</code> resolves <code>{reason:'destroyed'}</code> on <code>device.destroy()</code>, which frees VM resources.</p>
+  <canvas id="gpu-canvas" width="750" height="750"></canvas>
+  <pre id="out">starting…</pre>
+  <div class="card"><h2>1 · Error scopes for non-WGSL errors</h2><p>Destroyed buffer → <code>writeBuffer</code>; out-of-range <code>writeBuffer</code> (60+32 &gt; 64); bind group type mismatch; vertex range beyond buffer; <code>copyBufferToBuffer</code> beyond the buffer; <code>createTexture</code> 10000×10 → each returns a <code>GPUError</code> with the wgpu message; clean scope → <code>null</code>; the device keeps rendering after all of them.</p></div>
+  <div class="card"><h2>2 · mappedAtCreation + writeBuffer offsets</h2><p>Vertex buffer created with <code>{mappedAtCreation:true}</code>, filled through <code>new Float32Array(getMappedRange())</code>, <code>unmap()</code> uploads it (drawn for the cull test and read back with <code>copyBufferToBuffer</code>/<code>mapAsync</code>). <code>queue.writeBuffer(buf, 16, data, 1, 2)</code> writes 2 elements of data at dataOffset 1 to buffer offset 16 — verified by readback.</p></div>
+  <div class="card"><h2>3 · Pipeline / pass features</h2><p>Left half: <code>triangle-strip</code> quad with alpha <code>blend</code> (src-alpha / one-minus-src-alpha) over a red clear. Right/top: <code>cullMode:'back'</code>, <code>frontFace:'ccw'</code> — only one winding stays visible. The triangle pass uses <code>loadOp:'load'</code> on the same canvas view; a throwaway pass used <code>storeOp:'discard'</code>.</p></div>
+  <div class="card"><h2>4 · device.lost / destroy</h2><p><code>device.lost</code> stays pending; <code>device.destroy()</code> frees the VM's buffers/textures/pipelines/shaders and resolves <code>lost</code> with <code>{reason:'destroyed', message}</code>; a later <code>writeBuffer</code> on a destroyed buffer is reported through a validation scope. <code>getContext('webgpu')</code> twice returns the same context; <code>unconfigure()</code> makes <code>getCurrentTexture()</code> throw, reconfigure works.</p></div>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  out.textContent = '';
+  const log = (s) => { out.textContent += s + '\n'; try { console.log('[I6] ' + s); } catch (_) {} };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const U = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 };
+    function mat4mul(a, b) { const r = new Array(16); for (let c = 0; c < 4; c++) for (let row = 0; row < 4; row++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + row] * b[c * 4 + k]; r[c * 4 + row] = s; } return r; }
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter.requestDevice();
+    const canvas = document.getElementById('gpu-canvas');
+    const ctx = canvas.getContext('webgpu');
+    const same = canvas.getContext('webgpu') === ctx;
+    ctx.configure({ device: device, format: 'rgba8unorm', alphaMode: 'opaque' });
+    ctx.configure({ device: device, format: 'rgba8unorm', alphaMode: 'opaque' });
+    log('device+ctx ok; getContext twice same object: ' + same + '; configure twice ok');
+
+    function makeShader(code) { return device.createShaderModule({ code }); }
+    const shGradient = makeShader([
+      '@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {',
+      '  var p = array<vec2<f32>, 3>(vec2<f32>(-0.8, -0.7), vec2<f32>(0.8, -0.7), vec2<f32>(0.0, 0.8));',
+      '  return vec4<f32>(p[i], 0.0, 1.0);',
+      '}',
+      '@fragment fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {',
+      '  return vec4<f32>(0.35 + 0.4 * pos.x / 750.0, 0.75, 0.95 - 0.4 * pos.y / 750.0, 1.0);',
+      '}',
+    ].join('\n'));
+    const P0 = device.createRenderPipeline({
+      vertex: { module: shGradient, entryPoint: 'vs_main' },
+      fragment: { module: shGradient, entryPoint: 'fs_main', targets: [{ format: 'rgba8unorm' }] },
+      primitive: { topology: 'triangle-list' },
+    });
+
+    // ---- initial gradient triangle while the layer starts ----
+    let phase = 'intro';
+    let frames = 0;
+    function drawIntro() {
+      const view = ctx.getCurrentTexture().createView();
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: view, clearValue: { r: 0.03, g: 0.04, b: 0.09, a: 1.0 }, loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(P0);
+      pass.draw(3);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+    }
+    let loopHandle = null;
+    function loop(now) {
+      try {
+        if (phase === 'intro') drawIntro();
+        else if (phase === 'visual') drawVisual(now);
+      } catch (e) {
+        log('LOOP EXCEPTION: ' + (e && e.message ? e.message : e));
+      }
+      frames++;
+      loopHandle = requestAnimationFrame(loop);
+    }
+    loopHandle = requestAnimationFrame(loop);
+    log('intro triangle started');
+
+    // Let the UI auto-detect the canvas and start the zero-copy layer, then stop the loop for the
+    // synchronous validation round trips (push/popErrorScope, readbacks) so they do not interleave.
+    await sleep(500);
+    phase = 'none';
+    await sleep(2000);
+
+    // =================== 1) error scopes ===================
+    async function scopeTest(label, filter, action) {
+      device.pushErrorScope(filter);
+      let thrown = null;
+      try { await action(); } catch (e) { thrown = e.name + ': ' + e.message; }
+      const err = await device.popErrorScope();
+      const msg = err ? (err.message || String(err)) : 'null';
+      log(label + ': ' + (err ? 'GPUError(' + (err.constructor ? err.constructor.name : 'err') + '): ' + msg : 'null') + (thrown ? ' | threw: ' + thrown : ''));
+      return { err, thrown };
+    }
+
+    // 1a) destroyed buffer -> writeBuffer (VM: buffer does not exist)
+    await scopeTest('scope[destroyed buffer writeBuffer]', 'validation', async () => {
+      const b = device.createBuffer({ size: 64, usage: U.COPY_DST | U.UNIFORM });
+      b.destroy();
+      device.queue.writeBuffer(b, 0, new Float32Array([1, 2, 3, 4]));
+    });
+
+    // 1b) out-of-range writeBuffer: offset 60 + 32 bytes > 64 -> wgpu validation error
+    await scopeTest('scope[writeBuffer out of range]', 'validation', async () => {
+      const b = device.createBuffer({ size: 64, usage: U.COPY_DST | U.UNIFORM });
+      device.queue.writeBuffer(b, 60, new Float32Array(8));
+    });
+
+    // 1c) bind group / layout type mismatch -> wgpu createBindGroup validation error
+    await scopeTest('scope[bind group mismatch]', 'validation', async () => {
+      const bglSampler = device.createBindGroupLayout({ entries: [{ binding: 0, visibility: 2, sampler: { type: 'filtering' } }] });
+      const b = device.createBuffer({ size: 16, usage: U.UNIFORM });
+      device.createBindGroup({ layout: bglSampler, entries: [{ binding: 0, buffer: b }] });
+    });
+
+    // 1d) copyBufferToBuffer beyond the buffers -> wgpu validation error
+    await scopeTest('scope[copyBufferToBuffer out of range]', 'validation', async () => {
+      const src = device.createBuffer({ size: 16, usage: U.COPY_SRC });
+      const dst = device.createBuffer({ size: 16, usage: U.COPY_DST });
+      const enc = device.createCommandEncoder();
+      enc.copyBufferToBuffer(src, 0, dst, 0, 100);
+      device.queue.submit([enc.finish()]);
+    });
+
+    // 1e) draw out of range (vertex buffer too small for draw(3)) -> wgpu validation error
+    const shSolid = makeShader([
+      '@vertex fn vs_main(@location(0) pos: vec2<f32>) -> @builtin(position) vec4<f32> {',
+      '  return vec4<f32>(pos, 0.0, 1.0);',
+      '}',
+      '@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 0.95, 0.2, 1.0); }',
+    ].join('\n'));
+    const P2 = device.createRenderPipeline({
+      vertex: { module: shSolid, entryPoint: 'vs_main', buffers: [{ arrayStride: 8, stepMode: 'vertex', attributes: [{ format: 'float32x2', offset: 0, shaderLocation: 0 }] }] },
+      fragment: { module: shSolid, entryPoint: 'fs_main', targets: [{ format: 'rgba8unorm' }] },
+      primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
+    });
+    await scopeTest('scope[draw out of range]', 'validation', async () => {
+      const tinyVb = device.createBuffer({ size: 8, usage: U.VERTEX | U.COPY_DST });
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(P2);
+      pass.setVertexBuffer(0, tinyVb);
+      pass.draw(3);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+    });
+
+    // 1f) oversized texture -> VM validation error (max 4096)
+    await scopeTest('scope[texture too large]', 'validation', async () => {
+      device.createTexture({ width: 10000, height: 10, format: 'rgba8unorm' });
+    });
+
+    // clean scope -> null; internal scope -> null
+    await scopeTest('scope[clean]', 'validation', async () => { device.createBuffer({ size: 16, usage: U.COPY_DST }); });
+    await scopeTest('scope[internal empty]', 'internal', async () => {});
+
+    // createBuffer(0) throws synchronously
+    try { device.createBuffer({ size: 0, usage: U.COPY_DST }); log('createBuffer(0): no throw (unexpected)'); } catch (e) { log('createBuffer(0) threw: ' + e.name + ': ' + e.message); }
+
+    // storeOp:'discard' pass + loadOp:'load' smoke (a throwaway pass, then clear it again)
+    try {
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.1, g: 0.8, b: 0.2, a: 1 }, loadOp: 'clear', storeOp: 'discard' }] });
+      pass.end();
+      device.queue.submit([enc.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      log('storeOp discard pass submitted + fence ok');
+    } catch (e) { log('storeOp discard EXCEPTION: ' + (e && e.message ? e.message : e)); }
+
+    // unconfigure + reconfigure + getContext
+    try {
+      ctx.unconfigure();
+      let s = 'ok';
+      try { ctx.getCurrentTexture(); } catch (e) { s = e.name + ': ' + e.message; }
+      log('after unconfigure getCurrentTexture -> ' + s);
+      ctx.configure({ device: device, format: 'rgba8unorm', alphaMode: 'opaque' });
+      const t = ctx.getCurrentTexture();
+      log('reconfigure after unconfigure ok: ' + Object.prototype.toString.call(t));
+    } catch (e) { log('unconfigure/reconfigure EXCEPTION: ' + (e && e.message ? e.message : e)); }
+
+    // =================== 2) mappedAtCreation vertex buffer + writeBuffer offsets ===================
+    // 6 vertices (2 triangles): top CCW (visible with cullMode back) + bottom opposite winding (culled).
+    const verts = new Float32Array([
+      -0.5, 0.2, 0.5, 0.2, 0.0, 0.8,
+      -0.8, -0.8, 0.0, -0.2, 0.8, -0.8,
+    ]);
+    const mappedVb = device.createBuffer({ size: verts.byteLength, usage: U.VERTEX | U.COPY_DST | U.COPY_SRC, mappedAtCreation: true });
+    {
+      const arr = new Float32Array(mappedVb.getMappedRange());
+      arr.set(verts);
+      const again = mappedVb.getMappedRange();
+      log('mappedAtCreation: mapped range bytes=' + arr.byteLength + ' same object on 2nd call=' + (again === mappedVb.getMappedRange()) + ' first=' + arr[0]);
+      mappedVb.unmap();
+    }
+    // readback of the mappedAtCreation buffer: proves unmap() uploaded the script's writes
+    async function readback(buf, size) {
+      const stage = device.createBuffer({ size: Math.max(4, size), usage: U.MAP_READ | U.COPY_DST });
+      const enc = device.createCommandEncoder();
+      enc.copyBufferToBuffer(buf, 0, stage, 0, size);
+      device.queue.submit([enc.finish()]);
+      await stage.mapAsync(1);
+      const bytes = new Uint8Array(stage.getMappedRange()).slice(0, size);
+      stage.unmap();
+      stage.destroy();
+      return bytes;
+    }
+    try {
+      const back = new Float32Array((await readback(mappedVb, verts.byteLength)).buffer);
+      let match = back.length === verts.length;
+      for (let i = 0; i < verts.length && match; i++) match = Math.abs(back[i] - verts[i]) < 1e-6;
+      log('mappedAtCreation readback: [' + Array.from(back).map(v => v.toFixed(2)).join(',') + '] MATCH=' + match);
+    } catch (e) { log('mappedAtCreation readback EXCEPTION: ' + (e && e.message ? e.message : e)); }
+
+    // writeBuffer with dataOffset / size
+    const wb = device.createBuffer({ size: 64, usage: U.COPY_SRC | U.COPY_DST });
+    device.queue.writeBuffer(wb, 0, new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]));
+    device.queue.writeBuffer(wb, 16, new Float32Array([100, 101, 102, 103, 104, 105]), 1, 2);   // -> floats 4,5 = 101,102
+    device.queue.writeBuffer(wb, 40, new Float32Array([7, 8, 9, 10]), 2);                        // -> floats 10,11 = 9,10
+    await device.queue.onSubmittedWorkDone();
+    try {
+      const bytes = await readback(wb, 64);
+      const back = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + 64));
+      const ok = back[0] === 1 && back[3] === 4 && Math.abs(back[4] - 101) < 1e-6 && Math.abs(back[5] - 102) < 1e-6 && Math.abs(back[10] - 9) < 1e-6 && Math.abs(back[11] - 10) < 1e-6;
+      log('writeBuffer offset/dataOffset/size readback: [' + Array.from(back).map(v => Math.round(v * 100) / 100).join(',') + '] MATCH=' + ok);
+    } catch (e) { log('writeBuffer readback EXCEPTION: ' + (e && e.message ? e.message : e)); }
+    try {
+      device.queue.writeBuffer(wb, 0, new Float32Array([9, 9]), 5, 1);
+      log('writeBuffer dataOffset beyond data: no throw (unexpected)');
+    } catch (e) { log('writeBuffer dataOffset beyond data threw: ' + e.name + ': ' + e.message); }
+
+    // =================== 3) visual: blend + triangle-strip + cull + loadOp:'load' ===================
+    const shBlend = makeShader([
+      'struct VOut { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };',
+      '@vertex fn vs_main(@location(0) pos: vec2<f32>, @location(1) color: vec4<f32>) -> VOut {',
+      '  var o: VOut; o.pos = vec4<f32>(pos, 0.0, 1.0); o.color = color; return o;',
+      '}',
+      '@fragment fn fs_main(in: VOut) -> @location(0) vec4<f32> { return in.color; }',
+    ].join('\n'));
+    const P1 = device.createRenderPipeline({
+      vertex: { module: shBlend, entryPoint: 'vs_main', buffers: [{ arrayStride: 24, stepMode: 'vertex', attributes: [
+        { format: 'float32x2', offset: 0, shaderLocation: 0 }, { format: 'float32x4', offset: 8, shaderLocation: 1 }] }] },
+      fragment: { module: shBlend, entryPoint: 'fs_main', targets: [{ format: 'rgba8unorm', blend: {
+        color: { operation: 'add', srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' },
+        alpha: { operation: 'add', srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }] },
+      primitive: { topology: 'triangle-strip', cullMode: 'none', frontFace: 'ccw' },
+    });
+    // triangle-strip quad on the left half of the canvas: green (top) -> blue (bottom), alpha 0.5.
+    const quad = new Float32Array([
+      -0.9, 0.9, 0.1, 0.9, 0.4, 0.5,   // top-left  green 50%
+      -0.1, 0.9, 0.1, 0.9, 0.4, 0.5,   // top-right green 50%
+      -0.9, -0.9, 0.2, 0.4, 1.0, 0.5,  // bottom-left blue 50%
+      -0.1, -0.9, 0.2, 0.4, 1.0, 0.5,  // bottom-right blue 50%
+    ]);
+    const quadVb = device.createBuffer({ size: quad.byteLength, usage: U.VERTEX | U.COPY_DST });
+    device.queue.writeBuffer(quadVb, 0, quad);
+    let visualFrames = 0;
+    function drawVisual() {
+      const view = ctx.getCurrentTexture().createView();
+      // pass 1: clear to dark red + blended triangle-strip quad (alpha 0.5)
+      let enc = device.createCommandEncoder();
+      let pass = enc.beginRenderPass({ colorAttachments: [{ view: view, clearValue: { r: 0.5, g: 0.1, b: 0.1, a: 1.0 }, loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(P1);
+      pass.setVertexBuffer(0, quadVb);
+      pass.draw(4);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+      // pass 2: loadOp:'load' (keep the red+quad), draw the cull test (mappedAtCreation vertex buffer, cullMode:'back')
+      enc = device.createCommandEncoder();
+      pass = enc.beginRenderPass({ colorAttachments: [{ view: view, clearValue: { r: 0, g: 0, b: 0, a: 1 }, loadOp: 'load', storeOp: 'store' }] });
+      pass.setPipeline(P2);
+      pass.setVertexBuffer(0, mappedVb);
+      pass.draw(6);
+      pass.end();
+      device.queue.submit([enc.finish()]);
+      visualFrames++;
+      if (visualFrames === 3) log('visual frames submitted (blend+strip pass, then loadOp:load+cull pass)');
+    }
+    phase = 'visual';
+    await sleep(3800);
+
+    // =================== 4) device.lost + destroy ===================
+    phase = 'none';
+    await sleep(200);
+    let lostInfo = null;
+    let lostCount = 0;
+    device.lost.then((info) => { lostInfo = info; lostCount++; });
+    await sleep(150);
+    log('device.lost pending before destroy: ' + (lostInfo === null) + ' (lost is ' + Object.prototype.toString.call(device.lost) + ')');
+    device.destroy();
+    await sleep(300);
+    log('device.lost after destroy: ' + (lostInfo ? JSON.stringify({ reason: lostInfo.reason, message: lostInfo.message }) : 'still pending'));
+    const again = await device.lost;
+    log('device.lost stable after destroy: ' + (lostInfo !== null && lostInfo.reason === 'destroyed' && again.reason === 'destroyed'));
+
+    // after destroy the VM resources are gone: writing to the destroyed vertex buffer reports an error
+    await scopeTest('scope[write to freed buffer after device.destroy]', 'validation', async () => {
+      device.queue.writeBuffer(quadVb, 0, new Float32Array(2));
+    });
+
+    log('DONE: I6 checks finished');
+  } catch (e) {
+    log('EXCEPTION: ' + (e && e.message ? e.message : e) + ' | ' + (e && e.stack ? e.stack : ''));
+  }
+})();
+</script>
+</body>
+</html>

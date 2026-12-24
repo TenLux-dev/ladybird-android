@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limes WebGPU — textured 3D cube on a plain page (no test attributes/flags)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0b0d14; color: #e8eaf0; font-family: sans-serif; }
+  body { padding: 22px 20px 420px 20px; }
+  .badge { display: inline-block; font-size: 18px; color: #0b0d14; background: #ffd60a; padding: 4px 12px; border-radius: 999px; margin-bottom: 12px; font-weight: bold; }
+  h1 { font-size: 33px; line-height: 1.15; margin: 0 0 10px 0; color: #ffffff; }
+  h1 .accent { color: #ffd60a; }
+  .lead { font-size: 20px; line-height: 1.35; color: #b9bfd0; margin: 0 0 18px 0; }
+  #gpu-wrap { width: 300px; height: 300px; margin: 0 auto 18px auto; border-radius: 18px; overflow: hidden;
+              background: #06080e; box-shadow: 0 0 0 2px #2a3350, 0 14px 32px rgba(0,0,0,0.55); }
+  canvas { display: block; width: 300px; height: 300px; }
+  #out { font-family: monospace; font-size: 16px; line-height: 1.42; white-space: pre-wrap; word-break: break-word; background: #101728; border: 1px solid #26304d; border-radius: 12px; padding: 12px 14px; margin: 0 0 14px 0; color: #d8f5c9; }
+  .card { background: #141a2b; border: 1px solid #26304d; border-radius: 18px; padding: 15px 18px; margin: 0 0 12px 0; }
+  .card h2 { margin: 0 0 6px 0; font-size: 22px; color: #ffffff; }
+  .card p { margin: 0; font-size: 18px; line-height: 1.4; color: #aab2c6; }
+  code { color: #ffd60a; }
+</style>
+</head>
+<body>
+  <span class="badge">Limes 0.5 · WebGPU (auto)</span>
+  <h1>Plain page, real <span class="accent">WebGPU canvas</span></h1>
+  <p class="lead">This page has no <code>data-webgpu</code> attribute and there are no layer flags: the canvas is an ordinary <code>&lt;canvas&gt;</code> whose script called <code>getContext(&quot;webgpu&quot;)</code>. The UI finds it automatically and puts the zero-copy layer exactly over its box, between the heading and the text below.</p>
+  <div id="gpu-wrap">
+    <canvas id="gpu-canvas" width="750" height="750"></canvas>
+  </div>
+  <pre id="out">starting…</pre>
+  <div class="card"><h2>1 · Texture + sampler bind group</h2><p><code>createTexture({width:16,height:16,format:'rgba8unorm'})</code> → <code>writeTexture</code>; <code>createSampler({magFilter:'linear',minFilter:'linear',addressModeU:'repeat',addressModeV:'repeat'})</code>; layout entries <code>buffer</code> (binding 0, VERTEX), <code>texture</code> (1, FRAGMENT), <code>sampler</code> (2, FRAGMENT); WGSL <code>@group(0) @binding(0) var&lt;uniform&gt;</code>, <code>@binding(1) texture_2d&lt;f32&gt;</code>, <code>@binding(2) sampler</code>, <code>textureSample</code>.</p></div>
+  <div class="card"><h2>2 · Readback round trip</h2><p><code>copyBufferToBuffer</code> of the uniform → <code>mapAsync(READ)</code> → <code>getMappedRange()</code> → <code>Float32Array</code> compared with the JS MVP; <code>copyTextureToBuffer</code> of the 16×16 texture → <code>mapAsync</code> → pixels compared with the uploaded checker (<code>unmap()</code>).</p></div>
+  <div class="card"><h2>3 · Errors + resize</h2><p><code>getCompilationInfo()</code>, <code>pushErrorScope('validation')</code>/<code>popErrorScope()</code>, <code>onSubmittedWorkDone()</code>; at t≈7 s the canvas becomes 1050×650 CSS 420×260 → texture + depth recreated, layer rect follows.</p></div>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  out.textContent = '';
+  const log = (s) => { out.textContent += s + '\n'; try { console.log('[I5LOG] ' + s); } catch (_) {} };
+  try {
+    function mat4mul(a, b) { const r = new Array(16); for (let c = 0; c < 4; c++) for (let row = 0; row < 4; row++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + row] * b[c * 4 + k]; r[c * 4 + row] = s; } return r; }
+    function perspective(fovy, aspect, near, far) { const f = 1 / Math.tan(fovy / 2); return [f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, far / (near - far), -1, 0, 0, (far * near) / (near - far), 0]; }
+    function rotY(a) { const c = Math.cos(a), s = Math.sin(a); return [c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]; }
+    function rotX(a) { const c = Math.cos(a), s = Math.sin(a); return [1, 0, 0, 0, 0, c, s, 0, 0, -s, c, 0, 0, 0, 0, 1]; }
+    function rotZ(a) { const c = Math.cos(a), s = Math.sin(a); return [c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]; }
+    function translate(x, y, z) { return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]; }
+
+    // ---- cube geometry: 24 vertices = pos(3) + uv(2) + tint(3), stride 32; 36 uint16 indices ----
+    const faces = [
+      { o: [-1, -1, 1], du: [2, 0, 0], dv: [0, 2, 0], tint: [1.0, 0.42, 0.42] },      // +Z
+      { o: [1, -1, -1], du: [-2, 0, 0], dv: [0, 2, 0], tint: [0.42, 0.62, 1.0] },    // -Z
+      { o: [1, -1, 1], du: [0, 0, -2], dv: [0, 2, 0], tint: [0.42, 0.95, 0.52] },    // +X
+      { o: [-1, -1, -1], du: [0, 0, 2], dv: [0, 2, 0], tint: [1.0, 0.9, 0.42] },     // -X
+      { o: [-1, 1, 1], du: [2, 0, 0], dv: [0, 0, -2], tint: [0.78, 0.55, 1.0] },    // +Y
+      { o: [-1, -1, -1], du: [2, 0, 0], dv: [0, 0, 2], tint: [0.42, 0.95, 0.95] },   // -Y
+    ];
+    const V = [];
+    const I = [];
+    faces.forEach((f, fi) => {
+      const corners = [[0, 0], [1, 0], [1, 1], [0, 1]];
+      corners.forEach(([a, b]) => {
+        const p = [f.o[0] + a * f.du[0] + b * f.dv[0], f.o[1] + a * f.du[1] + b * f.dv[1], f.o[2] + a * f.du[2] + b * f.dv[2]];
+        V.push(p[0], p[1], p[2], a, b, f.tint[0], f.tint[1], f.tint[2]);
+      });
+      const base = fi * 4;
+      I.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    });
+    const vertexData = new Float32Array(V);
+    const indexData = new Uint16Array(I);
+
+    // ---- 16x16 RGBA checker: magenta border, yellow / dark-blue 4px blocks ----
+    const TW = 16, TH = 16;
+    const texBytes = new Uint8Array(TW * TH * 4);
+    const colorA = [255, 214, 10, 255];   // yellow
+    const colorB = [20, 30, 60, 255];     // dark blue
+    const colorM = [255, 60, 200, 255];   // magenta border
+    for (let y = 0; y < TH; y++) for (let x = 0; x < TW; x++) {
+      const border = x === 0 || y === 0 || x === TW - 1 || y === TH - 1;
+      const c = border ? colorM : ((((x >> 2) + (y >> 2)) & 1) ? colorB : colorA);
+      const i = (y * TW + x) * 4;
+      texBytes[i] = c[0]; texBytes[i + 1] = c[1]; texBytes[i + 2] = c[2]; texBytes[i + 3] = c[3];
+    }
+
+    const GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64, STORAGE: 128 };
+    const GPUShaderStage = { VERTEX: 1, FRAGMENT: 2, COMPUTE: 4 };
+    const GPUMapMode = { READ: 1, WRITE: 2 };
+
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter.requestDevice();
+    const canvas = document.getElementById('gpu-canvas');
+    const ctx = canvas.getContext('webgpu');
+    ctx.configure({ device: device, format: 'rgba8unorm', alphaMode: 'opaque' });
+
+    const vertexBuffer = device.createBuffer({ size: vertexData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(vertexBuffer, 0, vertexData);
+    const indexBuffer = device.createBuffer({ size: indexData.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(indexBuffer, 0, indexData);
+    const uniformBuffer = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    log('buffers: vertex=' + vertexData.byteLength + 'B index=' + indexData.byteLength + 'B uniform=64B');
+
+    const texture = device.createTexture({ width: TW, height: TH, format: 'rgba8unorm' });
+    device.queue.writeTexture(texture, TW, TH, texBytes);
+    const textureView = texture.createView();
+    const sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+    log('texture ' + texture.width + 'x' + texture.height + ' rgba8unorm uploaded (' + texBytes.length + 'B) view=' + Object.prototype.toString.call(textureView) + ' sampler=' + Object.prototype.toString.call(sampler));
+
+    const bgl = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+      { binding: 2, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+    ] });
+    const bindGroup = device.createBindGroup({ layout: bgl, entries: [
+      { binding: 0, buffer: uniformBuffer },
+      { binding: 1, textureView: textureView },
+      { binding: 2, sampler: sampler },
+    ] });
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+    log('bindGroupLayout (buffer+texture+sampler) / bindGroup / pipelineLayout created');
+
+    const shader = device.createShaderModule({ code: [
+      'struct Uniforms { mvp: mat4x4<f32> };',
+      '@group(0) @binding(0) var<uniform> u: Uniforms;',
+      '@group(0) @binding(1) var t: texture_2d<f32>;',
+      '@group(0) @binding(2) var s: sampler;',
+      'struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) tint: vec3<f32> };',
+      '@vertex fn vs_main(@location(0) position: vec3<f32>, @location(1) uv: vec2<f32>, @location(2) tint: vec3<f32>) -> VOut {',
+      '  var o: VOut; o.pos = u.mvp * vec4<f32>(position, 1.0); o.uv = uv; o.tint = tint; return o;',
+      '}',
+      '@fragment fn fs_main(in: VOut) -> @location(0) vec4<f32> {',
+      '  let c = textureSample(t, s, in.uv); return vec4<f32>(c.rgb * in.tint, 1.0);',
+      '}',
+    ].join('\n') });
+    const pipeline = device.createRenderPipeline({
+      layout: pipelineLayout,
+      vertex: { module: shader, entryPoint: 'vs_main', buffers: [{ arrayStride: 32, stepMode: 'vertex', attributes: [
+        { format: 'float32x3', offset: 0, shaderLocation: 0 },
+        { format: 'float32x2', offset: 12, shaderLocation: 1 },
+        { format: 'float32x3', offset: 20, shaderLocation: 2 },
+      ] }] },
+      fragment: { module: shader, entryPoint: 'fs_main', targets: [{ format: 'rgba8unorm' }] },
+      primitive: { topology: 'triangle-list' },
+      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+    });
+    let depthTexture = device.createTexture({ width: canvas.width, height: canvas.height, format: 'depth24plus' });
+    let depthView = depthTexture.createView();
+    log('pipeline=' + Object.prototype.toString.call(pipeline) + ' depth=' + depthTexture.width + 'x' + depthTexture.height);
+
+    // ---- error scope / compilation info / onSubmittedWorkDone ----
+    try {
+      await device.queue.onSubmittedWorkDone();
+      device.pushErrorScope('validation');
+      const cinfo = await shader.getCompilationInfo();
+      const cerr = await device.popErrorScope();
+      log('onSubmittedWorkDone resolved; getCompilationInfo messages=' + cinfo.messages.length + ' (array=' + Array.isArray(cinfo.messages) + '); popErrorScope=' + cerr);
+    } catch (e) {
+      log('errors-api EXCEPTION: ' + (e && e.message ? e.message : e) + ' | ' + (e && e.stack ? e.stack : ''));
+    }
+
+    // ---- readback round trip (after the cube has rendered a few frames) ----
+    let readbackDone = false;
+    async function runReadback(mvp) {
+      try {
+        const uStage = device.createBuffer({ size: 64, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const tStage = device.createBuffer({ size: 256 * TH, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+        const enc = device.createCommandEncoder();
+        enc.copyBufferToBuffer(uniformBuffer, 0, uStage, 0, 64);
+        enc.copyTextureToBuffer(texture, tStage, 0, TW, TH);
+        device.queue.submit([enc.finish()]);
+
+        await uStage.mapAsync(GPUMapMode.READ);
+        const uArr = new Float32Array(uStage.getMappedRange());
+        let maxDiff = 0;
+        for (let i = 0; i < 16; i++) maxDiff = Math.max(maxDiff, Math.abs(uArr[i] - mvp[i]));
+        const uOk = maxDiff < 1e-5;
+        log('READBACK uniform: [' + Array.from(uArr).slice(0, 4).map(v => v.toFixed(4)).join(', ') + ', …] maxDiff=' + maxDiff.toExponential(2) + ' MATCH=' + uOk);
+        uStage.unmap();
+
+        await tStage.mapAsync(GPUMapMode.READ);
+        const bytes = new Uint8Array(tStage.getMappedRange());
+        const px = (x, y) => Array.from(bytes.slice(y * 256 + x * 4, y * 256 + x * 4 + 4)).join(',');
+        const p00 = px(0, 0), p55 = px(5, 5), p106 = px(10, 6);
+        const tOk = p00 === colorM.join(',') && p55 === colorA.join(',') && p106 === colorB.join(',');
+        log('READBACK texture: px(0,0)=[' + p00 + '] px(5,5)=[' + p55 + '] px(10,6)=[' + p106 + '] MATCH=' + tOk);
+        tStage.unmap();
+        readbackDone = true;
+      } catch (e) {
+        log('READBACK EXCEPTION: ' + (e && e.message ? e.message : e) + ' | ' + (e && e.stack ? e.stack : ''));
+      }
+    }
+
+    // ---- animation loop: textured rotating cube; resize at t≈7s ----
+    const start = performance.now();
+    let frames = 0, lastLog = start, resized = false, readbackStarted = false;
+    function draw(now) {
+      const t = (now - start) * 0.001;
+      if (!resized && t >= 7.0) {
+        resized = true;
+        const wrap = document.getElementById('gpu-wrap');
+        wrap.style.width = '420px'; wrap.style.height = '260px';
+        canvas.style.width = '420px'; canvas.style.height = '260px';
+        canvas.width = 1050; canvas.height = 650;
+        depthTexture = device.createTexture({ width: 1050, height: 650, format: 'depth24plus' });
+        depthView = depthTexture.createView();
+        log('RESIZE: canvas -> 1050x650 (CSS 420x260), depth texture recreated');
+      }
+      const aspect = canvas.width / canvas.height;
+      const yaw = t * 1.05, pitch = 0.55 + t * 0.52, roll = 0.18 * Math.sin(t * 0.7);
+      const model = mat4mul(rotY(yaw), mat4mul(rotX(pitch), rotZ(roll)));
+      const mvp = mat4mul(perspective(2 * Math.atan(0.5), aspect, 0.1, 100), mat4mul(translate(0, 0, -4.2), model));
+      device.queue.writeBuffer(uniformBuffer, 0, new Float32Array(mvp));
+
+      const cview = ctx.getCurrentTexture().createView();
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: cview, clearValue: { r: 0.03, g: 0.04, b: 0.09, a: 1.0 }, loadOp: 'clear', storeOp: 'store' }],
+        depthStencilAttachment: { view: depthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+      });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, bindGroup);
+      pass.setVertexBuffer(0, vertexBuffer);
+      pass.setIndexBuffer(indexBuffer, 'uint16');
+      pass.drawIndexed(36);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      frames++;
+      if (frames === 3) log('first textured cube frames submitted: ' + canvas.width + 'x' + canvas.height + ' drawIndexed(36)');
+      if (frames === 480 && !readbackStarted) { readbackStarted = true; runReadback(mvp); }
+      if (frames % 30 === 0) {
+        const dt = (now - lastLog) / 1000; lastLog = now;
+        if (frames % 120 === 0) log('rAF: ' + frames + ' frames, last 30 in ' + dt.toFixed(2) + ' s (' + (30 / dt).toFixed(1) + ' fps)' + (readbackDone ? ' readback=done' : ''));
+      }
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+    log('DONE: textured cube + sampler + readback test started');
+  } catch (e) {
+    log('EXCEPTION: ' + (e && e.stack ? e.stack : e));
+  }
+})();
+</script>
+</body>
+</html>
+

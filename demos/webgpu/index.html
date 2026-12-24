@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limes WebGPU demo — 3D-куб, два канваса, фичи I6 | TenLux</title>
+<meta name="description" content="Живые WebGPU-демо для Limes 0.5.0 на Android: текстурный 3D-куб в zero-copy слое, два канваса, readback, WGSL-ошибки, device.lost. Открой в Limes 0.5.0 — без флагов.">
+<meta property="og:title" content="Limes WebGPU demo — потрогать WebGPU в Android-браузере">
+<meta property="og:description" content="Текстурный 3D-куб, два канваса и I6-фичи в zero-copy WebGPU-слое Limes 0.5.0.">
+<meta property="og:image" content="https://tenlux.tech/limes/demos/webgpu/poster-cube.png">
+<meta property="og:type" content="website">
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0b0d14; color: #e8eaf0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  body { padding: 22px 18px 46px; }
+  main { max-width: 760px; margin: 0 auto; }
+  .badge { display: inline-block; font-size: 15px; color: #0b0d14; background: #ffd60a; padding: 4px 12px; border-radius: 999px; margin-bottom: 12px; font-weight: 700; }
+  h1 { font-size: 33px; line-height: 1.12; margin: 0 0 10px; color: #fff; letter-spacing: -0.02em; }
+  h1 .accent { color: #ffd60a; }
+  .lead { font-size: 19px; line-height: 1.4; color: #b9bfd0; margin: 0 0 16px; }
+  .hero { border-radius: 18px; overflow: hidden; margin: 0 0 18px; background: #06080e; box-shadow: 0 0 0 2px #2a3350, 0 14px 32px rgba(0,0,0,.55); }
+  .hero img { display: block; width: 100%; height: auto; }
+  .grid { display: grid; gap: 12px; margin: 0 0 18px; }
+  a.card { display: block; text-decoration: none; color: inherit; background: #141a2b; border: 1px solid #26304d; border-radius: 18px; padding: 16px 18px; }
+  a.card:hover, a.card:focus-visible { border-color: #ffd60a; outline: none; }
+  .card h2 { margin: 0 0 5px; font-size: 22px; color: #fff; }
+  .card p { margin: 0; font-size: 17px; line-height: 1.4; color: #aab2c6; }
+  .card .go { color: #ffd60a; font-weight: 700; }
+  .note { background: #101728; border: 1px solid #26304d; border-radius: 16px; padding: 14px 16px; margin: 0 0 14px; font-size: 16px; line-height: 1.45; color: #b9bfd0; }
+  .note strong { color: #fff; }
+  .small { font-size: 14px; line-height: 1.45; color: #8b93a8; }
+  code { color: #ffd60a; }
+  a { color: #ffd60a; }
+  ul { margin: 8px 0 0; padding-left: 20px; }
+  li { margin: 3px 0; }
+  footer { margin-top: 22px; font-size: 13px; color: #7c8498; line-height: 1.45; }
+</style>
+</head>
+<body>
+<main>
+  <span class="badge">Limes 0.5.0 · WebGPU demo</span>
+  <h1>WebGPU в Limes — <span class="accent">потрогать руками</span></h1>
+  <p class="lead">Живые страницы для проверки WebGPU-слоя Limes на Android. Открой эту страницу в <strong>Limes 0.5.0</strong> — слой включается сам, без флагов и настроек.</p>
+
+  <div class="hero"><img src="poster-cube.png" alt="Текстурный 3D-куб в WebGPU-канвасе Limes 0.5.0 (Moto G60s)"></div>
+
+  <div class="grid">
+    <a class="card" href="webgpu-i5-test.html">
+      <h2>1 · Текстурный 3D-куб <span class="go">→</span></h2>
+      <p>Обычный <code>&lt;canvas&gt;</code> с <code>getContext("webgpu")</code>: vertex/index buffers, MVP-uniform, bind group (uniform + texture + sampler), depth24plus, readback <code>mapAsync</code>, resize. Без <code>data-webgpu</code> и флагов.</p>
+    </a>
+    <a class="card" href="webgpu-i5-two-test.html">
+      <h2>2 · Два канваса — две текстуры <span class="go">→</span></h2>
+      <p>Два соседних plain-канваса, каждый со своим контекстом, depth-текстурой, 16×16 RGBA-текстурой и кубом; один union-слой 1350×750.</p>
+    </a>
+    <a class="card" href="webgpu-i6-test.html">
+      <h2>3 · Фичи I6: ошибки и lifecycle <span class="go">→</span></h2>
+      <p><code>device.lost</code> + <code>destroy()</code>, error scopes для wgpu-валидации, <code>mappedAtCreation</code>, <code>writeBuffer(offset,size)</code>, <code>loadOp/storeOp</code>, blend/cull/triangle-strip.</p>
+    </a>
+  </div>
+
+  <div class="note">
+    <strong>Что нужно:</strong> Limes 0.5.0 (arm64, Android 11+), экран 120 Гц для максимального fps. Демо используют WebGPU-подмножество Limes (I1–I6), а не полный спек: один union-слой до 8 канвасов, <code>rgba8unorm</code>, без MSAA/resolve/compute/storage, <code>device.lost</code> только на <code>destroy()</code>. В Chrome/Firefox эти страницы, скорее всего, не заработают — это проверка именно Limes.
+  </div>
+
+  <div class="note">
+    <strong>Ещё страницы:</strong>
+    <ul>
+      <li><a href="webgpu-idl-test.html">I1 — navigator.gpu → adapter → device → queue</a></li>
+      <li><a href="webgpu-i2-test.html">I2 — треугольник из JS</a></li>
+      <li><a href="webgpu-i3-test.html">I3 — куб из буферов и uniform</a></li>
+      <li><a href="webgpu-i4-test.html">I4 — текстурный куб + readback + resize</a></li>
+      <li><a href="webgpu-i5-errors-test.html">I5 — WGSL-диагностики и error scopes</a></li>
+    </ul>
+  </div>
+
+  <p class="small">Исходники страниц — в репозитории <a href="https://github.com/TenLux-dev/ladybird-android/tree/main/demos/webgpu">TenLux-dev/ladybird-android → demos/webgpu</a>. Релиз: <a href="https://tenlux.tech/limes/release-0.5.0/">tenlux.tech/limes/release-0.5.0</a> · <a href="https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.5.0">GitHub v0.5.0</a>. Нашли баг — issue в репозитории.</p>
+  <footer>Limes — неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative. Демо проверены на Moto G60s (Mali-G76 MC4); WebGPU-слой работает в zero-copy режиме через Skia/wgpu внутри :Compositor.</footer>
+</main>
+</body>
+</html>
