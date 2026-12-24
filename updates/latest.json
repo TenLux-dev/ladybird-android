@@ -2,22 +2,31 @@
   "version": "0.5.0",
   "versionCode": 40,
   "izzyVersionCode": 1036,
-  "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/limes-0.5.0-arm64.apk",
+  "url": "https://tenlux.tech/limes/download/limes-0.5.0-arm64.apk",
   "sha256": "9ecfabe808e659312b6b2c77cefeacb55bfdfd658d03fe109c5fbbca12fe1222",
   "size": 95182993,
   "apk": {
-    "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/limes-0.5.0-arm64.apk",
+    "url": "https://tenlux.tech/limes/download/limes-0.5.0-arm64.apk",
+    "mirrors": [
+      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/limes-0.5.0-arm64.apk"
+    ],
     "size": 95182993,
     "sha256": "9ecfabe808e659312b6b2c77cefeacb55bfdfd658d03fe109c5fbbca12fe1222"
   },
   "izzy": {
-    "url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/limes-0.5.0-izzy-arm64.apk",
+    "url": "https://tenlux.tech/limes/download/limes-0.5.0-izzy-arm64.apk",
+    "mirrors": [
+      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/limes-0.5.0-izzy-arm64.apk"
+    ],
     "size": 95182521,
     "sha256": "c40964e6ccec85a59147c2c3e671345c978def00d07576148556c48c565f3305"
   },
+  "mirrors": [
+    "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/limes-0.5.0-arm64.apk"
+  ],
   "notes": "Limes 0.5.0: первый релиз с WebGPU zero-copy — 3D-куб 105,9–119,2 fps (rAF 120), текстуры, readback MATCH, два канваса ~103–119 fps, авто-режим без флагов. 3D/текстуры/readback, error scopes, device.lost/destroy; внутри все ускорения 0.4.9 и 5 cherry-pick'ов upstream 2026.52. Честно: упрощённый WebGPU-слой, не полный спек; только Moto; цели 0.4.9 sort1 ≤ 2,8 с и getComputedStyle ≤ 35–40 мс не взяты. APK 0.5.0 (versionCode 40) и 0.5.0-izzy (1036). Неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.",
-  "notes_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/public-notes-ru.md",
-  "changelog_url": "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.0/changelog.json",
+  "notes_url": "https://tenlux.tech/limes/public-notes-ru.md",
+  "changelog_url": "https://tenlux.tech/limes/changelog.json",
   "release_page": "https://tenlux.tech/limes/release-0.5.0/",
   "release_page_en": "https://tenlux.tech/limes/release-0.5.0/en/",
   "changelog": {
