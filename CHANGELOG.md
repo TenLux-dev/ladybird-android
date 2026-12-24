@@ -4,6 +4,40 @@ All notable changes to the Android port. The engine itself lives upstream.
 
 ## Unreleased
 
+## 0.4.9 — 2026-12-24
+
+Русская версия: [docs/release-notes-0.4.9-ru.md](docs/release-notes-0.4.9-ru.md).
+
+*Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
+
+Limes 0.4.9 — a performance-and-fixes release on top of Limes 0.4.8: **no new features**, only faster existing paths and fixes; the WebGPU layer moved to the next release. On the Moto G60s (signed 0.4.9, JIT): style-bench 717–815 → 402–490 ms (−35…−44%), getComputedStyle 126.7 → ~46–49 ms (−63%; remove 6000: 701.5 → 35.1 ms), Object.freeze/seal 1668 → 100 ms (−94%), Array.sort sort2 2273 → 971–1071 ms and reverse 415 → 11 ms, new RegExp(re) 112–128 → 32–38 ms (−70%), DOM-bench 313–330 → 260–273 ms; x500 102–105 fps; 0 crashes. Everything from 0.4.8, 0.4.7, 0.4.6 and 0.4.5 is included.
+
+- **Style-bench: 717–815 → 401.8–490.1 ms (−35…−44%)** on the Moto (signed 0.4.9; 4 runs 490.1 / 422.2 / 472.2 / 401.8; median 447). A repeated CSSOM set of the same value is skipped before parsing and prepare/update: a memo of the last set in `DeclarationBlock` (property + text + `!important` + block revision).
+- **getComputedStyle: 126.7 → ~46–49 ms.** The O(n²) invalidation after remove is gone: `live_from` no longer walks the departed chain for every removed node; a `departed_live_map` memo per transaction (1 file, +40). Signed phase 46.8–55.6, best 46.9; ≤35–40 target not met (~26–27 ms update + ~17 ms reads).
+- **remove without the quadratic cost.** style update after remove 3000: 98.2 → 17.9 ms; 6000: 701.5 → 35.1 ms; min2 afterRemove 290.5 → 26.2 ms; first getComputedStyle 106.3 → 26–27.5 ms; `r27-remove` 37/37.
+- **sort2: 2273 → 971–1071 ms (−53…−57%); reverse: 415 → 11 ms.** SortComparator (a direct comparator call with precomputed callee/executable/StackFrameInfo) + natural-run adaptive merge sort (MIN_RUN=32, binary insertion) + packed reverse; stability preserved; `r22-sort` 63/63.
+- **sort1: 4096 → 3521–3878 ms (−5…−15%).** sort1 still does the same 41.6M comparisons; the cost per comparison is 100 → 85–91 ns; the ≤2.8 s target is not met; sort2 ≤1.6 s is met.
+- **Built-in Objects: 30.8–33.0 → 24.4–28.2 s.** A wide range (device state); no Chrome comparison was made in this round, and we do not claim "caught up with Chrome".
+- **RegExp: re.create 112–128 → 32–38 ms (−70%).** 4 upstream cherry-picks: a shared compiled-regex cache for `new RegExp(pattern, flags)`, direct `lastIndex` slots, replace matches at the first match, replacement-function arguments built in place; `r29-regexp` 59/59.
+- **RegExp: exec/replace are within noise.** re.exec 889–1012 → 882–887 ms (−3…−10%), re.replace 1611–1800 → 1512–1589 ms (−4…−13%), regexp block 2.60–2.94 → 2.43–2.50 s; the ≤1.5–1.8 s target is not met — only the compile cache gave a clear win.
+- **Object.freeze/seal: 1668 → 100 ms (−94%).** One shape + one descriptor-array copy instead of a configure-transition chain per property (`Shape::create_integrity_level_shape`): freezeOnly 836 → 58, sealOnly 832 → 42; `r30-freeze` 60/60.
+- **obj.fields and obj.json got faster too:** 977 → 733 (−25%) and 837 → 654 (−22%) — fewer intermediate shape allocations and less GC pressure.
+- **classList no-write:** a no-op `add` of an existing token is −40…−50% (8.2–10.6 → 5.2 µs/op), multi-token calls −10…−27%; `toggle` and normal add/remove are unchanged.
+- **Events: the callback lives in the listener.** Upstream `2441b9c739` "Store Web IDL callbacks directly on event listeners": `IDLEventListener` is gone, fewer allocations per listener; −0…−10%, noise.
+- **dom-bench: 313–330 → 260–273 ms** (two runs 260.3 / 273.0; third 307.0; median 273); the ≤280 target is met by the median; Q5a alone is not a ≥10–15% win, but there are no regressions.
+- **Tests on signed 0.4.9:** r33-style 51/51, r32-dom 48/48, r23-cssom 52/52, r30-freeze 60/60, r29-regexp 59/59, r22-sort 63/63, r27-remove 37/37; on RC — r19-array 133/133, splice 55/55, TA 57/46/66/17; x500 102.2/105.1; `WEBGL-FENCE` with no timeouts/fallbacks; 0 FATAL/SIGSEGV/ANR.
+- **Test262 — GO.** Full tc39/test262 (54,111) on the host LibJS build: 53,530 PASSED / 579 FAILED / 2 SKIPPED / 0 TIMEOUT; identical with JIT; 0 new failures/timeouts/crashes; 0 per-file differences vs baseline/upstream and between JIT/non-JIT; the 579 are the same set of unsupported features.
+- **What is not in.** The WebGPU layer is moved (owner's decision; branches untouched); Q4 callbacks/`find`/`findIndex`/`map`/`filter` are parked (runtime specialisation was 2–3× slower than the JS builtins; the builtin-intrinsics wave is needed); A1/IDL are not in; F1-fast numeric was not enabled.
+- **Limitations.** 0.4.9 is speed and fixes only, with no new features or interface changes. style-bench fluctuates 402–490 on one build; Moto only, the Tecno was not touched; the izzy APK was not launched on a device (apksigner/aapt2); PSS and a long soak were not measured; the Test262 GO is for candidate df72247a448, Q5b/Q5a (LibWeb) were tested on the device. Functional limitations of 0.4.5–0.4.8 remain.
+- **Unofficial build.** Limes 0.4.9 is an unofficial build based on the Ladybird engine (BSD-2-Clause); not affiliated with the Ladybird Browser Initiative; not an official Ladybird release.
+
+- Known limitations: Moto only (signed 0.4.9, JIT); the Tecno was not touched and the izzy APK was not run on a device. style-bench fluctuates 402–490 ms on one build (signed runs 490.1 / 422.2 / 472.2 / 401.8, median 447; baseline 0.4.8 717–815) — quote ranges. getComputedStyle ~46–49 ms (target ≤ 35–40 not reached); sort1 3521–3878 ms (target ≤ 2.8 s not reached); sort2 971–1071 ms, reverse 11 ms; Built-in Objects 24.4–28.2 s vs 30.8–33.0 (wide spread, no Chrome comparison in this round, no parity claim); re.create 32–38 ms, exec/replace within noise, regexp block 2.43–2.50 s (target ≤ 1.5–1.8 s not reached); DOM-bench 260–273 ms (third run 307). Test262: GO on the candidate `perf/dom2-049 @ df72247a448` (not the final commit): 53,530 PASSED / 579 FAILED / 2 SKIPPED / 0 TIMEOUT out of 54,111, identical with and without JIT, 0 new failures; host x86_64 LibJS, not Android; the 579 failures are unsupported features, not regressions; Q5b/Q5a are LibWeb and are checked on the device (r33-style 51/51, r32-dom 48/48, r23-cssom 52/52). PSS was not measured; no long soak this round. Not in 0.4.9: the WebGPU layer (moved to the next release), Q4 callbacks/find/findIndex/map/filter (parked), A1/IDL (moved), F1-fast numeric; no new features. 0.4.5–0.4.8 limitations still apply: Ozon antibot placeholder, no Widevine/DRM, signed Mozilla XPI only, translation requires GMS, PWA without push/background sync/WebAPK, TenVault read-only after confirmation.
+- APK: `limes-0.4.9-arm64.apk` — 93,054,821 bytes (88.7 MiB), versionCode 39, versionName 0.4.9, SHA-256 `fb484b4cc4aa8d1e5a00633eab17ed414eef59618c1570bf62b78ce0612357f9`; izzy `limes-0.4.9-izzy-arm64.apk` — 93,054,357 bytes (88.7 MiB), versionCode 1035, versionName 0.4.9-izzy, SHA-256 `ed5e915986ba4ff4165da60dede0c1f65b1d42d3a43d151a2ccb2866ed7806a8`; same TenLux certificate; installs over 0.4.8 with data kept; 45 native `.so`; `assets/ladybird-assets.zip` present in both.
+- Updater manifests `https://tenlux.tech/limes/latest.json` and `https://tenlux.tech/ladybird/latest.json` point to 0.4.9 (versionCode 39).
+- Built from `release/0.4.9` @ `9b9dd6044eea979edf4cfedaf07c36fa6f2b30e4` (on top of 0.4.8); signed standard and izzy builds: standard `BUILD SUCCESSFUL` 6m 37s, izzy 1m 11s.
+- Public benchmarks: [Limes Bench](https://tenlux.tech/limes/lab/) — public tests and measurements (WebGL, TypedArray, Array and more).
+- Public patch series: `patches/` in this repository still covers 0.4.5 (46 patches); the 0.4.6, 0.4.7, 0.4.8 and 0.4.9 patch series are not yet published here.
+
 ## 0.4.8 — 2026-12-24
 
 Русская версия: [docs/release-notes-0.4.8-ru.md](docs/release-notes-0.4.8-ru.md).
