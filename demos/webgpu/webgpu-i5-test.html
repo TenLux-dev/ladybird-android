@@ -23,6 +23,9 @@
 </style>
 </head>
 <body>
+<div id="limes-demo-banner" style="display:none;margin:0 0 14px;padding:12px 16px;border:1px solid #ffd60a;border-radius:12px;background:#1a1a12;color:#e8eaf0;font-size:15px;line-height:1.45;font-family:system-ui,sans-serif"><b>Это WebGPU-демо Limes 0.5.0.</b> В Chrome/Firefox канвас останется пустым прямоугольником — это ожидаемо: страница использует WebGPU-слой Limes. <a href="webgpu-050-cube.webp" style="color:#ffd60a">Анимированное превью куба</a> · <a href="webgpu-050-two.webp" style="color:#ffd60a">два канваса</a> · <a href="index.html" style="color:#ffd60a">лендинг</a><br>Откройте в Limes 0.5.0 (Android) — слой включится сам.</div>
+<script>(function(){try{if(/Limes\//.test(navigator.userAgent))return;var b=document.getElementById('limes-demo-banner');if(b)b.style.display='block';}catch(e){}})();</script>
+
   <span class="badge">Limes 0.5 · WebGPU (auto)</span>
   <h1>Plain page, real <span class="accent">WebGPU canvas</span></h1>
   <p class="lead">This page has no <code>data-webgpu</code> attribute and there are no layer flags: the canvas is an ordinary <code>&lt;canvas&gt;</code> whose script called <code>getContext(&quot;webgpu&quot;)</code>. The UI finds it automatically and puts the zero-copy layer exactly over its box, between the heading and the text below.</p>
