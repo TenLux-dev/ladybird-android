@@ -1,0 +1,20 @@
+// https://gpuweb.github.io/gpuweb/#gpusupportedlimits-interface (A3 prod subset: factual limits)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUSupportedLimits {
+    readonly attribute unsigned long maxTextureDimension2D;
+    readonly attribute unsigned long maxComputeWorkgroupSizeX;
+    readonly attribute unsigned long maxComputeInvocationsPerWorkgroup;
+    readonly attribute unsigned long maxComputeWorkgroupsPerDimension;
+    readonly attribute unsigned long long maxStorageBufferBindingSize;
+    readonly attribute unsigned long long maxBufferSize;
+    readonly attribute unsigned long maxColorAttachments;
+    // Non-standard A3-prod accessors (documented in q4-team/A3-COMPUTE-PROD.md):
+    // capsKnown = false while the compositor VM has not answered yet (WebGPU defaults are returned);
+    // msaaSampleCounts = MSAA sample counts supported by the adapter for rgba8unorm / depth24plus,
+    // e.g. "rgba8unorm:[1,4];depth24plus:[1,4]" (from wgpu adapter texture format features).
+    readonly attribute boolean capsKnown;
+    readonly attribute DOMString msaaSampleCounts;
+    // non-standard: the compute limits this GPUDevice was actually created with (adapter caps vs device limits)
+    readonly attribute unsigned long deviceMaxComputeInvocationsPerWorkgroup;
+    readonly attribute unsigned long deviceMaxComputeWorkgroupSizeX;
+};

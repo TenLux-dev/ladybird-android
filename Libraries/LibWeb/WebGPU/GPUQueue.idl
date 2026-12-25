@@ -1,0 +1,10 @@
+// https://gpuweb.github.io/gpuweb/#gpuqueue-interface (I4: writeBuffer, writeTexture, submit, onSubmittedWorkDone)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUQueue {
+    readonly attribute DOMString label;
+    undefined writeBuffer(GPUBuffer buffer, unsigned long long bufferOffset, BufferSource data, optional unsigned long long dataOffset = 0, optional unsigned long long size);
+    // I4 subset: tightly packed RGBA8 rows of width x height texels (instead of GPUTexImageData)
+    undefined writeTexture(GPUTexture texture, unsigned long width, unsigned long height, BufferSource data);
+    undefined submit(sequence<GPUCommandBuffer> commandBuffers);
+    [CreatesPromise] Promise<undefined> onSubmittedWorkDone();
+};

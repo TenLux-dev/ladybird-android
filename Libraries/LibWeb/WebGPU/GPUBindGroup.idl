@@ -1,0 +1,21 @@
+// https://gpuweb.github.io/gpuweb/#gpubbindgroup-interface (I4: buffer, texture view and sampler entries)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUBindGroup {
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubindgroupentry
+// I4 subset: exactly one of buffer / textureView / sampler is set (instead of the spec's `resource` union).
+dictionary GPUBindGroupEntry {
+    required unsigned long binding;
+    unsigned long long offset = 0;
+    unsigned long long size;
+    GPUBuffer buffer;
+    GPUTextureView textureView;
+    GPUSampler sampler;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubindgroupdescriptor
+dictionary GPUBindGroupDescriptor {
+    required GPUBindGroupLayout layout;
+    required sequence<GPUBindGroupEntry> entries;
+};

@@ -1,0 +1,275 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    tools:context=".LadybirdActivity">
+
+    <!-- Контент занимает весь экран: панель навигации лежит поверх, чтобы при сворачивании
+         страница была видна под ней, а не чёрная полоса. -->
+    <FrameLayout
+        android:id="@+id/web_view_container"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="?attr/lucent_bg" />
+
+    <!-- Нижняя панель в токенах Lucent: одну руку видно, до адресной строки легко дотянуться -->
+    <LinearLayout
+        android:id="@+id/bottom_bar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="?attr/lucent_surface"
+        android:orientation="vertical">
+
+        <tech.tenlux.ladybird.ProgressLine
+            android:id="@+id/progress_bar"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:alpha="0" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="?attr/lucent_line" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp">
+
+            <ImageButton
+                android:id="@+id/button_home"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_home"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_home"
+                android:tint="?attr/lucent_text" />
+
+            <ImageButton
+                android:id="@+id/button_reload"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_reload"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_reload"
+                android:tint="?attr/lucent_text" />
+
+            <LinearLayout
+                android:id="@+id/url_pill"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_weight="1"
+                android:layout_marginStart="2dp"
+                android:layout_marginEnd="2dp"
+                android:background="@drawable/url_pill_bg"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="11dp"
+                android:paddingEnd="8dp">
+
+                <!-- Индикатор: слева сертификат, справа разрешения сайта.
+                     Свёрнут в круг, на запрос разрешения вытягивается в пилюлю. -->
+                <LinearLayout
+                    android:id="@+id/indicator_capsule"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:background="@drawable/indicator_capsule_bg"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="4dp"
+                    android:paddingEnd="4dp">
+
+                    <ImageView
+                        android:id="@+id/security_icon"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:contentDescription="@string/security_title"
+                        android:src="@drawable/ic_globe"
+                        android:tint="?attr/lucent_dim" />
+
+                    <ImageView
+                        android:id="@+id/permission_icon"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:layout_marginStart="4dp"
+                        android:contentDescription="@string/menu_site_permissions"
+                        android:src="@drawable/ic_perm_location"
+                        android:tint="?attr/lucent_accent"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <EditText
+                    android:id="@+id/urlEditText"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:autofillHints="url"
+                    android:background="@null"
+                    android:hint="@string/url_edit_default"
+                    android:imeOptions="actionGo|actionSearch"
+                    android:inputType="textUri"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="4dp"
+                    android:singleLine="true"
+                    android:textColor="?attr/lucent_text"
+                    android:textColorHint="?attr/lucent_dim"
+                    android:textSize="14sp" />
+            </LinearLayout>
+
+            <!-- B1 (lb248): extension toolbar buttons (popup-capable actions); GONE while no such extension is loaded. -->
+            <ImageButton
+                android:id="@+id/button_extension_actions"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/extensions_actions_button"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_extension_action"
+                android:tint="?attr/lucent_text"
+                android:visibility="gone" />
+
+            <FrameLayout
+                android:id="@+id/button_tabs"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_tabs">
+
+                <ImageView
+                    android:id="@+id/tabs_icon"
+                    android:layout_width="24dp"
+                    android:layout_height="24dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_tabs"
+                    android:tint="?attr/lucent_text" />
+
+                <TextView
+                    android:id="@+id/tab_count"
+                    android:layout_width="17dp"
+                    android:layout_height="17dp"
+                    android:layout_gravity="top|end"
+                    android:layout_marginTop="3dp"
+                    android:layout_marginEnd="2dp"
+                    android:background="@drawable/tab_badge_bg"
+                    android:gravity="center"
+                    android:text="1"
+                    android:textColor="?attr/lucent_on_accent"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/button_menu"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="@string/action_menu"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_dots"
+                android:tint="?attr/lucent_text" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- v186: панель режима чтения. Видна только на reader-вкладке (TabState.readerActive);
+         лежит над нижней панелью (её высота 3+1+56dp), чтобы не перекрывать её. -->
+    <LinearLayout
+        android:id="@+id/reader_bar"
+        android:layout_width="match_parent"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom"
+        android:layout_marginBottom="60dp"
+        android:background="?attr/lucent_surface"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="4dp"
+        android:paddingEnd="4dp"
+        android:visibility="gone">
+
+        <ImageButton
+            android:id="@+id/reader_exit"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/reader_exit"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_arrow_back"
+            android:tint="?attr/lucent_text" />
+
+        <TextView
+            android:id="@+id/reader_title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:paddingStart="4dp"
+            android:paddingEnd="4dp"
+            android:text="@string/menu_reader_mode"
+            android:textColor="?attr/lucent_dim"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/reader_font_minus"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/reader_font_smaller"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="A−"
+            android:textColor="?attr/lucent_text"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/reader_font_plus"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:clickable="true"
+            android:contentDescription="@string/reader_font_larger"
+            android:focusable="true"
+            android:gravity="center"
+            android:text="A+"
+            android:textColor="?attr/lucent_text"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <ImageButton
+            android:id="@+id/reader_theme"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/reader_theme"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_theme"
+            android:tint="?attr/lucent_text" />
+
+        <ImageButton
+            android:id="@+id/reader_share"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:contentDescription="@string/action_share"
+            android:padding="9dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_share"
+            android:tint="?attr/lucent_text" />
+    </LinearLayout>
+</FrameLayout>

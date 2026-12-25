@@ -1,0 +1,25 @@
+$d50eb73b class-computed-key.js:10:1
+  Registers: 7
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] GetGlobal value_feedback:0, dst:reg6, `f`
+  [   c] Call call_feedback:0, dst:reg5, callee:reg6, this_value:Undefined
+  [  13] End value:reg5
+
+
+f$2c5a3e2e class-computed-key.js:4:5
+  Registers: 8
+  Blocks:    1
+
+block0:
+  [   0] Enter
+  [   1] GetGlobal value_feedback:0, dst:reg6, `Symbol`
+  [   9] GetById dst:reg6, base:reg6, `iterator`
+  [  10] ToPrimitiveWithStringHint dst:reg7, value:reg6
+  [  13] NewClass dst:reg5, class_blueprint_index:0, element_keys_are_in_array:false, element_keys:[reg7]
+  [  22] Return value:reg5

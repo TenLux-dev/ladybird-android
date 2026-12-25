@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Палитра Lucent UI как theme-атрибуты: layout и drawables берут цвета отсюда,
+         поэтому акцент и поверхности меняются вместе с темой и выбранным акцентом. -->
+    <attr name="lucent_bg" format="color" />
+    <attr name="lucent_surface" format="color" />
+    <attr name="lucent_sheet" format="color" />
+    <attr name="lucent_field" format="color" />
+    <attr name="lucent_line" format="color" />
+    <attr name="lucent_text" format="color" />
+    <attr name="lucent_dim" format="color" />
+    <attr name="lucent_accent" format="color" />
+    <attr name="lucent_accent_dim" format="color" />
+    <attr name="lucent_accent_soft" format="color" />
+    <attr name="lucent_on_accent" format="color" />
+    <attr name="lucent_ripple" format="color" />
+</resources>

@@ -1,0 +1,92 @@
+// Sends messages to the background page with runtime.sendMessage(), and reports the answers.
+(async () => {
+    const lines = [];
+    const report = line => lines.push(line);
+    // NB: The page that sends a message does not get it. The other pages of the extension that run tests at the same
+    //     time do, so the page answers only its own messages. It leaves those to hold to the receiver below.
+    const page = crypto.randomUUID();
+    browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+        if (message?.page === page && message.kind !== "hold") sendResponse("from the sender");
+    });
+    const send = message => browser.runtime.sendMessage({ ...message, page });
+
+    // NB: The page is in a frame of the tab of the test, whose IDs differ from run to run.
+    const echoed = send({ kind: "echo", value: { b: 1, a: [2, null] } }).then(({ message, sender }) => ({
+        message,
+        sender: { ...sender, windowId: typeof sender.windowId, tab: typeof sender.tab, frameId: typeof sender.frameId },
+    }));
+    report(`echo: ${await describe(echoed)}`);
+    // NB: Blobs and files cross as other browsers clone them, as the message and in the answer.
+    const binary = async value =>
+        value instanceof File
+            ? `File ${value.name} ${value.type} ${value.lastModified} ${await value.text()}`
+            : value instanceof Blob
+              ? `Blob ${value.type} ${await value.text()}`
+              : JSON.stringify(value);
+    const { message: echoedBinary } = await send({
+        kind: "echo",
+        value: {
+            blob: new Blob(["blob bytes"], { type: "text/plain" }),
+            file: new File(["file"], "a.txt", { lastModified: 5 }),
+        },
+    });
+    report(`blob: ${await binary(echoedBinary.blob)}, file: ${await binary(echoedBinary.file)}`);
+    // NB: A page that took the iterator of arrays away still gets blobs.
+    const iterator = Object.getOwnPropertyDescriptor(Array.prototype, Symbol.iterator);
+    const iteratorless = new Blob(["no iterator"], { type: "text/plain" });
+    let echoedIteratorless;
+    try {
+        delete Array.prototype[Symbol.iterator];
+        echoedIteratorless = (await send({ kind: "echo", value: iteratorless })).message;
+    } finally {
+        Object.defineProperty(Array.prototype, Symbol.iterator, iterator);
+    }
+    report(`blob without the iterator of arrays: ${await binary(echoedIteratorless)}`);
+    report(`promise: ${await describe(send({ kind: "promise" }))}`);
+    report(`later: ${await describe(send({ kind: "later" }))}`);
+    report(`reject: ${await describe(send({ kind: "reject" }))}`);
+    report(`second listener: ${await describe(send({ kind: "second" }))}`);
+    report(`no answer: ${await describe(send({ kind: "none" }))}`);
+    report(`function answer: ${await describe(send({ kind: "function" }))}`);
+    report(`own ID: ${await describe(browser.runtime.sendMessage(browser.runtime.id, { kind: "promise" }))}`);
+    report(`other ID: ${await describe(browser.runtime.sendMessage("other@example.org", { kind: "promise" }))}`);
+    report(`function message: ${await describe(browser.runtime.sendMessage(() => {}))}`);
+    try {
+        browser.runtime.sendMessage();
+    } catch (error) {
+        report(`no arguments: ${error.name}`);
+    }
+    await new Promise(resolve =>
+        chrome.runtime.sendMessage({ kind: "promise" }, response => {
+            report(`chrome callback: ${response}, lastError: ${chrome.runtime.lastError}`);
+            resolve();
+        })
+    );
+    report(`hasListeners: ${browser.runtime.onMessage.hasListeners()}`);
+    report(`message and empty options: ${await describe(browser.runtime.sendMessage("plain", {}))}`);
+    report(`message and null options: ${await describe(browser.runtime.sendMessage("plain", null))}`);
+    report(`response too long: ${await describe(send({ kind: "too long" }))}`);
+    report(`throwing then: ${await describe(send({ kind: "throwing then" }))}`);
+    report(`throwing message: ${await describe(send({ kind: "throwing message" }))}`);
+
+    const receiverReady = new Promise(resolve =>
+        addEventListener("message", event => {
+            if (event.data === "receiver ready") resolve();
+        })
+    );
+    const receiver = document.createElement("iframe");
+    receiver.src = `messaging-receiver.html#${page}`;
+    document.body.appendChild(receiver);
+    await receiverReady;
+    report(`receiver: ${await describe(send({ kind: "receiver" }))}`);
+
+    // NB: The receiver answers the message after the ones it holds, so it has them all before it goes away.
+    const held = [];
+    for (let i = 0; i < 3; ++i) held.push(describe(send({ kind: "hold" })));
+    report(`after held messages: ${await describe(send({ kind: "receiver" }))}`);
+    receiver.remove();
+    const answers = new Set(await Promise.all(held));
+    report(`held messages once the receiver is gone: ${[...answers].map(String).join(", ")}`);
+
+    parent.postMessage(lines, "*");
+})();

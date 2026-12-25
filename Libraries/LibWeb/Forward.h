@@ -1,0 +1,1070 @@
+/*
+ * Copyright (c) 2020-2024, Andreas Kling <andreas@ladybird.org>
+ * Copyright (c) 2021-2023, the SerenityOS developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/DistinctNumeric.h>
+#include <AK/Variant.h>
+#include <LibCompositing/Forward.h>
+#include <LibCore/Forward.h>
+#include <LibGC/Forward.h>
+#include <LibGfx/Forward.h>
+#include <LibHTTP/Forward.h>
+#include <LibIPC/Forward.h>
+#include <LibURL/Forward.h>
+#include <LibWeb/Bindings/Forward.h>
+#include <LibWeb/CSS/StyleEngineIdentifiers.h>
+#include <LibWeb/CSS/StyleRecordID.h>
+#include <LibWeb/Export.h>
+#include <LibWebCommon/Forward.h>
+
+namespace Gfx {
+
+class Typeface;
+
+}
+
+namespace Web::Fetch::Engine {
+
+class FetchBodyDeliveryGate;
+class FetchByteChannel;
+class FetchEngineRecord;
+class FetchLoad;
+class WholeBodyTransport;
+
+}
+
+// NB: The fetch engine can't include LibGC, so these are declared here. A whole-body transport keeps the callbacks
+//     that fetch gives it, and an engine record the one that resumes main fetch's wait for a preload, which hold the
+//     cells they use in roots.
+GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchBodyDeliveryGate);
+GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchByteChannel);
+GC_UNTRACED_CAPTURE_WITH_ROOTED_CALLBACKS(Web::Fetch::Engine::FetchEngineRecord);
+GC_UNTRACED_CAPTURE(Web::Fetch::Engine::FetchLoad);
+GC_UNTRACED_CAPTURE_WITH_ROOTED_CALLBACKS(Web::Fetch::Engine::WholeBodyTransport);
+GC_UNTRACED_CAPTURE(Gfx::Typeface);
+GC_UNTRACED_CAPTURE(HTTP::HeaderList);
+GC_UNTRACED_CAPTURE(HTTP::MemoryCache);
+GC_UNTRACED_CAPTURE(URL::URL);
+GC_UNTRACED_CAPTURE(URL::Origin);
+
+namespace Web {
+
+class AutoScrollHandler;
+class EventHandler;
+class MiddleButtonScrollHandler;
+class InputEventsTarget;
+class Page;
+class PageClient;
+class Resource;
+class ResourceLoader;
+class XMLParser;
+
+enum class InvalidateDisplayList;
+enum class TraversalDecision;
+
+struct AsyncScrollOperation;
+struct RemoteInputEventTarget;
+
+}
+
+namespace Web::Compositor {
+
+class CompositorConnection;
+class CompositorContextHandle;
+class CompositorHost;
+class NavigablePresenter;
+
+}
+
+namespace Web::Painting {
+
+class BackingStore;
+enum class PaintCommandCacheMode : u8;
+struct GradientPaintStyle;
+struct PatternPaintStyle;
+
+}
+
+namespace Web::Animations {
+
+class Animatable;
+class AnimationRef;
+class EffectRef;
+class TimelineView;
+
+}
+
+namespace Web::ARIA {
+
+class ARIAMixin;
+
+}
+
+namespace Web::Bindings {
+
+class Intrinsics;
+enum class NamedPropertyDeletionResult : u8;
+class Wrappable;
+class WrapperWorld;
+
+enum class WrapperWorldType : u8 {
+    Main,
+    Internal,
+    Extension,
+};
+
+enum class AudioContextLatencyCategory : u8;
+enum class CanPlayTypeResult : u8;
+enum class CanvasColorType : u8;
+enum class CanvasFillRule : u8;
+enum class CanvasDirection : u8;
+enum class CanvasLineCap : u8;
+enum class CanvasLineJoin : u8;
+enum class CanvasTextAlign : u8;
+enum class CanvasTextBaseline : u8;
+enum class ColorGamut : u8;
+enum class EndingType : u8;
+enum class HdrMetadataType : u8;
+enum class ImageSmoothingQuality : u8;
+enum class IDBCursorDirection : u8;
+enum class MediaDecodingType : u8;
+enum class MediaEncodingType : u8;
+enum class MediaStreamTrackState : u8;
+enum class OffscreenRenderingContextId : u8;
+enum class PredefinedColorSpace : u8;
+enum class ReadableStreamReaderMode : u8;
+enum class ReferrerPolicy : u8;
+enum class RenderBlockingStatusType : u8;
+enum class RequestCache : u8;
+enum class RequestDestination : u8;
+enum class RequestDuplex : u8;
+enum class RequestMode : u8;
+enum class RequestPriority : u8;
+enum class RequestRedirect : u8;
+enum class ResponseType : u8;
+enum class ServiceWorkerState : u8;
+enum class ServiceWorkerUpdateViaCache : u8;
+enum class ShadowRootMode : u8;
+enum class SlotAssignmentMode : u8;
+enum class TransferFunction : u8;
+enum class XMLHttpRequestResponseType : u8;
+
+}
+
+namespace Web::MediaCapture {
+
+class CanvasCaptureMediaStreamTrack;
+class CanvasCaptureSource;
+class MediaStream;
+class MediaStreamTrack;
+
+}
+
+namespace Web::WebRTC {
+
+class RTCDataChannel;
+class RTCEncodedAudioFrame;
+class RTCEncodedVideoFrame;
+class RTCError;
+class RTCPeerConnection;
+class RTCRtpReceiver;
+class RTCRtpScriptTransform;
+class RTCRtpScriptTransformer;
+class RTCRtpSender;
+class RTCRtpTransceiver;
+class RTCSctpTransport;
+class RTCSessionDescription;
+class RTCSFrameReceiverTransform;
+class RTCSFrameSenderTransform;
+
+}
+
+namespace Web::Clipboard {
+
+class Clipboard;
+
+}
+
+namespace Web::ContentSecurityPolicy {
+
+class Policy;
+class PolicyList;
+class Violation;
+
+}
+
+namespace Web::ContentSecurityPolicy::Directives {
+
+class Directive;
+
+}
+
+namespace Web::CookieStore {
+
+class CookieStore;
+
+}
+
+namespace Web::CredentialManagement {
+
+class CredentialsContainer;
+
+}
+
+namespace Web::Crypto {
+
+class Crypto;
+class CryptoKey;
+class SubtleCrypto;
+
+}
+
+namespace Web::CSS {
+
+enum class ElementBoxKind : u8;
+
+class Angle;
+class AnglePercentage;
+class CalculatedStyleValue;
+class CustomPropertyData;
+enum class IsAnimationOverlay : bool;
+class ColorStyleValue;
+class ComputedValues;
+class ComputedStyleRecordView;
+class CSSFontFaceRule;
+class CSSFontFeatureValuesRule;
+class CSSFunctionRule;
+class CSSGroupingRule;
+class CSSImportRule;
+class CSSKeyframesRule;
+class CSSNestedDeclarations;
+class CSSRule;
+class CSSRuleList;
+class CSSStyleDeclaration;
+class CSSStyleProperties;
+class CSSStyleRule;
+class CSSStyleSheet;
+class StyleSheetState;
+class CursorStyleValue;
+class Display;
+class FontComputer;
+class FontFace;
+class FontFaceState;
+class FontFaceSet;
+class FrequencyPercentage;
+class HighlightRegistry;
+class KeywordStyleValue;
+class Length;
+class LengthPercentage;
+class LengthPercentageOrAuto;
+class LengthStyleValue;
+class MediaList;
+class MediaQueryList;
+class NumberStyleValue;
+class NumericType;
+class Percentage;
+class PercentageStyleValue;
+class PropertyNameAndID;
+class Resolution;
+class Screen;
+class Selector;
+class StyleComputer;
+class StylePropertyMap;
+class StylePropertyMapReadOnly;
+class StyleScope;
+class StyleSheetImport;
+class StyleSheetList;
+class StyleValue;
+class StyleValueList;
+class TimePercentage;
+class URL;
+class VisualViewport;
+
+enum class FontFeatureValueType : u8;
+enum class Keyword : u16;
+enum class LayoutTreeRebuildRoot : u8;
+enum class MediaFeatureID : u8;
+enum class PropertyID : u16;
+enum class ValueType : u8;
+
+enum class AbsoluteSize : u8;
+enum class AnchorSize : u8;
+enum class AnimationComposition : u8;
+enum class AnimationDirection : u8;
+enum class AnimationFillMode : u8;
+enum class AnimationPlayState : u8;
+enum class Axis : u8;
+enum class CommonLigValue : u8;
+enum class ContextualAltValue : u8;
+enum class CounterStyleSystem : u8;
+enum class CrossOriginModifierValue : u8;
+enum class Direction : u8;
+enum class DiscretionaryLigValue : u8;
+enum class DisplayBox : u8;
+enum class DisplayInside : u8;
+enum class DisplayInternal : u8;
+enum class DisplayOutside : u8;
+enum class EastAsianVariant : u8;
+enum class EastAsianWidth : u8;
+enum class FontDisplay : u8;
+enum class FontKerning : u8;
+enum class FontOpticalSizing : u8;
+enum class FontStyleKeyword : u8;
+enum class FontTech : u8;
+enum class FontVariantCaps : u8;
+enum class FontVariantEmoji : u8;
+enum class FontVariantPosition : u8;
+enum class HistoricalLigValue : u8;
+enum class HueInterpolationMethod : u8;
+enum class ImageRendering : u8;
+enum class MixBlendMode : u8;
+enum class NumericFigureValue : u8;
+enum class NumericSpacingValue : u8;
+enum class NumericFractionValue : u8;
+enum class PaintOrder : u8;
+enum class PositionEdge : u8;
+enum class RadialExtent : u8;
+enum class ReferrerPolicyModifierValue : u8;
+enum class RelativeSize : u8;
+enum class Repetition : u8;
+enum class RoundingStrategy : u8;
+enum class Scroller : u8;
+enum class StepPosition : u8;
+enum class StrokeLinecap : u8;
+enum class StrokeLinejoin : u8;
+enum class VectorEffect : u8;
+enum class SymbolsType : u8;
+enum class TextRendering : u8;
+enum class TextUnderlinePositionHorizontal : u8;
+enum class TextUnderlinePositionVertical : u8;
+enum class TransitionBehavior : u8;
+enum class WritingMode : u8;
+
+struct CalculationContext;
+struct CalculationResolutionContext;
+struct ColorResolutionStyle;
+struct ComputationContext;
+struct CustomPropertyRegistration;
+struct LogicalAliasMappingContext;
+struct RequiredInvalidationAfterStyleChange;
+struct StyleProperty;
+
+using PaintOrderList = Array<PaintOrder, 3>;
+using StyleValueVector = Vector<ValueComparingNonnullRefPtr<StyleValue const>>;
+
+}
+
+namespace Web::CSS::Parser::ValueParserFFI {
+
+struct DeclarationBlock;
+struct FfiMediaFeatureValue;
+
+}
+
+namespace Web::CSS::Parser {
+
+class Parser;
+class RustSyntaxHandle;
+
+struct ParsingParams;
+
+}
+
+namespace Web::DOM::RustFFI {
+
+enum class SelectionAlteration : u8;
+enum class SelectionDirection : u8;
+enum class SelectionGranularity : u8;
+
+}
+
+namespace Web::DOM {
+
+class AbortController;
+class AbortSignal;
+class AbstractElement;
+class AbstractRange;
+class AccessibilityChangeTracker;
+class AccessibilityTreeNode;
+class AnchorNameMap;
+class Attr;
+class CDATASection;
+class CharacterData;
+class Comment;
+class CommitMessages;
+class Document;
+class DocumentFragment;
+class DocumentLoadEventDelayer;
+class DocumentObserver;
+class DocumentType;
+class DOMEventListener;
+class DOMImplementation;
+class DOMTokenList;
+class EditingHostManager;
+class Element;
+class Event;
+class EventHandler;
+class EventTarget;
+class FragmentDirective;
+class HTMLCollection;
+class LiveNodeList;
+class MutationObserver;
+class NamedNodeMap;
+class Node;
+class NodeIdentity;
+class NodeList;
+class ParentNode;
+class Position;
+class ProcessingInstruction;
+class PseudoElement;
+class QuerySelectorResultCache;
+class Range;
+class SelectorQuery;
+class ShadowRoot;
+class SlottableMixin;
+class StaticNodeList;
+class StaticRange;
+class SubtreeInsertionScope;
+class SyntheticPseudoElement;
+class Text;
+class XMLDocument;
+
+enum class QuirksMode;
+enum class SetNeedsLayoutReason;
+enum class UpdateLayoutReason;
+
+using ShadowRootMode = Bindings::ShadowRootMode;
+using SlotAssignmentMode = Bindings::SlotAssignmentMode;
+
+}
+
+namespace Web::Translation {
+
+class DocumentTranslator;
+
+}
+
+namespace Web::Editing {
+
+class EditCommand;
+enum class HistoryAction : u8;
+
+}
+
+namespace Web::EncryptedMediaExtensions {
+
+class MediaKeySystemAccess;
+
+}
+
+namespace Web::EventTiming {
+
+class PerformanceEventTiming;
+
+}
+
+namespace Web::Fetch {
+
+class Headers;
+class Request;
+class Response;
+
+}
+
+namespace Web::Fetch::Engine {
+
+class FetchBodyDeliveryGate;
+class FetchByteChannel;
+class NetworkTransportHandle;
+class WholeBodyTransport;
+
+}
+
+namespace Web::Fetch::Engine::Event {
+
+struct EndOfBody;
+struct TransportActivity;
+
+}
+
+namespace Web::Fetch::Fetching {
+
+class PendingResponse;
+class RefCountedFlag;
+
+}
+
+namespace Web::Fetch::Infrastructure {
+
+class Body;
+class FetchAlgorithms;
+class FetchControlBlock;
+class FetchController;
+class FetchControllerRegistry;
+class FetchParams;
+class FetchRecord;
+class FetchTimingInfo;
+class IncrementalReadLoopReadRequest;
+class KeepaliveQuotaAccountant;
+class Request;
+class Response;
+class ResponseView;
+
+}
+
+namespace Web::FileAPI {
+
+class Blob;
+class File;
+class FileList;
+
+}
+
+namespace Web::Gamepad {
+
+class NavigatorGamepadPartial;
+class Gamepad;
+
+}
+
+namespace Web::Geolocation {
+
+class Geolocation;
+class GeolocationCoordinates;
+
+}
+
+namespace Web::Geometry {
+
+class DOMMatrix;
+class DOMMatrixReadOnly;
+class DOMPoint;
+class DOMPointReadOnly;
+class DOMRect;
+class DOMRectList;
+class DOMRectReadOnly;
+
+}
+
+namespace Web::HTML {
+
+enum class CheckIfUnloadingIsCanceledResult;
+enum class HoverUpdatePoint : u8;
+
+class AnimationFrameCallbackDriver;
+class AudioTrack;
+class AudioTrackList;
+class AutoplaySettings;
+class BarProp;
+class BrowsingContext;
+class Canvas2DContextBase;
+class CanvasHost;
+class CanvasRenderingContext2D;
+class CheckUnloadingCanceledState;
+class ClassicScript;
+class CustomElementDefinition;
+class CustomElementRegistry;
+class CustomStateSet;
+class DataTransfer;
+class DecodedImageData;
+class DedicatedWorkerThreadLink;
+class DocumentState;
+class DOMStringList;
+class DOMStringMap;
+class DragDataStore;
+class ElementInternals;
+class EventLoop;
+class External;
+class FormAssociatedElement;
+class FormAssociatedTextControlElement;
+class History;
+class HistoryExecutor;
+class HTMLAllCollection;
+class HTMLAnchorElement;
+class HTMLAreaElement;
+class HTMLAudioElement;
+class HTMLBaseElement;
+class HTMLBodyElement;
+class HTMLBRElement;
+class HTMLButtonElement;
+class HTMLCanvasElement;
+class HTMLDataElement;
+class HTMLDataListElement;
+class HTMLDetailsElement;
+class HTMLDialogElement;
+class HTMLDirectoryElement;
+class HTMLDivElement;
+class HTMLDListElement;
+class HTMLElement;
+class HTMLEmbedElement;
+class HTMLFieldSetElement;
+class HTMLFontElement;
+class HTMLFormControlsCollection;
+class HTMLFormElement;
+class HTMLFrameElement;
+class HTMLFrameSetElement;
+class HTMLHeadElement;
+class HTMLHeadingElement;
+class HTMLHRElement;
+class HTMLHtmlElement;
+class HTMLIFrameElement;
+class HTMLImageElement;
+class HTMLInputElement;
+class HTMLLabelElement;
+class HTMLLegendElement;
+class HTMLLIElement;
+class HTMLLinkElement;
+class HTMLMapElement;
+class HTMLMarqueeElement;
+class HTMLMediaElement;
+class HTMLMenuElement;
+class HTMLMetaElement;
+class HTMLMeterElement;
+class HTMLModElement;
+class HTMLObjectElement;
+class HTMLOListElement;
+class HTMLOptGroupElement;
+class HTMLOptionElement;
+class HTMLOptionsCollection;
+class HTMLOutputElement;
+class HTMLParagraphElement;
+class HTMLParamElement;
+class HTMLParser;
+class HTMLPictureElement;
+class HTMLPreElement;
+class HTMLProgressElement;
+class HTMLQuoteElement;
+class HTMLScriptElement;
+class HTMLSelectedContentElement;
+class HTMLSelectElement;
+class HTMLSlotElement;
+class HTMLSourceElement;
+class HTMLSpanElement;
+class HTMLStyleElement;
+class HTMLSummaryElement;
+class HTMLTableCaptionElement;
+class HTMLTableCellElement;
+class HTMLTableColElement;
+class HTMLTableElement;
+class HTMLTableRowElement;
+class HTMLTableSectionElement;
+class HTMLTemplateElement;
+class HTMLTextAreaElement;
+class HTMLTimeElement;
+class HTMLTitleElement;
+class HTMLTrackElement;
+class HTMLUListElement;
+class HTMLUnknownElement;
+class HTMLVideoElement;
+class ImageBitmap;
+class ImageBitmapRenderingContext;
+class LocalNavigable;
+class LocalTraversableNavigable;
+class Location;
+class MediaError;
+class MediaStreamPlayback;
+class MessagePort;
+class MimeTypeArray;
+class Navigable;
+class NavigableContainer;
+class Navigation;
+struct NavigationAPIMethodTracker;
+class NavigationObserver;
+class Navigator;
+class OffscreenCanvas;
+class PluginArray;
+class RadioNodeList;
+class RemoteNavigable;
+class RemoteWindow;
+class Sanitizer;
+class ScriptCompilation;
+class ScriptRegistry;
+class SessionHistoryEntry;
+class SharedResourceRequest;
+class SharedWorkerGlobalScope;
+class Storage;
+class TextTrack;
+class TextTrackList;
+class Timer;
+class TimeRanges;
+class UserActivation;
+class UserScrollGestureHold;
+class VideoTrack;
+class VideoTrackList;
+class VisibilityStateEntry;
+class Window;
+class WindowEnvironmentSettingsObject;
+class WindowProxy;
+class Worker;
+class WorkerAgentParent;
+class WorkerEnvironmentSettingsObject;
+class WorkerGlobalScope;
+class Worklet;
+class WorkletEnvironmentSettingsObject;
+class WorkletGlobalScope;
+class WorkerLocation;
+class WorkerNavigator;
+
+using CanvasDirection = Bindings::CanvasDirection;
+using CanvasLineCap = Bindings::CanvasLineCap;
+using CanvasLineJoin = Bindings::CanvasLineJoin;
+using CanvasTextAlign = Bindings::CanvasTextAlign;
+using CanvasTextBaseline = Bindings::CanvasTextBaseline;
+using ImageSmoothingQuality = Bindings::ImageSmoothingQuality;
+using NavigationType = Bindings::NavigationType;
+using PredefinedColorSpace = Bindings::PredefinedColorSpace;
+enum class RequireWellFormed;
+enum class SelectionDirection : u8;
+
+struct Agent;
+class ScriptAbortHandle;
+struct Environment;
+struct EnvironmentSettingsObject;
+struct NavigationParams;
+struct PreparedNavigation;
+struct PaintConfig;
+struct PolicyContainer;
+struct SourceSnapshotParams;
+
+}
+
+namespace Web::HighResolutionTime {
+
+class Performance;
+
+}
+
+namespace Web::IndexedDB {
+
+class IDBFactory;
+
+}
+
+namespace Web::Internals {
+
+class Internals;
+class InternalGamepad;
+class WebUI;
+
+}
+
+namespace Web::IntersectionObserver {
+
+class IntersectionObserver;
+
+}
+
+namespace Web::Layout::RustFFI {
+
+struct BegunRead;
+enum class FfiTextCaretMovement : u8;
+
+}
+
+namespace Web::Layout {
+
+class ForcedReadScope;
+class Node;
+class NodeArena;
+class NodeWithStyle;
+
+using BegunRead = RustFFI::BegunRead;
+
+}
+
+namespace Web::MathML {
+
+class MathMLAnchorElement;
+class MathMLElement;
+class MathMLMiElement;
+class MathMLMspaceElement;
+
+}
+
+namespace Web::MediaCapabilitiesAPI {
+
+class MediaCapabilities;
+
+}
+
+namespace Web::MediaSession {
+
+class MediaMetadata;
+class MediaSession;
+
+}
+
+namespace Web::MediaSourceExtensions {
+
+class MediaSource;
+
+}
+
+namespace Web::MimeSniff {
+
+}
+
+namespace Web::NavigationTiming {
+
+class PerformanceNavigationTiming;
+
+}
+
+namespace Web::NotificationsAPI {
+
+class Notification;
+struct NotificationData;
+
+}
+
+namespace Web::Painting {
+
+class BoxViewRepaintAccess;
+
+}
+
+namespace Web::PerformanceTimeline {
+
+class PerformanceEntry;
+
+}
+
+namespace Web::PermissionsAPI {
+
+class Permissions;
+
+}
+
+namespace Web::PictureInPicture {
+
+class PictureInPictureController;
+class PictureInPictureWindow;
+
+}
+
+namespace Web::Platform {
+
+class Timer;
+
+}
+
+namespace Web::ReferrerPolicy {
+
+}
+
+namespace Web::RequestIdleCallback {
+
+class IdleDeadline;
+
+}
+
+namespace Web::ResourceTiming {
+
+class PerformanceResourceTiming;
+
+}
+
+namespace Web::Selection {
+
+class Selection;
+
+}
+
+namespace Web::ServiceWorker {
+
+struct CacheStorageRequest;
+
+class CacheStorage;
+class Clients;
+class ServiceWorker;
+class ServiceWorkerContainer;
+class ServiceWorkerRegistration;
+
+using ServiceWorkerState = Bindings::ServiceWorkerState;
+using ServiceWorkerUpdateViaCache = Bindings::ServiceWorkerUpdateViaCache;
+using WorkerType = Bindings::WorkerType;
+
+}
+
+namespace Web::Speech {
+
+class SpeechSynthesis;
+
+}
+
+namespace Web::Streams {
+
+class ReadableStream;
+class ReadableStreamDefaultReader;
+class ReadRequest;
+class WritableStream;
+
+}
+
+namespace Web::StorageAPI {
+
+class StorageManager;
+
+}
+
+namespace Web::SVG {
+
+class SVGAnimateElement;
+class SVGAnimateMotionElement;
+class SVGAnimationElement;
+class SVGCircleElement;
+class SVGClipPathElement;
+class SVGComponentTransferFunctionElement;
+class SVGDefsElement;
+class SVGDescElement;
+class SVGElement;
+class SVGEllipseElement;
+class SVGFEBlendElement;
+class SVGFEColorMatrixElement;
+class SVGFEComponentTransferElement;
+class SVGFECompositeElement;
+class SVGFEDisplacementMapElement;
+class SVGFEFloodElement;
+class SVGFEFuncAElement;
+class SVGFEFuncBElement;
+class SVGFEFuncGElement;
+class SVGFEFuncRElement;
+class SVGFEGaussianBlurElement;
+class SVGFEImageElement;
+class SVGFEMorphologyElement;
+class SVGFETurbulenceElement;
+class SVGFilterElement;
+class SVGForeignObjectElement;
+class SVGGElement;
+class SVGGeometryElement;
+class SVGGraphicsElement;
+class SVGImageElement;
+class SVGLength;
+class SVGLineElement;
+class SVGMaskElement;
+class SVGMetadataElement;
+class SVGMPathElement;
+class SVGPathElement;
+class SVGPatternElement;
+class SVGPolygonElement;
+class SVGPolylineElement;
+class SVGRectElement;
+class SVGResourceDocument;
+class SVGScriptElement;
+class SVGSetElement;
+class SVGSVGElement;
+class SVGSwitchElement;
+class SVGSymbolElement;
+class SVGTitleElement;
+class SVGUseElement;
+class SVGViewElement;
+
+}
+
+namespace Web::UIEvents {
+
+struct MouseEventData;
+class Touch;
+class UIEvent;
+
+}
+
+namespace Web::ViewTransition {
+
+class ViewTransition;
+
+}
+
+namespace Web::WebAudio {
+
+class AudioBuffer;
+class AudioWorklet;
+class AudioWorkletGlobalScope;
+class AudioWorkletNode;
+class AudioWorkletProcessor;
+class AudioBufferSourceNode;
+class AudioContext;
+class AudioDestinationNode;
+class AudioListener;
+class AudioNode;
+class AudioParam;
+class AudioParamMap;
+class AudioScheduledSourceNode;
+class BaseAudioContext;
+class BiquadFilterNode;
+class ControlMessageQueue;
+class ConvolverNode;
+class DynamicsCompressorNode;
+class GainNode;
+class MediaStreamAudioDestinationNode;
+class MediaStreamAudioSourceNode;
+class OfflineAudioCompletionEvent;
+class OfflineAudioContext;
+class OscillatorNode;
+class PannerNode;
+class PeriodicWave;
+
+}
+
+namespace Web::WebGPU {
+class GPUCanvasContext;
+}
+
+namespace Web::WebGL {
+
+class WebGL2RenderingContext;
+class WebGLRenderingContext;
+class WebGLRenderingContextBase;
+
+}
+
+namespace Web::WebIDL {
+
+class CallbackType;
+class DOMException;
+
+template<typename ValueType>
+class ExceptionOr;
+
+class Promise;
+
+}
+
+namespace Web::WebDriver {
+
+struct ActionObject;
+struct InputState;
+
+}
+
+namespace Web::WebLocks {
+
+class Lock;
+class LockManager;
+
+}
+
+namespace Web::XHR {
+
+class FormData;
+class XMLHttpRequest;
+
+struct FormDataEntry;
+
+}
+
+namespace Web::TrustedTypes {
+
+class TrustedHTML;
+class TrustedHTMLParserOptions;
+class TrustedScript;
+class TrustedScriptURL;
+class TrustedTypePolicy;
+class TrustedTypePolicyFactory;
+
+}

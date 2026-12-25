@@ -1,0 +1,26 @@
+// https://gpuweb.github.io/gpuweb/#gpusampler-interface (I4 subset)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUSampler {
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpusamplerfiltermode
+enum GPUSamplerFilterMode {
+    "nearest",
+    "linear",
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpuaddressmode
+enum GPUAddressMode {
+    "clamp-to-edge",
+    "repeat",
+    "mirror-repeat",
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpusamplerdescriptor (I4 subset: 2D filtering, clamp/repeat)
+dictionary GPUSamplerDescriptor {
+    GPUAddressMode addressModeU = "clamp-to-edge";
+    GPUAddressMode addressModeV = "clamp-to-edge";
+    GPUSamplerFilterMode magFilter = "linear";
+    GPUSamplerFilterMode minFilter = "linear";
+    DOMString label;
+};

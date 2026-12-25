@@ -1,0 +1,16 @@
+// https://html.spec.whatwg.org/multipage/links.html#hyperlinkelementutils
+interface mixin HyperlinkElementUtils {
+    [ImplementedIn=Rust] readonly attribute USVString origin;
+    [CEReactions, ImplementedIn=Rust] attribute USVString protocol;
+    [CEReactions, ImplementedIn=Rust] attribute USVString username;
+    [CEReactions, ImplementedIn=Rust] attribute USVString password;
+    [CEReactions, ImplementedIn=Rust] attribute USVString host;
+    [CEReactions, ImplementedIn=Rust] attribute USVString hostname;
+    [CEReactions, ImplementedIn=Rust] attribute USVString port;
+    [CEReactions, ImplementedIn=Rust] attribute USVString pathname;
+    [CEReactions, ImplementedIn=Rust] attribute USVString search;
+    [CEReactions, ImplementedIn=Rust] attribute USVString hash;
+
+    [CEReactions, Reflect] attribute DOMString hreflang;
+    [CEReactions, Reflect] attribute DOMString type;
+};

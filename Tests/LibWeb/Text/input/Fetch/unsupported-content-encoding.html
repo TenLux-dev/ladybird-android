@@ -1,0 +1,55 @@
+<!doctype html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        for (const method of ["GET", "POST"]) {
+            const url = await httpTestServer().createEcho(method, "/unsupported-content-encoding", {
+                status: 200,
+                headers: {
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Expose-Headers": "Content-Encoding",
+                    "Content-Encoding": "ISO-8859-1",
+                    "Content-Type": "text/plain",
+                },
+                body: "Unsupported coding is passed through",
+            });
+
+            const response = await fetch(url, { method });
+            println(`${method} ${response.headers.get("Content-Encoding")}: ${await response.text()}`);
+        }
+
+        // NB: The names differ in case so that the server sends two headers.
+        for (const [first, second] of [
+            ["gzip", "ISO-8859-1"],
+            ["ISO-8859-1", "gzip"],
+        ]) {
+            const url = await httpTestServer().createEcho("GET", `/split-content-encoding-${first}-${second}`, {
+                status: 200,
+                headers: {
+                    "Access-Control-Allow-Origin": "*",
+                    "Access-Control-Expose-Headers": "Content-Encoding",
+                    "Content-Encoding": first,
+                    "content-encoding": second,
+                    "Content-Type": "text/plain",
+                },
+                body: "Unsupported coding is passed through",
+            });
+
+            const response = await fetch(url);
+            println(`${response.headers.get("Content-Encoding")}: ${await response.text()}`);
+        }
+
+        const gzipUrl = await httpTestServer().createEcho("GET", "/supported-content-encoding", {
+            status: 200,
+            headers: {
+                "Access-Control-Allow-Origin": "*",
+                "Content-Encoding": "gzip",
+                "Content-Type": "text/plain",
+            },
+            body_encoding: "base64",
+            body: "H4sIAAAAAAAAAwsuLSjILypJTVFIzk/JzEtXyCxWKC7JzMlRSEkFiqSmAACsbI0mIQAAAA==",
+        });
+
+        println(await (await fetch(gzipUrl)).text());
+    });
+</script>

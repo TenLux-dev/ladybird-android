@@ -1,0 +1,18 @@
+dictionary SVGBoundingBoxOptions {
+    boolean fill = true;
+    boolean stroke = false;
+    boolean markers = false;
+    boolean clipped = false;
+};
+
+// https://svgwg.org/svg2-draft/types.html#InterfaceSVGGraphicsElement
+[Exposed=Window, RustBindings]
+interface SVGGraphicsElement : SVGElement {
+    [ImplementedIn=Rust] readonly attribute SVGAnimatedTransformList transform;
+
+    [ImplementedIn=Rust] DOMRect getBBox(optional SVGBoundingBoxOptions options = {});
+    [ImplementedIn=Rust] DOMMatrix? getCTM();
+    [ImplementedIn=Rust] DOMMatrix? getScreenCTM();
+};
+
+SVGGraphicsElement includes SVGTests;

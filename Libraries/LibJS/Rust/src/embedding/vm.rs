@@ -1,0 +1,234 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+//! Constructing the VM in storage the embedder provides, and the VM's state.
+
+use core::ffi::c_void;
+
+use libgc_api::capi::GCHeap;
+
+use crate::embedding::abi_types::{JSRealm, cell_from_abi, completion_into_abi, optional_cell_from_abi, vm_from_abi};
+use crate::embedding::hooks::{
+    Embedder, EmbedderAgent, JSAgent, JSPromiseJob, JSVmHostHooks, install_embedder, promise_job_from_abi,
+};
+use crate::embedding::realm::JSJobCallback;
+use crate::interpreter::vm::{
+    Vm, VmOptions, default_host_enqueue_promise_job, default_host_promise_job_queue_is_empty,
+};
+use crate::layout::host_class::{JSCompletion, JSVM, JSValue};
+use crate::layout::value::Value;
+use crate::layout::vm::{VM_ALIGN, VM_SIZE};
+use crate::runtime::agent::AgentRecord;
+use crate::runtime::job_callback::call_job_callback;
+
+// LibJS/Embedding/Layout.h tells an embedder to reserve this much storage for the VM.
+const _: () = assert!(size_of::<Vm>() <= VM_SIZE, "the Vm outgrew VM_SIZE in src/layout/vm.rs");
+const _: () = assert!(
+    align_of::<Vm>() <= VM_ALIGN,
+    "the Vm outgrew VM_ALIGN in src/layout/vm.rs"
+);
+
+/// How a VM is set up, which is fixed once it is constructed. All false is the setup of a standalone runtime.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct JSVmOptions {
+    /// Makes the VM's heap the one GC::Heap::the() returns on this thread, so that C++ cells of the embedder are
+    /// allocated from it.
+    pub become_thread_default_heap: bool,
+}
+
+impl From<JSVmOptions> for VmOptions {
+    fn from(options: JSVmOptions) -> Self {
+        Self {
+            become_thread_default_heap: options.become_thread_default_heap,
+        }
+    }
+}
+
+/// Constructs a VM in the embedder's `storage` of `size` bytes, aligned to `align`, where the VM then has to stay until
+/// js_vm_destroy_at(). The embedder keeps owning the storage. JS_LAYOUT_VM_SIZE and JS_LAYOUT_VM_ALIGN are always
+/// enough. Returns false, and constructs nothing, if the storage is smaller or less aligned than the VM needs.
+/// `options` may be null for the setup of a standalone runtime. The VM's heap belongs to the calling thread, which is
+/// the only one that may use the VM from then on.
+///
+/// # Safety
+///
+/// `storage` must be valid for writes of `size` bytes and aligned to `align`. `options` must be null or valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_construct_at(
+    storage: *mut c_void,
+    size: usize,
+    align: usize,
+    options: *const JSVmOptions,
+) -> bool {
+    if storage.is_null() || size < size_of::<Vm>() || align < align_of::<Vm>() || !storage.cast::<Vm>().is_aligned() {
+        return false;
+    }
+    // SAFETY: The caller passes null or valid options.
+    let options = unsafe { options.as_ref() }.copied().unwrap_or_default();
+    // SAFETY: The storage is large and aligned enough for a Vm, and the embedder keeps the VM there until it destroys it.
+    unsafe { Vm::create_at(storage.cast(), options.into()) };
+    true
+}
+
+/// Destroys a VM that js_vm_construct_at() constructed, finalizing every cell of its heap, and leaves its storage to
+/// the embedder. Only the thread that constructed the VM may call this.
+///
+/// # Safety
+///
+/// `vm` must be a live VM, which nothing uses afterwards.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_destroy_at(vm: *mut JSVM) {
+    // SAFETY: The caller passes a live VM that it gives up.
+    unsafe { core::ptr::drop_in_place(vm.cast::<Vm>()) };
+}
+
+/// The LibGC heap of the VM, a GC::Heap that the VM owns. Only the VM's thread may call this.
+///
+/// # Safety
+///
+/// `vm` must be a live VM.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_heap(vm: *mut JSVM) -> *mut GCHeap {
+    // SAFETY: The caller passes a live VM.
+    unsafe { vm_from_abi(vm) }.heap().raw()
+}
+
+/// Has the VM call the embedder's `hooks`, each with `data`, in place of its own host-defined behavior from now on,
+/// instead of the hooks it had before. A null hook, like every hook of a null table, gets the runtime's own behavior.
+/// The embedder can call this again at any time, such as whenever it changes which of its hooks it has, and keeps each
+/// table and its data alive and unchanged until it installs another table and no call of a hook from it is in
+/// progress. Only the VM's thread may call this.
+///
+/// # Safety
+///
+/// `vm` must be a live VM and `hooks` null or a valid table of hooks that take `data`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_set_embedder(vm: *mut JSVM, hooks: *const JSVmHostHooks, data: *mut c_void) {
+    // SAFETY: The caller passes a live VM, and a table that stays alive while the VM uses it.
+    let (vm, hooks) = unsafe { (vm_from_abi(vm), hooks.as_ref()) };
+    install_embedder(vm, hooks.map(|hooks| Embedder { hooks, data }));
+}
+
+/// Stops script on the VM for good: it unwinds past every handler, and nothing runs on the VM from then on. Any thread
+/// may call this.
+///
+/// # Safety
+///
+/// `vm` must stay alive until this returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_request_interrupt(vm: *mut JSVM) {
+    // SAFETY: The caller keeps the VM alive, and the call only touches its atomics.
+    unsafe { vm_from_abi(vm) }.request_interrupt();
+}
+
+/// Whether js_vm_request_interrupt() was called on the VM. Any thread may call this.
+///
+/// # Safety
+///
+/// `vm` must stay alive until this returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_interrupt_requested(vm: *mut JSVM) -> bool {
+    // SAFETY: The caller keeps the VM alive, and the call only touches its atomics.
+    unsafe { vm_from_abi(vm) }.interrupt_requested()
+}
+
+/// Whether the thread of the VM waits on a word of shared memory, on the list that a notify takes it off. Any thread may
+/// call this.
+///
+/// # Safety
+///
+/// `vm` must stay alive until this returns.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_is_waiting_on_shared_memory(vm: *mut JSVM) -> bool {
+    // SAFETY: The caller keeps the VM alive, and the call only touches its agent waiter.
+    unsafe { vm_from_abi(vm) }.agent_waiter().is_waiting()
+}
+
+/// Makes `agent` the surrounding agent of the VM: its [[CanBlock]] says whether Atomics.wait() may block, and await in
+/// native code spins its event loop until the awaited promise settles. Without an agent, which a null `agent` sets,
+/// Atomics.wait() may block and await runs the VM's own queue of promise jobs, which is empty if an enqueue_promise_job
+/// hook takes the jobs. The VM copies the agent, whose data the embedder keeps alive until it sets another agent or
+/// destroys the VM. Only the VM's thread may call this.
+///
+/// # Safety
+///
+/// `vm` must be a live VM and `agent` null or a valid agent with a spin_event_loop_until function.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_set_agent(vm: *mut JSVM, agent: *const JSAgent) {
+    // SAFETY: The caller passes a live VM and a valid agent or null.
+    let (vm, agent) = unsafe { (vm_from_abi(vm), agent.as_ref()) };
+    vm.set_agent(agent.map_or_else(AgentRecord::default, |agent| AgentRecord {
+        can_block: agent.can_block,
+        embedder_agent: Some(EmbedderAgent::of(agent)),
+    }));
+}
+
+/// The runtime's own HostEnqueuePromiseJob ( job, realm ), which an enqueue_promise_job hook can fall back to: queues
+/// the job in the VM's own queue. `realm` may be null. Only the VM's thread may call this.
+///
+/// # Safety
+///
+/// `vm` must be a live VM, `job` a promise job of it, and `realm` null or one of its realms.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_default_host_enqueue_promise_job(
+    vm: *mut JSVM,
+    job: *mut JSPromiseJob,
+    realm: *mut JSRealm,
+) {
+    // SAFETY: The caller passes a live VM, promise job and realm or null.
+    let (vm, job, realm) = unsafe {
+        (
+            vm_from_abi(vm),
+            promise_job_from_abi(job),
+            optional_cell_from_abi(realm),
+        )
+    };
+    default_host_enqueue_promise_job(vm, job, realm);
+}
+
+/// The runtime's own counterpart of a promise_job_queue_is_empty hook: whether the VM's own queue of promise jobs is
+/// empty. Only the VM's thread may call this.
+///
+/// # Safety
+///
+/// `vm` must be a live VM.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_default_host_promise_job_queue_is_empty(vm: *mut JSVM) -> bool {
+    // SAFETY: The caller passes a live VM.
+    default_host_promise_job_queue_is_empty(unsafe { vm_from_abi(vm) })
+}
+
+/// The runtime's own HostCallJobCallback ( jobCallback, V, argumentsList ): the completion of calling the callback with
+/// `argument_count` arguments at `arguments`. Only the VM's thread may call this.
+///
+/// # Safety
+///
+/// `vm` must be a live VM, `job_callback` one of its JobCallback Records, and `arguments` valid for `argument_count`
+/// values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn js_vm_default_host_call_job_callback(
+    vm: *mut JSVM,
+    job_callback: *mut JSJobCallback,
+    this_value: JSValue,
+    arguments: *const JSValue,
+    argument_count: usize,
+) -> JSCompletion {
+    // SAFETY: The caller passes a live VM and JobCallback Record.
+    let (vm, job_callback) = unsafe { (vm_from_abi(vm), cell_from_abi(job_callback)) };
+    let arguments: &[Value] = if argument_count == 0 {
+        &[]
+    } else {
+        // SAFETY: The caller passes `argument_count` values, and a Value is a JSValue.
+        unsafe { ak::slice_from_raw_parts(arguments.cast(), argument_count) }
+    };
+    completion_into_abi(call_job_callback(
+        vm,
+        job_callback,
+        Value::from_bits(this_value),
+        arguments,
+    ))
+}

@@ -1,0 +1,43 @@
+$f766aada strict-global-assignment.js:1:1
+  Registers: 8
+  Blocks:    7
+  Constants:
+    [0] = Undefined
+    [1] = String("use strict")
+    [2] = Int32(0)
+    [3] = Null
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] Mov dst:reg5, src:String("use strict")
+  [   7] ResolveGlobalBinding dst:reg6, `counter`
+  [   d] JumpFalse condition:reg6, target:block2
+
+block1:
+  [  13] SetGlobal `counter`, src:Int32(0)
+  [  19] Jump target:block3
+
+block2:
+  [  1e] SetResolvedBinding environment:Null, `counter`, src:Int32(0)
+
+block3:
+  [  23] ResolveGlobalBinding dst:reg6, `counter`
+  [  29] GetGlobal value_feedback:0, dst:reg7, `counter`
+  [  31] AddRhsInt32 arith_feedback:0, dst:reg7, lhs:reg7, rhs:1
+  [  3a] JumpFalse condition:reg6, target:block5
+
+block4:
+  [  40] SetGlobal `counter`, src:reg7
+  [  46] Jump target:block6
+
+block5:
+  [  4b] SetResolvedBinding environment:Null, `counter`, src:reg7
+
+block6:
+  [  50] Mov dst:reg5, src:reg7
+  [  53] GetGlobal value_feedback:1, dst:reg6, `counter`
+  [  5b] AddRhsInt32 arith_feedback:1, dst:reg7, lhs:reg6, rhs:1
+  [  64] SetGlobal `counter`, src:reg7
+  [  6a] Mov dst:reg5, src:reg7
+  [  6d] End value:reg5

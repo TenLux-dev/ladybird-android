@@ -1,0 +1,14 @@
+// https://webidl.spec.whatwg.org/#quotaexceedederror
+[Exposed=*, Serializable, RustBindings]
+interface QuotaExceededError : DOMException {
+    [ImplementedIn=Rust] constructor(optional DOMString message = "", optional QuotaExceededErrorOptions options = {});
+
+    [ImplementedIn=Rust] readonly attribute double? quota;
+    [ImplementedIn=Rust] readonly attribute double? requested;
+};
+
+// https://webidl.spec.whatwg.org/#dictdef-quotaexceedederroroptions
+dictionary QuotaExceededErrorOptions {
+    double quota;
+    double requested;
+};

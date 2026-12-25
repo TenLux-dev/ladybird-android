@@ -1,0 +1,61 @@
+// https://gpuweb.github.io/gpuweb/#gpucommandencoder-interface (I4: render pass + buffer/texture copies)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUCommandEncoder {
+    GPURenderPassEncoder beginRenderPass(GPURenderPassDescriptor descriptor);
+    // A3: compute pass (no attachments; dispatch over storage buffers, results via mapAsync READ)
+    GPUComputePassEncoder beginComputePass();
+    undefined copyBufferToBuffer(GPUBuffer source, unsigned long long sourceOffset, GPUBuffer destination, unsigned long long destinationOffset, unsigned long long size);
+    // I4 subset: copies width x height texels from the top-left of an rgba8unorm texture into a buffer with
+    // 256-byte-aligned rows (like WebGPU's copyTextureToBuffer with bytesPerRow padded).
+    undefined copyTextureToBuffer(GPUTexture source, GPUBuffer destination, unsigned long long destinationOffset, unsigned long width, unsigned long height);
+    GPUCommandBuffer finish();
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpucommandencoderdescriptor
+dictionary GPUCommandEncoderDescriptor {
+    DOMString label;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpucolor
+dictionary GPUColor {
+    double r = 0;
+    double g = 0;
+    double b = 0;
+    double a = 1;
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpuloadop
+enum GPULoadOp {
+    "load",
+    "clear",
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpustoreop
+enum GPUStoreOp {
+    "store",
+    "discard",
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpurenderpasscolorattachment
+dictionary GPURenderPassColorAttachment {
+    required GPUTextureView view;
+    required GPUColor clearValue;
+    GPULoadOp loadOp = "clear";
+    GPUStoreOp storeOp = "store";
+    // A4: MSAA resolve target — view of the single-sampled canvas texture C the multisampled attachment resolves into
+    GPUTextureView resolveTarget;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpurenderpassdepthstencilattachment
+dictionary GPURenderPassDepthStencilAttachment {
+    required GPUTextureView view;
+    double depthClearValue = 1;
+    GPULoadOp depthLoadOp = "clear";
+    GPUStoreOp depthStoreOp = "store";
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpurenderpassdescriptor
+dictionary GPURenderPassDescriptor {
+    required sequence<GPURenderPassColorAttachment> colorAttachments;
+    GPURenderPassDepthStencilAttachment depthStencilAttachment;
+};

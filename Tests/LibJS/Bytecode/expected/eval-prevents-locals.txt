@@ -1,0 +1,94 @@
+$51b24066 eval-prevents-locals.js:22:1
+  Registers: 7
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] GetGlobal value_feedback:0, dst:reg6, `with_eval`
+  [   c] Call call_feedback:0, dst:reg5, callee:reg6, this_value:Undefined
+  [  13] GetGlobal value_feedback:1, dst:reg6, `outer_eval`
+  [  1b] Call call_feedback:1, dst:reg5, callee:reg6, this_value:Undefined
+  [  22] End value:reg5
+
+
+with_eval$5d91279c eval-prevents-locals.js:6:9
+  Registers: 8
+  Blocks:    1
+  Constants:
+    [0] = Int32(1)
+    [1] = String("")
+
+block0:
+  [   0] EnterCoercingThis
+  [   1] CreateArguments is_immutable:false, creates_parameter_bindings:false
+  [   6] GetLexicalEnvironment dst:reg4
+  [   8] CreateLexicalEnvironment dst:reg5, parent:reg4, capacity:1, is_catch_environment:false
+  [  14] CreateVariable `x`, is_immutable:false, is_strict:false
+  [  1a] InitializeLexicalBinding `x`, src:Int32(1)
+  [  21] DynamicGetCalleeAndThisFromEnvironment value_feedback:0, callee:reg6, this_value:reg7, `eval`
+  [  2a] CallDirectEval call_feedback:0, dst:reg6, callee:reg6, this_value:reg7, arguments:[String("")]
+  [  32] GetBinding value_feedback:1, dst:reg6, `x`
+  [  3b] Return value:reg6
+
+
+eval$d8dbb89d
+  Registers: 6
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] End value:reg5
+
+
+outer_eval$d2c78682 eval-prevents-locals.js:14:9
+  Registers: 8
+  Blocks:    1
+  Constants:
+    [0] = String("")
+    [1] = Undefined
+
+block0:
+  [   0] EnterCoercingThis
+  [   1] CreateArguments is_immutable:false, creates_parameter_bindings:false
+  [   6] GetLexicalEnvironment dst:reg4
+  [   8] CreateLexicalEnvironment dst:reg5, parent:reg4, capacity:1, is_catch_environment:false
+  [  14] CreateVariable `inner`, is_immutable:false, is_strict:false
+  [  1a] InitializeVariableBinding `inner`, src:Undefined
+  [  21] NewFunction dst:reg6, shared_function_data_index:0 (inner)
+  [  26] SetVariableBinding `inner`, src:reg6
+  [  2d] DynamicGetCalleeAndThisFromEnvironment value_feedback:0, callee:reg6, this_value:reg7, `eval`
+  [  36] CallDirectEval call_feedback:0, dst:reg6, callee:reg6, this_value:reg7, arguments:[String("")]
+  [  3e] GetInitializedBinding value_feedback:1, dst:reg7, `inner`
+  [  47] Call call_feedback:1, dst:reg7, callee:reg7, this_value:Undefined
+  [  4e] Return value:reg7
+
+
+eval$d8dbb89d
+  Registers: 6
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] End value:reg5
+
+
+inner$28edb1c0 eval-prevents-locals.js:16:13
+  Registers: 5
+  Blocks:    1
+  Locals:    y~0
+  Constants:
+    [0] = Int32(2)
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:y~0, src:Int32(2)
+  [   4] Return value:y~0

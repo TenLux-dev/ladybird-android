@@ -1,0 +1,67 @@
+$81147692 using-declaration-non-local-env.js:1:1
+  Registers: 7
+  Blocks:    4
+  Locals:    e~0
+  Constants:
+    [0] = Undefined
+    [1] = <Empty>
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] Mov dst:reg5, src:Undefined
+
+block1:
+  [   7] NewFunction dst:reg6, shared_function_data_index:0
+  [   c] Call call_feedback:0, dst:reg5, callee:reg6, this_value:Undefined
+  [  13] Jump target:block3
+
+block2:
+  [  18] Catch value_feedback:0, dst:reg6
+  [  1c] Mov dst:reg5, src:Undefined
+  [  1f] Mov dst:e~0, src:<Empty>
+  [  22] Mov dst:e~0, src:reg6
+
+block3:
+  [  25] End value:reg5
+
+Exception handlers:
+  [   7 ..   18] => handler block2
+
+
+$a8524459 using-declaration-non-local-env.js:1:19
+  Registers: 10
+  Blocks:    4
+  Constants:
+    [0] = Undefined
+    [1] = Int32(0)
+    [2] = Int32(1)
+
+block0:
+  [   0] Enter
+  [   1] GetLexicalEnvironment dst:reg4
+  [   3] CreateLexicalEnvironment dst:reg5, parent:reg4, capacity:1, is_catch_environment:false
+  [   f] CreateVariable `x`, is_immutable:true, is_strict:true
+  [  15] NewDisposableResourceStack dst:reg6
+
+block1:
+  [  17] NewObject dst:reg9
+  [  1b] AddDisposableResource stack:reg6, value:reg9, hint:0
+  [  22] InitializeLexicalBinding `x`, src:reg9
+  [  29] NewFunction dst:reg9, shared_function_data_index:0
+  [  2e] Call call_feedback:0, dst:reg9, callee:reg9, this_value:Undefined
+  [  35] Mov dst:reg7, src:Int32(0)
+  [  38] Jump target:block3
+
+block2:
+  [  3d] Catch value_feedback:0, dst:reg8
+  [  41] SetLexicalEnvironment environment:reg5
+  [  43] Mov dst:reg7, src:Int32(1)
+
+block3:
+  [  46] DisposeResources stack:reg6, completion_type:reg7, completion_value:reg8
+  [  4a] SetLexicalEnvironment environment:reg4
+  [  4c] End value:Undefined
+
+Exception handlers:
+  [  17 ..   3d] => handler block2

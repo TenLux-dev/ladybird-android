@@ -1,0 +1,4 @@
+// https://gpuweb.github.io/gpuweb/#gpucommandbuffer-interface (I2: empty marker interface)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUCommandBuffer {
+};

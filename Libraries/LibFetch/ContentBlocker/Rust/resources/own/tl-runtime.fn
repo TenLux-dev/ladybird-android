@@ -1,0 +1,621 @@
+/* Copyright (c) 2026-present, the TenLux developers.
+ * SPDX-License-Identifier: BSD-2-Clause
+ *
+ * TenLux scriptlet runtime. Every scriptlet in this directory lists this file as a dependency, so
+ * adblock-rust emits its text once, before the scriptlet functions and their invocations.
+ *
+ * Set `window.__tenluxScriptletsDebug = true` before a scriptlet runs to get console.debug output.
+ */
+var tlScriptletRuntime = (function () {
+    "use strict";
+
+    // Natives captured before any page script runs. Our own listeners and timers go through these,
+    // so a defuser scriptlet cannot break the runtime itself.
+    var nativeAddEventListener = EventTarget.prototype.addEventListener;
+    var nativeSetTimeout = globalThis.setTimeout;
+    var nativeJsonParse = JSON.parse;
+    var nativeConsoleDebug = typeof console === "object" && console !== null && typeof console.debug === "function" ? console.debug : null;
+    var nativeConsoleWarn = typeof console === "object" && console !== null && typeof console.warn === "function" ? console.warn : null;
+
+    function debugEnabled() {
+        try {
+            return globalThis.__tenluxScriptletsDebug === true || globalThis.__tenluxScriptletsDebug === "1";
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function log(name, detail) {
+        if (!debugEnabled() || nativeConsoleDebug === null)
+            return;
+        try {
+            nativeConsoleDebug.call(console, "[TenLux scriptlets] " + name, detail === undefined ? "" : detail);
+        } catch (error) {
+        }
+    }
+
+    function warn(name, error) {
+        if (nativeConsoleWarn === null)
+            return;
+        try {
+            nativeConsoleWarn.call(console, "[TenLux scriptlets] " + name + " failed:", error);
+        } catch (ignored) {
+        }
+    }
+
+    // Runs the body of a scriptlet, containing any unexpected error so that other scriptlets on the
+    // page still run. (adblock-rust also wraps every invocation in try/catch.)
+    function run(name, body) {
+        try {
+            return body();
+        } catch (error) {
+            warn(name, error);
+            return undefined;
+        }
+    }
+
+    function referenceError(label) {
+        return new ReferenceError("TenLux scriptlet: " + label);
+    }
+
+    function isMatchAll(pattern) {
+        return pattern === undefined || pattern === null || pattern === "" || pattern === "*";
+    }
+
+    function toRegExp(pattern) {
+        if (typeof pattern !== "string" || pattern.length < 2 || pattern.charAt(0) !== "/")
+            return null;
+        var lastSlash = pattern.lastIndexOf("/");
+        if (lastSlash <= 0)
+            return null;
+        var flags = pattern.slice(lastSlash + 1);
+        if (!/^[dgimsuvy]*$/.test(flags))
+            return null;
+        try {
+            return new RegExp(pattern.slice(1, lastSlash), flags);
+        } catch (error) {
+            return null;
+        }
+    }
+
+    // A pattern argument is either a `/regexp/flags` literal or a literal substring.
+    function matches(pattern, text) {
+        if (pattern === undefined || pattern === null)
+            return false;
+        text = String(text);
+        var regex = toRegExp(pattern);
+        if (regex !== null) {
+            regex.lastIndex = 0;
+            return regex.test(text);
+        }
+        return text.indexOf(String(pattern)) !== -1;
+    }
+
+    function domReady(callback) {
+        if (document.readyState !== "loading") {
+            callback();
+            return;
+        }
+        try {
+            nativeAddEventListener.call(document, "DOMContentLoaded", callback);
+        } catch (error) {
+            warn("domReady", error);
+        }
+    }
+
+    function matchesSelector(element, selector) {
+        if (!element || typeof element.matches !== "function")
+            return false;
+        try {
+            return element.matches(selector);
+        } catch (error) {
+            return false;
+        }
+    }
+
+    function sliceArgs(args, start) {
+        return Array.prototype.slice.call(args, start || 0);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Scriptlet argument values
+    // ---------------------------------------------------------------------------------------------
+
+    // set-constant value tokens (the interface used by adblock/uBO-compatible filter lists).
+    function parseConstant(raw) {
+        switch (raw) {
+        case undefined:
+        case "undefined":
+            return undefined;
+        case "null":
+            return null;
+        case "true":
+            return true;
+        case "false":
+            return false;
+        case "''":
+            return "";
+        case "noopFunc":
+            return function () {};
+        case "trueFunc":
+            return function () { return true; };
+        case "falseFunc":
+            return function () { return false; };
+        case "noopPromiseResolve":
+            return function () { return Promise.resolve(); };
+        case "emptyArr":
+        case "[]":
+            return [];
+        case "emptyObj":
+        case "{}":
+            return {};
+        default:
+            break;
+        }
+        if (typeof raw === "string" && raw !== "" && raw.trim() !== "") {
+            var number = Number(raw);
+            if (Number.isFinite(number) && String(number) === raw.trim())
+                return number;
+        }
+        return raw;
+    }
+
+    // Storage item value tokens. Returns null for `$remove$`.
+    function parseStorageValue(raw) {
+        if (raw === "$remove$")
+            return null;
+        switch (raw) {
+        case "emptyArr":
+            return "[]";
+        case "emptyObj":
+            return "{}";
+        case "$now$":
+            return String(Date.now());
+        case "$currentDate$":
+            return new Date().toUTCString();
+        case "$currentISODate$":
+            return new Date().toISOString();
+        default:
+            return raw === undefined || raw === null ? "" : String(raw);
+        }
+    }
+
+    // Cookie value tokens. Returns null for `$remove$`.
+    function parseCookieValue(raw) {
+        if (raw === "$remove$")
+            return null;
+        switch (raw) {
+        case "emptyArr":
+            return "[]";
+        case "emptyObj":
+            return "{}";
+        case "$now$":
+            return String(Date.now());
+        case "$currentDate$":
+            return new Date().toUTCString();
+        case "$currentISODate$":
+            return new Date().toISOString();
+        default:
+            return raw === undefined || raw === null ? "" : String(raw);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Property chain trapping
+    // ---------------------------------------------------------------------------------------------
+
+    function splitChain(chain) {
+        var parts = String(chain === undefined || chain === null ? "" : chain).split(".");
+        if (parts.length > 0 && (parts[0] === "window" || parts[0] === "self" || parts[0] === "globalThis"))
+            parts.shift();
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i].length === 0)
+                return [];
+        }
+        return parts;
+    }
+
+    // Walks `chain` from the global object and calls `makeTrap(owner, property)` for the last
+    // segment. Missing intermediate objects are created as empty placeholders that stay writable:
+    // when the page later assigns a real object, the trap is installed on it as well.
+    function trapChain(chain, makeTrap) {
+        var parts = splitChain(chain);
+        if (parts.length === 0)
+            return false;
+
+        function install(owner, depth) {
+            var property = parts[depth];
+            if (depth === parts.length - 1)
+                return makeTrap(owner, property);
+
+            var value;
+            try {
+                value = owner[property];
+            } catch (error) {
+                value = undefined;
+            }
+            if (value === null || (typeof value !== "object" && typeof value !== "function")) {
+                var stub = {};
+                try {
+                    Object.defineProperty(owner, property, {
+                        configurable: true,
+                        enumerable: true,
+                        get: function () { return stub; },
+                        set: function (assigned) {
+                            stub = assigned;
+                            if (assigned !== null && (typeof assigned === "object" || typeof assigned === "function")) {
+                                try {
+                                    install(assigned, depth + 1);
+                                } catch (error) {
+                                    warn("trapChain", error);
+                                }
+                            }
+                        }
+                    });
+                } catch (error) {
+                    return false;
+                }
+                try {
+                    install(stub, depth + 1);
+                } catch (error) {
+                    return false;
+                }
+                return true;
+            }
+            return install(value, depth + 1);
+        }
+
+        try {
+            return install(globalThis, 0);
+        } catch (error) {
+            warn("trapChain", error);
+            return false;
+        }
+    }
+
+    // Text of the classic script currently executing, when it is an inline script. `currentScript`
+    // is only set while a script (or code it calls synchronously) runs, so event handlers and
+    // timers never match.
+    function currentInlineScriptText() {
+        var script = null;
+        try {
+            script = document.currentScript;
+        } catch (error) {
+            return null;
+        }
+        if (!script)
+            return null;
+        if (script.src)
+            return null;
+        var text = null;
+        try {
+            text = script.text !== undefined ? script.text : script.textContent;
+        } catch (error) {
+            return null;
+        }
+        return typeof text === "string" && text.length > 0 ? text : null;
+    }
+
+    function matchesCurrentInlineScript(pattern) {
+        var text = currentInlineScriptText();
+        if (text === null)
+            return false;
+        return isMatchAll(pattern) || matches(pattern, text);
+    }
+
+    function abortIfCurrentScriptMatches(pattern) {
+        if (matchesCurrentInlineScript(pattern))
+            throw referenceError("abort-current-script");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Timers
+    // ---------------------------------------------------------------------------------------------
+
+    // null means "any delay"; NaN means the delay argument can never match.
+    function parseDelay(delay) {
+        if (isMatchAll(delay))
+            return null;
+        var number = Number(delay);
+        return Number.isFinite(number) ? number : NaN;
+    }
+
+    function timerMatches(pattern, handler, timeout, wantedDelay) {
+        if (wantedDelay !== null && Number(timeout) !== wantedDelay)
+            return false;
+        if (isMatchAll(pattern))
+            return true;
+        var text;
+        if (typeof handler === "function") {
+            try {
+                text = Function.prototype.toString.call(handler);
+            } catch (error) {
+                text = "";
+            }
+        } else {
+            text = String(handler);
+        }
+        return matches(pattern, text);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Network
+    // ---------------------------------------------------------------------------------------------
+
+    function parseRequestPattern(pattern) {
+        var tokens = String(pattern === undefined || pattern === null ? "" : pattern).split(/\s+/);
+        var urlPattern = "";
+        var method = null;
+        for (var i = 0; i < tokens.length; i++) {
+            var token = tokens[i];
+            if (token.length === 0)
+                continue;
+            if (token.indexOf("url:") === 0) {
+                urlPattern = token.slice(4);
+            } else if (token.indexOf("method:") === 0) {
+                method = token.slice(7).toUpperCase();
+            } else if (/^[a-zA-Z][a-zA-Z0-9_-]*:/.test(token)) {
+                // Other `prop:value` tokens (responseType, headers, ...) are accepted in lists but
+                // not matched yet; only the URL and method take part in the decision.
+            } else if (urlPattern.length === 0) {
+                urlPattern = token;
+            }
+        }
+        return {
+            urlPattern: urlPattern,
+            method: method,
+            matches: function (url, requestMethod) {
+                if (method !== null && String(requestMethod === undefined ? "GET" : requestMethod).toUpperCase() !== method)
+                    return false;
+                if (urlPattern.length === 0)
+                    return true;
+                return matches(urlPattern, String(url === undefined || url === null ? "" : url));
+            }
+        };
+    }
+
+    function fakeFetchResponse() {
+        try {
+            if (typeof Response === "function") {
+                return new Response("", {
+                    status: 200,
+                    statusText: "OK",
+                    headers: { "content-type": "text/plain" }
+                });
+            }
+        } catch (error) {
+        }
+        var response = {
+            ok: true,
+            status: 200,
+            statusText: "OK",
+            redirected: false,
+            type: "basic",
+            url: "",
+            headers: {
+                get: function () { return null; },
+                has: function () { return false; },
+                forEach: function () {}
+            },
+            text: function () { return Promise.resolve(""); },
+            json: function () { return Promise.resolve(undefined); },
+            arrayBuffer: function () { return Promise.resolve(new ArrayBuffer(0)); },
+            blob: function () { return Promise.resolve(new Blob([])); },
+            clone: function () { return response; }
+        };
+        return response;
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // JSON pruning
+    // ---------------------------------------------------------------------------------------------
+
+    function prunePathSegments(text) {
+        var parts = String(text).split(".");
+        var segments = [];
+        for (var i = 0; i < parts.length; i++) {
+            if (parts[i].length > 0)
+                segments.push(parts[i]);
+        }
+        return segments;
+    }
+
+    function childKeys(node, segment) {
+        if (segment === "*")
+            return Object.keys(node);
+        if (segment === "[-]" || segment === "[]") {
+            if (Array.isArray(node)) {
+                var indexes = [];
+                for (var i = 0; i < node.length; i++)
+                    indexes.push(String(i));
+                return indexes;
+            }
+            return [];
+        }
+        return [segment];
+    }
+
+    function pruneNode(node, segments, depth) {
+        if (node === null || typeof node !== "object" || depth >= segments.length)
+            return;
+        var keys = childKeys(node, segments[depth]);
+        var last = depth === segments.length - 1;
+        for (var i = 0; i < keys.length; i++) {
+            var key = keys[i];
+            if (last) {
+                try {
+                    delete node[key];
+                } catch (error) {
+                }
+            } else {
+                pruneNode(node[key], segments, depth + 1);
+            }
+        }
+    }
+
+    function pathExists(node, segments, depth) {
+        if (node === null || typeof node !== "object" || depth >= segments.length)
+            return false;
+        var keys = childKeys(node, segments[depth]);
+        var last = depth === segments.length - 1;
+        for (var i = 0; i < keys.length; i++) {
+            var key = keys[i];
+            if (!Object.prototype.hasOwnProperty.call(node, key))
+                continue;
+            if (last) {
+                if (node[key] !== undefined)
+                    return true;
+            } else if (pathExists(node[key], segments, depth + 1)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    function jsonPruneText(prunePathsText, needlePathsText) {
+        var pruneTexts = String(prunePathsText === undefined || prunePathsText === null ? "" : prunePathsText).split(/\s+/);
+        var needleTexts = String(needlePathsText === undefined || needlePathsText === null ? "" : needlePathsText).split(/\s+/);
+        var prunePaths = [];
+        var needlePaths = [];
+        var i;
+        for (i = 0; i < pruneTexts.length; i++) {
+            if (pruneTexts[i].length > 0)
+                prunePaths.push(prunePathSegments(pruneTexts[i]));
+        }
+        for (i = 0; i < needleTexts.length; i++) {
+            if (needleTexts[i].length > 0)
+                needlePaths.push(prunePathSegments(needleTexts[i]));
+        }
+        return function prune(value) {
+            if (value === null || typeof value !== "object")
+                return value;
+            if (needlePaths.length > 0) {
+                var found = false;
+                for (var n = 0; n < needlePaths.length && !found; n++)
+                    found = pathExists(value, needlePaths[n], 0);
+                if (!found)
+                    return value;
+            }
+            for (var p = 0; p < prunePaths.length; p++)
+                pruneNode(value, prunePaths[p], 0);
+            return value;
+        };
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Cookies
+    // ---------------------------------------------------------------------------------------------
+
+    function readCookie(name) {
+        var parts = String(document.cookie || "").split(";");
+        for (var i = 0; i < parts.length; i++) {
+            var part = parts[i].replace(/^\s+/, "");
+            var equals = part.indexOf("=");
+            var key = equals === -1 ? part : part.slice(0, equals);
+            if (key === name)
+                return equals === -1 ? "" : part.slice(equals + 1);
+        }
+        return null;
+    }
+
+    function writeCookie(name, value, path, domain) {
+        var cookie = name + "=" + value + "; path=" + (path && path !== "none" ? path : "/");
+        if (domain)
+            cookie += "; domain=" + domain;
+        document.cookie = cookie;
+    }
+
+    function expireCookie(name, path, domain) {
+        var cookie = name + "=; expires=Thu, 01 Jan 1970 00:00:00 GMT; max-age=0; path=" + (path && path !== "none" ? path : "/");
+        if (domain)
+            cookie += "; domain=" + domain;
+        document.cookie = cookie;
+    }
+
+    function setStorageItem(storage, key, rawValue) {
+        if (!storage || key === undefined || key === null)
+            return;
+        var storageKey = String(key);
+        var value = parseStorageValue(rawValue);
+        try {
+            if (value === null)
+                storage.removeItem(storageKey);
+            else
+                storage.setItem(storageKey, value);
+        } catch (error) {
+            warn("storage", error);
+        }
+    }
+
+    // Shared implementation of set-cookie and set-cookie-reload. `extraArgs` are the arguments
+    // after `name, value, path`: the literal `reload` flag and/or a cookie domain.
+    function applyCookie(name, rawValue, path, extraArgs, forceReload) {
+        var cookieName = String(name === undefined || name === null ? "" : name);
+        if (cookieName.length === 0)
+            return;
+        var reload = forceReload === true;
+        var domain = "";
+        var extras = extraArgs || [];
+        for (var i = 0; i < extras.length; i++) {
+            var arg = extras[i] === undefined || extras[i] === null ? "" : String(extras[i]);
+            if (arg === "reload")
+                reload = true;
+            else if (arg.length > 2 && arg.indexOf(".") !== -1 && domain.length === 0)
+                domain = arg;
+        }
+        var encoded = parseCookieValue(rawValue);
+        if (encoded === null) {
+            expireCookie(cookieName, path, domain);
+            return;
+        }
+        if (reload) {
+            // Reload only when the cookie does not already hold the wanted value, so that a page
+            // which keeps the cookie is not reloaded in a loop.
+            if (readCookie(cookieName) === encoded)
+                return;
+            writeCookie(cookieName, encoded, path, domain);
+            try {
+                globalThis.location.reload();
+            } catch (error) {
+            }
+            return;
+        }
+        writeCookie(cookieName, encoded, path, domain);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Dependencies whitelist: only helpers exported here are reachable from scriptlets.
+    // ---------------------------------------------------------------------------------------------
+
+    return {
+        nativeAddEventListener: nativeAddEventListener,
+        nativeSetTimeout: nativeSetTimeout,
+        nativeJsonParse: nativeJsonParse,
+        run: run,
+        log: log,
+        warn: warn,
+        referenceError: referenceError,
+        isMatchAll: isMatchAll,
+        toRegExp: toRegExp,
+        matches: matches,
+        domReady: domReady,
+        matchesSelector: matchesSelector,
+        sliceArgs: sliceArgs,
+        parseConstant: parseConstant,
+        parseStorageValue: parseStorageValue,
+        parseCookieValue: parseCookieValue,
+        trapChain: trapChain,
+        matchesCurrentInlineScript: matchesCurrentInlineScript,
+        abortIfCurrentScriptMatches: abortIfCurrentScriptMatches,
+        parseDelay: parseDelay,
+        timerMatches: timerMatches,
+        parseRequestPattern: parseRequestPattern,
+        fakeFetchResponse: fakeFetchResponse,
+        jsonPruneText: jsonPruneText,
+        readCookie: readCookie,
+        writeCookie: writeCookie,
+        expireCookie: expireCookie,
+        setStorageItem: setStorageItem,
+        applyCookie: applyCookie
+    };
+})();

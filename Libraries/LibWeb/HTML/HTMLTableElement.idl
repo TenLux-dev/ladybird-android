@@ -1,0 +1,38 @@
+// https://html.spec.whatwg.org/multipage/tables.html#htmltableelement
+[Exposed=Window]
+interface HTMLTableElement : HTMLElement {
+
+    [HTMLConstructor] constructor();
+
+    [CEReactions, ImplementedIn=Rust] attribute HTMLTableCaptionElement? caption;
+    [ImplementedIn=Rust] HTMLTableCaptionElement createCaption();
+    [CEReactions, ImplementedIn=Rust] undefined deleteCaption();
+
+    [CEReactions, ImplementedIn=Rust] attribute HTMLTableSectionElement? tHead;
+    [ImplementedIn=Rust] HTMLTableSectionElement createTHead();
+    [CEReactions, ImplementedIn=Rust] undefined deleteTHead();
+
+    [CEReactions, ImplementedIn=Rust] attribute HTMLTableSectionElement? tFoot;
+    [ImplementedIn=Rust] HTMLTableSectionElement createTFoot();
+    [CEReactions, ImplementedIn=Rust] undefined deleteTFoot();
+
+    [SameObject, ImplementedIn=Rust] readonly attribute HTMLCollection tBodies;
+    [ImplementedIn=Rust] HTMLTableSectionElement createTBody();
+
+    [SameObject, ImplementedIn=Rust] readonly attribute HTMLCollection rows;
+    [ImplementedIn=Rust] HTMLTableRowElement insertRow(optional long index = -1);
+    [CEReactions, ImplementedIn=Rust] undefined deleteRow(long index);
+
+    // Obsolete
+    [CEReactions, Reflect] attribute DOMString align;
+    [CEReactions, Reflect] attribute DOMString border;
+    [CEReactions, Reflect] attribute DOMString frame;
+    [CEReactions, Reflect] attribute DOMString rules;
+    [CEReactions, Reflect] attribute DOMString summary;
+    [CEReactions, Reflect] attribute DOMString width;
+
+    [CEReactions, LegacyNullToEmptyString, Reflect=bgcolor] attribute DOMString bgColor;
+    [CEReactions, LegacyNullToEmptyString, Reflect=cellpadding] attribute DOMString cellPadding;
+    [CEReactions, LegacyNullToEmptyString, Reflect=cellspacing] attribute DOMString cellSpacing;
+
+};

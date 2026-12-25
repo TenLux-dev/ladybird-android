@@ -1,0 +1,15 @@
+$719933c5 block-function-declaration-order.js:1:1
+  Registers: 6
+  Blocks:    1
+  Locals:    f1~0, f2~1
+  Constants:
+    [0] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] NewFunction dst:f1~0, shared_function_data_index:0 (f1)
+  [   9] NewFunction dst:f2~1, shared_function_data_index:1 (f2)
+  [   e] SetVariableBindingOfBlockFunction `f1`, src:f1~0, candidate:0
+  [  16] SetVariableBindingOfBlockFunction `f2`, src:f2~1, candidate:1
+  [  1e] End value:reg5

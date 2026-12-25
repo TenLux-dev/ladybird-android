@@ -1,0 +1,24 @@
+// https://gpuweb.github.io/gpuweb/#gpudevice-interface (I4 subset)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUDevice : EventTarget {
+    [SameObject] readonly attribute GPUQueue queue;
+    readonly attribute DOMString label;
+    // A1: fired with a GPUUncapturedErrorEvent when an error is not captured by an error scope.
+    attribute EventHandler onuncapturederror;
+    // I6: device lost promise; resolves with {reason: "destroyed", message} on destroy().
+    readonly attribute Promise<any> lost;
+    GPUShaderModule createShaderModule(GPUShaderModuleDescriptor descriptor);
+    GPURenderPipeline createRenderPipeline(GPURenderPipelineDescriptor descriptor);
+    // A3: compute pipeline (GPUProgrammableStage + pipeline layout; storage-buffer bind groups)
+    GPUComputePipeline createComputePipeline(GPUComputePipelineDescriptor descriptor);
+    GPUCommandEncoder createCommandEncoder(optional GPUCommandEncoderDescriptor descriptor = {});
+    GPUBuffer createBuffer(GPUBufferDescriptor descriptor);
+    GPUTexture createTexture(GPUTextureDescriptor descriptor);
+    GPUSampler createSampler(optional GPUSamplerDescriptor descriptor = {});
+    GPUBindGroupLayout createBindGroupLayout(GPUBindGroupLayoutDescriptor descriptor);
+    GPUPipelineLayout createPipelineLayout(GPUPipelineLayoutDescriptor descriptor);
+    GPUBindGroup createBindGroup(GPUBindGroupDescriptor descriptor);
+    undefined pushErrorScope(GPUErrorFilter filter);
+    [CreatesPromise] Promise<GPUError?> popErrorScope();
+    undefined destroy();
+};

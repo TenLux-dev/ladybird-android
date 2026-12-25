@@ -1,0 +1,110 @@
+test("length is 2", () => {
+    expect(Reflect.get).toHaveLength(2);
+});
+
+describe("errors", () => {
+    test("target must be an object", () => {
+        [null, undefined, "foo", 123, NaN, Infinity].forEach(value => {
+            expect(() => {
+                Reflect.get(value);
+            }).toThrowWithMessage(TypeError, `${value} is not an object`);
+        });
+    });
+});
+
+describe("normal behavior", () => {
+    test("regular object", () => {
+        expect(Reflect.get({})).toBeUndefined();
+        expect(Reflect.get({ undefined: 1 })).toBe(1);
+        expect(Reflect.get({ foo: 1 })).toBeUndefined();
+        expect(Reflect.get({ foo: 1 }, "foo")).toBe(1);
+    });
+
+    test("array", () => {
+        expect(Reflect.get([])).toBeUndefined();
+        expect(Reflect.get([1, 2, 3])).toBeUndefined();
+        expect(Reflect.get([1, 2, 3], "0")).toBe(1);
+        expect(Reflect.get([1, 2, 3], 0)).toBe(1);
+        expect(Reflect.get([1, 2, 3], 1)).toBe(2);
+        expect(Reflect.get([1, 2, 3], 2)).toBe(3);
+        expect(Reflect.get([1, 2, 3], 4)).toBeUndefined();
+    });
+
+    test("string object", () => {
+        expect(Reflect.get(new String())).toBeUndefined();
+        expect(Reflect.get(new String(), 0)).toBeUndefined();
+        expect(Reflect.get(new String("foo"), "0")).toBe("f");
+        expect(Reflect.get(new String("foo"), 0)).toBe("f");
+        expect(Reflect.get(new String("foo"), 1)).toBe("o");
+        expect(Reflect.get(new String("foo"), 2)).toBe("o");
+        expect(Reflect.get(new String("foo"), 3)).toBeUndefined();
+    });
+
+    test("getter function", () => {
+        const foo = {
+            get prop() {
+                this.getPropCalled = true;
+            },
+        };
+        const bar = {};
+        Object.setPrototypeOf(bar, foo);
+
+        expect(foo.getPropCalled).toBeUndefined();
+        expect(bar.getPropCalled).toBeUndefined();
+
+        Reflect.get(bar, "prop");
+        expect(foo.getPropCalled).toBeUndefined();
+        expect(bar.getPropCalled).toBeTrue();
+
+        Reflect.get(bar, "prop", foo);
+        expect(foo.getPropCalled).toBeTrue();
+        expect(bar.getPropCalled).toBeTrue();
+    });
+
+    test("native getter function", () => {
+        const typedArray = new Uint8Array(3);
+        expect(Reflect.get(Uint8Array.prototype, "length", typedArray)).toBe(3);
+    });
+});
+
+test("Reflect.get caches the target slot and preserves the receiver", () => {
+    const prototype = {};
+    const target = Object.create(prototype);
+    const receiver = { value: 42 };
+    const proxy = new Proxy(target, { get: Reflect.get });
+    for (let i = 0; i < 10; ++i) expect(proxy.missing).toBeUndefined();
+
+    let calls = 0;
+    Object.defineProperty(prototype, "missing", {
+        configurable: true,
+        get() {
+            "use strict";
+            ++calls;
+            return this;
+        },
+    });
+    for (let i = 0; i < 10; ++i) {
+        expect(proxy.missing).toBe(proxy);
+        expect(Reflect.get(target, "missing", receiver)).toBe(receiver);
+        expect(Reflect.get(target, "missing", undefined)).toBeUndefined();
+        expect(Reflect.get(target, "missing")).toBe(target);
+    }
+    expect(calls).toBe(40);
+    Object.defineProperty(target, "missing", { value: 1, configurable: true });
+    expect(proxy.missing).toBe(1);
+    delete target.missing;
+    expect(proxy.missing).toBe(proxy);
+    delete prototype.missing;
+    expect(proxy.missing).toBeUndefined();
+});
+
+test("Reflect.get skips inherited numeric properties on typed arrays", () => {
+    class View extends Uint8Array {}
+    Object.defineProperty(View.prototype, "-1", { value: 123 });
+    const ordinary = Object.create(View.prototype);
+    const array = new View(0);
+    const inherited = Reflect.get(ordinary, "-1");
+    const intercepted = Reflect.get(array, "-1");
+    expect(inherited).toBe(123);
+    expect(intercepted).toBeUndefined();
+});

@@ -1,0 +1,36 @@
+// https://gpuweb.github.io/gpuweb/#gpubbindgrouplayout-interface (I4: uniform buffers, samplers, sampled textures)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUBindGroupLayout {
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubufferbindinglayout (I4: uniform; A3: "storage" / "read-only-storage")
+dictionary GPUBufferBindingLayout {
+    DOMString type = "uniform";
+    // A9: dynamic offset (setBindGroup(index, group, [dynamicOffsets]) adds to the binding offset)
+    boolean hasDynamicOffset = false;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpusamplerbindinglayout (I4 subset: filtering)
+dictionary GPUSamplerBindingLayout {
+    DOMString type = "filtering";
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gputexturebindinglayout (I4 subset: float sample type)
+dictionary GPUTextureBindingLayout {
+    DOMString sampleType = "float";
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubindgrouplayoutentry (I4 subset: buffer/sampler/texture; presence selects the binding kind)
+dictionary GPUBindGroupLayoutEntry {
+    required unsigned long binding;
+    // GPUShaderStage flags: VERTEX = 1, FRAGMENT = 2, COMPUTE = 4 (A3)
+    unsigned long visibility = 1;
+    GPUBufferBindingLayout buffer;
+    GPUSamplerBindingLayout sampler;
+    GPUTextureBindingLayout texture;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubindgrouplayoutdescriptor
+dictionary GPUBindGroupLayoutDescriptor {
+    required sequence<GPUBindGroupLayoutEntry> entries;
+};

@@ -1,0 +1,339 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:installLocation="auto"
+    android:versionCode="001"
+    android:versionName="head">
+
+    <supports-screens
+        android:anyDensity="true"
+        android:largeScreens="true"
+        android:normalScreens="true"
+        android:smallScreens="true" />
+
+    <uses-permission android:name="com.android.browser.permission.READ_HISTORY_BOOKMARKS" />
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- pw-137: платформенный BiometricPrompt/BiometricManager (android.hardware.biometrics) требует
+         normal-permission USE_BIOMETRIC. Рантайм-запроса не требует, новых зависимостей не добавляет. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
+    <!-- B8b pinned-cert: NO permission is requested for the TenVault lease bridge. Limes and
+         TenVault are signed with different release keys, so the bridge is authorized by pinned
+         certificates on both sides (TenVault pins Limes' release cert; Limes only binds a service
+         signed with the pinned TenVault release cert). -->
+
+    <!-- 114: foreground service, пока открыты вкладки (Tecno Hiber иначе замораживает uid
+         и рвёт Binder-привязки хелперов :WebContent1/:Compositor -> белый экран после фона). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <!-- special-use FGS (Android 14+ требует отдельное разрешение для foregroundServiceType=specialUse) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!-- B6b: legacy-закрепление ярлыка (API < 26 / лаунчеры без requestPinShortcut). -->
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT"/>
+    <!-- 116: Tecno/Infinix/itel фоновая работа — запрос игнорирования батареи (REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, нормальное, диалога в рантайме нет) -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+
+    <!-- B8b pinned-cert: package visibility for TenVault's lease bridge service (Android 11+
+         filters queryIntentServices otherwise). The service is authorized purely by the pinned
+         TenVault release certificate check in TenVaultBridgeClient.resolve() (no permission). -->
+    <queries>
+        <intent>
+            <action android:name="ru.tenlux.tenvault.action.BRIDGE" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:allowNativeHeapPointerTagging="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:fullBackupOnly="false"
+        android:hardwareAccelerated="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:requestLegacyExternalStorage="true"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme_Ladybird"
+        tools:targetApi="33">
+        <activity
+            android:name=".LadybirdActivity"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize"
+            android:screenOrientation="unspecified">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+
+            <!-- Ссылки http/https из других приложений открываются в Ladybird. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <!-- Роль «браузер по умолчанию»: система предлагает нас в этом списке. -->
+                <category android:name="android.intent.category.APP_BROWSER" />
+
+                <data android:scheme="http" />
+                <data android:scheme="https" />
+            </intent-filter>
+
+            <!-- Поисковые запросы от системы и виджетов (в т.ч. «Искать в интернете»). -->
+            <intent-filter>
+                <action android:name="android.intent.action.WEB_SEARCH" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+
+            <meta-data
+                android:name="android.app.extract_android_style"
+                android:value="minimal" />
+        </activity>
+
+        <activity
+            android:name=".DiagnosticsActivity"
+            android:exported="false"
+            android:label="@string/diagnostics_title" />
+        <!-- 187: «Песочница на виду» — процессы/seccomp/W^X; вход только из дев-шторки настроек. -->
+        <activity
+            android:name=".SandboxActivity"
+            android:exported="false"
+            android:label="@string/sandbox_title"
+            android:theme="@style/Theme_Ladybird"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density" />
+        <activity android:name=".DownloadsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <!-- B7: экран языковых пакетов ML Kit (перевод на устройстве ru<->en); вход из настроек и оверлея. -->
+        <activity
+            android:name=".TranslateActivity"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:exported="false"
+            android:label="@string/translate_title"
+            android:theme="@style/Theme_Ladybird" />
+
+        <activity
+            android:name=".SettingsActivity"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:exported="false"
+            android:label="Настройки"
+            android:theme="@style/Theme_Ladybird" />
+        <activity
+            android:name=".SitePermissionsActivity"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:exported="false"
+            android:label="@string/site_permissions_title"
+            android:theme="@style/Theme_Ladybird"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- lb224: экран управления WebExtensions (только из настроек, exported=false). -->
+        <activity
+            android:name=".ExtensionsActivity"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:exported="false"
+            android:label="@string/settings_extensions"
+            android:theme="@style/Theme_Ladybird" />
+        <!-- pw-137: локальный менеджер паролей (M1). Только из настроек (exported=false); экран ставит FLAG_SECURE. -->
+        <activity
+            android:name=".PasswordsActivity"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:exported="false"
+            android:label="@string/passwords_title"
+            android:theme="@style/Theme_Ladybird"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- B5: локальный импорт/экспорт закладок (JSON/Netscape HTML через SAF); вход только из настроек/шторки закладок. -->
+        <activity
+            android:name=".BookmarksActivity"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:exported="false"
+            android:label="@string/bookmarks_title"
+            android:theme="@style/Theme_Ladybird"
+            android:windowSoftInputMode="adjustResize" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+        <!-- 085/wc1-crash: не поднимать androidx.startup.InitializationProvider в helper-процессах
+             (:WebContent1..7, :RequestServer и т.д.). Provider без android:process инстанцируется
+             в КАЖДОМ процессе пакета; его initializers (emoji2/lifecycle-process/profileinstaller)
+             на старте трогают SharedPreferences -> framework QueuedWork создаёт HandlerThread
+             "queued-work-looper" с THREAD_PRIORITY_FOREGROUND (-2) -> setThreadPriority в фоновом
+             cgroup helper-процесса даёт EPERM -> SecurityException "No permission to modify given
+             thread" -> FATAL EXCEPTION в :WebContent1 (late-launch alt-процесс падает, основной
+             :WebContent, поднятый из foreground-активности, живёт). Приложение не использует
+             ProcessLifecycleOwner/EmojiCompat/ProfileInstaller (grep пуст), поэтому отключаем
+             provider целиком через tools:node="remove". -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="remove" />
+
+        <service
+            android:name=".WebContentService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent" />
+        <!-- 0.2.7 (изоляция-1): дополнительные WebContent-процессы (per-origin site isolation). -->
+        <service
+            android:name=".WebContentServiceAlt1"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent1" />
+        <service
+            android:name=".WebContentServiceAlt2"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent2" />
+        <service
+            android:name=".WebContentServiceAlt3"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent3" />
+        <service
+            android:name=".WebContentServiceAlt4"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent4" />
+        <service
+            android:name=".WebContentServiceAlt5"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent5" />
+        <service
+            android:name=".WebContentServiceAlt6"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent6" />
+        <service
+            android:name=".WebContentServiceAlt7"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent7" />
+        <!-- lb224: пул WebContent расширен до 16 слотов (фоновые страницы расширений + транзиентный swap). -->
+        <service
+            android:name=".WebContentServiceAlt8"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent8" />
+        <service
+            android:name=".WebContentServiceAlt9"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent9" />
+        <service
+            android:name=".WebContentServiceAlt10"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent10" />
+        <service
+            android:name=".WebContentServiceAlt11"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent11" />
+        <service
+            android:name=".WebContentServiceAlt12"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent12" />
+        <service
+            android:name=".WebContentServiceAlt13"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent13" />
+        <service
+            android:name=".WebContentServiceAlt14"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent14" />
+        <service
+            android:name=".WebContentServiceAlt15"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":WebContent15" />
+        <service
+            android:name=".RequestServerService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":RequestServer" />
+        <service
+            android:name=".CompositorService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":Compositor" />
+        <service
+            android:name=".ImageDecoderService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":ImageDecoder" />
+        <service
+            android:name=".MediaServerService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":MediaServer" />
+        <service
+            android:name=".AudioServerService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":AudioServer" />
+        <service
+            android:name=".CameraServerService"
+            android:enabled="true"
+            android:exported="false"
+            android:process=":CameraServer" />
+        <!-- 114: foreground service «Браузер работает», пока открыты вкладки. specialUse ->
+             не триггерит автозапуск при старте системы; поднимаем только из foreground активити. -->
+        <service
+            android:name=".BrowserKeepAliveService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="browser with open tabs" />
+        </service>
+        <receiver
+            android:name=".NotificationDismissReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".MediaActionReceiver"
+            android:exported="false" />
+
+        <!-- B6b: standalone-окно установленного PWA (Web App Manifest → display standalone/minimal-ui/fullscreen).
+             Отдельный task (taskAffinity) с обычным process: движок один на процесс, s_java_instance
+             перепривязывается между LadybirdActivity и PwaActivity (см. LadybirdActivity.cpp initNativeCode).
+             exported=true нужен, чтобы лаунчер запускал pinned-ярлык; PwaActivity принимает только id/URL
+             записи из локального PinnedSitesStore — произвольный URL снаружи не откроется. -->
+        <activity
+            android:name=".PwaActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="tech.tenlux.ladybird.pwa"
+            android:theme="@style/Theme_Ladybird"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:windowSoftInputMode="adjustResize"
+            android:screenOrientation="unspecified" />
+        <!-- B6b: колбэк requestPinShortcut — лаунчер подтвердил закрепление ярлыка. -->
+        <receiver
+            android:name=".PwaPinReceiver"
+            android:exported="false" />
+    </application>
+
+</manifest>

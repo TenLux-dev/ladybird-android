@@ -1,0 +1,26 @@
+// https://gpuweb.github.io/gpuweb/#gputexture-interface
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUTexture {
+    readonly attribute unsigned long width;
+    readonly attribute unsigned long height;
+    GPUTextureView createView(optional GPUTextureViewDescriptor descriptor = {});
+    undefined destroy();
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gputextureformat
+enum GPUTextureFormat {
+    "rgba8unorm",
+    "bgra8unorm",
+    "depth24plus",
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gputexturedescriptor (I3 subset: 2D, width/height attributes)
+dictionary GPUTextureDescriptor {
+    required unsigned long width;
+    required unsigned long height;
+    GPUTextureFormat format = "rgba8unorm";
+    // A4: MSAA sample count (1 or 4). 1 = the ordinary single-sampled texture (unchanged path);
+    // 4 = a multisampled render attachment M (RENDER_ATTACHMENT only) resolved into the canvas.
+    unsigned long sampleCount = 1;
+    DOMString label;
+};

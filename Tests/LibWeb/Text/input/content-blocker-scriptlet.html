@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<script src="./include.js"></script>
+<script>
+    function loadFrame(markup) {
+        const iframe = document.createElement("iframe");
+        const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
+        iframe.srcdoc = markup;
+        document.body.appendChild(iframe);
+        return loaded.then(() => iframe);
+    }
+
+    promiseTest(async () => {
+        // The srcdoc iframe inherits its base URL from its parent document. Make it localhost so that the
+        // content blocker's hostname rules match the frame.
+        const base = document.createElement("base");
+        base.href = "http://localhost/";
+        document.head.appendChild(base);
+
+        try {
+            internals.setContentBlockingEnabled(true);
+            internals.setContentBlockers("localhost##+js(set-constant, adblockTestValue, true)");
+
+            // The scriptlet must run before the frame's own inline script.
+            let frame = await loadFrame(`<script>parent.println("inline:" + String(window.adblockTestValue));<\/script>`);
+            println("after-load:" + String(frame.contentWindow.adblockTestValue));
+
+            // A page Content-Security-Policy that forbids scripts must not stop the injected scriptlet, while the
+            // frame's own inline script is still blocked by it.
+            frame = await loadFrame(`<meta http-equiv="Content-Security-Policy" content="script-src 'none'"><script>window.__inlineRan = true;<\/script>`);
+            println("csp-scriptlet:" + String(frame.contentWindow.adblockTestValue));
+            println("csp-inline-ran:" + String(frame.contentWindow.__inlineRan));
+
+            // A document for which no scriptlet rule matches gets nothing.
+            internals.setContentBlockers("example.com##+js(set-constant, adblockTestValue, true)");
+            frame = await loadFrame("");
+            println("other-site:" + String(frame.contentWindow.adblockTestValue));
+
+            // With content blocking disabled the scriptlet is not injected either.
+            internals.setContentBlockers("localhost##+js(set-constant, adblockTestValue, true)");
+            internals.setContentBlockingEnabled(false);
+            frame = await loadFrame("");
+            println("disabled:" + String(frame.contentWindow.adblockTestValue));
+
+            // Cosmetic CSS keeps working next to scriptlets.
+            internals.setContentBlockingEnabled(true);
+            internals.setContentBlockers("localhost##.ad\nlocalhost##+js(set-constant, adblockTestValue, true)");
+            frame = await loadFrame(`<div class="ad"></div>`);
+            println("cosmetic:" + getComputedStyle(frame.contentDocument.querySelector(".ad")).display);
+        } finally {
+            internals.setContentBlockingEnabled(true);
+            internals.setContentBlockers("");
+        }
+    });
+</script>

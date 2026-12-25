@@ -1,0 +1,102 @@
+$4f1cbeee enclosing-function-bindings-with-eval-or-with.js:15:1
+  Registers: 7
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] GetGlobal value_feedback:0, dst:reg6, `outer`
+  [   c] Call call_feedback:0, dst:reg5, callee:reg6, this_value:Undefined
+  [  13] End value:reg5
+
+
+outer$54e9d67d enclosing-function-bindings-with-eval-or-with.js:2:9
+  Registers: 10
+  Blocks:    1
+  Constants:
+    [0] = Int32(1)
+    [1] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] CreateVariable `a`, is_immutable:false, is_strict:false
+  [   7] CreateVariable `evaluates`, is_immutable:false, is_strict:false
+  [   d] InitializeVariableBinding `evaluates`, src:Undefined
+  [  14] NewFunction dst:reg5, shared_function_data_index:0 (evaluates)
+  [  19] SetVariableBinding `evaluates`, src:reg5
+  [  20] CreateVariable `withObject`, is_immutable:false, is_strict:false
+  [  26] InitializeVariableBinding `withObject`, src:Undefined
+  [  2d] NewFunction dst:reg6, shared_function_data_index:1 (withObject)
+  [  32] SetVariableBinding `withObject`, src:reg6
+  [  39] InitializeLexicalBinding `a`, src:Int32(1)
+  [  40] GetInitializedBinding value_feedback:0, dst:reg7, `evaluates`
+  [  49] Call call_feedback:0, dst:reg7, callee:reg7, this_value:Undefined
+  [  50] Call call_feedback:1, dst:reg7, callee:reg7, this_value:Undefined
+  [  57] GetInitializedBinding value_feedback:1, dst:reg8, `withObject`
+  [  60] NewObject dst:reg9
+  [  64] Call call_feedback:2, dst:reg8, callee:reg8, this_value:Undefined, arguments:[reg9]
+  [  6c] Call call_feedback:3, dst:reg8, callee:reg8, this_value:Undefined
+  [  73] NewArray dst:reg9, elements:[reg7, reg8]
+  [  78] Return value:reg9
+
+
+evaluates$18b2d732 enclosing-function-bindings-with-eval-or-with.js:4:13
+  Registers: 7
+  Blocks:    1
+  Constants:
+    [0] = String("")
+
+block0:
+  [   0] EnterCoercingThis
+  [   1] CreateArguments is_immutable:false, creates_parameter_bindings:false
+  [   6] DynamicGetCalleeAndThisFromEnvironment value_feedback:0, callee:reg5, this_value:reg6, `eval`
+  [   f] CallDirectEval call_feedback:0, dst:reg5, callee:reg5, this_value:reg6, arguments:[String("")]
+  [  17] NewFunction dst:reg5, shared_function_data_index:0
+  [  1c] Return value:reg5
+
+
+eval$d8dbb89d
+  Registers: 6
+  Blocks:    1
+  Constants:
+    [0] = Undefined
+
+block0:
+  [   0] Enter
+  [   1] Mov dst:reg5, src:Undefined
+  [   4] End value:reg5
+
+
+$087ad98b enclosing-function-bindings-with-eval-or-with.js:5:16
+  Registers: 6
+  Blocks:    1
+
+block0:
+  [   0] Enter
+  [   1] DynamicGetBinding value_feedback:0, dst:reg5, `a`
+  [   9] Return value:reg5
+
+
+withObject$22eb7c3c enclosing-function-bindings-with-eval-or-with.js:8:9
+  Registers: 7
+  Blocks:    1
+
+block0:
+  [   0] Enter
+  [   1] GetLexicalEnvironment dst:reg4
+  [   3] EnterObjectEnvironment dst:reg5, object:arg0
+  [   6] NewFunction dst:reg6, shared_function_data_index:0
+  [   b] SetLexicalEnvironment environment:reg4
+  [   d] Return value:reg6
+
+
+$7ac6ae43 enclosing-function-bindings-with-eval-or-with.js:9:20
+  Registers: 6
+  Blocks:    1
+
+block0:
+  [   0] Enter
+  [   1] DynamicGetBinding value_feedback:0, dst:reg5, `a`
+  [   9] Return value:reg5

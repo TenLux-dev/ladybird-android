@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<style>
+    body { margin: 0; }
+    #containing-block { transform: translateX(0); width: 240px; height: 100px; }
+    #clipped { overflow: hidden; width: 40px; height: 40px; }
+    #layer { opacity: 0.5; }
+    #normal { width: 80px; height: 20px; background: red; }
+    .positioned { top: 0; width: 20px; height: 20px; background: green; }
+    #absolute { position: absolute; left: 60px; }
+    #fixed { position: fixed; left: 100px; }
+</style>
+<div id="containing-block"><div id="clipped"><div id="layer">
+    <div id="normal"></div>
+    <div id="absolute" class="positioned"></div>
+    <div id="fixed" class="positioned"></div>
+</div></div></div>
+<script>
+    test(() => {
+        const layer = document.getElementById("layer");
+        const absolute = document.getElementById("absolute");
+        const fixed = document.getElementById("fixed");
+        const lines = [];
+        const check = label => {
+            // Settle the incremental update before the dump requests a canonical fresh tree.
+            document.elementFromPoint(0, 0);
+            lines.push(`${label}: owned nodes: ${internals.dumpVisualContextNodes(layer).replace(/^\[e\d+\] /gm, "").trimEnd()}`);
+            const dump = internals.dumpDisplayList();
+            const effects = dump.split("\n").filter(line => line.includes("effects=[opacity=0.5]"));
+            lines.push(`${label}: one shared layer: ${effects.length === 1}`);
+            lines.push(`${label}: layer inside overflow clip: ${effects[0].includes(" out=c")}`);
+        };
+
+        check("both positioned children");
+        lines.push(`absolute escapes: ${document.elementFromPoint(65, 5) === absolute}`);
+        lines.push(`fixed escapes: ${document.elementFromPoint(105, 5) === fixed}`);
+        lines.push(`normal stays clipped: ${document.elementFromPoint(45, 5).id !== "normal"}`);
+        absolute.remove();
+        check("fixed child remains");
+        fixed.remove();
+        check("no positioned children");
+        layer.append(absolute);
+        check("absolute child restored");
+        layer.append(fixed);
+        check("both restored");
+        internals.forceIncompatibleVisualContextTreeRebuild();
+        check("fresh tree");
+        // The intermediate context contains absolute children. A fixed child still escapes both opacity groups.
+        const nested = document.createElement("div");
+        nested.style.cssText = "position: relative; opacity: 0.75; background: blue; width: 20px; height: 20px";
+        layer.append(nested);
+        nested.append(absolute, fixed);
+        const checkNested = label => {
+            const dump = internals.dumpDisplayList().split("\n");
+            for (const opacity of ["0.5", "0.75"]) {
+                const effect = dump.find(line => line.includes(`effects=[opacity=${opacity}]`));
+                lines.push(`${label}: opacity ${opacity} inside overflow clip: ${effect.includes(" out=c")}`);
+            }
+        };
+        checkNested("nested fixed child");
+        fixed.remove();
+        checkNested("nested absolute child alone");
+        // A clip path below the overflow clip creates separate branches for fixed and in-flow boxes.
+        // Adding a clip to their containing block reparents the branches while their tips keep their indices.
+        const branches = document.createElement("div");
+        branches.style.clipPath = "inset(0)";
+        document.getElementById("clipped").append(branches);
+        branches.append(layer);
+        layer.append(fixed);
+        internals.updateVisualContextsForTesting();
+        internals.beginVisualContextTrace();
+        document.getElementById("containing-block").style.overflow = "clip";
+        internals.updateVisualContextsForTesting();
+        const trace = internals.takeVisualContextTrace();
+        lines.push(`shared clip added above branches: ${trace.includes("div#layer effects REPURPOSED")}`);
+        internals.beginVisualContextTrace();
+        branches.append(fixed);
+        internals.updateVisualContextsForTesting();
+        const moveTrace = internals.takeVisualContextTrace();
+        lines.push(`last escape moved outside layer: ${moveTrace.includes("div#layer effects REPURPOSED")}`);
+        for (const line of lines)
+            println(line);
+    });
+</script>

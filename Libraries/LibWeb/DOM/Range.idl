@@ -1,0 +1,46 @@
+// https://dom.spec.whatwg.org/#interface-range
+[Exposed=Window, RustBindings]
+interface Range : AbstractRange {
+    [ImplementedIn=Rust] constructor();
+
+    [ImplementedIn=Rust] readonly attribute Node commonAncestorContainer;
+
+    [ImplementedIn=Rust] undefined setStart(Node node, unsigned long offset);
+    [ImplementedIn=Rust] undefined setEnd(Node node, unsigned long offset);
+    [ImplementedIn=Rust] undefined setStartBefore(Node node);
+    [ImplementedIn=Rust] undefined setStartAfter(Node node);
+    [ImplementedIn=Rust] undefined setEndBefore(Node node);
+    [ImplementedIn=Rust] undefined setEndAfter(Node node);
+    [ImplementedIn=Rust] undefined collapse(optional boolean toStart = false);
+    [ImplementedIn=Rust] undefined selectNode(Node node);
+    [ImplementedIn=Rust] undefined selectNodeContents(Node node);
+
+    const unsigned short START_TO_START = 0;
+    const unsigned short START_TO_END = 1;
+    const unsigned short END_TO_END = 2;
+    const unsigned short END_TO_START = 3;
+    [ImplementedIn=Rust] short compareBoundaryPoints(unsigned short how, Range sourceRange);
+
+    [CEReactions, ImplementedIn=Rust] undefined deleteContents();
+    [CEReactions, ImplementedIn=Rust, NewObject] DocumentFragment extractContents();
+    [CEReactions, ImplementedIn=Rust, NewObject] DocumentFragment cloneContents();
+    [CEReactions, ImplementedIn=Rust] undefined insertNode(Node node);
+    [CEReactions, ImplementedIn=Rust] undefined surroundContents(Node newParent);
+
+    [NewObject, ImplementedIn=Rust] Range cloneRange();
+    [ImplementedIn=Rust] undefined detach();
+
+    [ImplementedIn=Rust] boolean isPointInRange(Node node, unsigned long offset);
+    [ImplementedIn=Rust] short comparePoint(Node node, unsigned long offset);
+
+    [ImplementedIn=Rust] boolean intersectsNode(Node node);
+
+    // https://drafts.csswg.org/cssom-view/#extensions-to-the-range-interface
+    [ImplementedIn=Rust] DOMRectList getClientRects();
+    [NewObject, ImplementedIn=Rust] DOMRect getBoundingClientRect();
+
+    [ImplementedIn=Rust] stringifier;
+
+    // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-range-createcontextualfragment
+    [CEReactions, NewObject, ImplementedIn=Rust] DocumentFragment createContextualFragment((TrustedHTML or DOMString) string);
+};

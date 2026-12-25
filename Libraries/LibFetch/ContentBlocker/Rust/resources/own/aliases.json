@@ -1,0 +1,13 @@
+{
+    "abort-current-script.js": ["acs.js", "acis.js", "abort-current-inline-script.js"],
+    "abort-on-property-read.js": ["aopr.js"],
+    "abort-on-property-write.js": ["aopw.js"],
+    "abort-on-stack-trace.js": ["aost.js"],
+    "addEventListener-defuser.js": ["aeld.js"],
+    "no-setTimeout-if.js": ["nostif.js"],
+    "prevent-fetch.js": ["no-fetch-if.js"],
+    "remove-attr.js": ["ra.js"],
+    "remove-class.js": ["rc.js"],
+    "remove-cookie.js": ["cookie-remover.js"],
+    "set-constant.js": ["set.js"]
+}

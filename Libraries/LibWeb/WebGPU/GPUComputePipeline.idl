@@ -1,0 +1,16 @@
+// https://gpuweb.github.io/gpuweb/#gpucomputepipeline-interface (A3 probe subset: compute pipelines)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUComputePipeline {
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpuprogrammablestage (A3 probe subset)
+dictionary GPUProgrammableStage {
+    required GPUShaderModule module;
+    required DOMString entryPoint;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpucomputepipelinedescriptor (A3 probe subset)
+dictionary GPUComputePipelineDescriptor {
+    required GPUPipelineLayout layout;
+    required GPUProgrammableStage compute;
+};

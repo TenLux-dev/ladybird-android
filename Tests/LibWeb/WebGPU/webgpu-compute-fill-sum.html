@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGPU A3 prod — compute fill + atomic sum (in-tree test, Limes 0.5.3)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0b0d14; color: #e8eaf0; font-family: sans-serif; }
+  body { padding: 10px 12px 18px 12px; }
+  .badge { display: inline-block; font-size: 12px; color: #0b0d14; background: #ffd60a; padding: 2px 9px; border-radius: 999px; margin-bottom: 5px; font-weight: 700; }
+  h1 { font-size: 19px; line-height: 1.15; margin: 0 0 3px 0; color: #fff; }
+  h1 .accent { color: #ffd60a; }
+  .lead { font-size: 11.5px; line-height: 1.34; color: #b9bfd0; margin: 0 0 6px 0; }
+  #summary { display: inline-block; font-size: 15px; font-weight: 800; padding: 4px 11px; border-radius: 9px; margin: 1px 0 6px 0; background: #222a3d; color: #ffd60a; }
+  #summary.pass { background: #123b22; color: #6bff9a; }
+  #summary.fail { background: #4a1414; color: #ff7b7b; }
+  /* Anchor canvas: only the existing VM command pump needs a WebGPU canvas so the auto layer starts and
+     drains commands; the compute work itself is offscreen (storage buffers + mapAsync READ). */
+  #anchor-wrap { width: 240px; height: 150px; margin: 4px auto 6px auto; border-radius: 10px; overflow: hidden; background: #06080e; box-shadow: 0 0 0 2px #2a3350; }
+  canvas[data-webgpu] { display: block; width: 240px; height: 150px; }
+  #out { font-family: monospace; font-size: 10.5px; line-height: 1.36; white-space: pre-wrap; word-break: break-word; background: #101728; border: 1px solid #26304d; border-radius: 10px; padding: 7px 9px; margin: 0 0 6px 0; color: #d8f5c9; }
+  #events { font-family: monospace; font-size: 10.5px; line-height: 1.36; white-space: pre-wrap; word-break: break-word; background: #101728; border: 1px solid #26304d; border-radius: 10px; padding: 7px 9px; color: #f0c0c0; }
+  code { color: #ffd60a; }
+</style>
+</head>
+<body>
+  <span class="badge">Limes 0.5.3 · WebGPU A3 compute (in-tree) · Tests/LibWeb/WebGPU/webgpu-compute-fill-sum.html</span>
+  <h1>Compute (A3 prod): <span class="accent">fill + atomic sum</span> → mapAsync(READ), caps, kind→usage gate</h1>
+  <p class="lead">In-tree тест compute-пути: storage-буфер <code>data[1024]</code> (<code>data[i] = i*3+7</code>) и <code>out[0]</code> (atomicAdd суммы) → <code>dispatchWorkgroups(N/WG)</code>, где <b>WG = 256, если adapter caps позволяют, иначе 128</b> → <code>copyBufferToBuffer</code> → <code>mapAsync(GPUMapMode.READ)</code> → сверка с хост-эталоном. Печатает фактические caps адаптера (<code>adapter.limits</code>: <code>maxComputeInvocationsPerWorkgroup</code>, storage/buffer, <code>maxTextureDimension2D</code>, MSAA sample counts). Негативный тест: storage / read-only-storage binding с буфером <b>без</b> <code>GPUBufferUsage.STORAGE (128)</code> → validation error в <code>popErrorScope('validation')</code> (не uncaptured). Канвас внизу — только «якорь» (существующий командный канал/слой, HUD fps); compute его не трогает.</p>
+  <div id="summary">running…</div>
+  <div id="anchor-wrap"><canvas id="anchor" data-webgpu width="480" height="300"></canvas></div>
+  <pre id="out">starting…</pre>
+  <div id="events">uncapturederror events: 0</div>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  const summary = document.getElementById('summary');
+  const eventsEl = document.getElementById('events');
+  out.textContent = '';
+  const log = (s) => { out.textContent += s + '\n'; try { console.log('[A3] ' + s); } catch (_) {} };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const results = [];
+  function check(name, ok, detail) {
+    results.push({ name, ok: !!ok, detail: detail || '' });
+    log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' — ' + detail : ''));
+  }
+  // This build's WebGPU bindings take raw flag numbers (no GPUBufferUsage / GPUMapMode globals).
+  const GPUBufferUsage = { MAP_READ: 1, COPY_SRC: 4, COPY_DST: 8, STORAGE: 128 };
+  const GPUMapMode = { READ: 1 };
+  const N = 1024;                              // elements; sum must be 1578496
+  const fillValue = (i) => (i * 3 + 7) >>> 0;
+  let expectedSum = 0;
+  for (let i = 0; i < N; i++) expectedSum = (expectedSum + fillValue(i)) >>> 0;
+
+  try {
+    // 1) Anchor canvas first: getContext('webgpu') remembers the compositor connection and marks the
+    //    canvas for the existing auto layer (the VM command pump). Compute itself is offscreen.
+    const anchor = document.getElementById('anchor');
+    const actx = anchor.getContext('webgpu');
+    if (!actx) throw new Error('anchor: getContext("webgpu") вернул null');
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) throw new Error('requestAdapter() вернул null');
+    const device = await adapter.requestDevice();
+    const uncaptured = [];
+    const showEvents = () => {
+      eventsEl.textContent = 'uncapturederror events: ' + uncaptured.length + (uncaptured.length ? '\n' + uncaptured.map((e) => (e && e.error ? e.error.message : String(e))).join('\n') : '');
+    };
+    device.onuncapturederror = (e) => {
+      uncaptured.push(e);
+      showEvents();
+      log('uncaptured: ' + (e && e.error ? String(e.error.message).slice(0, 220) : String(e)));
+    };
+    actx.configure({ device: device, format: 'rgba8unorm', alphaMode: 'opaque' });
+    let anchorFrames = 0;
+    let stopAnchor = false;
+    function heartbeat() {
+      if (stopAnchor) return;
+      try {
+        const view = actx.getCurrentTexture().createView();
+        const enc = device.createCommandEncoder();
+        const p = enc.beginRenderPass({ colorAttachments: [{
+          view: view, clearValue: { r: 0.05, g: 0.06, b: 0.11, a: 1.0 }, loadOp: 'clear', storeOp: 'store',
+        }] });
+        p.end();
+        device.queue.submit([enc.finish()]);
+        anchorFrames++;
+      } catch (e) {
+        log('anchor EXCEPTION: ' + (e && e.message ? e.message : e));
+      }
+      requestAnimationFrame(heartbeat);
+    }
+    requestAnimationFrame(heartbeat);
+    log('device ok; anchor canvas 480x300 (getContext+configure, heartbeat); ждём ответ VM с caps…');
+
+    // 2) Caps: adapter.limits returns factual wgpu adapter/device limits of the compositor VM. The first
+    //    access asks the VM through the readback mailbox ("caps <seq>"); while the layer is still
+    //    starting capsKnown is false and the WebGPU defaults are returned (nothing is cached on
+    //    failure), so poll capsKnown until the VM has answered.
+    const L = adapter.limits;
+    let capsKnown = false;
+    for (let attempt = 1; attempt <= 16 && !capsKnown; attempt++) {
+      capsKnown = L.capsKnown;
+      if (!capsKnown) await sleep(450);
+    }
+    const caps = {
+      known: capsKnown,
+      computeInvocations: L.maxComputeInvocationsPerWorkgroup,
+      computeWorkgroupSizeX: L.maxComputeWorkgroupSizeX,
+      computeWorkgroupsPerDimension: L.maxComputeWorkgroupsPerDimension,
+      deviceComputeInvocations: L.deviceMaxComputeInvocationsPerWorkgroup,
+      deviceComputeWorkgroupSizeX: L.deviceMaxComputeWorkgroupSizeX,
+      storageBindingSize: L.maxStorageBufferBindingSize,
+      bufferSize: L.maxBufferSize,
+      textureDimension2D: L.maxTextureDimension2D,
+      colorAttachments: L.maxColorAttachments,
+      msaaSampleCounts: L.msaaSampleCounts,
+    };
+    // WG default: 256 when the caps allow it (adapter caps AND the limits this device was created
+    // with), otherwise 128 (the guaranteed minimum).
+    const WG = (caps.computeInvocations >= 256 && caps.computeWorkgroupSizeX >= 256
+                && caps.deviceComputeInvocations >= 256 && caps.deviceComputeWorkgroupSizeX >= 256) ? 256 : 128;
+    const GROUPS = N / WG;
+    log('caps: known=' + caps.known + ' computeInvocations=' + caps.computeInvocations + ' computeWorkgroupSizeX=' + caps.computeWorkgroupSizeX + ' computeWorkgroupsPerDimension=' + caps.computeWorkgroupsPerDimension + ' deviceComputeInvocations=' + caps.deviceComputeInvocations + ' deviceComputeWorkgroupSizeX=' + caps.deviceComputeWorkgroupSizeX + ' storageBindingSize=' + caps.storageBindingSize + ' bufferSize=' + caps.bufferSize + ' textureDimension2D=' + caps.textureDimension2D + ' colorAttachments=' + caps.colorAttachments + ' msaaSampleCounts=' + caps.msaaSampleCounts);
+    log('workgroup default: WG=' + WG + ' (' + GROUPS + ' групп × ' + WG + ' = ' + N + '; 256 если caps позволяют, иначе 128)');
+
+    // ---- WGSL: fill data[i] and accumulate the sum atomically into out[0].
+    const WGSL = [
+      '@group(0) @binding(0) var<storage, read_write> data: array<u32>;',
+      '@group(0) @binding(1) var<storage, read_write> out: array<atomic<u32>>;',
+      '',
+      '@compute @workgroup_size(' + WG + ')',
+      'fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {',
+      '  let i: u32 = gid.x;',
+      '  let v: u32 = i * 3u + 7u;',
+      '  data[i] = v;',
+      '  atomicAdd(&out[0], v);',
+      '}',
+    ].join('\n');
+
+    device.pushErrorScope('validation');
+    const shader = device.createShaderModule({ code: WGSL });
+    // visibility 4 = GPUShaderStage.COMPUTE; buffer type 'storage' = read_write storage buffer.
+    const bgl = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: 4, buffer: { type: 'storage' } },
+      { binding: 1, visibility: 4, buffer: { type: 'storage' } },
+    ] });
+    const pl = device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+    const pipe = device.createComputePipeline({ layout: pl, compute: { module: shader, entryPoint: 'cs_main' } });
+    const dataBuf = device.createBuffer({ size: N * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    const outBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    const dataRead = device.createBuffer({ size: N * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const outRead = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const bg = device.createBindGroup({ layout: bgl, entries: [
+      { binding: 0, buffer: dataBuf },
+      { binding: 1, buffer: outBuf },
+    ] });
+    const scopeErr = await device.popErrorScope();
+    log('shader (WGSL @compute @workgroup_size(' + WG + ')) + bgl[visibility=4, storage] + pipelineLayout + computePipeline + 4 buffers + bindGroup созданы');
+    check('createShaderModule + createComputePipeline + storage bind group', true, 'pipe=' + Object.prototype.toString.call(pipe) + ' WG=' + WG);
+    check('error scope (validation) после создания ресурсов = null', scopeErr === null, scopeErr === null ? 'null' : 'GPUError: ' + String(scopeErr && scopeErr.message ? scopeErr.message : scopeErr).slice(0, 180));
+
+    // One compute pass + copies + readback: dispatchWorkgroups(GROUPS) fills 1024 u32 and atomically sums them.
+    async function runPass(tag) {
+      device.queue.writeBuffer(outBuf, 0, new Uint32Array(4)); // zero the atomic accumulator before each pass
+      const enc = device.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      pass.setPipeline(pipe);
+      pass.setBindGroup(0, bg);
+      pass.dispatchWorkgroups(GROUPS, 1, 1);
+      pass.end();
+      enc.copyBufferToBuffer(dataBuf, 0, dataRead, 0, N * 4);
+      enc.copyBufferToBuffer(outBuf, 0, outRead, 0, 16);
+      device.queue.submit([enc.finish()]);
+      await dataRead.mapAsync(GPUMapMode.READ);
+      const data = new Uint32Array(dataRead.getMappedRange()).slice(0, N);
+      dataRead.unmap();
+      await outRead.mapAsync(GPUMapMode.READ);
+      const outv = new Uint32Array(outRead.getMappedRange()).slice(0, 4);
+      outRead.unmap();
+      let mismatches = 0, firstBad = -1;
+      for (let i = 0; i < N; i++) {
+        if (data[i] !== fillValue(i)) { mismatches++; if (firstBad < 0) firstBad = i; }
+      }
+      const sum = outv[0] >>> 0;
+      log(tag + ': readback data[0..4]=[' + Array.from(data.slice(0, 4)).join(',') + ',…] data[1023]=' + data[N - 1] + '; out=[' + Array.from(outv).join(',') + ']');
+      return { data, outv, mismatches, firstBad, sum };
+    }
+
+    let r1;
+    try {
+      r1 = await runPass('run1');
+    } catch (e) {
+      // the first mapAsync READ can race the layer startup; retry once after a short pause
+      log('run1 EXCEPTION: ' + (e && e.message ? e.message : e) + ' — retry через 800мс…');
+      await sleep(800);
+      r1 = await runPass('run1-retry');
+    }
+    check('dispatchWorkgroups(' + GROUPS + ' × ' + WG + '): fill data[0..1024] == i*3+7', r1.mismatches === 0, 'mismatches=' + r1.mismatches + (r1.firstBad >= 0 ? ' firstBad=' + r1.firstBad : '') + '; data[0]=' + r1.data[0] + ' data[1023]=' + r1.data[N - 1]);
+    check('atomic sum out[0] == ' + expectedSum + ' (out[1..3]=0)', r1.sum === expectedSum && r1.outv[1] === 0 && r1.outv[2] === 0 && r1.outv[3] === 0, 'got=' + r1.sum + ' out=[' + Array.from(r1.outv).join(',') + ']');
+
+    // second dispatch through the same pipeline/bind group (repeatability; nothing cached between runs)
+    const r2 = await runPass('run2');
+    check('повторный dispatch (run2): fill + sum MATCH снова', r2.mismatches === 0 && r2.sum === expectedSum, 'mismatches=' + r2.mismatches + ' sum=' + r2.sum);
+
+    // caps check: factual values from the VM; WG selected from them; MSAA sample counts include 4x.
+    const capsOk = caps.known === true
+      && caps.computeInvocations >= WG && caps.computeInvocations > 0
+      && caps.deviceComputeInvocations >= WG && caps.deviceComputeWorkgroupSizeX >= WG
+      && caps.storageBindingSize > 0 && caps.bufferSize >= caps.storageBindingSize
+      && caps.textureDimension2D >= 1024
+      && /rgba8unorm:\[[^\]]*4/.test(caps.msaaSampleCounts);
+    check('caps: adapter.limits — фактические caps VM (compute=' + caps.computeInvocations + ', WG=' + WG + ', storage=' + caps.storageBindingSize + ', buffer=' + caps.bufferSize + ', msaa=' + caps.msaaSampleCounts + ')', capsOk, JSON.stringify(caps));
+
+    // ---- Negative: kind→usage gate. Storage (kind 3) / read-only-storage (kind 4) bindings with a
+    // buffer that has NO GPUBufferUsage.STORAGE (128): createBindGroup must report a validation error
+    // in the current error scope (popErrorScope non-null, message mentions STORAGE) and NOT an
+    // uncaptured error; the bad bind group is not created in the VM.
+    const badBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    const bglStore = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: 4, buffer: { type: 'storage' } },
+      { binding: 1, visibility: 4, buffer: { type: 'storage' } },
+    ] });
+    const bglRo = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: 4, buffer: { type: 'read-only-storage' } },
+    ] });
+    device.pushErrorScope('validation');
+    const badBgStore = device.createBindGroup({ layout: bglStore, entries: [
+      { binding: 0, buffer: badBuf }, { binding: 1, buffer: badBuf } ] });
+    const negStoreErr = await device.popErrorScope();
+    device.pushErrorScope('validation');
+    const badBgRo = device.createBindGroup({ layout: bglRo, entries: [
+      { binding: 0, buffer: badBuf } ] });
+    const negRoErr = await device.popErrorScope();
+    const msgOf = (e) => (e && e.message) ? String(e.message) : String(e);
+    const negStoreOk = negStoreErr !== null && /STORAGE/.test(msgOf(negStoreErr));
+    const negRoOk = negRoErr !== null && /STORAGE/.test(msgOf(negRoErr));
+    log('negative storage (kind 3): ' + (negStoreErr === null ? 'null' : msgOf(negStoreErr).slice(0, 200)));
+    log('negative read-only-storage (kind 4): ' + (negRoErr === null ? 'null' : msgOf(negRoErr).slice(0, 200)));
+    check('negative: storage/read-only-storage bind group без GPUBufferUsage.STORAGE (128) → validation error в error scope (не uncaptured)', negStoreOk && negRoOk, 'storageKind3=' + negStoreOk + ' readOnlyStorageKind4=' + negRoOk + ' badBindGroups=' + Object.prototype.toString.call(badBgStore) + '/' + Object.prototype.toString.call(badBgRo));
+
+    check('uncaptured errors = 0', uncaptured.length === 0, 'uncaptured=' + uncaptured.length);
+
+    const passed = results.filter((x) => x.ok).length;
+    summary.textContent = (passed === results.length ? 'PASS ' : 'FAIL ') + passed + '/' + results.length;
+    summary.className = passed === results.length ? 'pass' : 'fail';
+    log('RESULT ' + JSON.stringify({ passed: passed, total: results.length, n: N, workgroupSize: WG, workgroups: GROUPS, sum: r1.sum, expectedSum: expectedSum, fill_mismatches: r1.mismatches, repeat_ok: r2.mismatches === 0 && r2.sum === expectedSum, scope_err: scopeErr !== null, caps: caps, negative_ok: negStoreOk && negRoOk, uncaptured: uncaptured.length, anchorFrames: anchorFrames }));
+    log('rAF-якорь продолжает работать (слой/HUD видны); compute завершён, readback получен через mapAsync(READ).');
+    stopAnchor = false;
+  } catch (e) {
+    summary.textContent = 'ERROR';
+    summary.className = 'fail';
+    log('EXCEPTION: ' + (e && e.stack ? e.stack : e));
+  }
+})();
+</script>
+</body>
+</html>

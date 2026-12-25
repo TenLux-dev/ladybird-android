@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+   Sample data extraction rules file; uncomment and customize as necessary.
+   See https://developer.android.com/about/versions/12/backup-restore#xml-changes
+   for details.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- TODO: Use <include> and <exclude> to control what is backed up.
+        <include .../>
+        <exclude .../>
+        -->
+        <!-- pw-137: хранилище паролей не бэкапим в облако (ключ AndroidKeyStore не покидает устройство). -->
+        <exclude domain="file" path="passwords/" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- pw-137: и не переносим при device-to-device transfer: только явный экспорт пользователем. -->
+        <exclude domain="file" path="passwords/" />
+    </device-transfer>
+</data-extraction-rules>

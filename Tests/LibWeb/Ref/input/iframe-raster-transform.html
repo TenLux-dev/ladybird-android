@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<link rel="match" href="../expected/iframe-raster-transform-ref.html">
+<link rel="stylesheet" href="../data/iframe-raster-content.css">
+<style>
+    iframe { display: block; width: 220px; height: 110px; border: 0; }
+    .placement { position: absolute; transform-origin: 0 0; }
+    #a { left: 24px; top: 24px; transform: scale(2); }
+    #b { left: 24px; top: 254px; transform: translate(2px, 4px); }
+    #c { left: 284px; top: 254px; }
+</style>
+<div class="placement" id="a"><iframe src="../data/iframe-raster-content.html"></iframe></div>
+<div class="placement" id="b"><iframe src="../data/iframe-raster-content.html"></iframe></div>
+<div class="placement" id="c"><iframe src="../data/iframe-raster-content.html"></iframe></div>

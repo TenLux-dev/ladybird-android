@@ -1,0 +1,6 @@
+// https://svgwg.org/svg2-draft/single-page.html#coords-InterfaceSVGAnimatedTransformList
+[Exposed=Window, ImplementedIn=Rust]
+interface SVGAnimatedTransformList {
+    [SameObject] readonly attribute SVGTransformList baseVal;
+    [SameObject] readonly attribute SVGTransformList animVal;
+};

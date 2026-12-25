@@ -1,0 +1,237 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Базовая тема приложения: светлая, в токенах Lucent UI. Ночная живёт в values-night. -->
+    <style name="Theme_Ladybird" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="lucent_bg">@color/lucent_light_bg</item>
+        <item name="lucent_surface">@color/lucent_light_surface</item>
+        <item name="lucent_sheet">@color/lucent_light_sheet</item>
+        <item name="lucent_field">@color/lucent_light_field</item>
+        <item name="lucent_line">@color/lucent_light_line</item>
+        <item name="lucent_text">@color/lucent_light_text</item>
+        <item name="lucent_dim">@color/lucent_light_dim</item>
+        <item name="lucent_accent">@color/lucent_light_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_light_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_light_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#14000000</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorPrimaryVariant">?attr/lucent_accent_dim</item>
+        <item name="colorOnPrimary">?attr/lucent_on_accent</item>
+        <item name="colorSecondary">?attr/lucent_accent</item>
+        <item name="colorSecondaryVariant">?attr/lucent_accent_dim</item>
+        <item name="colorOnSecondary">?attr/lucent_on_accent</item>
+        <item name="colorSurface">?attr/lucent_surface</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="android:colorBackground">?attr/lucent_bg</item>
+        <item name="android:windowBackground">?attr/lucent_bg</item>
+        <item name="android:statusBarColor">?attr/lucent_bg</item>
+        <item name="android:navigationBarColor">?attr/lucent_bg</item>
+        <item name="android:editTextBackground">@null</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <!-- AMOLED: чистый чёрный фон, тёмные поверхности, акцент из палитры. -->
+    <style name="Theme_Ladybird_Amoled" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="lucent_bg">@color/lucent_amoled_bg</item>
+        <item name="lucent_surface">@color/lucent_amoled_surface</item>
+        <item name="lucent_sheet">@color/lucent_amoled_sheet</item>
+        <item name="lucent_field">@color/lucent_amoled_field</item>
+        <item name="lucent_line">@color/lucent_amoled_line</item>
+        <item name="lucent_text">@color/lucent_amoled_text</item>
+        <item name="lucent_dim">@color/lucent_amoled_dim</item>
+        <item name="lucent_accent">@color/lucent_amoled_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_amoled_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_amoled_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#33FFFFFF</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorPrimaryVariant">?attr/lucent_accent</item>
+        <item name="colorOnPrimary">?attr/lucent_on_accent</item>
+        <item name="colorSecondary">?attr/lucent_accent</item>
+        <item name="colorSecondaryVariant">?attr/lucent_accent</item>
+        <item name="colorOnSecondary">?attr/lucent_on_accent</item>
+        <item name="colorSurface">?attr/lucent_surface</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="android:colorBackground">?attr/lucent_bg</item>
+        <item name="android:windowBackground">?attr/lucent_bg</item>
+        <item name="android:statusBarColor">?attr/lucent_bg</item>
+        <item name="android:navigationBarColor">?attr/lucent_bg</item>
+        <item name="android:editTextBackground">@null</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <!-- Оформление диалогов-«шторок» (светлая: day = NO). -->
+    <style name="Theme_Ladybird_Sheet" parent="Theme.MaterialComponents.Light.Dialog.Alert">
+        <item name="lucent_bg">@color/lucent_light_bg</item>
+        <item name="lucent_surface">@color/lucent_light_surface</item>
+        <item name="lucent_sheet">@color/lucent_light_sheet</item>
+        <item name="lucent_field">@color/lucent_light_field</item>
+        <item name="lucent_line">@color/lucent_light_line</item>
+        <item name="lucent_text">@color/lucent_light_text</item>
+        <item name="lucent_dim">@color/lucent_light_dim</item>
+        <item name="lucent_accent">@color/lucent_light_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_light_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_light_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#14000000</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimAmount">0.4</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="colorSurface">?attr/lucent_sheet</item>
+        <item name="android:textColorPrimary">?attr/lucent_text</item>
+        <item name="android:textColorSecondary">?attr/lucent_dim</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <!-- AMOLED-шторка: тёмная поверхность, тёмные системные бары. -->
+    <style name="Theme_Ladybird_Amoled_Sheet" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="lucent_bg">@color/lucent_amoled_bg</item>
+        <item name="lucent_surface">@color/lucent_amoled_surface</item>
+        <item name="lucent_sheet">@color/lucent_amoled_sheet</item>
+        <item name="lucent_field">@color/lucent_amoled_field</item>
+        <item name="lucent_line">@color/lucent_amoled_line</item>
+        <item name="lucent_text">@color/lucent_amoled_text</item>
+        <item name="lucent_dim">@color/lucent_amoled_dim</item>
+        <item name="lucent_accent">@color/lucent_amoled_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_amoled_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_amoled_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#33FFFFFF</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="colorSurface">?attr/lucent_sheet</item>
+        <item name="android:textColorPrimary">?attr/lucent_text</item>
+        <item name="android:textColorSecondary">?attr/lucent_dim</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+    <!-- Sailor Dark: чёрный с тёплым отливом, поверхности чуть светлее, акцент — коралл. -->
+    <style name="Theme.Ladybird.SailorDark" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="lucent_bg">@color/lucent_sailor_dark_bg</item>
+        <item name="lucent_surface">@color/lucent_sailor_dark_surface</item>
+        <item name="lucent_sheet">@color/lucent_sailor_dark_sheet</item>
+        <item name="lucent_field">@color/lucent_sailor_dark_field</item>
+        <item name="lucent_line">@color/lucent_sailor_dark_line</item>
+        <item name="lucent_text">@color/lucent_sailor_dark_text</item>
+        <item name="lucent_dim">@color/lucent_sailor_dark_dim</item>
+        <item name="lucent_accent">@color/lucent_sailor_dark_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_sailor_dark_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_sailor_dark_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#33FFFFFF</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorPrimaryVariant">?attr/lucent_accent</item>
+        <item name="colorOnPrimary">?attr/lucent_on_accent</item>
+        <item name="colorSecondary">?attr/lucent_accent</item>
+        <item name="colorSecondaryVariant">?attr/lucent_accent</item>
+        <item name="colorOnSecondary">?attr/lucent_on_accent</item>
+        <item name="colorSurface">?attr/lucent_surface</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="android:colorBackground">?attr/lucent_bg</item>
+        <item name="android:windowBackground">?attr/lucent_bg</item>
+        <item name="android:statusBarColor">?attr/lucent_bg</item>
+        <item name="android:navigationBarColor">?attr/lucent_bg</item>
+        <item name="android:editTextBackground">@null</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <!-- Sailor Paper: тёплая бумага, светлая, акцент — коралл. -->
+    <style name="Theme.Ladybird.SailorPaper" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="lucent_bg">@color/lucent_sailor_paper_bg</item>
+        <item name="lucent_surface">@color/lucent_sailor_paper_surface</item>
+        <item name="lucent_sheet">@color/lucent_sailor_paper_sheet</item>
+        <item name="lucent_field">@color/lucent_sailor_paper_field</item>
+        <item name="lucent_line">@color/lucent_sailor_paper_line</item>
+        <item name="lucent_text">@color/lucent_sailor_paper_text</item>
+        <item name="lucent_dim">@color/lucent_sailor_paper_dim</item>
+        <item name="lucent_accent">@color/lucent_sailor_paper_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_sailor_paper_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_sailor_paper_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#14000000</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorPrimaryVariant">?attr/lucent_accent_dim</item>
+        <item name="colorOnPrimary">?attr/lucent_on_accent</item>
+        <item name="colorSecondary">?attr/lucent_accent</item>
+        <item name="colorSecondaryVariant">?attr/lucent_accent_dim</item>
+        <item name="colorOnSecondary">?attr/lucent_on_accent</item>
+        <item name="colorSurface">?attr/lucent_surface</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="android:colorBackground">?attr/lucent_bg</item>
+        <item name="android:windowBackground">?attr/lucent_bg</item>
+        <item name="android:statusBarColor">?attr/lucent_bg</item>
+        <item name="android:navigationBarColor">?attr/lucent_bg</item>
+        <item name="android:editTextBackground">@null</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <!-- Sailor Dark шторка: тёмная поверхность, тёмные системные бары. -->
+    <style name="Theme.Ladybird.SailorDark.Sheet" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="lucent_bg">@color/lucent_sailor_dark_bg</item>
+        <item name="lucent_surface">@color/lucent_sailor_dark_surface</item>
+        <item name="lucent_sheet">@color/lucent_sailor_dark_sheet</item>
+        <item name="lucent_field">@color/lucent_sailor_dark_field</item>
+        <item name="lucent_line">@color/lucent_sailor_dark_line</item>
+        <item name="lucent_text">@color/lucent_sailor_dark_text</item>
+        <item name="lucent_dim">@color/lucent_sailor_dark_dim</item>
+        <item name="lucent_accent">@color/lucent_sailor_dark_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_sailor_dark_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_sailor_dark_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#33FFFFFF</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="colorSurface">?attr/lucent_sheet</item>
+        <item name="android:textColorPrimary">?attr/lucent_text</item>
+        <item name="android:textColorSecondary">?attr/lucent_dim</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- Sailor Paper шторка: светлая бумажная поверхность. -->
+    <style name="Theme.Ladybird.SailorPaper.Sheet" parent="Theme.MaterialComponents.Light.Dialog.Alert">
+        <item name="lucent_bg">@color/lucent_sailor_paper_bg</item>
+        <item name="lucent_surface">@color/lucent_sailor_paper_surface</item>
+        <item name="lucent_sheet">@color/lucent_sailor_paper_sheet</item>
+        <item name="lucent_field">@color/lucent_sailor_paper_field</item>
+        <item name="lucent_line">@color/lucent_sailor_paper_line</item>
+        <item name="lucent_text">@color/lucent_sailor_paper_text</item>
+        <item name="lucent_dim">@color/lucent_sailor_paper_dim</item>
+        <item name="lucent_accent">@color/lucent_sailor_paper_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_sailor_paper_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_sailor_paper_accent</item>
+        <item name="lucent_on_accent">@color/white</item>
+        <item name="lucent_ripple">#14000000</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimAmount">0.4</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="colorSurface">?attr/lucent_sheet</item>
+        <item name="android:textColorPrimary">?attr/lucent_text</item>
+        <item name="android:textColorSecondary">?attr/lucent_dim</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

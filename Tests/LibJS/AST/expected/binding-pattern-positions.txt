@@ -1,0 +1,95 @@
+Program (script) @6:1
+├─ VariableDeclaration (let) @6:1
+│  └─ VariableDeclarator @6:1
+│     ├─ BindingPattern (object)
+│     │  ├─ entry
+│     │  │  └─ name
+│     │  │     └─ Identifier "foo" @6:7
+│     │  └─ entry
+│     │     └─ name
+│     │        └─ Identifier "bar" @6:12
+│     └─ ObjectExpression @6:20
+├─ VariableDeclaration (let) @7:1
+│  └─ VariableDeclarator @7:1
+│     ├─ BindingPattern (object)
+│     │  ├─ entry
+│     │  │  ├─ name
+│     │  │  │  └─ Identifier "x" @7:7
+│     │  │  └─ alias
+│     │  │     └─ Identifier "aliased" @7:10
+│     │  └─ entry
+│     │     ├─ name
+│     │     │  └─ Identifier "y" @7:19
+│     │     └─ alias
+│     │        └─ Identifier "also" @7:22
+│     └─ ObjectExpression @7:31
+├─ VariableDeclaration (let) @8:1
+│  └─ VariableDeclarator @8:1
+│     ├─ BindingPattern (array)
+│     │  ├─ entry
+│     │  │  └─ alias
+│     │  │     └─ Identifier "first" @8:7
+│     │  ├─ Elision
+│     │  └─ entry
+│     │     └─ alias
+│     │        └─ Identifier "third" @8:16
+│     └─ ArrayExpression @8:26
+├─ VariableDeclaration (let) @9:1
+│  └─ VariableDeclarator @9:1
+│     ├─ BindingPattern (object)
+│     │  ├─ entry
+│     │  │  ├─ name
+│     │  │  │  └─ Identifier "nested" @9:7
+│     │  │  └─ alias
+│     │  │     └─ BindingPattern (object)
+│     │  │        └─ entry
+│     │  │           └─ name
+│     │  │              └─ Identifier "inner" @9:17
+│     │  └─ entry (rest)
+│     │     └─ name
+│     │        └─ Identifier "rest" @9:29
+│     └─ ObjectExpression @9:38
+├─ VariableDeclaration (let) @10:1
+│  └─ VariableDeclarator @10:1
+│     ├─ BindingPattern (array)
+│     │  ├─ entry
+│     │  │  └─ alias
+│     │  │     └─ Identifier "a" @10:7
+│     │  └─ entry
+│     │     └─ alias
+│     │        └─ BindingPattern (array)
+│     │           ├─ entry
+│     │           │  └─ alias
+│     │           │     └─ Identifier "b" @10:12
+│     │           └─ entry
+│     │              └─ alias
+│     │                 └─ Identifier "c" @10:15
+│     └─ ArrayExpression @10:23
+└─ FunctionDeclaration "destructured" @12:1
+   ├─ parameters
+   │  ├─ BindingPattern (object)
+   │  │  ├─ entry
+   │  │  │  └─ name
+   │  │  │     └─ Identifier "p" @12:25
+   │  │  └─ entry
+   │  │     ├─ name
+   │  │     │  └─ Identifier "q" @12:28
+   │  │     └─ alias
+   │  │        └─ Identifier "r" @12:31
+   │  └─ BindingPattern (array)
+   │     ├─ entry
+   │     │  └─ alias
+   │     │     └─ Identifier "s" @12:38
+   │     └─ entry
+   │        └─ alias
+   │           └─ Identifier "t" @12:41
+   └─ body
+      └─ FunctionBody @13:5
+         └─ ReturnStatement @13:5
+            └─ BinaryExpression (+) @13:22
+               ├─ BinaryExpression (+) @13:18
+               │  ├─ BinaryExpression (+) @13:14
+               │  │  ├─ Identifier "p" @13:12
+               │  │  └─ Identifier "r" @13:16
+               │  └─ Identifier "s" @13:20
+               └─ Identifier "t" @13:24

@@ -1,0 +1,5 @@
+// https://gpuweb.github.io/gpuweb/#gpuuncapturederrorevent (A1)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUUncapturedErrorEvent : Event {
+    [SameObject] readonly attribute GPUError error;
+};

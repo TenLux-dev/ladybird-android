@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 2 tests
+
+2 Pass
+Pass	.first-baseline 1
+Pass	.first-baseline 2

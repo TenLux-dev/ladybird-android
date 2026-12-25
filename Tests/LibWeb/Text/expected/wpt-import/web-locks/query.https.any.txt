@@ -1,0 +1,14 @@
+Harness status: OK
+
+Found 9 tests
+
+9 Pass
+Pass	query() returns dictionaries with expected properties
+Pass	query() reports individual held locks
+Pass	query() reports multiple held locks
+Pass	query() reports pending and held locks
+Pass	query() reports held shared locks with appropriate count
+Pass	query() reports pending shared locks with appropriate count
+Pass	query() reports the same clientId for held locks from the same context
+Pass	query() reports different ids for held locks from different contexts
+Pass	query() can observe a deadlock

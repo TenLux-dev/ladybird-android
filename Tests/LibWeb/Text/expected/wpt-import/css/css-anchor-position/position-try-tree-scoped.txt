@@ -1,0 +1,17 @@
+Harness status: OK
+
+Found 12 tests
+
+12 Pass
+Pass	Document position-try-fallbacks matches @position-try in document scope
+Pass	Document position-try-fallbacks does not match @position-try in #outer_host scope
+Pass	Document position-try-fallbacks does not match @position-try in #inner_host scope
+Pass	Outer position-try-fallbacks matches @position-try in document scope
+Pass	Outer position-try-fallbacks matches @position-try in #outer_host scope
+Pass	Outer position-try-fallbacks does not match @position-try in #inner_host scope
+Pass	Inner position-try-fallbacks matches @position-try in document scope
+Pass	Inner position-try-fallbacks matches @position-try in #outer_host scope
+Pass	Inner position-try-fallbacks matches @position-try in #inner_host scope
+Pass	@position-try from same scope as :host rule
+Pass	@position-try from same scope as ::slotted() rule
+Pass	@position-try from same scope as ::part() rule

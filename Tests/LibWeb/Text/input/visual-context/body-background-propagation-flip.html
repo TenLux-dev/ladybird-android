@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script src="../work-test.js"></script>
+<style>
+    #box { width: 50px; height: 50px; transform: translateX(5px); }
+</style>
+<div id="box"></div>
+<script>
+    const steps = [
+        {
+            name: "propagated body background",
+            mutate: () => { document.body.style.background = "orange"; },
+            check: equal => equal(box.getBoundingClientRect().x, 13, "rect x"),
+            expect: ``,
+        },
+        {
+            name: "propagation stops",
+            mutate: () => { document.documentElement.style.background = "white"; },
+            check: equal => equal(box.getBoundingClientRect().x, 13, "rect x"),
+            expect: ``,
+        },
+        {
+            name: "propagation restored",
+            mutate: () => { document.documentElement.style.background = ""; },
+            check: equal => equal(box.getBoundingClientRect().x, 13, "rect x"),
+            expect: ``,
+        },
+    ];
+    const update = "update DIRTY-PATH";
+    const allocateRoot = `${update}
+  html clip ALLOCATED
+  recording NEEDED`;
+    const releaseRoot = `${update}
+  html clip RELEASED
+  epoch NEW
+  recording NEEDED`;
+    const transferClip = (htmlAction, bodyAction) => `${update}
+  html clip ${htmlAction}
+  body clip ${bodyAction}
+  epoch NEW
+  recording NEEDED`;
+    for (const [element, label] of [[document.body, "body"], [box, "box"]]) {
+        for (const attachment of ["fixed", "local", "scroll"]) {
+            const fixedBody = label === "body" && attachment === "fixed";
+            const releasesRoot = label === "body" && attachment === "local";
+            steps.push(
+                {
+                    name: `${attachment} ${label} background image`,
+                    mutate: () => {
+                        element.style.backgroundImage = "linear-gradient(red, blue)";
+                        element.style.backgroundAttachment = attachment;
+                    },
+                    expect: fixedBody ? allocateRoot : releasesRoot ? releaseRoot : update,
+                },
+                {
+                    name: `${attachment} ${label} background image with a root background`,
+                    mutate: () => { document.documentElement.style.backgroundColor = "white"; },
+                    expect: fixedBody ? transferClip("RELEASED", "ALLOCATED") : "",
+                },
+                {
+                    name: `${attachment} ${label} background image without a root background`,
+                    mutate: () => { document.documentElement.style.backgroundColor = "transparent"; },
+                    expect: fixedBody ? transferClip("ALLOCATED", "RELEASED") : "",
+                });
+        }
+        steps.push({
+            name: `${label} background image removed`,
+            mutate: () => { element.style.backgroundImage = "none"; },
+            expect: ``,
+        });
+    }
+    visualContextTest({ steps });
+</script>

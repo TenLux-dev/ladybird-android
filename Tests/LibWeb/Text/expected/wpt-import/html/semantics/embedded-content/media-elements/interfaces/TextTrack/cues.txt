@@ -1,0 +1,10 @@
+Harness status: OK
+
+Found 5 tests
+
+5 Pass
+Pass	TextTrack.cues, empty list
+Pass	TextTrack.cues, after addCue()
+Pass	TextTrack.cues, different modes
+Pass	TextTrack.cues, changing order
+Pass	TextTrack.cues, default attribute

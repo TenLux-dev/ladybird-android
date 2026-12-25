@@ -1,0 +1,7 @@
+inline:true
+after-load:true
+csp-scriptlet:true
+csp-inline-ran:undefined
+other-site:undefined
+disabled:undefined
+cosmetic:none

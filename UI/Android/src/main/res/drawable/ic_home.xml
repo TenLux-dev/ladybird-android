@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Иконка «домой»: крыша + корпус с дверью, в стиле Phosphor (MIT). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M218.83,103.77l-80,-80a8,8,0,0,0,-11.32,0l-80,80A8,8,0,0,0,45,106.2V208a16,16,0,0,0,16,16H195a16,16,0,0,0,16,-16V106.2A8,8,0,0,0,218.83,103.77ZM136,208H120V152h16ZM195,208H152V144a8,8,0,0,0,-8,-8H112a8,8,0,0,0,-8,8v64H61V110.63l67,-67,67,67Z" />
+</vector>

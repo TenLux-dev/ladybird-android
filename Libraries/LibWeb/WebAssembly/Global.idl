@@ -1,0 +1,25 @@
+// https://webassembly.github.io/spec/js-api/#enumdef-valuetype
+enum ValueType {
+    "i32",
+    "i64",
+    "f32",
+    "f64",
+    "v128",
+    "externref",
+    "anyfunc",
+};
+
+// https://webassembly.github.io/spec/js-api/#dictdef-globaldescriptor
+dictionary GlobalDescriptor {
+    required ValueType value;
+    boolean mutable = false;
+};
+
+// https://webassembly.github.io/spec/js-api/#global
+// AD-HOC: Script of another wrapper world gets a clone of the object, or null, never a wrapper of it.
+[LegacyNamespace=WebAssembly, Exposed=*, ImplementedIn=Rust, NotSharedAcrossWorlds]
+interface Global {
+    constructor(GlobalDescriptor descriptor, optional any v);
+    [NeedsCallerRealm] any valueOf();
+    [NeedsCallerRealm] attribute any value;
+};

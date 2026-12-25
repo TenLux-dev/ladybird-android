@@ -1,0 +1,152 @@
+// https://gpuweb.github.io/gpuweb/#gpurenderpipeline-interface
+[Exposed=Window, ImplementedIn=Rust]
+interface GPURenderPipeline {
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpuvertexformat (I3 subset)
+enum GPUVertexFormat {
+    "float32x2",
+    "float32x3",
+    "float32x4",
+    "uint32",
+    "uint16",
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpuvertexstepmode
+enum GPUVertexStepMode {
+    "vertex",
+    "instance",
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpuvertexattribute
+dictionary GPUVertexAttribute {
+    required GPUVertexFormat format;
+    required unsigned long offset;
+    required unsigned long shaderLocation;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpuvertexbufferlayout
+dictionary GPUVertexBufferLayout {
+    required unsigned long arrayStride;
+    GPUVertexStepMode stepMode = "vertex";
+    required sequence<GPUVertexAttribute> attributes;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpuvertexstate
+dictionary GPUVertexState {
+    required GPUShaderModule module;
+    required DOMString entryPoint;
+    sequence<GPUVertexBufferLayout> buffers = [];
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpubblendoperation
+enum GPUBlendOperation {
+    "add",
+    "subtract",
+    "reverse-subtract",
+    "min",
+    "max",
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpubblendfactor
+enum GPUBlendFactor {
+    "zero",
+    "one",
+    "src",
+    "one-minus-src",
+    "src-alpha",
+    "one-minus-src-alpha",
+    "dst",
+    "one-minus-dst",
+    "dst-alpha",
+    "one-minus-dst-alpha",
+    "src-alpha-saturated",
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubblendcomponent
+dictionary GPUBlendComponent {
+    GPUBlendOperation operation = "add";
+    GPUBlendFactor srcFactor = "one";
+    GPUBlendFactor dstFactor = "zero";
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubblendstate
+dictionary GPUBlendState {
+    required GPUBlendComponent color;
+    required GPUBlendComponent alpha;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpucolortargetstate
+dictionary GPUColorTargetState {
+    GPUTextureFormat format = "rgba8unorm";
+    GPUBlendState blend;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpufragmentstate
+dictionary GPUFragmentState {
+    required GPUShaderModule module;
+    required DOMString entryPoint;
+    sequence<GPUColorTargetState> targets = [];
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpuprimitivetopology
+enum GPUPrimitiveTopology {
+    "triangle-list",
+    "triangle-strip",
+    "point-list",
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpucullmode
+enum GPUCullMode {
+    "none",
+    "front",
+    "back",
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpufrontface
+enum GPUFrontFace {
+    "ccw",
+    "cw",
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpuprimitiveState
+dictionary GPUPrimitiveState {
+    GPUPrimitiveTopology topology = "triangle-list";
+    GPUCullMode cullMode = "none";
+    GPUFrontFace frontFace = "ccw";
+};
+
+// https://gpuweb.github.io/gpuweb/#enumdef-gpucomparefunction (I3 subset)
+enum GPUCompareFunction {
+    "never",
+    "less",
+    "equal",
+    "less-equal",
+    "greater",
+    "greater-equal",
+    "always",
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpudepthstencilstate
+dictionary GPUDepthStencilState {
+    required GPUTextureFormat format;
+    boolean depthWriteEnabled = true;
+    GPUCompareFunction depthCompare = "less";
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpumultisamplestate (A4: count 1 or 4)
+dictionary GPUMultisampleState {
+    unsigned long count = 1;
+    boolean alphaToCoverageEnabled = false;
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpurenderpipelinedescriptor (I3 subset; A4: multisample)
+dictionary GPURenderPipelineDescriptor {
+    required GPUVertexState vertex;
+    GPUFragmentState fragment;
+    GPUPrimitiveState primitive = {};
+    GPUDepthStencilState depthStencil;
+    GPUPipelineLayout layout;
+    // A4: multisample.count = 4 makes the pipeline compatible with a 4x MSAA render pass
+    GPUMultisampleState multisample = {};
+};

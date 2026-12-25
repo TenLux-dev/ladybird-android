@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Приложения / пакет (Material apps), 24dp, цвет задаёт tint. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M4,8H8V4H4V8ZM10,20H14V16H10V20ZM10,14H14V10H10V14ZM10,8H14V4H10V8ZM16,14H20V10H16V14ZM16,20H20V16H16V20ZM16,8H20V4H16V8ZM4,14H8V10H4V14ZM4,20H8V16H4V20Z" />
+</vector>

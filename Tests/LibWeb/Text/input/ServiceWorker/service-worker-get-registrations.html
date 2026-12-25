@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<script src="../include.js"></script>
+<script>
+    promiseTest(async () => {
+        println(`getRegistrations is a function: ${typeof navigator.serviceWorker.getRegistrations === "function"}`);
+
+        const registrations = await navigator.serviceWorker.getRegistrations();
+        println(`getRegistrations resolves with an array: ${Array.isArray(registrations)}`);
+        println(`getRegistrations resolves with a frozen array: ${Object.isFrozen(registrations)}`);
+        println(`getRegistrations resolves with an empty array: ${registrations.length === 0}`);
+    });
+</script>

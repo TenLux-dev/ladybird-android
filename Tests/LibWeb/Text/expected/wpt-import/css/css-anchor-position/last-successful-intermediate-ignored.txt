@@ -1,0 +1,7 @@
+Harness status: OK
+
+Found 2 tests
+
+2 Pass
+Pass	Starts rendering with flip-block
+Pass	No successful position (with intermediate successful), keep flip-block

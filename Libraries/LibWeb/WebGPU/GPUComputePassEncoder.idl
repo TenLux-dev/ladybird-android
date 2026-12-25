@@ -1,0 +1,10 @@
+// https://gpuweb.github.io/gpuweb/#gpucomputepassencoder-interface (A3 probe subset: compute pass,
+// no attachments: setPipeline / setBindGroup / dispatchWorkgroups / end)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUComputePassEncoder {
+    undefined setPipeline(GPUComputePipeline pipeline);
+    // optional dynamic offsets for bind group entries whose layout sets hasDynamicOffset
+    undefined setBindGroup(unsigned long index, GPUBindGroup bindGroup, optional sequence<unsigned long> dynamicOffsets = []);
+    undefined dispatchWorkgroups(unsigned long workgroupCountX, optional unsigned long workgroupCountY = 1, optional unsigned long workgroupCountZ = 1);
+    undefined end();
+};

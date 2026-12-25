@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?><!--
+   Sample backup rules file; uncomment and customize as necessary.
+   See https://developer.android.com/guide/topics/data/autobackup
+   for details.
+   Note: This file is ignored for devices older that API 31
+   See https://developer.android.com/about/versions/12/backup-restore
+-->
+<full-backup-content>
+    <!--
+   <include domain="sharedpref" path="."/>
+   <exclude domain="sharedpref" path="device.xml"/>
+-->
+    <!-- pw-137: зашифрованное хранилище паролей не бэкапим и не переносим на другое устройство:
+         ключ AndroidKeyStore не покидает устройство, а ciphertext в бэкапе бесполезен и не должен утекать.
+         Перенос паролей — только явным экспортом из экрана «Пароли». -->
+    <exclude domain="file" path="passwords/" />
+</full-backup-content>

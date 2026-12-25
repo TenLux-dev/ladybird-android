@@ -1,0 +1,117 @@
+/*
+ * Copyright (c) 2020-2022, Andreas Kling <andreas@ladybird.org>
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <AK/Utf16String.h>
+#include <AK/Utf16View.h>
+#include <LibGC/Cell.h>
+#include <LibGC/Function.h>
+#include <LibGfx/Color.h>
+#include <LibURL/Forward.h>
+#include <LibWeb/CSS/Parser/Parser.h>
+#include <LibWeb/DOM/DocumentFragment.h>
+#include <LibWeb/DOM/FragmentSerializationMode.h>
+#include <LibWeb/Export.h>
+#include <LibWeb/Forward.h>
+#include <LibWeb/HTML/DocumentReadyState.h>
+#include <LibWeb/HTML/Parser/HTMLEncodingDetection.h>
+#include <LibWeb/HTML/Parser/ParserScriptingMode.h>
+#include <LibWebCommon/MimeSniff/MimeType.h>
+
+enum class RustFfiHtmlNamespace;
+struct RustFfiHtmlUtf16View;
+
+namespace Web::HTML {
+
+class HTMLParser;
+
+namespace Parser {
+
+extern "C" {
+// Defined in Rust/src/html/the_end.rs.
+void rust_html_the_end_schedule_progress_check(DOM::Document&);
+void rust_html_the_end_cancel(DOM::Document&);
+// NB: Can run script.
+void rust_html_update_the_current_document_readiness(DOM::Document&, DocumentReadyState);
+
+// Defined in Rust/src/html/parser.rs.
+HTMLParser* rust_html_active_parser(DOM::Document const&);
+}
+
+}
+
+extern "C" {
+void web_html_parser_did_run(DOM::Document&);
+void web_html_parser_did_create_element(DOM::Element&, DOM::Document&, bool parsing_fragment, bool has_disabled_attribute);
+void web_html_parser_set_had_duplicate_attribute(DOM::Element&);
+}
+
+// An HTML parser, which Rust/src/html/parser.rs lays out and allocates.
+class WEB_API HTMLParser final : public GC::ForeignCell {
+public:
+    static GC::Ref<HTMLParser> create_with_uncertain_encoding(DOM::Document&, ReadonlyBytes input);
+    static GC::Ref<HTMLParser> create_from_byte_string(DOM::Document&, StringView input, ParserScriptingMode, StringView encoding, EncodingConfidence = EncodingConfidence::Certain);
+    static GC::Ref<HTMLParser> create_for_decoded_string(DOM::Document&, Utf16View input, ParserScriptingMode, Utf16View encoding);
+
+    void run();
+    void run_and_record_source();
+
+    struct ParserlessCompletionToken {
+        u64 parser_generation;
+    };
+    static ParserlessCompletionToken parserless_completion_token(DOM::Document const&);
+    static void the_end(GC::Ref<DOM::Document>, ParserlessCompletionToken);
+    static void the_end(GC::Ref<DOM::Document>, GC::Ptr<HTMLParser>);
+
+    enum class AllowDeclarativeShadowRoots {
+        No,
+        Yes,
+    };
+
+    static WebIDL::ExceptionOr<GC::Ref<DOM::DocumentFragment>> parse_html_fragment(Variant<GC::Ref<DOM::Element>, GC::Ref<DOM::DocumentFragment>> target, Utf16View markup,
+        AllowDeclarativeShadowRoots = AllowDeclarativeShadowRoots::No, ParserScriptingMode = ParserScriptingMode::Inert, FragmentFastPath = FragmentFastPath::Allow);
+
+    // Parses a document from markup whose content is in the subset of in-body markup that the fragment fast path takes
+    // without a parser, then runs "the end". Returns false without changing anything when the markup is not in that
+    // subset.
+    static bool try_parse_document_fast(DOM::Document&, Utf16View);
+
+    bool streaming_body_is_exhausted() const;
+
+    void set_allow_declarative_shadow_roots(AllowDeclarativeShadowRoots);
+
+    // https://html.spec.whatwg.org/multipage/parsing.html#parser-sanitizer-configuration
+    void set_sanitizer_configuration(void* configuration);
+
+    enum class UpdateReadiness {
+        No,
+        Yes,
+    };
+
+    // https://html.spec.whatwg.org/multipage/parsing.html#abort-a-parser
+    void abort(UpdateReadiness = UpdateReadiness::No);
+
+    bool aborted() const;
+    bool stopped() const;
+
+    void schedule_resume_check();
+
+private:
+    friend void web_html_parser_did_run(DOM::Document&);
+    friend void web_html_parser_did_create_element(DOM::Element&, DOM::Document&, bool, bool);
+    friend void web_html_parser_set_had_duplicate_attribute(DOM::Element&);
+
+    // The badge that the functions above that set up the C++ state of nodes for the parser show.
+    static Badge<HTMLParser> badge() { return {}; }
+};
+
+// https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#rules-for-parsing-dimension-values
+// Also exposes the numeric value before layout clamping when parsing succeeds.
+RefPtr<CSS::StyleValue const> parse_dimension_value(Utf16View, double& unclamped_value);
+Optional<Color> parse_legacy_color_value(Utf16View);
+
+}

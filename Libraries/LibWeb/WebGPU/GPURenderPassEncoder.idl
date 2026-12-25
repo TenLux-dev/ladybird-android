@@ -1,0 +1,18 @@
+// https://gpuweb.github.io/gpuweb/#enumdef-gpuindexformat
+enum GPUIndexFormat {
+    "uint16",
+    "uint32",
+};
+
+// https://gpuweb.github.io/gpuweb/#gpurenderpassencoder-interface (I3 subset)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPURenderPassEncoder {
+    undefined setPipeline(GPURenderPipeline pipeline);
+    // A9: optional dynamic offsets for bind group entries whose layout sets hasDynamicOffset
+    undefined setBindGroup(unsigned long index, GPUBindGroup bindGroup, optional sequence<unsigned long> dynamicOffsets = []);
+    undefined setVertexBuffer(unsigned long slot, GPUBuffer buffer);
+    undefined setIndexBuffer(GPUBuffer buffer, GPUIndexFormat indexFormat);
+    undefined draw(unsigned long vertexCount, optional unsigned long instanceCount = 1, optional unsigned long firstVertex = 0, optional unsigned long firstInstance = 0);
+    undefined drawIndexed(unsigned long indexCount, optional unsigned long instanceCount = 1, optional unsigned long firstIndex = 0, optional long baseVertex = 0, optional unsigned long firstInstance = 0);
+    undefined end();
+};

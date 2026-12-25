@@ -1,0 +1,20 @@
+dictionary MemoryDescriptor {
+    // NB: We use unsigned long rather than any to let the IDL layer validate the types.
+    required [EnforceRange] unsigned long initial;
+    [EnforceRange] unsigned long maximum;
+    // https://webassembly.github.io/threads/js-api/index.html#dictdef-memorydescriptor
+    boolean shared = false;
+};
+
+// https://webassembly.github.io/spec/js-api/#memories
+// AD-HOC: Script of another wrapper world gets a clone of the object, or null, never a wrapper of it.
+[LegacyNamespace=WebAssembly, Exposed=*, ImplementedIn=Rust, Serializable, NotSharedAcrossWorlds]
+interface Memory {
+    constructor(MemoryDescriptor descriptor);
+
+    unsigned long grow([EnforceRange] unsigned long delta);
+
+    [NeedsCallerRealm] ArrayBuffer toFixedLengthBuffer();
+    [NeedsCallerRealm] ArrayBuffer toResizableBuffer();
+    [NeedsCallerRealm] readonly attribute ArrayBuffer buffer;
+};

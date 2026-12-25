@@ -1,0 +1,42 @@
+/*
+ * Copyright (c) 2025, Tim Flynn <trflynn89@ladybird.org>
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#pragma once
+
+#include <LibWeb/Export.h>
+#include <LibWeb/HTML/WorkerGlobalScope.h>
+
+namespace Web::HTML {
+
+class WEB_API SharedWorkerGlobalScope
+    : public WorkerGlobalScope {
+    WEB_WRAPPABLE(SharedWorkerGlobalScope, WorkerGlobalScope);
+    GC_DECLARE_ALLOCATOR(SharedWorkerGlobalScope);
+
+public:
+    virtual ~SharedWorkerGlobalScope() override;
+
+    void set_constructor_origin(URL::Origin origin) { m_constructor_origin = move(origin); }
+
+    void set_constructor_url(URL::URL url) { m_constructor_url = move(url); }
+
+    Fetch::Infrastructure::Request::CredentialsMode credentials() const { return m_credentials; }
+    void set_credentials(Fetch::Infrastructure::Request::CredentialsMode credentials) { m_credentials = credentials; }
+
+    void close();
+
+private:
+    explicit SharedWorkerGlobalScope(GC::Ref<Web::Page>);
+
+    virtual void initialize_web_interfaces_impl() override;
+    virtual void finalize() override;
+
+    Optional<URL::Origin> m_constructor_origin;
+    URL::URL m_constructor_url;
+    Fetch::Infrastructure::Request::CredentialsMode m_credentials;
+};
+
+}

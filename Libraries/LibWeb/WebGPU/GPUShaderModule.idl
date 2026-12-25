@@ -1,0 +1,10 @@
+// https://gpuweb.github.io/gpuweb/#gpushadermodule-interface (I4: getCompilationInfo)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUShaderModule {
+    [CreatesPromise] Promise<any> getCompilationInfo();
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpushadermoduledescriptor (I4 subset)
+dictionary GPUShaderModuleDescriptor {
+    required DOMString code;
+};

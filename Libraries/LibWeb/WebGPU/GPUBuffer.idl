@@ -1,0 +1,19 @@
+// https://gpuweb.github.io/gpuweb/#gpubuffer-interface (I4: mapAsync/getMappedRange/unmap)
+[Exposed=Window, ImplementedIn=Rust]
+interface GPUBuffer {
+    readonly attribute unsigned long long size;
+    readonly attribute unsigned long long usage;
+    // GPUMapMode flags: READ = 1, WRITE = 2
+    [CreatesPromise] Promise<undefined> mapAsync(unsigned long mode, optional unsigned long long offset = 0, optional unsigned long long size);
+    ArrayBuffer getMappedRange(optional unsigned long long offset = 0, optional unsigned long long size);
+    undefined unmap();
+    undefined destroy();
+};
+
+// https://gpuweb.github.io/gpuweb/#dictdef-gpubufferdescriptor (I4 subset: no mappedAtCreation)
+dictionary GPUBufferDescriptor {
+    required unsigned long long size;
+    required unsigned long long usage;
+    DOMString label;
+    boolean mappedAtCreation = false;
+};

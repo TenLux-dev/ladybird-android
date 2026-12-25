@@ -1,0 +1,9 @@
+Program (script) @1:1
+└─ FunctionDeclaration "check" [uses-this] @1:1
+   ├─ parameters
+   │  ├─ Identifier "expected" @1:16
+   │  └─ Identifier "actual" @1:16
+   │     └─ default
+   │        └─ MetaProperty new.target @1:35
+   └─ body
+      └─ FunctionBody @1:48

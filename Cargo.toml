@@ -1,0 +1,99 @@
+[workspace]
+members = [
+    "AK/Rust",
+    "Libraries/LibAudio/Rust",
+    "Libraries/LibCompositing/Rust",
+    "Libraries/LibCompress/Rust",
+    "Libraries/LibCore/Rust",
+    "Libraries/LibCrypto/Rust",
+    "Libraries/LibDNS/Rust",
+    "Libraries/LibFetch/ContentBlocker/Rust",
+    "Libraries/LibGC/Rust",
+    "Libraries/LibGC/RustAPI",
+    "Libraries/LibGC/RustAPI/macros",
+    "Libraries/LibGfx/Rust",
+    "Libraries/LibHTTP/Rust",
+    "Libraries/LibImageDecoders/Rust",
+    "Libraries/LibIPC/Rust",
+    "Libraries/LibIPC/Rust/macros",
+    "Libraries/LibJS/ABI",
+    "Libraries/LibJS/JIT/Rust",
+    "Libraries/LibJS/Parser/Rust",
+    "Libraries/LibJS/Rust",
+    "Libraries/LibJS/Rust/embedding_headers",
+    "Libraries/LibJS/Rust/macros",
+    "Libraries/LibMedia/Rust",
+    "Libraries/LibMedia/Rust/vocabulary_headers",
+    "Libraries/LibMediaClient/Rust",
+    "Libraries/LibMediaCodecs/Rust",
+    "Libraries/LibRegex/Compiler/Rust",
+    "Libraries/LibRegex/Rust",
+    "Libraries/LibTest/Rust",
+    "Libraries/LibTextCodec/Rust",
+    "Libraries/LibUnicode/Rust",
+    "Libraries/LibURL/Rust",
+    "Libraries/LibWasm/Engine",
+    "Libraries/LibWasm/JIT",
+    "Libraries/LibWasm/Module",
+    "Libraries/LibWebCommon/Rust",
+    "Libraries/LibWebView/Rust",
+    "Libraries/LibWeb/Bindings/Rust",
+    "Libraries/LibWeb/Rust",
+    "Libraries/LibWeb/HTML/Parser/Rust",
+    "Libraries/LibWebRTC/Rust",
+    "Libraries/LibWebSocket/Rust",
+    "Libraries/LibXML/Rust",
+    "Libraries/RustAllocator",
+    "Meta/Fuzzers/MatroskaReader",
+    "Meta/Fuzzers/WasmParser",
+    "Meta/RustBuildSupport",
+    "Services/Compositor/Rust",
+    "Services/MediaServer/Rust",
+    "Services/RequestServer/Rust",
+    "Services/VideoDecoderServer/Rust",
+    "Services/WebRTCClient",
+    "Tests/LibGC/RustAPI",
+    "Tests/LibJS/Rust",
+    "Tests/LibWasm/Callback",
+    "Tests/LibWasm/Rust",
+    "Tests/LibIPC/RustEchoServer",
+    "Tests/LibMedia/RustDemuxer",
+    "Utilities/wasm",
+]
+exclude = [
+    "Libraries/LibJS/Flap",
+]
+resolver = "2"
+
+[profile.release]
+panic = "abort"
+
+# flapc only runs from build scripts, which cargo leaves unoptimized. It generates whole interpreters, so that is slow.
+[profile.release.package.flapc]
+opt-level = 3
+
+[profile.dev.package.flapc]
+opt-level = 3
+
+# Line tables keep file and line numbers in panic backtraces. Full debug info doubles the time to build the tests.
+[profile.test]
+debug = "line-tables-only"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(ladybird_gc_lints)", "cfg(ladybird_pgo_generate)"] }
+
+[workspace.lints.clippy]
+all = "deny" # includes lintgroups: correctness, suspicious, style, complexity, perf
+# from clippy:nursery:
+redundant_clone = "deny"
+# from clippy:pedantic:
+uninlined_format_args = "deny"
+semicolon_if_nothing_returned = "deny"
+manual_let_else = "deny"
+unnecessary_wraps = "deny"
+manual_assert = "deny"
+ref_option = "deny"
+elidable_lifetime_names = "deny"
+unnested_or_patterns = "deny"
+borrow_as_ptr = "deny"
+explicit_iter_loop = "deny"

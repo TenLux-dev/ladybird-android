@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Phosphor Icons (MIT), Selection -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM48,208V48H208V208ZM104,72H72v32h16V88h16ZM120,88h40v16H120Zm64,0h8v8h16V72H184v16Zm0,16h16v40H184Zm0,56h8v24h16V168H184ZM160,168H120v-16h40Zm-72,0H72V144h16Zm-16,48h32V200H88v8H72V184h16ZM120,200h40v16H120Zm64,0h8v8h-8v8H176V184h16Zm0-48h16v16H184Z" />
+</vector>
