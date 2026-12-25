@@ -287,7 +287,7 @@ Limes 0.4.6 — a performance release on top of Limes 0.4.5: full-resolution Web
 
 ## 0.4.5 — 2026-12-21
 
-Русская версия: [docs/release-notes-0.4.5-ru.md](release-notes-0.4.5-ru.md).
+Русская версия: [docs/release-notes-0.4.5-ru.md](docs/release-notes-0.4.5-ru.md).
 
 *Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
 
@@ -348,7 +348,7 @@ Limes 0.4.5 — a feature release on top of Limes 0.4.4: extension action popup 
 
 ## 0.4.4 — 2026-12-21
 
-Русская версия: [docs/release-notes-0.4.4-ru.md](release-notes-0.4.4-ru.md).
+Русская версия: [docs/release-notes-0.4.4-ru.md](docs/release-notes-0.4.4-ru.md).
 
 *Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
 
@@ -365,7 +365,7 @@ Limes 0.4.4 — a browser-polish release on top of 0.4.3: no orphan WebContent1 
 
 ## 0.4.3 — 2026-12-21
 
-Русская версия: [docs/release-notes-0.4.3-ru.md](release-notes-0.4.3-ru.md).
+Русская версия: [docs/release-notes-0.4.3-ru.md](docs/release-notes-0.4.3-ru.md).
 
 *Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
 
@@ -389,7 +389,7 @@ Limes 0.4.3 — an extensions-polish release on top of 0.4.2: AMO catalog links,
 
 ## 0.4.2 — 2026-12-21
 
-Русская версия: [docs/release-notes-0.4.2-ru.md](release-notes-0.4.2-ru.md).
+Русская версия: [docs/release-notes-0.4.2-ru.md](docs/release-notes-0.4.2-ru.md).
 
 *Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
 
@@ -414,7 +414,7 @@ Limes 0.4.2 — a feature release on top of 0.4.1: WebExtensions arrive on Andro
 
 ## 0.4.1 — 2026-12-20
 
-Русская версия: [docs/release-notes-0.4.1-ru.md](release-notes-0.4.1-ru.md).
+Русская версия: [docs/release-notes-0.4.1-ru.md](docs/release-notes-0.4.1-ru.md).
 
 *Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
 
@@ -435,7 +435,7 @@ Limes 0.4.1 — a compact bugfix release on top of 0.4.0: Russian TLS roots, the
 
 ## 0.4.0 (Limes) — 2026-12-20
 
-Русская версия: [docs/release-notes-0.4.0-ru.md](release-notes-0.4.0-ru.md).
+Русская версия: [docs/release-notes-0.4.0-ru.md](docs/release-notes-0.4.0-ru.md).
 
 *Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
 
@@ -470,7 +470,7 @@ Limes 0.4.0 — the product is now **Limes** (formerly Ladybird for Android), th
 
 ## 0.3.5 — 2026-12-20
 
-Русская версия: [docs/release-notes-0.3.5-ru.md](release-notes-0.3.5-ru.md).
+Русская версия: [docs/release-notes-0.3.5-ru.md](docs/release-notes-0.3.5-ru.md).
 
 *Unofficial build based on the Ladybird engine. Not affiliated with the Ladybird Browser Initiative.*
 
@@ -567,7 +567,7 @@ Fixed ad blocking with our own scriptlets, Reader mode that survives restarts, S
 
 ## 0.3.4 — 2026-12-19
 
-Русская версия: [docs/release-notes-0.3.4-ru.md](release-notes-0.3.4-ru.md).
+Русская версия: [docs/release-notes-0.3.4-ru.md](docs/release-notes-0.3.4-ru.md).
 
 120 fps presented on Moto G60s, a 3× smaller APK, async image decoding, steadier audio/video and lifecycle fixes.
 
@@ -649,7 +649,7 @@ Fixed ad blocking with our own scriptlets, Reader mode that survives restarts, S
 
 ## 0.3.3 — 2026-12-19
 
-Русская версия: [docs/release-notes-0.3.3-ru.md](release-notes-0.3.3-ru.md).
+Русская версия: [docs/release-notes-0.3.3-ru.md](docs/release-notes-0.3.3-ru.md).
 
 Password manager M4, a working W^X filter, MediaServer/rebind stability and Feedback.
 
@@ -698,7 +698,7 @@ Password manager M4, a working W^X filter, MediaServer/rebind stability and Feed
 
 ## 0.3.2 — 2026-12-19
 
-Русская версия: [docs/release-notes-0.3.2-ru.md](release-notes-0.3.2-ru.md).
+Русская версия: [docs/release-notes-0.3.2-ru.md](docs/release-notes-0.3.2-ru.md).
 
 Password manager (M1–M3), DNS-over-HTTPS, renderer v2 on by default, real vsync, cheaper animation frames.
 
@@ -740,7 +740,7 @@ Password manager (M1–M3), DNS-over-HTTPS, renderer v2 on by default, real vsyn
 
 ## 0.3.1 — 2026-12-18
 
-Русская версия: [docs/release-notes-0.3.1-ru.md](release-notes-0.3.1-ru.md).
+Русская версия: [docs/release-notes-0.3.1-ru.md](docs/release-notes-0.3.1-ru.md).
 
 Site permissions, Secure DNS (DoT), tab discarding, downloads and a Home button.
 
@@ -761,7 +761,7 @@ Site permissions, Secure DNS (DoT), tab discarding, downloads and a Home button.
 
 ## 0.3.0 — 2026-12-18
 
-Русская версия: [docs/release-notes-0.3.0-ru.md](release-notes-0.3.0-ru.md).
+Русская версия: [docs/release-notes-0.3.0-ru.md](docs/release-notes-0.3.0-ru.md).
 
 120 Hz rendering, renderer v2, smoother scrolling and pull-to-refresh.
 
@@ -785,7 +785,7 @@ Site permissions, Secure DNS (DoT), tab discarding, downloads and a Home button.
 
 ## 0.2.11 — 2026-12-16
 
-Русская версия: [docs/release-notes-0.2.11-ru.md](release-notes-0.2.11-ru.md).
+Русская версия: [docs/release-notes-0.2.11-ru.md](docs/release-notes-0.2.11-ru.md).
 
 Hype pack: Force dark websites, Global Privacy Control, autoplay control; includes the 2D speed work from 0.2.10.
 
@@ -807,7 +807,7 @@ Hype pack: Force dark websites, Global Privacy Control, autoplay control; includ
 
 ## 0.2.10 — 2026-12-16
 
-Русская версия: [docs/release-notes-0.2.10-ru.md](release-notes-0.2.10-ru.md).
+Русская версия: [docs/release-notes-0.2.10-ru.md](docs/release-notes-0.2.10-ru.md).
 
 Faster 2D animations; the engine stays on upstream 2026.50.2.
 
@@ -833,7 +833,7 @@ Faster 2D animations; the engine stays on upstream 2026.50.2.
 
 ## 0.2.9 — 2026-12-16
 
-Русская версия: [docs/release-notes-0.2.9-ru.md](release-notes-0.2.9-ru.md).
+Русская версия: [docs/release-notes-0.2.9-ru.md](docs/release-notes-0.2.9-ru.md).
 
 WebContent now runs under a seccomp filter by default.
 
@@ -858,7 +858,7 @@ WebContent now runs under a seccomp filter by default.
 
 ## 0.2.8 — 2026-12-16
 
-Русская версия: [docs/release-notes-0.2.8-ru.md](release-notes-0.2.8-ru.md).
+Русская версия: [docs/release-notes-0.2.8-ru.md](docs/release-notes-0.2.8-ru.md).
 
 Sandbox groundwork: a seccomp filter for the WebContent renderer, enabled from the developer options for now.
 
@@ -879,7 +879,7 @@ Sandbox groundwork: a seccomp filter for the WebContent renderer, enabled from t
 
 ## 0.2.7 — 2026-12-15
 
-Русская версия: [docs/release-notes-0.2.7-ru.md](release-notes-0.2.7-ru.md).
+Русская версия: [docs/release-notes-0.2.7-ru.md](docs/release-notes-0.2.7-ru.md).
 
 Site isolation, first step: per-origin WebContent processes. Process isolation (separate OS processes,
 same Android UID), not the full sandbox yet — isolatedProcess and seccomp are planned for 0.3.
@@ -906,7 +906,7 @@ same Android UID), not the full sandbox yet — isolatedProcess and seccomp are 
 
 ## 0.2.6 — 2026-12-15
 
-Русская версия: [docs/release-notes-0.2.6-ru.md](release-notes-0.2.6-ru.md) (отдельный файл; здесь — английская основа).
+Русская версия: [docs/release-notes-0.2.6-ru.md](docs/release-notes-0.2.6-ru.md) (отдельный файл; здесь — английская основа).
 
 Stability and privacy update.
 
@@ -935,7 +935,7 @@ Stability and privacy update.
 
 ## 0.2.5 — 2026-12-15
 
-Русская версия: [docs/release-notes-0.2.5-ru.md](release-notes-0.2.5-ru.md) (отдельный файл; здесь — английская основа).
+Русская версия: [docs/release-notes-0.2.5-ru.md](docs/release-notes-0.2.5-ru.md) (отдельный файл; здесь — английская основа).
 
 Feature and security update; includes everything prepared in the 0.2.4 GitHub-only prerelease.
 
@@ -961,7 +961,7 @@ Feature and security update; includes everything prepared in the 0.2.4 GitHub-on
 
 ## 0.2.4 — 2026-12-15 (GitHub prerelease)
 
-Русская версия: [docs/release-notes-0.2.4-ru.md](release-notes-0.2.4-ru.md) (отдельный файл; здесь — английская основа).
+Русская версия: [docs/release-notes-0.2.4-ru.md](docs/release-notes-0.2.4-ru.md) (отдельный файл; здесь — английская основа).
 
 Security and web-compatibility update; the port moved to upstream tag 2026.50.2 (22 upstream commits on top of 2026.50.1).
 
@@ -976,7 +976,7 @@ Security and web-compatibility update; the port moved to upstream tag 2026.50.2 
 
 ## 0.2.3 — 2026-12-15
 
-Русская версия: [docs/release-notes-0.2.3-ru.md](release-notes-0.2.3-ru.md) (отдельный файл; здесь — английская основа).
+Русская версия: [docs/release-notes-0.2.3-ru.md](docs/release-notes-0.2.3-ru.md) (отдельный файл; здесь — английская основа).
 
 Theme polish on top of 0.2.2; same engine (upstream tag 2026.50.1).
 
@@ -993,7 +993,7 @@ regression kit and the browser benchmark live in `tests/`.
 
 ## 0.2.2 — 2026-12-15
 
-Русская версия: [docs/release-notes-0.2.2-ru.md](release-notes-0.2.2-ru.md) (отдельный файл; здесь — английская основа).
+Русская версия: [docs/release-notes-0.2.2-ru.md](docs/release-notes-0.2.2-ru.md) (отдельный файл; здесь — английская основа).
 
 - **Hardware H.264 on MediaTek works.** The decoder rejects an access unit with several NAL units
   in one buffer and expects codec-specific data in the input queue before the first frame. We send
