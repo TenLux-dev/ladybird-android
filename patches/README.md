@@ -1,5 +1,7 @@
 # Серия патчей Limes 0.4.5
 
+> **Note:** this patch series covers **0.4.5**. The full, current **0.5.4** source tree (Ladybird engine + Limes patches + Android UI) is on the `android` branch of this repository — see the root README, section “Full source & building”.
+
 Порт распространяется как серия `git am`-патчей поверх конкретного коммита апстрима Ladybird.
 
 ## База
