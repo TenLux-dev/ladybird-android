@@ -168,9 +168,8 @@ inline fn load_property_lookup_cache(
     let executable = exec_ctx.executable;
     assert(executable != 0);
     let mut property_cache = executable.property_lookup_caches[load(cache)];
-    guard property_cache != 0 else fail;
     and(property_cache, PROPERTY_LOOKUP_CACHE_DATA_POINTER_MASK);
-    assert(property_cache != 0);
+    guard property_cache != 0 else fail;
     property_cache
 }
 
