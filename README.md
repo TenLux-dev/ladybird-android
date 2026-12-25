@@ -28,7 +28,7 @@ and the [brand book](docs/brandbook.en.md) ([Russian version](docs/brandbook.md)
 
 This `android` branch is the **full source tree of Limes 0.5.4** — the complete Ladybird engine
 (`Libraries/LibWeb`, `Libraries/LibJS`, `Services/`, …), the Limes patches to it and the Android UI
-(`UI/Android`), in one tree that builds as-is. `main` keeps the docs repo with the historical patch
+(`UI/Android`), in one tree (the same source tree that produced the 0.5.4 APKs); build steps are below. `main` keeps the docs repo with the historical patch
 series (0.4.5); APKs, release notes and checksums are published in
 [ladybird-site](https://github.com/TenLux-dev/ladybird-site/releases) (product page:
 <https://tenlux.tech/limes/>).
@@ -39,7 +39,7 @@ cd ladybird-android
 export ANDROID_HOME=$HOME/android-sdk
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.13599879   # NDK 29
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64      # JDK 21
-export VCPKG_ROOT=$PWD/Build/vcpkg-release               # vcpkg (vendored under Build/)
+export VCPKG_ROOT=$HOME/vcpkg                            # your vcpkg checkout (not committed; Build/ is gitignored)
 cd UI/Android && ./gradlew :assembleStandardRelease      # :assembleIzzyRelease for the F-Droid flavor
 ```
 
@@ -890,8 +890,9 @@ see [Full source & building](#full-source--building)). The `git am` recipe below
 historical `main` patch series on top of upstream Ladybird.
 
 Requirements: Linux (WSL works), JDK 21, Android SDK with NDK 29 (`29.0.13599879`),
-`ccache`, `rustup` with the `aarch64-linux-android` target, and vcpkg (the Ladybird tree vendors it
-under `Build/vcpkg-release`).
+`ccache`, `rustup` with the `aarch64-linux-android` target, and vcpkg (not committed: point `VCPKG_ROOT` at
+your vcpkg checkout; `Build/` is gitignored). For a non-standard vcpkg Android prefix, pass
+`-DLIMES_VCPKG_ANDROID_PREFIX=/path` to CMake.
 
 ```bash
 git clone https://github.com/LadybirdBrowser/ladybird.git
@@ -902,7 +903,7 @@ git am /path/to/ladybird-android/patches/*.patch
 export ANDROID_HOME=$HOME/android-sdk
 export ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.13599879
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
-export VCPKG_ROOT=$PWD/Build/vcpkg-release
+export VCPKG_ROOT=$HOME/vcpkg
 
 cd UI/Android
 ./gradlew assembleRelease

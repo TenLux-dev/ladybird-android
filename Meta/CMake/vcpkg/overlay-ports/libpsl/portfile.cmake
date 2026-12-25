@@ -27,8 +27,11 @@ if(RUNTIME_OPTIONS STREQUAL "")
     message(FATAL_ERROR "At least one of libidn2 and libicu should be selected.")
 endif()
 
-# Linux-хост: meson 1.9 требует компилятор для build machine — задаём native-файл.
-set(VCPKG_MESON_NATIVE_FILE "/root/lb/native.ini")
+# Linux host: meson 1.9 may need a native file naming a build-machine compiler.
+# Optional: set LIMES_MESON_NATIVE_FILE to such a file; no host-specific path is hardcoded.
+if(DEFINED ENV{LIMES_MESON_NATIVE_FILE} AND EXISTS "$ENV{LIMES_MESON_NATIVE_FILE}")
+    set(VCPKG_MESON_NATIVE_FILE "$ENV{LIMES_MESON_NATIVE_FILE}")
+endif()
 
 vcpkg_configure_meson(
     SOURCE_PATH "${SOURCE_PATH}"

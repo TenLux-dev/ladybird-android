@@ -59,7 +59,13 @@ list(APPEND CMAKE_MODULE_PATH "${LADYBIRD_SOURCE_DIR}/Meta/CMake")
 
 include(cmake_options)
 include(compile_options)
-list(APPEND CMAKE_PREFIX_PATH "/root/lb/vcpkg_android/arm64-android")
+# Limes: optional Android vcpkg prefix. Override with -DLIMES_VCPKG_ANDROID_PREFIX=/path;
+# default: $VCPKG_ROOT/installed/arm64-android when that directory exists.
+if(DEFINED LIMES_VCPKG_ANDROID_PREFIX)
+    list(APPEND CMAKE_PREFIX_PATH "${LIMES_VCPKG_ANDROID_PREFIX}")
+elseif(DEFINED ENV{VCPKG_ROOT} AND NOT "$ENV{VCPKG_ROOT}" STREQUAL "" AND EXISTS "$ENV{VCPKG_ROOT}/installed/arm64-android")
+    list(APPEND CMAKE_PREFIX_PATH "$ENV{VCPKG_ROOT}/installed/arm64-android")
+endif()
 include(check_for_dependencies)
 include(ladybird_helper_processes)
 include(revision)
