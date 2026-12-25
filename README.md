@@ -24,6 +24,30 @@ and the [brand book](docs/brandbook.en.md) ([Russian version](docs/brandbook.md)
   Russian notes are separate files: [0.5.4](docs/release-notes-0.5.4-ru.md), [0.5.3](docs/release-notes-0.5.3-ru.md), [0.5.2](docs/release-notes-0.5.2-ru.md), [0.5.1](docs/release-notes-0.5.1-ru.md), [0.5.0](docs/release-notes-0.5.0-ru.md), [0.4.9](docs/release-notes-0.4.9-ru.md), [0.4.8](docs/release-notes-0.4.8-ru.md), [0.4.7](docs/release-notes-0.4.7-ru.md), [0.4.6](docs/release-notes-0.4.6-ru.md), [0.4.5](docs/release-notes-0.4.5-ru.md), [0.4.4](docs/release-notes-0.4.4-ru.md), [0.4.3](docs/release-notes-0.4.3-ru.md), [0.4.2](docs/release-notes-0.4.2-ru.md), [0.4.1](docs/release-notes-0.4.1-ru.md), [0.4.0](docs/release-notes-0.4.0-ru.md), [0.3.5](docs/release-notes-0.3.5-ru.md), [0.3.4](docs/release-notes-0.3.4-ru.md), [0.3.3](docs/release-notes-0.3.3-ru.md), [0.3.2](docs/release-notes-0.3.2-ru.md), [0.3.1](docs/release-notes-0.3.1-ru.md), [0.3.0](docs/release-notes-0.3.0-ru.md), [0.2.11](docs/release-notes-0.2.11-ru.md), [0.2.10](docs/release-notes-0.2.10-ru.md), [0.2.9](docs/release-notes-0.2.9-ru.md), [0.2.8](docs/release-notes-0.2.8-ru.md), [0.2.7](docs/release-notes-0.2.7-ru.md), [0.2.6](docs/release-notes-0.2.6-ru.md), [0.2.5](docs/release-notes-0.2.5-ru.md), [0.2.4](docs/release-notes-0.2.4-ru.md), [0.2.3](docs/release-notes-0.2.3-ru.md), [0.2.2](docs/release-notes-0.2.2-ru.md)
 * License: BSD-2-Clause for the engine and our patches to it; the Limes name, icon, UI and site are TenLux originals — see [NOTICE](NOTICE)
 
+## Why Limes is different
+
+- **A real engine, not a WebView shell.** Limes runs the Ladybird engine (LibWeb for HTML/CSS, LibJS for JavaScript) in its own Android services behind bound-service IPC. It is not Chromium, not Android WebView and not WebKit.
+- **WebGPU on Android, measured on a phone.** 0.5.4: MSAA 4× on a per-canvas pool (9 MSAA canvases, PASS 14/14, pixel check 9/9; cap 32), depth24plus + MSAA 4× (PASS 4/4), compute in production (PASS 8/8; workgroup 256; sum 1,578,496). Tested on a Moto G60s (Mali-G76 MC4); see the scope caveats in [Known limitations](#known-limitations).
+- **Everyday browser features.** Tabs (search, groups, pins), bookmarks (edit, reorder, live search), private tabs, extensions (signed Mozilla XPI; uBlock Origin from AMO), per-site zoom 50–300% (0.5.4), built-in ad/tracker blocking, optional TenVault password bridge, desktop-site mode, dark themes, English/Russian UI.
+- **A dedicated test workbench.** Host Test262 on the JIT build: **53,530 passed / 579 failed / 2 skipped / 0 errors**, per-file diff 0 (0.5.4). Synthetic tests and GPUScore Web 4.0 live at [tenlux.tech/limes/lab](https://tenlux.tech/limes/lab/).
+
+## Screenshots
+
+| Start page | GitHub | Fullscreen video |
+|---|---|---|
+| ![Start page](screenshots/01-start.png) | ![GitHub](screenshots/02-github.png) | ![Fullscreen video](screenshots/03-fullscreen.png) |
+
+## What the numbers say (short version)
+
+| Test | Result | Notes |
+|---|---|---|
+| Test262, host JIT (0.5.4) | **53,530 / 579 / 2 / 0** (passed / failed / skipped / errors), per-file diff 0 | LibJS unchanged from 0.5.3 |
+| WebGPU 0.5.4 (Moto G60s) | MSAA pool 14/14 + pixel check 9/9; depth 4/4; compute 8/8 | scope: 9 of 32 canvases; depth without stencil; offscreen compute, no storage textures |
+| x500 (0.5.4, Moto G60s) | 95.2 / 87.4 / 103.2 fps hot; 105.8 / 101.1 / 104.1 cold | noisy / throttling; FENCE clean; not a guaranteed 100+ |
+
+**Honest caveats:** Limes is alpha. 0.5.4 MSAA was verified on a Moto G60s only; MSAA was exercised on 9 of 32 canvases; depth is without stencil; compute has no storage textures / shared memory / indirect dispatch. See [Known limitations](#known-limitations) and the [0.5.4 release notes](https://tenlux.tech/limes/release-0.5.4/en/).
+
+
 ## Feedback
 
 Нашли баг или есть идея? Откройте [Issue](https://github.com/TenLux-dev/ladybird-android/issues/new/choose) — шаблоны помогут собрать нужные детали — или начните [Discussion](https://github.com/TenLux-dev/ladybird-android/discussions): это лучший способ повлиять на разработку. Для срочного — [VK](https://vk.com/tenlux.tech) или [сайт](https://tenlux.tech/ladybird/).
@@ -78,7 +102,7 @@ patch from `patches/` with `git am`. If the series stops applying, the badge tur
 * In-app updates from the project's own site (no store listing): a `latest.json` manifest plus a
   SHA-256-checked APK, installed through the system installer.
 
-## What's new in 0.3.x
+## Release notes
 
 **Limes 0.5.4** (26 December 2026, [release v0.5.4](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.5.4)):
 
