@@ -47,7 +47,9 @@ are the same as in [Building](#building); `docs/architecture.md` describes the p
 `VCPKG_ROOT` must be **exported as an environment variable** (not passed as `-D`); the first vcpkg
 manifest install can take a while. If the Android vcpkg installed prefix is not
 `$VCPKG_ROOT/installed/arm64-android`, pass `-DLIMES_VCPKG_ANDROID_PREFIX=/path`; for a Linux-host
-meson build, an optional `LIMES_MESON_NATIVE_FILE` can name the build-machine native file.
+meson build, an optional `LIMES_MESON_NATIVE_FILE` can name the build-machine native file
+(see `Meta/CMake/vcpkg/meson-native.ini.example`; needed when vcpkg rebuilds `libpsl` on Linux: the
+file must use single quotes and the `pkgconfig` key).
 The WebGPU compositor VM (`Services/Compositor/webgpu/libwgpu_poc.a`, the Rust `wgpu_poc` crate)
 is built from its in-tree source [`Services/Compositor/webgpu/poc-src/`](Services/Compositor/webgpu/poc-src/README.md).
 `patches/` is the historical `main` patch series kept for reference; `docs/`, `tests/`, `demos/`,

@@ -1,0 +1,15 @@
+# Example Meson native file for the *build* machine (Linux host) when vcpkg rebuilds
+# libpsl (overlay port) for Android. Copy and adjust the paths, then:
+#   export LIMES_MESON_NATIVE_FILE=/path/to/this-file
+# before running the build.
+#
+# Notes:
+#  - meson uses single quotes in machine files (double quotes are a syntax error);
+#  - the key is `pkgconfig`, not `pkg-config` (vcpkg's none.txt uses `pkgconfig`);
+#  - this file is only needed if libpsl (or another meson port) is rebuilt on Linux.
+[binaries]
+c = '/usr/bin/cc'
+cpp = '/usr/bin/c++'
+ar = '/usr/bin/ar'
+strip = '/usr/bin/strip'
+pkgconfig = '/usr/bin/pkg-config'
