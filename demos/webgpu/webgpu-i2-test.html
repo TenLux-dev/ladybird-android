@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGPU I2 — JS draws a triangle into canvas (zero-copy layer)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0b0d14; color: #e8eaf0; font-family: sans-serif; }
+  body { padding: 24px 20px 260px 20px; }
+  .badge { display: inline-block; font-size: 18px; color: #0b0d14; background: #ffd60a; padding: 4px 12px; border-radius: 999px; margin-bottom: 12px; font-weight: bold; }
+  h1 { font-size: 34px; line-height: 1.15; margin: 0 0 10px 0; color: #ffffff; }
+  h1 .accent { color: #ffd60a; }
+  .lead { font-size: 21px; line-height: 1.35; color: #b9bfd0; margin: 0 0 20px 0; }
+  #gpu-wrap { width: 300px; height: 300px; margin: 0 auto 20px auto; border-radius: 18px; overflow: hidden;
+              background: #06080e; box-shadow: 0 0 0 2px #2a3350, 0 14px 32px rgba(0,0,0,0.55); }
+  canvas[data-webgpu] { display: block; width: 300px; height: 300px; }
+  #out { font-family: monospace; font-size: 17px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; background: #101728; border: 1px solid #26304d; border-radius: 12px; padding: 12px 14px; margin: 0 0 16px 0; color: #d8f5c9; }
+  .card { background: #141a2b; border: 1px solid #26304d; border-radius: 18px; padding: 16px 18px; margin: 0 0 12px 0; }
+  .card h2 { margin: 0 0 6px 0; font-size: 23px; color: #ffffff; }
+  .card p { margin: 0; font-size: 19px; line-height: 1.4; color: #aab2c6; }
+  .note { font-size: 18px; color: #8f97ad; line-height: 1.4; margin: 14px 0 0 0; }
+  code { color: #ffd60a; }
+</style>
+</head>
+<body>
+<div id="limes-demo-banner" style="display:none;margin:0 0 14px;padding:12px 16px;border:1px solid #ffd60a;border-radius:12px;background:#1a1a12;color:#e8eaf0;font-size:15px;line-height:1.45;font-family:system-ui,sans-serif"><b>Это WebGPU-демо Limes 0.5.0.</b> В Chrome/Firefox канвас останется пустым прямоугольником — это ожидаемо: страница использует WebGPU-слой Limes. <a href="webgpu-050-cube.webp" style="color:#ffd60a">Анимированное превью куба</a> · <a href="webgpu-050-two.webp" style="color:#ffd60a">два канваса</a> · <a href="index.html" style="color:#ffd60a">лендинг</a><br>Откройте в Limes 0.5.0 (Android) — слой включится сам.</div>
+<script>(function(){try{if(/Limes\//.test(navigator.userAgent))return;var b=document.getElementById('limes-demo-banner');if(b)b.style.display='block';}catch(e){}})();</script>
+
+  <span class="badge">Limes 0.4.9 · WebGPU I2</span>
+  <h1>JS WebGPU draws a <span class="accent">triangle</span> into &lt;canvas&gt;</h1>
+  <p class="lead">WGSL shader → render pipeline → command encoder → render pass → <code>getCurrentTexture().createView()</code> → <code>queue.submit()</code>. The compositor executes the commands on the wgpu device into a per-canvas texture; the zero-copy layer samples it with Skia and presents it — no readback, no AHB, no CPU copies.</p>
+  <div id="gpu-wrap">
+    <canvas id="gpu-canvas" data-webgpu width="900" height="900"></canvas>
+  </div>
+  <pre id="out">starting…</pre>
+  <div class="card"><h2>1 · JS → command text → :Compositor</h2><p>createShaderModule (WGSL) · createRenderPipeline · beginRenderPass → setPipeline → draw(3) → end · finish · queue.submit. Commands travel as text over <code>webgpu_commands(canvas_id, AnonymousBuffer)</code>.</p></div>
+  <div class="card"><h2>2 · WebGpuHost on the wgpu device</h2><p>:Compositor drains the command text on the layer thread, creates the wgpu shader/pipeline, renders into the canvas texture C, then Skia samples C and presents via vkQueuePresentKHR.</p></div>
+  <div class="card"><h2>3 · Live</h2><p>The page redraws every animation frame with a drifting clear colour; the layer presents at display rate. HUD (fps/frame) is drawn by Skia in the same swapchain image.</p></div>
+  <p class="note">The square above is the zero-copy WebGPU layer (inline rect from <code>[data-webgpu]</code>); the page around it is the D2 compositor.</p>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  out.textContent = '';
+  const log = (s) => { out.textContent += s + '\n'; };
+  try {
+    log('navigator.gpu      = ' + Object.prototype.toString.call(navigator.gpu));
+    const adapter = await navigator.gpu.requestAdapter();
+    log('adapter            = ' + Object.prototype.toString.call(adapter));
+    const device = await adapter.requestDevice();
+    log('device             = ' + Object.prototype.toString.call(device) + ' queue=' + Object.prototype.toString.call(device.queue));
+    const canvas = document.getElementById('gpu-canvas');
+    const ctx = canvas.getContext('webgpu');
+    log('ctx                = ' + Object.prototype.toString.call(ctx) + ' canvas ' + canvas.width + 'x' + canvas.height);
+    ctx.configure({ device: device, format: 'rgba8unorm', alphaMode: 'opaque' });
+    const shader = device.createShaderModule({ code: [
+      'struct VOut { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };',
+      '@vertex fn vs_main(@builtin(vertex_index) i: u32) -> VOut {',
+      '  var p = array<vec2<f32>, 3>(vec2<f32>(0.0, 0.78), vec2<f32>(-0.78, -0.60), vec2<f32>(0.78, -0.60));',
+      '  var c = array<vec3<f32>, 3>(vec3<f32>(1.0, 0.25, 0.22), vec3<f32>(0.25, 0.95, 0.38), vec3<f32>(0.25, 0.52, 1.0));',
+      '  var o: VOut; o.pos = vec4<f32>(p[i], 0.0, 1.0); o.color = vec4<f32>(c[i], 1.0); return o;',
+      '}',
+      '@fragment fn fs_main(in: VOut) -> @location(0) vec4<f32> { return in.color; }',
+    ].join('\n') });
+    log('shaderModule       = ' + Object.prototype.toString.call(shader));
+    const pipeline = device.createRenderPipeline({
+      vertex: { module: shader, entryPoint: 'vs_main' },
+      fragment: { module: shader, entryPoint: 'fs_main', targets: [{ format: 'rgba8unorm' }] },
+      primitive: { topology: 'triangle-list' },
+    });
+    log('renderPipeline     = ' + Object.prototype.toString.call(pipeline));
+    let frames = 0;
+    let lastLog = performance.now();
+    function draw(now) {
+      const t = now * 0.001;
+      const cr = 0.05 + 0.035 * Math.sin(t * 1.1);
+      const cg = 0.06 + 0.035 * Math.sin(t * 1.1 + 2.1);
+      const cb = 0.11 + 0.045 * Math.sin(t * 1.1 + 4.2);
+      const texture = ctx.getCurrentTexture();
+      const view = texture.createView();
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [{ view: view, clearValue: { r: cr, g: cg, b: cb, a: 1.0 }, loadOp: 'clear', storeOp: 'store' }],
+      });
+      pass.setPipeline(pipeline);
+      pass.draw(3);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      frames++;
+      if (frames === 1) log('first frame submitted: texture ' + texture.width + 'x' + texture.height + ' -> view ' + Object.prototype.toString.call(view));
+      if (frames % 30 === 0) {
+        const dt = (now - lastLog) / 1000; lastLog = now;
+        log('rAF: ' + frames + ' frames submitted, last 30 in ' + dt.toFixed(2) + ' s (' + (30 / dt).toFixed(1) + ' fps)');
+      }
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+    log('DONE: pipeline created, rAF loop started');
+  } catch (e) {
+    log('EXCEPTION: ' + (e && e.stack ? e.stack : e));
+  }
+})();
+</script>
+<script>(function(){try{if(/Limes\//.test(navigator.userAgent))return;var c=document.querySelector('canvas');if(!c)return;var two=/two/.test(location.pathname);var img=document.createElement('img');img.src=two?'webgpu-050-two.webp':'webgpu-050-cube.webp';img.alt='Запись WebGPU-демо Limes 0.5.0 (в Chrome — превью; живой канвас только в Limes)';img.style.cssText='display:block;width:100%;max-width:360px;height:auto;border-radius:16px;margin:8px auto 16px;box-shadow:0 0 0 2px #2a3350,0 14px 32px rgba(0,0,0,.55)';var wrap=c.parentElement;if(wrap&&wrap.id==='gpu-wrap'){wrap.style.height='auto';wrap.style.width='min(360px,100%)';wrap.style.background='transparent';wrap.style.boxShadow='none';wrap.innerHTML='';wrap.appendChild(img);}else{c.style.display='none';c.parentElement.insertBefore(img,c);}}catch(e){}})();</script>
+</body>
+</html>

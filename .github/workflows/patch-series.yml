@@ -1,0 +1,38 @@
+name: Patch series
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # Pinned upstream Ladybird commit the port's patch series applies to.
+  LADYBIRD_BASE: 6ba5e96cb7fbc75ae4035f74a63fa1b402059fb9
+
+jobs:
+  apply:
+    name: Apply patches to the pinned Ladybird commit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Blobless clone of upstream
+        run: |
+          git clone --filter=blob:none --no-checkout --single-branch \
+            https://github.com/LadybirdBrowser/ladybird.git upstream
+
+      - name: Check out the pinned commit
+        run: |
+          cd upstream
+          git checkout --detach "$LADYBIRD_BASE"
+
+      - name: Apply the series
+        run: |
+          cd upstream
+          git config user.name "TenLux CI"
+          git config user.email "hello@tenlux.tech"
+          count=$(ls ../patches/*.patch | wc -l)
+          echo "applying $count patches"
+          git am --keep-cr ../patches/*.patch
+          echo "series applied: $count patches"

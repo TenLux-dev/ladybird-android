@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGPU I1 — navigator.gpu</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0b0d14; color: #e8eaf0; font-family: monospace; }
+  body { padding: 20px 18px 60px 18px; }
+  h1 { font-size: 26px; margin: 0 0 6px 0; color: #ffffff; font-family: sans-serif; }
+  .sub { font-size: 16px; color: #9aa3ba; margin: 0 0 16px 0; font-family: sans-serif; }
+  .badge { display: inline-block; font-size: 15px; color: #0b0d14; background: #ffd60a; padding: 3px 10px; border-radius: 999px; margin-bottom: 10px; font-weight: bold; font-family: sans-serif; }
+  #out { font-size: 17px; line-height: 1.42; white-space: pre-wrap; word-break: break-word; background: #101728; border: 1px solid #26304d; border-radius: 12px; padding: 14px 14px; margin: 0; color: #d8f5c9; }
+  canvas { max-width: 100%; border: 2px dashed #ffd60a; border-radius: 10px; margin-top: 14px; display: block; }
+  .note { font-size: 14px; color: #7f889e; margin-top: 14px; font-family: sans-serif; }
+</style>
+</head>
+<body>
+<div id="limes-demo-banner" style="display:none;margin:0 0 14px;padding:12px 16px;border:1px solid #ffd60a;border-radius:12px;background:#1a1a12;color:#e8eaf0;font-size:15px;line-height:1.45;font-family:system-ui,sans-serif"><b>Это WebGPU-демо Limes 0.5.0.</b> В Chrome/Firefox канвас останется пустым прямоугольником — это ожидаемо: страница использует WebGPU-слой Limes. <a href="webgpu-050-cube.webp" style="color:#ffd60a">Анимированное превью куба</a> · <a href="webgpu-050-two.webp" style="color:#ffd60a">два канваса</a> · <a href="index.html" style="color:#ffd60a">лендинг</a><br>Откройте в Limes 0.5.0 (Android) — слой включится сам.</div>
+<script>(function(){try{if(/Limes\//.test(navigator.userAgent))return;var b=document.getElementById('limes-demo-banner');if(b)b.style.display='block';}catch(e){}})();</script>
+
+  <div class="badge">Limes 0.4.9 · WebGPU I1</div>
+  <h1>navigator.gpu → GPUAdapter → GPUDevice → GPUQueue / GPUCanvasContext</h1>
+  <p class="sub">IDL skeleton in Libraries/LibWeb/WebGPU (implemented in Rust). No wgpu commands yet (I2).</p>
+  <pre id="out">running…</pre>
+  <p class="note">I1 scope: navigator.gpu exists, requestAdapter() resolves with a GPUAdapter (info/isFallbackAdapter), requestDevice() resolves with a GPUDevice whose queue is a GPUQueue, canvas.getContext("webgpu") → GPUCanvasContext (configure/unconfigure/getCurrentTexture placeholder).</p>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  out.textContent = '';
+  const log = (s) => { out.textContent += s + '\n'; };
+  let device = null;
+  try {
+    log('typeof navigator.gpu      = ' + typeof navigator.gpu);
+    log('typeof navigator.requestAdapter = ' + typeof navigator.requestAdapter);
+    if (!navigator.gpu) { log('FAIL: navigator.gpu is undefined'); return; }
+    log('navigator.gpu             = ' + Object.prototype.toString.call(navigator.gpu));
+    log('gpu proto methods         = ' + Object.getOwnPropertyNames(Object.getPrototypeOf(navigator.gpu)).join(', '));
+    log('same object on re-read    = ' + (navigator.gpu === navigator.gpu));
+    const p = navigator.gpu.requestAdapter();
+    log('requestAdapter()          = ' + Object.prototype.toString.call(p));
+    const adapter = await p;
+    log('await requestAdapter()    = ' + (adapter ? Object.prototype.toString.call(adapter) : String(adapter)));
+    if (adapter) {
+      log('adapter.isFallbackAdapter = ' + adapter.isFallbackAdapter);
+      log('adapter.info              = ' + JSON.stringify({ vendor: adapter.info.vendor, architecture: adapter.info.architecture, device: adapter.info.device, description: adapter.info.description }));
+      const devicePromise = adapter.requestDevice();
+      log('requestDevice()           = ' + Object.prototype.toString.call(devicePromise));
+      device = await devicePromise;
+      log('await requestDevice()     = ' + Object.prototype.toString.call(device));
+      log('device.queue              = ' + Object.prototype.toString.call(device.queue));
+      log('device.queue === queue    = ' + (device.queue === device.queue));
+      log('queue.label               = "' + device.queue.label + '"');
+      device.destroy();
+      log('device.destroy()          = ok');
+    }
+    const c = document.createElement('canvas');
+    c.width = 320; c.height = 200;
+    document.body.appendChild(c);
+    const ctx = c.getContext('webgpu');
+    log('canvas.getContext("webgpu")= ' + (ctx ? Object.prototype.toString.call(ctx) : String(ctx)));
+    if (ctx) {
+      log('same ctx on re-get        = ' + (c.getContext('webgpu') === ctx));
+      try {
+        ctx.configure({ device: device });
+        log('ctx.configure({device})   = ok');
+        const tex = ctx.getCurrentTexture();
+        log('ctx.getCurrentTexture()   = ' + Object.prototype.toString.call(tex) + ' ' + tex.width + 'x' + tex.height);
+        ctx.unconfigure();
+        log('ctx.unconfigure()         = ok');
+      } catch (e) { log('ctx configure/getCurrentTexture -> ' + e.name + ': ' + e.message); }
+    }
+    log('---');
+    log('DONE OK');
+  } catch (e) {
+    log('EXCEPTION: ' + (e && e.stack ? e.stack : e));
+  }
+})();
+</script>
+<script>(function(){try{if(/Limes\//.test(navigator.userAgent))return;var c=document.querySelector('canvas');if(!c)return;var two=/two/.test(location.pathname);var img=document.createElement('img');img.src=two?'webgpu-050-two.webp':'webgpu-050-cube.webp';img.alt='Запись WebGPU-демо Limes 0.5.0 (в Chrome — превью; живой канвас только в Limes)';img.style.cssText='display:block;width:100%;max-width:360px;height:auto;border-radius:16px;margin:8px auto 16px;box-shadow:0 0 0 2px #2a3350,0 14px 32px rgba(0,0,0,.55)';var wrap=c.parentElement;if(wrap&&wrap.id==='gpu-wrap'){wrap.style.height='auto';wrap.style.width='min(360px,100%)';wrap.style.background='transparent';wrap.style.boxShadow='none';wrap.innerHTML='';wrap.appendChild(img);}else{c.style.display='none';c.parentElement.insertBefore(img,c);}}catch(e){}})();</script>
+</body>
+</html>

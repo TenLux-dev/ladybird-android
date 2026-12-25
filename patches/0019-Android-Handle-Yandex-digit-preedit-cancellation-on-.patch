@@ -1,0 +1,111 @@
+From cdb82cee96486bb6ceeb932dbec8949a7c7be4d7 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 20:28:34 +1000
+Subject: [PATCH 19/26] Android: Handle Yandex digit preedit cancellation on
+ Backspace
+
+---
+ .../main/java/tech/tenlux/ladybird/WebView.kt | 53 +++++++++++++++----
+ 1 file changed, 43 insertions(+), 10 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+index 7e7e39d37d9..69cb1505767 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/WebView.kt
+@@ -649,7 +649,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+     private inner class ImeInputConnection : BaseInputConnection(this@WebView, false) {
+         // LB216: Yandex Keyboard on Tecno types numeric layers as a cumulative preedit:
+-        // setComposingText("1"), setComposingText("12"), ... (plus commitText on Enter/focus loss).
++        // setComposingText("1"), setComposingText("12"), ... (plus commitText/empty commit on Enter/focus loss).
+         // Gboard sends commitText("1") directly. Both are plain digit commits for an OTP, not an editable
+         // preedit: feed them through the normal key-input path as ordinary insertText edits. This tracks the
+         // part of Yandex's cumulative preedit we have already turned into committed digits, so only the new
+@@ -668,6 +668,28 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+         private fun isAsciiDigits(value: String): Boolean = value.isNotEmpty() && value.all { it in '0'..'9' }
+ 
++        // LB217: Yandex Backspace shrinks the cumulative preedit before commit. Synthetic digits live in separate
++        // OTP cells and focus may already sit in the next (empty) cell. A raw Backspace there is ignored by OTPs
++        // that don't implement keydown focus navigation; move focus to the previous cell with Shift+Tab first, then
++        // delete its digit with the ordinary Backspace path. For a single input (or a filled last cell) Backspace
++        // itself deletes the expected last character, so no focus move is issued. Never send more Backspaces than
++        // the number of digits Yandex removed.
++        private fun deleteSyntheticDigits(count: Int) {
++            var remaining = count
++            var focusOnNextEmptyCell = imeTextBefore.isEmpty()
++            val singleInput = !focusOnNextEmptyCell && imeTextBefore.length >= syntheticDigitPreedit.length
++            while (remaining > 0) {
++                if (focusOnNextEmptyCell && !singleInput) {
++                    viewImpl.keyEvent(KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON, true)
++                    viewImpl.keyEvent(KeyEvent.KEYCODE_TAB, 0, KeyEvent.META_SHIFT_ON, false)
++                }
++                viewImpl.deleteBackward()
++                remaining--
++                if (!singleInput)
++                    focusOnNextEmptyCell = true
++            }
++        }
++
+         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
+             val value = text?.toString() ?: return true
+             // LB215/216: a plain ASCII-digit commit (Gboard numeric keys, or Yandex's final commit of its
+@@ -684,6 +706,14 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+                 }
+                 return true
+             }
++            // LB217: deleting the last digit of Yandex's numeric preedit arrives as commitText(""), not as a
++            // shortened setComposingText. It cancels the synthetic preedit: remove the digits it stands for.
++            if (value.isEmpty() && syntheticDigitPreedit.isNotEmpty()) {
++                val previous = syntheticDigitPreedit
++                syntheticDigitPreedit = ""
++                deleteSyntheticDigits(previous.length)
++                return true
++            }
+             // A non-digit commit ends any synthetic digit composition; those digits are already ordinary edits.
+             syntheticDigitPreedit = ""
+             viewImpl.commitText(value, 0, 0)
+@@ -692,18 +722,13 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+ 
+         override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
+             val value = text?.toString() ?: ""
+-            if (isAsciiDigits(value)) {
++            if (isAsciiDigits(value) || (value.isEmpty() && syntheticDigitPreedit.isNotEmpty())) {
+                 val previous = syntheticDigitPreedit
+                 syntheticDigitPreedit = value
+                 when {
+                     previous.isEmpty() -> typeAsciiDigits(value)
+                     value.startsWith(previous) -> typeAsciiDigits(value.substring(previous.length))
+-                    previous.startsWith(value) -> {
+-                        // Yandex shortened its preedit (digit backspace). The synthetic edits are already in the
+-                        // field, so delete the removed tail. One Backspace is sent per removed digit; OTP fields
+-                        // that only move focus from an empty cell may need another press, but we never over-delete.
+-                        repeat(previous.length - value.length) { viewImpl.deleteBackward() }
+-                    }
++                    previous.startsWith(value) -> deleteSyntheticDigits(previous.length - value.length)
+                     else -> typeAsciiDigits(value)
+                 }
+                 return true
+@@ -725,12 +750,20 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
+         }
+ 
+         override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
+-            syntheticDigitPreedit = ""
+-            // Движок сам применит удаление к композиции; для простых правок шлём backspace.
+             if (beforeLength > 0 && afterLength == 0) {
++                if (syntheticDigitPreedit.isNotEmpty()) {
++                    val count = minOf(beforeLength, syntheticDigitPreedit.length)
++                    syntheticDigitPreedit = syntheticDigitPreedit.dropLast(count)
++                    deleteSyntheticDigits(count)
++                    if (count < beforeLength)
++                        repeat(beforeLength - count) { viewImpl.deleteBackward() }
++                    return true
++                }
++                // Движок сам применит удаление к композиции; для простых правок шлём backspace.
+                 repeat(beforeLength) { viewImpl.deleteBackward() }
+                 return true
+             }
++            syntheticDigitPreedit = ""
+             return super.deleteSurroundingText(beforeLength, afterLength)
+         }
+ 

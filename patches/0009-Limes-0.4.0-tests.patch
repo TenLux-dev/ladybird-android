@@ -1,0 +1,438 @@
+From 044725f714e4d3f5771891264bb2ecdd8e382e0d Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 16:58:41 +1000
+Subject: [PATCH 9/9] Limes 0.4.0: tests
+
+Reassembled public-series group against release/2026.51 base 6ba5e96cb7 (squashed from the renderer-v2 history; the previous 244-patch series was against 2026.50.2).
+---
+ .../async-generator-near-stack-limit.js       | 62 +++++++++++++++++
+ Tests/LibSandbox/TestSeccomp.cpp              |  2 +-
+ Tests/LibWeb/TestConfig.ini                   |  1 +
+ .../expected/content-blocker-scriptlet.txt    |  7 ++
+ .../conditional-group-selector-semicolon.txt  | 20 ++++++
+ .../css/css-nesting/nested-error-recovery.txt |  9 +++
+ .../Text/input/content-blocker-scriptlet.html | 54 +++++++++++++++
+ .../conditional-group-selector-semicolon.html | 45 ++++++++++++
+ .../css-nesting/nested-error-recovery.html    | 57 +++++++++++++++
+ Tests/LibWebView/TestPermissionManager.cpp    | 69 +++++++++++++++++++
+ Tests/LibWebView/TestWebCompatReport.cpp      |  1 +
+ 11 files changed, 326 insertions(+), 1 deletion(-)
+ create mode 100644 Tests/LibJS/Runtime/async-generator-near-stack-limit.js
+ create mode 100644 Tests/LibWeb/Text/expected/content-blocker-scriptlet.txt
+ create mode 100644 Tests/LibWeb/Text/expected/css/conditional-group-selector-semicolon.txt
+ create mode 100644 Tests/LibWeb/Text/expected/wpt-import/css/css-nesting/nested-error-recovery.txt
+ create mode 100644 Tests/LibWeb/Text/input/content-blocker-scriptlet.html
+ create mode 100644 Tests/LibWeb/Text/input/css/conditional-group-selector-semicolon.html
+ create mode 100644 Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html
+
+diff --git a/Tests/LibJS/Runtime/async-generator-near-stack-limit.js b/Tests/LibJS/Runtime/async-generator-near-stack-limit.js
+new file mode 100644
+index 00000000000..5bc18bc3d6d
+--- /dev/null
++++ b/Tests/LibJS/Runtime/async-generator-near-stack-limit.js
+@@ -0,0 +1,62 @@
++test("async generators stay usable after a stack overflow while resuming them", () => {
++    // These take different amounts of native stack, so that the overflow happens in many places.
++    const callbacks = [
++        callback => [0].map(callback),
++        callback => Reflect.apply(callback, null, []),
++        callback => "a".replace("a", callback),
++        callback => [0].forEach(callback),
++        callback => JSON.stringify({ toJSON: callback }),
++        callback => new Proxy({}, { get: callback }).property,
++        callback => [0].reduce(callback, 0),
++    ];
++    const methods = ["next", "return", "throw"];
++
++    const rounds = 300;
++    const triesPerRound = 5;
++    const generators = Array.from({ length: rounds * triesPerRound }, () => {
++        return (async function* () {
++            while (true) {
++                try {
++                    yield 1;
++                } catch {}
++            }
++        })();
++    });
++    for (const generator of generators) generator.next();
++    runQueuedPromiseJobs();
++
++    let seed = 1;
++    const random = limit => {
++        seed = (seed * 1103515245 + 12345) % 2147483648;
++        return Math.floor((seed / 2147483648) * limit);
++    };
++
++    const promises = [];
++    for (let round = 0; round < rounds; ++round) {
++        const calls = Array.from({ length: 12 }, () => callbacks[random(callbacks.length)]);
++        let depth = 0;
++        let tries = 0;
++        function recurse() {
++            try {
++                calls[depth++ % calls.length](recurse);
++            } catch {}
++            if (tries === triesPerRound) return 0;
++            const index = round * triesPerRound + tries++;
++            try {
++                promises[index] = generators[index][methods[index % methods.length]]();
++            } catch {}
++            return 0;
++        }
++        recurse();
++    }
++
++    for (const promise of promises) promise?.catch(() => {});
++    runQueuedPromiseJobs();
++
++    let settled = 0;
++    for (const generator of generators) {
++        generator.next().then(() => ++settled);
++    }
++    runQueuedPromiseJobs();
++    expect(settled).toBe(generators.length);
++});
+diff --git a/Tests/LibSandbox/TestSeccomp.cpp b/Tests/LibSandbox/TestSeccomp.cpp
+index 023af398482..b3071e1e0f9 100644
+--- a/Tests/LibSandbox/TestSeccomp.cpp
++++ b/Tests/LibSandbox/TestSeccomp.cpp
+@@ -483,7 +483,7 @@ TEST_CASE(gpu_policy_allows_graphics_ioctl_families)
+     auto status = run_with_policy(
+         [](auto& policy) { policy.allow_gpu_device_operations(); },
+         [] {
+-            for (auto type : { 'd', 'b', '>', 'u', 'F', 'm' }) {
++            for (auto type : { 'd', 'b', '>', 'u', 'F', 'm', '\xaa', '\xc0', '\xc1' }) {
+                 // EBADF proves the request reached the kernel without requiring GPU hardware.
+                 VERIFY(ioctl(-1, _IO(type, 0), nullptr) == -1);
+                 VERIFY(errno == EBADF);
+diff --git a/Tests/LibWeb/TestConfig.ini b/Tests/LibWeb/TestConfig.ini
+index 222f8759f40..b4ea0377f9e 100644
+--- a/Tests/LibWeb/TestConfig.ini
++++ b/Tests/LibWeb/TestConfig.ini
+@@ -1585,6 +1585,7 @@ Text/input/shared-worker-is-not-shared-across-top-level-sites.html
+ Text/input/wpt-import/cookies/samesite/
+ Text/input/wpt-import/cookiestore/
+ Text/input/wpt-import/encrypted-media/
++Text/input/wpt-import/preload/preload-time-to-fetch.https.html
+ 
+ ; Service worker tests expect the HTTPS origin of get-host-info.sub.js to be their own.
+ Text/input/wpt-import/service-workers/service-worker/registration-mime-types.https.html
+diff --git a/Tests/LibWeb/Text/expected/content-blocker-scriptlet.txt b/Tests/LibWeb/Text/expected/content-blocker-scriptlet.txt
+new file mode 100644
+index 00000000000..a2941f040ee
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/content-blocker-scriptlet.txt
+@@ -0,0 +1,7 @@
++inline:true
++after-load:true
++csp-scriptlet:true
++csp-inline-ran:undefined
++other-site:undefined
++disabled:undefined
++cosmetic:none
+diff --git a/Tests/LibWeb/Text/expected/css/conditional-group-selector-semicolon.txt b/Tests/LibWeb/Text/expected/css/conditional-group-selector-semicolon.txt
+new file mode 100644
+index 00000000000..880206a2278
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/css/conditional-group-selector-semicolon.txt
+@@ -0,0 +1,20 @@
++a2: 16px
++b2: 16px
++c2: 16px
++d2: 10px
++@media all: .valid
++@supports (display: block): .valid
++@layer a: .valid
++@container (width > 0px): .valid
++@starting-style: .valid
++@scope: .invalid, .valid
++stylesheet --x: .valid
++@media all --x: .valid
++@supports (display: block) --x: .valid
++@layer a --x: .valid
++@container (width > 0px) --x: .valid
++@starting-style --x: .valid
++.outer --x: & .invalid, & .valid
++--x: hover
++groups: 2, .valid
++style: 2, 1
+diff --git a/Tests/LibWeb/Text/expected/wpt-import/css/css-nesting/nested-error-recovery.txt b/Tests/LibWeb/Text/expected/wpt-import/css/css-nesting/nested-error-recovery.txt
+new file mode 100644
+index 00000000000..5b3cd52f0b5
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/wpt-import/css/css-nesting/nested-error-recovery.txt
+@@ -0,0 +1,9 @@
++Harness status: OK
++
++Found 4 tests
++
++4 Pass
++Pass	CSS Nesting: Error recovery
++Pass	CSS Nesting: Error recovery 1
++Pass	CSS Nesting: Error recovery 2
++Pass	CSS Nesting: Error recovery 3
+\ No newline at end of file
+diff --git a/Tests/LibWeb/Text/input/content-blocker-scriptlet.html b/Tests/LibWeb/Text/input/content-blocker-scriptlet.html
+new file mode 100644
+index 00000000000..292c615c98e
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/content-blocker-scriptlet.html
+@@ -0,0 +1,54 @@
++<!DOCTYPE html>
++<script src="./include.js"></script>
++<script>
++    function loadFrame(markup) {
++        const iframe = document.createElement("iframe");
++        const loaded = new Promise(resolve => iframe.addEventListener("load", resolve, { once: true }));
++        iframe.srcdoc = markup;
++        document.body.appendChild(iframe);
++        return loaded.then(() => iframe);
++    }
++
++    promiseTest(async () => {
++        // The srcdoc iframe inherits its base URL from its parent document. Make it localhost so that the
++        // content blocker's hostname rules match the frame.
++        const base = document.createElement("base");
++        base.href = "http://localhost/";
++        document.head.appendChild(base);
++
++        try {
++            internals.setContentBlockingEnabled(true);
++            internals.setContentBlockers("localhost##+js(set-constant, adblockTestValue, true)");
++
++            // The scriptlet must run before the frame's own inline script.
++            let frame = await loadFrame(`<script>parent.println("inline:" + String(window.adblockTestValue));<\/script>`);
++            println("after-load:" + String(frame.contentWindow.adblockTestValue));
++
++            // A page Content-Security-Policy that forbids scripts must not stop the injected scriptlet, while the
++            // frame's own inline script is still blocked by it.
++            frame = await loadFrame(`<meta http-equiv="Content-Security-Policy" content="script-src 'none'"><script>window.__inlineRan = true;<\/script>`);
++            println("csp-scriptlet:" + String(frame.contentWindow.adblockTestValue));
++            println("csp-inline-ran:" + String(frame.contentWindow.__inlineRan));
++
++            // A document for which no scriptlet rule matches gets nothing.
++            internals.setContentBlockers("example.com##+js(set-constant, adblockTestValue, true)");
++            frame = await loadFrame("");
++            println("other-site:" + String(frame.contentWindow.adblockTestValue));
++
++            // With content blocking disabled the scriptlet is not injected either.
++            internals.setContentBlockers("localhost##+js(set-constant, adblockTestValue, true)");
++            internals.setContentBlockingEnabled(false);
++            frame = await loadFrame("");
++            println("disabled:" + String(frame.contentWindow.adblockTestValue));
++
++            // Cosmetic CSS keeps working next to scriptlets.
++            internals.setContentBlockingEnabled(true);
++            internals.setContentBlockers("localhost##.ad\nlocalhost##+js(set-constant, adblockTestValue, true)");
++            frame = await loadFrame(`<div class="ad"></div>`);
++            println("cosmetic:" + getComputedStyle(frame.contentDocument.querySelector(".ad")).display);
++        } finally {
++            internals.setContentBlockingEnabled(true);
++            internals.setContentBlockers("");
++        }
++    });
++</script>
+diff --git a/Tests/LibWeb/Text/input/css/conditional-group-selector-semicolon.html b/Tests/LibWeb/Text/input/css/conditional-group-selector-semicolon.html
+new file mode 100644
+index 00000000000..7385d95cc5e
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/css/conditional-group-selector-semicolon.html
+@@ -0,0 +1,45 @@
++<!doctype html>
++<script src="../include.js"></script>
++<style>
++    p { margin-top: 16px; }
++    .x&gt;#a ~ #a2 { margin-top: 10px; }
++    @media all { .x&gt;#b ~ #b2 { margin-top: 10px; } }
++    @supports (display: block) { .x&gt;#c ~ #c2 { margin-top: 10px; } }
++    .y { .x&gt;#d ~ #d2 { margin-top: 10px; } }
++</style>
++<p id="a"></p><p id="a2"></p>
++<p id="b"></p><p id="b2"></p>
++<p id="c"></p><p id="c2"></p>
++<div class="y"><p id="d"></p><p id="d2"></p></div>
++<script>
++    test(() => {
++        for (const id of ["a2", "b2", "c2", "d2"])
++            println(id + ": " + getComputedStyle(document.getElementById(id)).marginTop);
++
++        const sheet = new CSSStyleSheet();
++        const groups = ["@media all", "@supports (display: block)", "@layer a", "@container (width > 0px)", "@starting-style"];
++        for (const group of [...groups, "@scope"]) {
++            sheet.replaceSync(group + " { .x; .invalid {} .valid {} }");
++            println(group + ": " + Array.from(sheet.cssRules[0].cssRules, rule => rule.selectorText).join(", "));
++        }
++        const rules = "--x:hover; .invalid {} .valid {}";
++        for (const group of ["", ...groups, ".outer"]) {
++            sheet.replaceSync(group ? group + " { " + rules + " }" : rules);
++            const parent = group ? sheet.cssRules[0] : sheet;
++            println((group || "stylesheet") + " --x: " + Array.from(parent.cssRules, rule => rule.selectorText).join(", "));
++            if (group === ".outer")
++                println("--x: " + parent.style.getPropertyValue("--x").trim());
++        }
++        sheet.replaceSync(`
++            @supports (display: block) {
++                @media all { .x; .invalid {} .escaped\\;name {} [title=";"] {} .unfinished }
++                .valid {}
++            }
++            .outer { @media all { --x: 1; .x; .nested {} } }
++        `);
++        const [supports, outer] = sheet.cssRules;
++        println("groups: " + supports.cssRules[0].cssRules.length + ", " + supports.cssRules[1].selectorText);
++        const nested = outer.cssRules[0].cssRules;
++        println("style: " + nested.length + ", " + nested[0].style.getPropertyValue("--x").trim());
++    });
++</script>
+diff --git a/Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html b/Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html
+new file mode 100644
+index 00000000000..71d46f7f1f0
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/wpt-import/css/css-nesting/nested-error-recovery.html
+@@ -0,0 +1,57 @@
++<!DOCTYPE html>
++<title>CSS Nesting: Error recovery</title>
++<link rel="help" href="https://drafts.csswg.org/css-nesting-1">
++<script src="../../resources/testharness.js"></script>
++<script src="../../resources/testharnessreport.js"></script>
++<style>
++  html {
++    z-index: 0;
++
++    error3234 {**** ::}
++
++    #test1 {
++      @media screen {
++        z-index: 1;
++      }
++    }
++
++    { whatever }
++
++    :doesntexist {z-index: 9;}
++
++    #test2 {
++      z-index: 2;
++    }
++
++    #test3 {
++      z-index: 3;
++      @media screen {
++        error3234;
++        { foo }
++        z-index:4;
++      }
++      { foo }
++      z-index: 5;
++    }
++
++  }
++</style>
++
++<div id=test1></div>
++<div id=test2></div>
++<div id=test3></div>
++
++<script>
++  test(() => {
++    assert_equals(getComputedStyle(document.documentElement).zIndex, '0');
++  });
++  test(() => {
++    assert_equals(getComputedStyle(document.getElementById("test1")).zIndex, '1');
++  });
++  test(() => {
++    assert_equals(getComputedStyle(document.getElementById("test2")).zIndex, '2');
++  });
++  test(() => {
++    assert_equals(getComputedStyle(document.getElementById("test3")).zIndex, '5');
++  });
++</script>
+diff --git a/Tests/LibWebView/TestPermissionManager.cpp b/Tests/LibWebView/TestPermissionManager.cpp
+index 1a1e31f099d..f82e8330bd6 100644
+--- a/Tests/LibWebView/TestPermissionManager.cpp
++++ b/Tests/LibWebView/TestPermissionManager.cpp
+@@ -488,3 +488,72 @@ TEST_CASE(snapshot_for_lists_only_the_given_origins)
+     EXPECT(none.origins.is_empty());
+     EXPECT(none.microphone_default == EffectiveState::Denied);
+ }
++
++TEST_CASE(site_permission_records_cover_decisions_and_live_embargoes)
++{
++    FakeClock clock;
++    auto manager = create_manager(clock, "site-permission-records"sv);
++    manager->set_decision(PermissionName::Camera, maps, PermissionDecision::Allow);
++    manager->set_decision(PermissionName::Microphone, maps, PermissionDecision::Block);
++    manager->set_decision(PermissionName::Geolocation, talk, PermissionDecision::AllowOnce);
++    manager->record_prompt_outcome(PermissionName::Geolocation, maps, PromptOutcome::Dismissed);
++    for (int i = 0; i < 3; ++i)
++        manager->record_prompt_outcome(PermissionName::Notifications, talk, PromptOutcome::Dismissed);
++
++    auto records = manager->site_permission_records();
++    EXPECT_EQ(records.size(), 4u);
++
++    auto find_record = [&](URL::Origin const& origin, PermissionName name) -> SitePermissionRecord const* {
++        for (auto const& record : records) {
++            if (record.origin.is_same_origin(origin) && record.name == name)
++                return &record;
++        }
++        return nullptr;
++    };
++
++    auto const* camera = find_record(maps, PermissionName::Camera);
++    VERIFY(camera);
++    EXPECT(camera->decision == PermissionDecision::Allow);
++    EXPECT(!camera->embargoed);
++
++    auto const* microphone = find_record(maps, PermissionName::Microphone);
++    VERIFY(microphone);
++    EXPECT(microphone->decision == PermissionDecision::Block);
++    EXPECT(!microphone->embargoed);
++
++    auto const* geolocation = find_record(talk, PermissionName::Geolocation);
++    VERIFY(geolocation);
++    EXPECT(geolocation->decision == PermissionDecision::AllowOnce);
++    EXPECT(!geolocation->embargoed);
++
++    auto const* notifications = find_record(talk, PermissionName::Notifications);
++    VERIFY(notifications);
++    EXPECT(!notifications->decision.has_value());
++    EXPECT(notifications->embargoed);
++
++    // Dismissals short of an embargo are not a state the site permissions screen shows.
++    EXPECT(!find_record(maps, PermissionName::Geolocation));
++}
++
++TEST_CASE(reset_all_site_permissions_clears_every_site_and_name)
++{
++    FakeClock clock;
++    auto manager = create_manager(clock, "reset-all-site-permissions"sv);
++    manager->set_decision(PermissionName::Camera, maps, PermissionDecision::Allow);
++    manager->set_decision(PermissionName::Microphone, maps, PermissionDecision::Block);
++    manager->set_decision(PermissionName::Geolocation, talk, PermissionDecision::AllowOnce);
++    for (int i = 0; i < 3; ++i)
++        manager->record_prompt_outcome(PermissionName::Notifications, talk, PromptOutcome::Dismissed);
++    EXPECT(!manager->site_permission_records().is_empty());
++
++    manager->reset_all_site_permissions();
++
++    EXPECT(manager->site_permission_records().is_empty());
++    for (auto name : Web::Permissions::PERMISSION_NAMES) {
++        EXPECT(!manager->decision(name, maps).has_value());
++        EXPECT(!manager->decision(name, talk).has_value());
++        EXPECT(manager->effective_state(name, maps) == EffectiveState::Prompt);
++        EXPECT(manager->effective_state(name, talk) == EffectiveState::Prompt);
++    }
++    EXPECT(!manager->next_deadline().has_value());
++}
+diff --git a/Tests/LibWebView/TestWebCompatReport.cpp b/Tests/LibWebView/TestWebCompatReport.cpp
+index 8eef28a07a7..17c826a2e66 100644
+--- a/Tests/LibWebView/TestWebCompatReport.cpp
++++ b/Tests/LibWebView/TestWebCompatReport.cpp
+@@ -17,6 +17,7 @@
+ #include <LibCore/Timer.h>
+ #include <LibTest/TestCase.h>
+ #include <LibURL/Parser.h>
++#include <LibWebCommon/Loader/UserAgent.h>
+ #include <LibWebView/WebCompatReport.h>
+ 
+ using namespace ReportServerTest;

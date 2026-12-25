@@ -63,3 +63,8 @@ __pycache__
 
 # Генерируемые ассеты APK
 UI/Android/src/main/assets
+
+# --- Limes docs repo additions (release artifacts are not stored in git; APKs live in GitHub Releases) ---
+*.apk
+*.tar.gz
+*.zip

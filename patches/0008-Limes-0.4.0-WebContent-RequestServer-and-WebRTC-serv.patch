@@ -1,0 +1,649 @@
+From da420346a7005a7691aa46727733c9583c57fa97 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 16:58:37 +1000
+Subject: [PATCH 8/9] Limes 0.4.0: WebContent, RequestServer and WebRTC
+ services
+
+Reassembled public-series group against release/2026.51 base 6ba5e96cb7 (squashed from the renderer-v2 history; the previous 244-patch series was against 2026.50.2).
+---
+ Services/RequestServer/CMakeLists.txt         | 51 +++++++++++++++++--
+ .../CertificateBundleAndroid.cpp              | 17 +++++++
+ .../RequestServer/RequestServerControl.ipc    |  2 +
+ Services/RequestServer/Rust/src/client.rs     |  4 +-
+ Services/RequestServer/Rust/src/request.rs    |  9 +++-
+ Services/RequestServer/Rust/src/server.rs     | 46 +++++++++++++++--
+ Services/RequestServer/SandboxAndroid.cpp     | 17 +++++++
+ Services/WebContent/CMakeLists.txt            | 42 ++++++++++++++-
+ Services/WebContent/ConnectionFromClient.cpp  | 38 ++++++++++++++
+ Services/WebContent/ConnectionFromClient.h    |  7 ++-
+ Services/WebContent/PageClient.cpp            | 21 ++++++++
+ Services/WebContent/PageClient.h              |  3 ++
+ Services/WebContent/WebContentClient.ipc      |  3 ++
+ Services/WebContent/WebContentServer.ipc      |  3 ++
+ Services/WebRTCClient/CMakeLists.txt          |  9 ++++
+ Services/WebRTCClient/SandboxAndroid.cpp      | 17 +++++++
+ 16 files changed, 276 insertions(+), 13 deletions(-)
+ create mode 100644 Services/RequestServer/CertificateBundleAndroid.cpp
+ create mode 100644 Services/RequestServer/SandboxAndroid.cpp
+ create mode 100644 Services/WebRTCClient/SandboxAndroid.cpp
+
+diff --git a/Services/RequestServer/CMakeLists.txt b/Services/RequestServer/CMakeLists.txt
+index 23be3e3271e..2e4beb27f81 100644
+--- a/Services/RequestServer/CMakeLists.txt
++++ b/Services/RequestServer/CMakeLists.txt
+@@ -21,9 +21,40 @@ else()
+     target_link_libraries(requestserver_service INTERFACE SQLite::SQLite3)
+ endif()
+ 
+-if (APPLE)
+-    # The system decides which certificates are trusted.
+-    target_link_libraries(requestserver_service INTERFACE "-framework CoreFoundation" "-framework Security")
++set(GENERATED_SOURCES
++    RequestClientEndpoint.h
++    RequestServerControlClientEndpoint.h
++    RequestServerControlEndpoint.h
++    RequestServerEndpoint.h
++)
++
++set(RS_LIB_TYPE STATIC)
++if (ANDROID)
++    list(APPEND SOURCES
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/RequestServerService.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    )
++    set(RS_LIB_TYPE SHARED)
++    # Android: сильные определения песочных заглушек и сертификата (AK тега ставит AK_OS_LINUX
++    # и на Android -> header объявляет не-inline; SandboxLinux.cpp в shared-цель не попадает).
++    list(APPEND SOURCES
++        ${LADYBIRD_SOURCE_DIR}/Services/RequestServer/SandboxAndroid.cpp
++        ${LADYBIRD_SOURCE_DIR}/Services/RequestServer/CertificateBundleAndroid.cpp
++    )
++endif()
++
++if (ANDROID)
++    # Android: сервис живёт внутри APK как отдельная .so (см. RequestServerService.kt).
++    add_library(requestserverservice SHARED ${SOURCES})
++    ladybird_generated_sources(requestserverservice)
++    target_include_directories(requestserverservice PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
++    target_link_libraries(requestserverservice PUBLIC
++        LibCore LibDNS LibFileSystem LibHTTP LibIPC LibRequests LibSandbox LibWebSocket LibURL LibTextCodec
++        LibWebView requestserver_service android CURL::libcurl
++        OpenSSL::Crypto OpenSSL::SSL)
++    target_link_options(requestserverservice PRIVATE "LINKER:--exclude-libs,ALL")
+ endif()
+ 
+ test_rust_crate(MANIFEST_PATH Rust/Cargo.toml CRATE_NAME requestserver_service
+@@ -36,6 +67,12 @@ if (LINUX)
+     target_sources(RequestServer PRIVATE CertificateBundleLinux.cpp SandboxLinux.cpp)
+ elseif (APPLE)
+     target_sources(RequestServer PRIVATE SandboxMacOS.cpp)
++elseif (ANDROID)
++    # Android: песочные заглушки и сертификат-заглушка (см. журнал loop3). // Android:
++    target_sources(RequestServer PRIVATE
++        ${LADYBIRD_SOURCE_DIR}/Services/RequestServer/SandboxAndroid.cpp
++        ${LADYBIRD_SOURCE_DIR}/Services/RequestServer/CertificateBundleAndroid.cpp
++    )
+ endif()
+ target_include_directories(RequestServer PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/)
+ 
+@@ -58,3 +95,11 @@ endif()
+ 
+ set_target_properties(RequestServer PROPERTIES OUTPUT_NAME ladybird-net)
+ ladybird_sign_helper_process(RequestServer)
++
++# Файл ALooperEventLoopImplementation.cpp использует thread_local со статическим объектом;
++# в сервисных таргетах это ловится -Werror=exit-time-destructors.
++set_source_files_properties(
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
++)
+diff --git a/Services/RequestServer/CertificateBundleAndroid.cpp b/Services/RequestServer/CertificateBundleAndroid.cpp
+new file mode 100644
+index 00000000000..0d3b1cfe543
+--- /dev/null
++++ b/Services/RequestServer/CertificateBundleAndroid.cpp
+@@ -0,0 +1,17 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <RequestServer/CertificateBundle.h>
++
++// Android: системного хранилища сертификатов в стиле Linux (/etc/ssl) нет.
++namespace RequestServer {
++
++Optional<ByteString> find_system_certificate_bundle()
++{
++    return {};
++}
++
++}
+diff --git a/Services/RequestServer/RequestServerControl.ipc b/Services/RequestServer/RequestServerControl.ipc
+index 0a7b8d597b7..d24a4264135 100644
+--- a/Services/RequestServer/RequestServerControl.ipc
++++ b/Services/RequestServer/RequestServerControl.ipc
+@@ -36,6 +36,8 @@ endpoint RequestServerControl
+     // path: where the server takes queries over HTTPS (RFC 8484), such as "/dns-query".
+     set_dns_over_https_server(ByteString host_or_address, u16 port, ByteString path, bool validate_dnssec_locally) =|
+     set_use_system_dns() =|
++    // 0.3.1: when a lookup through the configured DNS server fails, retry it with the system resolver.
++    set_dns_fallback_to_system(bool enabled) =|
+     // Names within these domains are looked up with the system resolver instead of the configured DNS server.
+     set_dns_exceptions(Vector<ByteString> domains) =|
+     // Finds the preferred way to ask the DNS server at the host that works from here: TLS, then HTTPS, then UDP.
+diff --git a/Services/RequestServer/Rust/src/client.rs b/Services/RequestServer/Rust/src/client.rs
+index f344ff3953e..45e9ab03c38 100644
+--- a/Services/RequestServer/Rust/src/client.rs
++++ b/Services/RequestServer/Rust/src/client.rs
+@@ -584,7 +584,7 @@ impl Client {
+                 let resolver = client.resolver.clone();
+                 client.keep_lookup_web_request(websocket_id, pending.web_request.take());
+                 drop(client);
+-                let result = resolver.lookup(&host, server.lookup_options()).await;
++                let result = server.lookup(&resolver, &host, server.lookup_options()).await;
+                 let Some(client) = this.upgrade() else {
+                     return;
+                 };
+@@ -770,7 +770,7 @@ impl Client {
+         // Resolve through our own resolver rather than letting curl do it, so the fetch honors the same DNS
+         // configuration as every other request this process makes.
+         let resolver = this.upgrade()?.resolver.clone();
+-        let result = match resolver.lookup(&host, server.lookup_options()).await {
++        let result = match server.lookup(&resolver, &host, server.lookup_options()).await {
+             Ok(result) => result,
+             Err(error) => {
+                 if REQUESTSERVER_DEBUG {
+diff --git a/Services/RequestServer/Rust/src/request.rs b/Services/RequestServer/Rust/src/request.rs
+index 5b03c921ddb..1f8e426b5fb 100644
+--- a/Services/RequestServer/Rust/src/request.rs
++++ b/Services/RequestServer/Rust/src/request.rs
+@@ -3328,10 +3328,15 @@ impl Request {
+ 
+         // Use our resolver so alternatives receive the same DNSSEC validation as the origin.
+         let host = self.connect_host().to_owned();
+-        let (this, resolver, options) = (self.this.clone(), self.resolver.clone(), self.server.lookup_options());
++        let (this, server, resolver, options) = (
++            self.this.clone(),
++            self.server.clone(),
++            self.resolver.clone(),
++            self.server.lookup_options(),
++        );
+         self.mark_lifecycle_event(LifecycleEvent::DnsStarted);
+         tokio::task::spawn_local(async move {
+-            let result = resolver.lookup(&host, options).await;
++            let result = server.lookup(&resolver, &host, options).await;
+             let Some(this) = this.upgrade() else {
+                 return;
+             };
+diff --git a/Services/RequestServer/Rust/src/server.rs b/Services/RequestServer/Rust/src/server.rs
+index 3a15fe5de5d..ee0eeedff40 100644
+--- a/Services/RequestServer/Rust/src/server.rs
++++ b/Services/RequestServer/Rust/src/server.rs
+@@ -15,7 +15,7 @@ use std::net::IpAddr;
+ use std::rc::{Rc, Weak};
+ use std::sync::Arc;
+ 
+-use libdns_rust::resolver::{LookupOptions, ServerTransport};
++use libdns_rust::resolver::{LookupOptions, LookupResult, ServerTransport};
+ use libhttp_rust::disk_cache::DiskCache;
+ use libhttp_rust::header::Header;
+ use libhttp_rust::http::{is_forbidden_method, is_header_name, is_header_value, is_method};
+@@ -224,6 +224,8 @@ pub struct Server {
+     private_client_count: Cell<usize>,
+ 
+     dns_settings: RefCell<DnsSettings>,
++    /// 0.3.1: retry a failed lookup through the configured DNS server with the system resolver. Off by default.
++    dns_fallback_to_system: Cell<bool>,
+     /// The resolvers that clients share. Private clients have their own, so that what they looked up is forgotten once
+     /// the last of them is gone.
+     default_resolver: RefCell<Weak<Resolver>>,
+@@ -781,6 +783,9 @@ impl Server {
+                 self.dns_settings.borrow_mut().server_hostname = None;
+                 self.reset_resolvers();
+             }
++            Message::SetDnsFallbackToSystem(message) => {
++                self.dns_fallback_to_system.set(message.enabled);
++            }
+             Message::ResolvedHostWithSystemResolver(resolved) => {
+                 let Some(resolution) = self.system_resolutions.borrow_mut().remove(&resolved.resolution_id) else {
+                     // The answer to a canceled lookup still arrives, and is dropped.
+@@ -1125,14 +1130,14 @@ impl Server {
+                 let is_proxied = !self.proxy_configuration.borrow().is_empty() && !options.cache_only;
+                 // NB: The task holds the client weakly, so that a slow lookup does not keep a disconnected client and
+                 //     its multi handles alive.
+-                let (client, resolver) = (Rc::downgrade(&client), client.resolver.clone());
++                let (client, resolver, server) = (Rc::downgrade(&client), client.resolver.clone(), self.clone());
+                 tokio::task::spawn_local(async move {
+                     let host = String::from_utf8(request.host.0)
+                         .ok()
+                         .filter(|host| !is_proxied && !host.is_empty() && host.len() <= 253);
+                     // NB: The canonical name is the one that the aliases of the host lead to, or the host itself.
+                     let (addresses, canonical_name) = match host {
+-                        Some(host) => match resolver.lookup(&host, options).await {
++                        Some(host) => match server.lookup(&resolver, &host, options).await {
+                             Ok(result) => {
+                                 let name = result.canonical_name().to_string();
+                                 let name = name.strip_suffix('.').unwrap_or(&name).to_owned();
+@@ -1690,6 +1695,40 @@ impl Server {
+         }
+     }
+ 
++    /// 0.3.1: looks the name up with the resolver that honours the DNS settings. When the user configured a custom DNS
++    /// server and enabled the fallback, a failed lookup is retried with the system resolver. Without the fallback a
++    /// failed custom lookup is final — the kill-switch. System DNS mode never retries: it already uses the system.
++    pub async fn lookup(
++        self: &Rc<Self>,
++        resolver: &Rc<Resolver>,
++        host: &str,
++        options: LookupOptions,
++    ) -> Result<Arc<LookupResult>, String> {
++        let result = resolver.lookup(host, options).await;
++        if matches!(&result, Ok(result) if result.has_addresses())
++            || !self.uses_configured_dns_server()
++            || !self.dns_fallback_to_system.get()
++        {
++            return result;
++        }
++
++        ak::warnln!(
++            "RequestServer: DNS lookup for '{host}' failed with the configured DNS server, retrying with the system resolver"
++        );
++        // A fresh resolver with no configured server uses the system resolver, and keeps no cache that would outlive
++        // this lookup (so a private session's fallback lookup does not leak into another client).
++        let system_resolver = Resolver::new(self, &DnsSettings::default());
++        system_resolver
++            .lookup(
++                host,
++                LookupOptions {
++                    validate_dnssec_locally: false,
++                    ..options
++                },
++            )
++            .await
++    }
++
+     fn resolver_for(self: &Rc<Self>, is_private: bool) -> Rc<Resolver> {
+         let shared_resolver = if is_private {
+             &self.private_resolver
+@@ -1816,6 +1855,7 @@ pub async fn run(control: Transport, options: Options) {
+         alternative_services: RefCell::default(),
+         private_client_count: Cell::new(0),
+         dns_settings: RefCell::new(dns_settings),
++        dns_fallback_to_system: Cell::new(false),
+         default_resolver: RefCell::default(),
+         private_resolver: RefCell::default(),
+         system_resolutions: RefCell::default(),
+diff --git a/Services/RequestServer/SandboxAndroid.cpp b/Services/RequestServer/SandboxAndroid.cpp
+new file mode 100644
+index 00000000000..26bca3c60b7
+--- /dev/null
++++ b/Services/RequestServer/SandboxAndroid.cpp
+@@ -0,0 +1,17 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <RequestServer/Sandbox.h>
++
++// Android: песочница процессов (seccomp на Linux / sandbox_init на macOS) недоступна внутри APK-процесса.
++namespace RequestServer {
++
++ErrorOr<void> apply_sandbox(StringView, Vector<ByteString> const&, Vector<ByteString> const&, Optional<StringView>)
++{
++    return {};
++}
++
++}
+diff --git a/Services/WebContent/CMakeLists.txt b/Services/WebContent/CMakeLists.txt
+index ce52716a3ea..214dda9d87b 100644
+--- a/Services/WebContent/CMakeLists.txt
++++ b/Services/WebContent/CMakeLists.txt
+@@ -20,8 +20,31 @@ set(SOURCES
+     Worker/WorkerThread.cpp
+ )
+ 
+-add_library(webcontentservice STATIC ${SOURCES})
+-set_target_properties(webcontentservice PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
++if (ANDROID)
++    add_library(webcontentservice SHARED
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/WebContentService.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/WebContentServiceJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/LadybirdServiceBaseJNI.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++        ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/JNIHelpers.cpp
++        ${LADYBIRD_SOURCE_DIR}/Services/RendererSandboxAndroid.cpp
++        ${SOURCES}
++    )
++    target_link_libraries(webcontentservice PRIVATE android LibWebView)
++    # 0.3: seccomp-фильтр renderer-а для Android (RendererSandboxAndroid.cpp + LibSandbox/Seccomp.cpp).
++    target_link_libraries(webcontentservice PRIVATE LibSandbox)
++    # Android: картинки декодируются в самом процессе страницы (см. WebContentService.cpp),
++    # поэтому сервису нужны декодеры LibGfx. Это отклонение от апстрима живёт только здесь.
++    # Android: диагностика в WebContentService.cpp сама зовёт mi_process_info() из mimalloc;
++    # в shared-сборке статическая копия mimalloc внутри LibCore больше не видна снаружи.
++    target_link_libraries(webcontentservice PRIVATE LibImageDecoders mimalloc)
++    target_link_options(webcontentservice PRIVATE "LINKER:--exclude-libs,ALL")
++else()
++    add_library(webcontentservice STATIC ${SOURCES})
++    set_target_properties(webcontentservice PROPERTIES AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
++
++endif()
+ 
+ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}/../..>)
+ target_include_directories(webcontentservice PUBLIC $<BUILD_INTERFACE:${LADYBIRD_SOURCE_DIR}>)
+@@ -39,6 +62,9 @@ elseif (APPLE)
+     target_sources(WebContent PRIVATE ../RendererSandboxMacOS.cpp)
+ elseif (WIN32)
+     target_sources(WebContent PRIVATE ../RendererSandboxWindows.cpp)
++elseif (ANDROID)
++    # Android: песочница renderer-а no-op (см. RendererSandboxAndroid.cpp). // Android:
++    target_sources(WebContent PRIVATE ../RendererSandboxAndroid.cpp)
+ endif()
+ 
+ target_link_libraries(WebContent PRIVATE webcontentservice LibSandbox LibURL)
+@@ -62,3 +88,15 @@ target_sources(webcontentservice PUBLIC FILE_SET server TYPE HEADERS
+ 
+ set_target_properties(WebContent PROPERTIES OUTPUT_NAME ladybird-render)
+ ladybird_sign_helper_process(WebContent ALLOW_JIT)
++
++if (ANDROID AND TARGET webcontentservice)
++    set_target_properties(webcontentservice PROPERTIES CXX_VISIBILITY_PRESET default VISIBILITY_INLINES_HIDDEN OFF)
++endif()
++
++# Файл ALooperEventLoopImplementation.cpp использует thread_local со статическим объектом;
++# в сервисных таргетах это ловится -Werror=exit-time-destructors.
++set_source_files_properties(
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++    ${LADYBIRD_SOURCE_DIR}/UI/Android/src/main/cpp/TimerExecutorService.cpp
++    PROPERTIES COMPILE_OPTIONS "-Wno-exit-time-destructors"
++)
+diff --git a/Services/WebContent/ConnectionFromClient.cpp b/Services/WebContent/ConnectionFromClient.cpp
+index 015535bc696..4b7cbba471e 100644
+--- a/Services/WebContent/ConnectionFromClient.cpp
++++ b/Services/WebContent/ConnectionFromClient.cpp
+@@ -211,8 +211,18 @@ void ConnectionFromClient::release_memory()
+ 
+ void ConnectionFromClient::set_font_service(IPC::TransportHandle handle, IPC::File catalog, u64 catalog_size, u64 generation)
+ {
++#if defined(AK_OS_ANDROID)
++    // Android: каталог шрифтов уже установлен локально в WebContentService (FontPlugin(false)
++    // поверх /system/fonts). IPC-каталог сюда не мапится (mmap EPERM), а повторная установка
++    // провайдера ловила VERIFY(!m_system_font_provider) и убивала процесс SIGTRAP'ом.
++    (void)handle;
++    (void)catalog;
++    (void)catalog_size;
++    (void)generation;
++#else
+     auto* font_provider = MUST(Compositing::install_font_service(move(handle), move(catalog), catalog_size, generation));
+     Web::Platform::FontPlugin::install(*new Web::Platform::FontPlugin(m_enable_test_mode, font_provider));
++#endif
+ }
+ 
+ void ConnectionFromClient::initialize(Web::PageId initial_page_id, Vector<Web::HTML::RemoteNavigableDescriptor> remote_navigables, Web::HTML::CrossProcessId root_navigable_id, Web::HTML::CrossProcessIdAllocator cross_process_id_allocator, Web::HTML::SessionHistoryEntryDescriptor initial_history_entry, Web::HTML::CrossProcessId initial_document_id, Web::HTML::EnvironmentId initial_environment_id, Web::HTML::VisibilityState system_visibility_state)
+@@ -316,6 +326,12 @@ void ConnectionFromClient::set_hosted_root_viewport(Web::PageId page_id, Web::HT
+         page->set_hosted_root_viewport(navigable_id, size, viewport_intersection, device_pixel_ratio);
+ }
+ 
++// Android: IPC set_desktop_mode приходит из UI (в теге серверная сторона поведение не реализовано).
++// Ничего не удалено — заглушка. // Android:
++void ConnectionFromClient::set_desktop_mode(Web::PageId, bool)
++{
++}
++
+ void ConnectionFromClient::set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen)
+ {
+     if (auto page = this->page(page_id); page.has_value())
+@@ -919,7 +935,17 @@ void ConnectionFromClient::run_descendant_unload_task(Web::PageId page_id, Web::
+         async_descendant_unload_task_complete(page_id, unload_id, navigable_id);
+         return;
+     }
++#if defined(AK_OS_ANDROID)
++    // Android: site isolation выключен, страницы делят один процесс WebContent, поэтому
++    // global local_navigable_with_id() может найти навигабл другой страницы. Для этой
++    // страницы задача unload не применима — завершаем её, не убивая процесс через VERIFY.
++    if (&navigable->page() != &page->page()) {
++        async_descendant_unload_task_complete(page_id, unload_id, navigable_id);
++        return;
++    }
++#else
+     VERIFY(&navigable->page() == &page->page());
++#endif
+ 
+     navigable->run_ui_descendant_unload_task(child_navigable_destruction, stop_hosting_after_unload, GC::create_function(navigable->heap(), GC::captures(make_weak_ptr<ConnectionFromClient>(), page_id, unload_id, navigable_id), [](auto& connection, auto& page_id, auto& unload_id, auto& navigable_id) {
+         if (!connection)
+@@ -4437,6 +4463,18 @@ void ConnectionFromClient::did_open_picture_in_picture_window(Web::PageId page_i
+         page->page().picture_in_picture_controller().did_open_window(window_size);
+ }
+ 
++void ConnectionFromClient::picture_in_picture_enter_completed(Web::PageId page_id)
++{
++    if (auto page = this->page(page_id); page.has_value())
++        page->page().picture_in_picture_controller().platform_enter_completed();
++}
++
++void ConnectionFromClient::picture_in_picture_exit_completed(Web::PageId page_id)
++{
++    if (auto page = this->page(page_id); page.has_value())
++        page->page().picture_in_picture_controller().platform_exit_completed();
++}
++
+ void ConnectionFromClient::picture_in_picture_window_did_resize(Web::PageId page_id, Gfx::IntSize window_size)
+ {
+     if (auto page = this->page(page_id); page.has_value())
+diff --git a/Services/WebContent/ConnectionFromClient.h b/Services/WebContent/ConnectionFromClient.h
+index 365ff1592fc..9d0f5679d8d 100644
+--- a/Services/WebContent/ConnectionFromClient.h
++++ b/Services/WebContent/ConnectionFromClient.h
+@@ -52,7 +52,7 @@
+ 
+ namespace WebContent {
+ 
+-class ConnectionFromClient final
++class ConnectionFromClient
+     : public IPC::ConnectionFromClient<WebContentClientEndpoint, WebContentServerEndpoint>
+     , public Web::StorageAPI::StorageAreaMirrorClient
+     , public Web::IndexedDB::IndexedDBClient {
+@@ -182,6 +182,9 @@ private:
+     virtual void complete_history_operation(Web::PageId page_id, Web::HTML::CrossProcessId operation_id, Web::HistoryOperationOutcome outcome, Optional<i32> target_entry_step, u64 session_history_entry_count) override;
+     virtual void set_viewport(Web::PageId page_id, Web::DevicePixelSize, double device_pixel_ratio, Web::ViewportIsFullscreen is_fullscreen) override;
+     virtual void set_viewport_is_fullscreen(Web::PageId page_id, Web::ViewportIsFullscreen is_fullscreen) override;
++    // Android: тэг не имеет серверного применения desktop mode (UA у нас зовётся иначе);
++    // заглушка, чтобы удовлетворить сгенерированный интерфейс. Ничего не удалено. // Android:
++    virtual void set_desktop_mode(Web::PageId page_id, bool enabled) override;
+     virtual void deny_fullscreen_window(Web::PageId page_id) override;
+     virtual void answer_pointer_lock_request(Web::PageId page_id, Web::PointerLockResponse response) override;
+     virtual void take_pointer_lock(Web::PageId page_id) override;
+@@ -436,6 +439,8 @@ private:
+     virtual void set_has_picture_in_picture_support(Web::PageId page_id, bool has_support) override;
+     virtual void set_offers_to_trust_certificates(Web::PageId page_id, bool self_signed, bool invalid) override;
+     virtual void did_open_picture_in_picture_window(Web::PageId page_id, Gfx::IntSize window_size) override;
++    virtual void picture_in_picture_enter_completed(Web::PageId page_id) override;
++    virtual void picture_in_picture_exit_completed(Web::PageId page_id) override;
+     virtual void picture_in_picture_window_did_resize(Web::PageId page_id, Gfx::IntSize window_size) override;
+     virtual void picture_in_picture_window_did_close(Web::PageId page_id, bool pause_video) override;
+     virtual void set_picture_in_picture_window_controls_in_use(Web::PageId page_id, bool in_use) override;
+diff --git a/Services/WebContent/PageClient.cpp b/Services/WebContent/PageClient.cpp
+index b26ed2a4cce..89f04593aa5 100644
+--- a/Services/WebContent/PageClient.cpp
++++ b/Services/WebContent/PageClient.cpp
+@@ -8,6 +8,7 @@
+  */
+ 
+ #include <AK/JsonObjectSerializer.h>
++#include "../../UI/Android/src/main/cpp/DvfsTuning.h"
+ #include <AK/JsonValue.h>
+ #include <AK/Math.h>
+ #include <AK/Utf16FlyString.h>
+@@ -33,6 +34,7 @@
+ #include <LibWeb/ContentSecurityPolicy/BlockingAlgorithms.h>
+ #include <LibWeb/DOM/CharacterData.h>
+ #include <LibWeb/DOM/Document.h>
++#include <LibWeb/HTML/WC6MS.h>
+ #include <LibWeb/DOM/Element.h>
+ #include <LibWeb/DOM/MutationType.h>
+ #include <LibWeb/DOM/Node.h>
+@@ -803,6 +805,7 @@ void PageClient::set_zoom_level(double zoom_level)
+ 
+ void PageClient::request_frame()
+ {
++    Web::HTML::WC6MS::note_req_frame();
+     Web::HTML::main_thread_event_loop().request_rendering_update();
+ 
+     if (m_rendering_opportunity_granted)
+@@ -998,6 +1001,7 @@ void PageClient::deliver_granted_rendering_opportunity()
+ 
+ void PageClient::will_begin_rendering_update()
+ {
++    DvfsTuning::hint_begin("wc-main");
+     // AD-HOC: WebContent learns of one opportunity at a time, so a queued update renders at the latest opportunity on
+     //         the cadence of the granted one.
+     if (m_rendering_opportunity_granted) {
+@@ -1084,6 +1088,7 @@ bool PageClient::has_rendering_opportunity() const
+ 
+ void PageClient::did_finish_rendering_update()
+ {
++    DvfsTuning::hint_report("wc-main");
+     m_rendering_opportunity_for_current_update = false;
+     report_preferred_size_if_changed();
+     report_first_paints();
+@@ -1188,6 +1193,17 @@ void PageClient::page_did_request_fullscreen_window()
+     client().async_did_request_fullscreen_window(m_id);
+ }
+ 
++u8 PageClient::page_did_request_screen_orientation_lock(u8 lock_type)
++{
++    client().async_did_request_screen_orientation_lock(m_id, lock_type);
++    return 1;
++}
++
++void PageClient::page_did_request_screen_orientation_unlock()
++{
++    client().async_did_request_screen_orientation_unlock(m_id);
++}
++
+ void PageClient::page_did_request_exit_fullscreen()
+ {
+     client().async_did_request_exit_fullscreen(m_id);
+@@ -1208,6 +1224,11 @@ void PageClient::page_did_exit_picture_in_picture()
+     client().async_did_exit_picture_in_picture(m_id);
+ }
+ 
++void PageClient::page_did_request_picture_in_picture(Gfx::IntSize video_size)
++{
++    client().async_did_request_picture_in_picture(m_id, video_size);
++}
++
+ void PageClient::page_did_change_picture_in_picture_video_size(Gfx::IntSize video_size)
+ {
+     client().async_did_change_picture_in_picture_video_size(m_id, video_size);
+diff --git a/Services/WebContent/PageClient.h b/Services/WebContent/PageClient.h
+index a8c04748b33..281d8d81c52 100644
+--- a/Services/WebContent/PageClient.h
++++ b/Services/WebContent/PageClient.h
+@@ -279,10 +279,13 @@ private:
+     virtual void page_did_request_maximize_window(u64 completion_id) override;
+     virtual void page_did_request_minimize_window() override;
+     virtual void page_did_request_fullscreen_window() override;
++    virtual u8 page_did_request_screen_orientation_lock(u8 lock_type) override;
++    virtual void page_did_request_screen_orientation_unlock() override;
+     virtual void page_did_request_exit_fullscreen() override;
+     virtual void page_did_request_pointer_lock(Web::HTML::CrossProcessId document_id, bool has_transient_activation) override;
+     virtual void page_did_release_pointer_lock(bool released_by_document) override;
+     virtual void page_did_exit_picture_in_picture() override;
++    virtual void page_did_request_picture_in_picture(Gfx::IntSize) override;
+     virtual void page_did_change_picture_in_picture_video_size(Gfx::IntSize) override;
+     virtual void page_did_change_picture_in_picture_player_controls_visibility(bool shown) override;
+     virtual void page_did_enter_tooltip_area(ByteString const&) override;
+diff --git a/Services/WebContent/WebContentClient.ipc b/Services/WebContent/WebContentClient.ipc
+index c77401f9ec6..5d86667bc91 100644
+--- a/Services/WebContent/WebContentClient.ipc
++++ b/Services/WebContent/WebContentClient.ipc
+@@ -269,10 +269,13 @@ endpoint WebContentClient routed by Web::PageId page_id
+     did_request_maximize_window(Web::PageId page_id, u64 completion_id) =|
+     did_request_minimize_window(Web::PageId page_id) =|
+     did_request_fullscreen_window(Web::PageId page_id) =|
++    did_request_screen_orientation_lock(Web::PageId page_id, u8 lock_type) =|
++    did_request_screen_orientation_unlock(Web::PageId page_id) =|
+     did_request_exit_fullscreen(Web::PageId page_id) =|
+     did_request_pointer_lock(Web::PageId page_id, Web::HTML::CrossProcessId document_id, bool has_transient_activation) =|
+     did_release_pointer_lock(Web::PageId page_id, bool released_by_document) =|
+     did_exit_picture_in_picture(Web::PageId page_id) =|
++    did_request_picture_in_picture(Web::PageId page_id, Gfx::IntSize video_size) =|
+     did_change_picture_in_picture_video_size(Web::PageId page_id, Gfx::IntSize video_size) =|
+     did_change_picture_in_picture_player_controls_visibility(Web::PageId page_id, bool shown) =|
+     did_request_file(Web::PageId page_id, ByteString path, i32 request_id) =|
+diff --git a/Services/WebContent/WebContentServer.ipc b/Services/WebContent/WebContentServer.ipc
+index da36e737b47..ff8b2772eaf 100644
+--- a/Services/WebContent/WebContentServer.ipc
++++ b/Services/WebContent/WebContentServer.ipc
+@@ -320,6 +320,7 @@ endpoint WebContentServer routed by Web::PageId page_id
+     set_page_is_never_rendered(Web::PageId page_id, bool is_never_rendered) =|
+     set_extension_view(Web::PageId page_id, Web::WebExtensions::ExtensionViewType type, Optional<u64> tab_id, Optional<u64> window_id) =|
+     set_zoom_level(Web::PageId page_id, double zoom_level) =|
++    set_desktop_mode(Web::PageId page_id, bool enabled) =|
+     set_maximum_frames_per_second(Web::PageId page_id, double maximum_frames_per_second) =|
+     set_screen_shows_high_dynamic_range(Web::PageId page_id, bool screen_shows_high_dynamic_range) =|
+     set_frame_rate_capped(Web::PageId page_id, bool capped) =|
+@@ -420,6 +421,8 @@ endpoint WebContentServer routed by Web::PageId page_id
+     set_has_picture_in_picture_support(Web::PageId page_id, bool has_support) =|
+     set_offers_to_trust_certificates(Web::PageId page_id, bool self_signed, bool invalid) =|
+     did_open_picture_in_picture_window(Web::PageId page_id, Gfx::IntSize window_size) =|
++    picture_in_picture_enter_completed(Web::PageId page_id) =|
++    picture_in_picture_exit_completed(Web::PageId page_id) =|
+     picture_in_picture_window_did_resize(Web::PageId page_id, Gfx::IntSize window_size) =|
+     picture_in_picture_window_did_close(Web::PageId page_id, bool pause_video) =|
+     set_picture_in_picture_window_controls_in_use(Web::PageId page_id, bool in_use) =|
+diff --git a/Services/WebRTCClient/CMakeLists.txt b/Services/WebRTCClient/CMakeLists.txt
+index 943ee7df71c..31979dd132e 100644
+--- a/Services/WebRTCClient/CMakeLists.txt
++++ b/Services/WebRTCClient/CMakeLists.txt
+@@ -1,9 +1,18 @@
++if (ANDROID)
++    list(APPEND SOURCES ${LADYBIRD_SOURCE_DIR}/Services/WebRTCClient/SandboxAndroid.cpp)
++endif()
++
+ import_rust_crate(MANIFEST_PATH Cargo.toml CRATE_NAME webrtcclient_service FEATURES allocator
+     ENVIRONMENT "PYTHON=${Python3_EXECUTABLE}")
+ add_dependencies(webrtcclient_service-build LibWebRTCClient)
+ 
+ add_executable(WebRTCClient main.cpp)
+ 
++if (ANDROID)
++    # Android: песочница процесса no-op (см. SandboxAndroid.cpp). // Android:
++    target_sources(WebRTCClient PRIVATE ${LADYBIRD_SOURCE_DIR}/Services/WebRTCClient/SandboxAndroid.cpp)
++endif()
++
+ if (LINUX)
+     target_sources(WebRTCClient PRIVATE SandboxLinux.cpp)
+ elseif (APPLE)
+diff --git a/Services/WebRTCClient/SandboxAndroid.cpp b/Services/WebRTCClient/SandboxAndroid.cpp
+new file mode 100644
+index 00000000000..15af2ec56f3
+--- /dev/null
++++ b/Services/WebRTCClient/SandboxAndroid.cpp
+@@ -0,0 +1,17 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++#include <WebRTCClient/Sandbox.h>
++
++// Android: песочница процессов недоступна внутри APK-процесса — no-op (// Android:).
++namespace WebRTCClient {
++
++ErrorOr<void> apply_sandbox(StringView, NetworkAccess)
++{
++    return {};
++}
++
++}

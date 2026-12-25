@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebGPU I5 — validation, error scopes, compilation info (plain page, no flags)</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; padding: 0; background: #0b0d14; color: #e8eaf0; font-family: sans-serif; }
+  body { padding: 22px 20px 420px 20px; }
+  .badge { display: inline-block; font-size: 18px; color: #0b0d14; background: #ffd60a; padding: 4px 12px; border-radius: 999px; margin-bottom: 12px; font-weight: bold; }
+  h1 { font-size: 32px; line-height: 1.15; margin: 0 0 10px 0; color: #ffffff; }
+  h1 .accent { color: #ffd60a; }
+  .lead { font-size: 20px; line-height: 1.35; color: #b9bfd0; margin: 0 0 16px 0; }
+  #gpu-wrap { width: 300px; height: 300px; margin: 0 auto 18px auto; border-radius: 18px; overflow: hidden; background: #06080e; box-shadow: 0 0 0 2px #2a3350, 0 14px 32px rgba(0,0,0,0.55); }
+  canvas { display: block; width: 300px; height: 300px; }
+  #out { font-family: monospace; font-size: 16px; line-height: 1.42; white-space: pre-wrap; word-break: break-word; background: #101728; border: 1px solid #26304d; border-radius: 12px; padding: 12px 14px; margin: 0 0 14px 0; color: #d8f5c9; }
+  .card { background: #141a2b; border: 1px solid #26304d; border-radius: 18px; padding: 15px 18px; margin: 0 0 12px 0; }
+  .card h2 { margin: 0 0 6px 0; font-size: 22px; color: #ffffff; }
+  .card p { margin: 0; font-size: 18px; line-height: 1.4; color: #aab2c6; }
+  code { color: #ffd60a; }
+</style>
+</head>
+<body>
+<div id="limes-demo-banner" style="display:none;margin:0 0 14px;padding:12px 16px;border:1px solid #ffd60a;border-radius:12px;background:#1a1a12;color:#e8eaf0;font-size:15px;line-height:1.45;font-family:system-ui,sans-serif"><b>Это WebGPU-демо Limes 0.5.0.</b> В Chrome/Firefox канвас останется пустым прямоугольником — это ожидаемо: страница использует WebGPU-слой Limes. <a href="webgpu-050-cube.webp" style="color:#ffd60a">Анимированное превью куба</a> · <a href="webgpu-050-two.webp" style="color:#ffd60a">два канваса</a> · <a href="index.html" style="color:#ffd60a">лендинг</a><br>Откройте в Limes 0.5.0 (Android) — слой включится сам.</div>
+<script>(function(){try{if(/Limes\//.test(navigator.userAgent))return;var b=document.getElementById('limes-demo-banner');if(b)b.style.display='block';}catch(e){}})();</script>
+
+  <span class="badge">Limes 0.5 · WebGPU I5</span>
+  <h1>Validation &amp; <span class="accent">errors</span> — real WGSL diagnostics in JS</h1>
+  <p class="lead">A plain <code>&lt;canvas&gt;</code> (no test attributes, no layer flags — the UI finds it itself). The gradient triangle starts first; ~2 s later the page runs: <code>getCompilationInfo()</code> with real naga messages, <code>pushErrorScope</code>/<code>popErrorScope</code>, <code>onSubmittedWorkDone</code> fence, <code>mapAsync(WRITE)</code> rejection, <code>destroy()</code>.</p>
+  <div id="gpu-wrap"><canvas id="gpu-canvas" width="750" height="750"></canvas></div>
+  <pre id="out">starting…</pre>
+  <div class="card"><h2>1 · WGSL diagnostics</h2><p><code>getCompilationInfo()</code> → <code>{messages:[{message,type,lineNum,linePos,offset,length}]}</code>; invalid WGSL is reported with its line/column; a validation error scope receives the error.</p></div>
+  <div class="card"><h2>2 · Error scope</h2><p><code>pushErrorScope('validation')</code> → bad shader / render pipeline without fragment → <code>await popErrorScope()</code> returns a <code>GPUError</code> with the message; a clean scope resolves <code>null</code>.</p></div>
+  <div class="card"><h2>3 · Lifecycle</h2><p><code>onSubmittedWorkDone()</code> waits for the VM's device fence; <code>mapAsync</code> rejects for non-READ modes; <code>buffer.destroy()</code>/<code>device.destroy()</code> are accepted.</p></div>
+<script>
+(async () => {
+  const out = document.getElementById('out');
+  out.textContent = '';
+  const log = (s) => { out.textContent += s + '\n'; try { console.log('[I5ERR] ' + s); } catch (_) {} };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    const GPUBufferUsage = { MAP_READ: 1, MAP_WRITE: 2, COPY_SRC: 4, COPY_DST: 8, INDEX: 16, VERTEX: 32, UNIFORM: 64 };
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter.requestDevice();
+    const canvas = document.getElementById('gpu-canvas');
+    const ctx = canvas.getContext('webgpu');
+    ctx.configure({ device: device, format: 'rgba8unorm', alphaMode: 'opaque' });
+    log('device + ctx ' + Object.prototype.toString.call(ctx) + ' canvas ' + canvas.width + 'x' + canvas.height);
+
+    const validWGSL = [
+      '@vertex fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {',
+      '  var p = array<vec2<f32>, 3>(vec2<f32>(-0.8, -0.7), vec2<f32>(0.8, -0.7), vec2<f32>(0.0, 0.8));',
+      '  return vec4<f32>(p[i], 0.0, 1.0);',
+      '}',
+      '@fragment fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {',
+      '  return vec4<f32>(0.35 + 0.4 * pos.x / 750.0, 0.75, 0.95 - 0.4 * pos.y / 750.0, 1.0);',
+      '}',
+    ].join('\n');
+
+    // ---- rendering first: gradient triangle, starts immediately (no synchronous validation on this path) ----
+    const shader = device.createShaderModule({ code: validWGSL });
+    const pipeline = device.createRenderPipeline({
+      vertex: { module: shader, entryPoint: 'vs_main' },
+      fragment: { module: shader, entryPoint: 'fs_main', targets: [{ format: 'rgba8unorm' }] },
+      primitive: { topology: 'triangle-list' },
+    });
+    let frames = 0;
+    function draw() {
+      const view = ctx.getCurrentTexture().createView();
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: view, clearValue: { r: 0.03, g: 0.04, b: 0.09, a: 1.0 }, loadOp: 'clear', storeOp: 'store' }] });
+      pass.setPipeline(pipeline);
+      pass.draw(3);
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+      frames++;
+      if (frames === 5) log('first triangle frames submitted: ' + canvas.width + 'x' + canvas.height + ' draw(3)');
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+
+    // Let the UI auto-detect the canvas and start the zero-copy layer before the synchronous
+    // validation round trips (4 x short mailbox queries).
+    await sleep(2200);
+
+    // 1) valid shader -> no diagnostics
+    const infoOk = await shader.getCompilationInfo();
+    log('getCompilationInfo(valid): messages=' + infoOk.messages.length + ' array=' + Array.isArray(infoOk.messages));
+
+    // 2) syntax error -> real naga message with line/col
+    const badSyntax = ['@vertex fn vs_main() -> @builtin(position) vec4<f32> {', '  return vec4<f32>(1.0, 0.0, 0.0, 1.0)', '}'].join('\n');
+    device.pushErrorScope('validation');
+    const badShader = device.createShaderModule({ code: badSyntax });
+    const infoBad = await badShader.getCompilationInfo();
+    const m0 = infoBad.messages.length > 0 ? infoBad.messages[0] : null;
+    log('getCompilationInfo(bad syntax): messages=' + infoBad.messages.length + (m0 ? ' type=' + m0.type + ' line=' + m0.lineNum + ' col=' + m0.linePos + ' offset=' + m0.offset + ' len=' + m0.length + ' msg="' + m0.message + '"' : ''));
+    const errSyntax = await device.popErrorScope();
+    log('popErrorScope(bad syntax) -> ' + (errSyntax ? 'GPUError: ' + errSyntax.message : 'null'));
+
+    // 3) validation error (wrong constructor arity) -> naga validation message
+    device.pushErrorScope('validation');
+    const badType = device.createShaderModule({ code: '@fragment fn fs_main() -> @location(0) vec4<f32> { return vec4<f32>(1.0, 0.0); }' });
+    const infoType = await badType.getCompilationInfo();
+    const m1 = infoType.messages.length > 0 ? infoType.messages[0] : null;
+    log('getCompilationInfo(bad type): messages=' + infoType.messages.length + (m1 ? ' line=' + m1.lineNum + ' col=' + m1.linePos + ' msg="' + m1.message + '"' : ''));
+    const errType = await device.popErrorScope();
+    log('popErrorScope(bad type) -> ' + (errType ? 'GPUError: ' + errType.message : 'null'));
+
+    // 4) clean scope -> null
+    device.pushErrorScope('validation');
+    const shader2 = device.createShaderModule({ code: validWGSL });
+    const errClean = await device.popErrorScope();
+    log('popErrorScope(clean) -> ' + (errClean === null ? 'null' : 'unexpected: ' + errClean.message));
+
+    // 5) render pipeline without fragment -> JS exception + validation error recorded
+    device.pushErrorScope('validation');
+    try {
+      device.createRenderPipeline({ vertex: { module: shader2, entryPoint: 'vs_main' } });
+      log('pipeline without fragment: no exception (unexpected)');
+    } catch (e) {
+      log('pipeline without fragment threw: ' + e.name + ': ' + e.message);
+    }
+    const errPipe = await device.popErrorScope();
+    log('popErrorScope(no fragment) -> ' + (errPipe ? 'GPUError: ' + errPipe.message : 'null'));
+
+    // 6) onSubmittedWorkDone — real fence through the compositor VM
+    const t0 = performance.now();
+    await device.queue.onSubmittedWorkDone();
+    log('onSubmittedWorkDone resolved after ' + (performance.now() - t0).toFixed(1) + ' ms');
+
+    // 7) mapAsync(WRITE) rejects (only READ is supported)
+    const tiny = device.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    try {
+      await tiny.mapAsync(2);
+      log('mapAsync(WRITE) resolved (unexpected)');
+    } catch (e) {
+      log('mapAsync(WRITE) rejected: ' + e.name + ': ' + e.message);
+    }
+    tiny.destroy();
+    log('buffer.destroy() ok');
+
+    // 8) lifecycle: destroy() (device.lost is not implemented in this build)
+    log('device.lost present: ' + (device.lost !== undefined));
+    device.destroy();
+    log('device.destroy() ok; DONE: validation/error API checks finished');
+  } catch (e) {
+    log('EXCEPTION: ' + (e && e.message ? e.message : e) + ' | ' + (e && e.stack ? e.stack : ''));
+  }
+})();
+</script>
+<script>(function(){try{if(/Limes\//.test(navigator.userAgent))return;var c=document.querySelector('canvas');if(!c)return;var two=/two/.test(location.pathname);var img=document.createElement('img');img.src=two?'webgpu-050-two.webp':'webgpu-050-cube.webp';img.alt='Запись WebGPU-демо Limes 0.5.0 (в Chrome — превью; живой канвас только в Limes)';img.style.cssText='display:block;width:100%;max-width:360px;height:auto;border-radius:16px;margin:8px auto 16px;box-shadow:0 0 0 2px #2a3350,0 14px 32px rgba(0,0,0,.55)';var wrap=c.parentElement;if(wrap&&wrap.id==='gpu-wrap'){wrap.style.height='auto';wrap.style.width='min(360px,100%)';wrap.style.background='transparent';wrap.style.boxShadow='none';wrap.innerHTML='';wrap.appendChild(img);}else{c.style.display='none';c.parentElement.insertBefore(img,c);}}catch(e){}})();</script>
+</body>
+</html>

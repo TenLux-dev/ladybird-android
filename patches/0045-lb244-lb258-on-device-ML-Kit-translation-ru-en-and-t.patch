@@ -1,0 +1,2130 @@
+From face1140ecf8a3c9010720ac643d2a7be1fc50f6 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 15:38:47 +1000
+Subject: [PATCH 45/46] lb244+lb258: on-device ML Kit translation (ru <-> en)
+ and the Languages screen
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Translate selected text on device with ML Kit (ru <-> en): long-press -> "Translate selection"
+or the menu item; an overlay shows the translation with direction switch and copy, leaving the
+page text and layout untouched. Settings -> "Languages" is one screen for interface language
+(System / English / Русский) and the language packs "Russian -> English" and "English -> Russian"
+with live statuses; "Download the missing one" and "Download both (Wi-Fi)" download packs one
+at a time over Wi-Fi only and stop on the first error; once downloaded translation works
+offline. GMS is required.
+
+Adds: TranslateActivity.kt, TranslateEngine.kt, TranslateOverlay.kt, TranslateText.kt,
+TranslateUi.kt; updates gradle dependencies, AndroidManifest, LadybirdActivity,
+SettingsActivity and ru/en strings.
+---
+ UI/Android/build.gradle.kts                   |   3 +
+ UI/Android/src/main/AndroidManifest.xml       |   7 +
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  |  54 +++
+ .../tech/tenlux/ladybird/SettingsActivity.kt  |  88 ++--
+ .../tech/tenlux/ladybird/TranslateActivity.kt | 457 ++++++++++++++++++
+ .../tech/tenlux/ladybird/TranslateEngine.kt   | 453 +++++++++++++++++
+ .../tech/tenlux/ladybird/TranslateOverlay.kt  | 456 +++++++++++++++++
+ .../tech/tenlux/ladybird/TranslateText.kt     | 140 ++++++
+ .../java/tech/tenlux/ladybird/TranslateUi.kt  | 144 ++++++
+ UI/Android/src/main/res/values-ru/strings.xml |  76 +++
+ UI/Android/src/main/res/values/strings.xml    |  76 +++
+ 11 files changed, 1919 insertions(+), 35 deletions(-)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/TranslateActivity.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/TranslateEngine.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/TranslateOverlay.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/TranslateText.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/TranslateUi.kt
+
+diff --git a/UI/Android/build.gradle.kts b/UI/Android/build.gradle.kts
+index 2ef3fce1b0f..8ad0a1839f2 100644
+--- a/UI/Android/build.gradle.kts
++++ b/UI/Android/build.gradle.kts
+@@ -160,6 +160,9 @@ dependencies {
+     implementation("com.google.android.material:material:1.12.0")
+     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
++    // B7: ML Kit on-device translation (ru<->en). Unbundled: language packs are downloaded
++    // via Google Play services (Wi-Fi only in our UI) and then work fully offline; no cloud API/keys.
++    implementation("com.google.mlkit:translate:17.0.3")
+     testImplementation("junit:junit:4.13.2")
+     // B6b: реальный org.json для JVM-тестов PwaManifest (в android.jar это заглушка).
+     testImplementation("org.json:json:20231013")
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index 119ad3846f4..b285af64427 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -103,6 +103,13 @@
+             android:theme="@style/Theme_Ladybird"
+             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density" />
+         <activity android:name=".DownloadsActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
++        <!-- B7: экран языковых пакетов ML Kit (перевод на устройстве ru<->en); вход из настроек и оверлея. -->
++        <activity
++            android:name=".TranslateActivity"
++            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
++            android:exported="false"
++            android:label="@string/translate_title"
++            android:theme="@style/Theme_Ladybird" />
+ 
+         <activity
+             android:name=".SettingsActivity"
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 9bb6335e525..40e793ffda4 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -3178,6 +3178,9 @@ class LadybirdActivity : AppCompatActivity() {
+         dismissDownloadNotice()
+         findDialog?.dismiss()
+         findDialog = null
++        // B7: оверлей перевода — отдельное окно; закрываем вместе с активити (без WindowLeaked).
++        translateOverlay?.dismiss()
++        translateOverlay = null
+         for (tab in tabs) {
+             // Флаг до dispose: смерть WebContent при закрытии активити — не падение вкладки.
+             tab.discarded = true
+@@ -3862,6 +3865,9 @@ class LadybirdActivity : AppCompatActivity() {
+         if (selectedText.isNotEmpty()) {
+             items += LucentDialogs.Item(getString(R.string.ctx_copy_selection), iconRes = R.drawable.ic_copy)
+             actions += { copyToClipboard(selectedText) }
++            // B7: перевод выделенного на устройстве (ML Kit) — результат в оверлее, DOM не меняется.
++            items += LucentDialogs.Item(getString(R.string.translate_menu), iconRes = R.drawable.ic_translate)
++            actions += { openTranslation(selectedText) }
+         }
+         items += LucentDialogs.Item(getString(R.string.ctx_select_all), iconRes = R.drawable.ic_select)
+         actions += { view.selectAll() }
+@@ -3943,6 +3949,53 @@ class LadybirdActivity : AppCompatActivity() {
+         Toast.makeText(this, getString(R.string.page_load_failed_toast, target.take(64)), Toast.LENGTH_SHORT).show()
+     }
+ 
++    // ------------------------------------------------------------------
++    // B7: перевод выделенного текста на устройстве (ML Kit, ru <-> en)
++    // ------------------------------------------------------------------
++
++    /** Текущий оверлей перевода; держим, чтобы закрыть в onDestroy (как findDialog). */
++    private var translateOverlay: TranslateOverlay? = null
++
++    /**
++     * Открыть оверлей перевода для выделенного текста. DOM страницы не меняется:
++     * результат показываем поверх (Lucent-шторка), оригинал остаётся как был.
++     */
++    private fun openTranslation(raw: String) {
++        if (isFinishing || isDestroyed) return
++        val prepared = TranslateText.prepare(raw)
++        if (prepared.text.isEmpty()) {
++            Toast.makeText(this, getString(R.string.translate_no_selection), Toast.LENGTH_SHORT).show()
++            return
++        }
++        translateOverlay?.dismiss()
++        val overlay = TranslateOverlay(this, prepared.text)
++        translateOverlay = overlay
++        overlay.show()
++    }
++
++    /**
++     * Пункт меню «Перевести выделенное»: читаем текущее выделение из страницы через
++     * существующий read-only мост evaluateJavascript (PW-138), затем открываем оверлей.
++     * Долгое нажатие идёт другим путём: движок сам присылает selectedText в onContextMenu.
++     */
++    private fun translateSelectionFromDrawer() {
++        val tab = tabs.getOrNull(activeIndex) ?: return
++        val wv = tab.webView ?: return
++        if (tab.discarded || tab.atStartPage) {
++            Toast.makeText(this, getString(R.string.translate_no_selection), Toast.LENGTH_SHORT).show()
++            return
++        }
++        wv.evaluateJavascript(TRANSLATE_SELECTION_JS, 1500L) { result ->
++            if (tab.webView !== wv || tab.discarded) return@evaluateJavascript
++            val selected = if (result.ok) result.value else ""
++            if (selected.isBlank()) {
++                Toast.makeText(this, getString(R.string.translate_no_selection), Toast.LENGTH_SHORT).show()
++                return@evaluateJavascript
++            }
++            openTranslation(selected)
++        }
++    }
++
+     /**
+      * Поиск по странице: поле ввода и кнопки «дальше/назад».
+      * Диалог в стиле Lucent, чтобы не выбиваться из интерфейса.
+@@ -4323,6 +4376,7 @@ class LadybirdActivity : AppCompatActivity() {
+             },
+             item(getString(R.string.menu_home), R.drawable.ic_home) { goToStartPageInCurrentTab() },
+             item(getString(R.string.menu_find), R.drawable.ic_find_in_page) { showFindDialog() },
++            item(getString(R.string.translate_menu), R.drawable.ic_translate) { translateSelectionFromDrawer() },
+         )
+         if (readerApplicable) {
+             navItems.add(item(getString(R.string.menu_reader_mode), R.drawable.ic_article) { startReaderMode() })
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index 123601941d0..61e8ab595b8 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -99,6 +99,24 @@ class SettingsActivity : Activity() {
+         return bar
+     }
+ 
++    // B7-lang: подписка на статусы языковых пакетов, чтобы подпись «Языки» была актуальной.
++    private val translateStatusListener: (String, TranslateEngine.Status) -> Unit = { _, _ ->
++        runOnUiThread {
++            if (!isFinishing && !isDestroyed && ::body.isInitialized) rebuild()
++        }
++    }
++
++    override fun onStart() {
++        super.onStart()
++        TranslateEngine.addListener(translateStatusListener)
++        TranslateEngine.refresh(this)
++    }
++
++    override fun onStop() {
++        super.onStop()
++        TranslateEngine.removeListener(translateStatusListener)
++    }
++
+     private fun rebuild() {
+         body.removeAllViews()
+ 
+@@ -120,12 +138,14 @@ class SettingsActivity : Activity() {
+             ) { showStartPageSheet() }
+         )
+ 
++        // B7-lang: одна строка «Языки» — язык интерфейса (системный / English / Русский) и
++        // языковые пакеты локального перевода ru ⇄ en на одном экране.
+         body.addView(
+             row(
+-                title = getString(R.string.settings_language),
+-                subtitle = languageSubtitle(),
++                title = getString(R.string.settings_languages),
++                subtitle = languagesSubtitle(),
+                 iconRes = R.drawable.ic_translate,
+-            ) { showLanguageSheet() }
++            ) { startActivity(Intent(this, TranslateActivity::class.java)) }
+         )
+         body.addView(
+             row(
+@@ -642,6 +662,36 @@ class SettingsActivity : Activity() {
+         return container
+     }
+ 
++    /** B7-lang: подпись строки «Языки» — «Русский · ru ⇄ en · готово офлайн». */
++    private fun languagesSubtitle(): String {
++        val status = when {
++            !TranslateEngine.isGmsAvailable(this) -> getString(R.string.languages_sub_no_gms)
++            TranslateEngine.LANGS.any { TranslateEngine.status(it).phase == TranslateEngine.Phase.DOWNLOADING } ->
++                getString(R.string.languages_sub_downloading)
++            TranslateEngine.LANGS.any {
++                val phase = TranslateEngine.status(it).phase
++                phase == TranslateEngine.Phase.UNKNOWN || phase == TranslateEngine.Phase.CHECKING
++            } -> getString(R.string.languages_sub_checking)
++            TranslateEngine.LANGS.all { TranslateEngine.status(it).phase == TranslateEngine.Phase.DOWNLOADED } ->
++                getString(R.string.languages_sub_ready)
++            TranslateEngine.LANGS.any { TranslateEngine.status(it).phase == TranslateEngine.Phase.DOWNLOADED } ->
++                getString(R.string.languages_sub_partial)
++            else -> getString(R.string.languages_sub_off)
++        }
++        return "${interfaceLanguageLabel()} · ru ⇄ en · $status"
++    }
++
++    /** B7-lang: язык интерфейса, который действует сейчас (для «Системный» — язык телефона). */
++    private fun interfaceLanguageLabel(): String = when (LocaleHelper.mode(this)) {
++        LocaleHelper.MODE_EN -> "English"
++        LocaleHelper.MODE_RU -> "Русский"
++        else -> when (resources.configuration.locales[0].language) {
++            "ru" -> "Русский"
++            "en" -> "English"
++            else -> getString(R.string.settings_language_system)
++        }
++    }
++
+     private fun showSearchEngineSheet() {
+         val engines = SearchEngine.engines
+         val activeId = SearchEngine.activeId(this)
+@@ -673,38 +723,6 @@ class SettingsActivity : Activity() {
+         }
+     }
+ 
+-    private fun languageSubtitle(): String = when (LocaleHelper.mode(this)) {
+-        LocaleHelper.MODE_EN -> "English"
+-        LocaleHelper.MODE_RU -> "Русский"
+-        else -> getString(R.string.settings_language_system)
+-    }
+-
+-    private fun showLanguageSheet() {
+-        val mode = LocaleHelper.mode(this)
+-        LucentDialogs.sheet(
+-            this,
+-            getString(R.string.settings_language_title),
+-            listOf(
+-                LucentDialogs.Item(
+-                    getString(R.string.settings_language_system),
+-                    subtitle = getString(R.string.settings_language_system_sub),
+-                    iconRes = R.drawable.ic_theme,
+-                    checked = mode == LocaleHelper.MODE_SYSTEM,
+-                ),
+-                LucentDialogs.Item("English", iconRes = R.drawable.ic_translate, checked = mode == LocaleHelper.MODE_EN),
+-                LucentDialogs.Item("Русский", iconRes = R.drawable.ic_translate, checked = mode == LocaleHelper.MODE_RU),
+-            ),
+-        ) { index ->
+-            val chosen = when (index) {
+-                1 -> LocaleHelper.MODE_EN
+-                2 -> LocaleHelper.MODE_RU
+-                else -> LocaleHelper.MODE_SYSTEM
+-            }
+-            LocaleHelper.setMode(this, chosen)
+-            recreate()
+-        }
+-    }
+-
+     private fun themeSubtitle(): String = when (ThemeHelper.mode(this)) {
+         ThemeHelper.MODE_LIGHT -> getString(R.string.settings_theme_light)
+         ThemeHelper.MODE_DARK -> getString(R.string.settings_theme_dark)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateActivity.kt
+new file mode 100755
+index 00000000000..bebe5339696
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateActivity.kt
+@@ -0,0 +1,457 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.content.res.ColorStateList
++import android.graphics.Color
++import android.graphics.Typeface
++import android.graphics.drawable.GradientDrawable
++import android.os.Bundle
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.ProgressBar
++import android.widget.ScrollView
++import android.widget.TextView
++import tech.tenlux.ladybird.TranslateEngine.Failure
++import tech.tenlux.ladybird.TranslateEngine.Phase
++
++/**
++ * B7 (lang tab): "Языки" — the single settings screen for languages.
++ *
++ * Combines the interface language (system / English / Russian, the same LocaleHelper logic
++ * that used to live in a separate Settings sheet) with the on-device ML Kit translator:
++ * ru<->en is the only pair and is managed as two target-language packs:
++ *   - "Русский → Английский" (RU → EN) needs the English target pack;
++ *   - "Английский → Русский" (EN → RU) needs the Russian target pack.
++ *
++ * Packs are downloaded only on explicit user action, always over Wi-Fi, one after another
++ * ("Скачать оба (Wi‑Fi)" when neither is present, "Скачать недостающий" when one is). Nothing
++ * is auto-downloaded on install or first run. Once both are on the device the screen says
++ * "готово офлайн".
++ */
++class TranslateActivity : Activity() {
++    private val palette by lazy { ThemeHelper.palette(this) }
++    private lateinit var body: LinearLayout
++
++    // One listener instance so add/remove match by identity.
++    private val statusListener: (String, TranslateEngine.Status) -> Unit = { _, _ -> render() }
++
++    override fun attachBaseContext(newBase: android.content.Context) {
++        super.attachBaseContext(ThemeHelper.wrap(LocaleHelper.wrap(newBase)))
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        setTheme(ThemeHelper.themeRes(this))
++        super.onCreate(savedInstanceState)
++        ThemeHelper.applySystemBars(this)
++        window.statusBarColor = palette.bg
++        window.navigationBarColor = palette.bg
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(palette.bg)
++        }
++        root.addView(buildTopBar())
++        body = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(this@TranslateActivity, 16), dp(this@TranslateActivity, 4), dp(this@TranslateActivity, 16), dp(this@TranslateActivity, 28))
++        }
++        val scroll = ScrollView(this).apply {
++            isFillViewport = true
++            addView(body, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++        }
++        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
++        setContentView(root)
++        render()
++    }
++
++    override fun onStart() {
++        super.onStart()
++        TranslateEngine.addListener(statusListener)
++        TranslateEngine.refresh(this)
++        render()
++    }
++
++    override fun onStop() {
++        super.onStop()
++        TranslateEngine.removeListener(statusListener)
++    }
++
++    private fun buildTopBar(): LinearLayout {
++        val bar = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(this@TranslateActivity, 8), dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 16), dp(this@TranslateActivity, 8))
++            setBackgroundColor(palette.bg)
++        }
++        bar.addView(
++            ImageView(this).apply {
++                setImageResource(R.drawable.ic_arrow_back)
++                setColorFilter(palette.text)
++                setPadding(dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 12))
++                alpha = 0.9f
++                contentDescription = getString(R.string.languages_back)
++                layoutParams = LinearLayout.LayoutParams(dp(this@TranslateActivity, 48), dp(this@TranslateActivity, 48))
++                setOnClickListener { finish() }
++            },
++        )
++        bar.addView(
++            TextView(this).apply {
++                text = getString(R.string.settings_languages)
++                setTextColor(palette.text)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            },
++        )
++        return bar
++    }
++
++    private fun card(): LinearLayout = LinearLayout(this).apply {
++        orientation = LinearLayout.VERTICAL
++        background = translateCardBackground(this@TranslateActivity, palette, 18)
++        setPadding(dp(this@TranslateActivity, 16), dp(this@TranslateActivity, 14), dp(this@TranslateActivity, 16), dp(this@TranslateActivity, 14))
++        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
++            bottomMargin = dp(this@TranslateActivity, 12)
++        }
++    }
++
++    private fun text(value: String, sizeSp: Float, color: Int, bold: Boolean = false): TextView =
++        TextView(this).apply {
++            text = value
++            setTextColor(color)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
++            if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        }
++
++    private fun render() {
++        if (!::body.isInitialized || isFinishing || isDestroyed) return
++        body.removeAllViews()
++        val gms = TranslateEngine.isGmsAvailable(this)
++
++        // 1. Interface language: Системный / English / Русский (replaces the old "Язык" row).
++        body.addView(interfaceLanguageCard())
++
++        // 2. Translation status + one primary action for the whole ru<->en pair.
++        body.addView(sectionHeader(getString(R.string.languages_translate_section)))
++        body.addView(translationStateCard(gms))
++        if (!gms) {
++            body.addView(
++                card().apply {
++                    addView(text(getString(R.string.translate_gms_warning_title), 15f, translateErrorColor(this@TranslateActivity), bold = true))
++                    addView(
++                        text(getString(R.string.translate_gms_warning), 13.5f, palette.text).apply {
++                            setPadding(0, dp(this@TranslateActivity, 6), 0, 0)
++                            setLineSpacing(0f, 1.15f)
++                        },
++                    )
++                },
++            )
++        }
++
++        // 3. Both packs, in reading order: RU -> EN (English pack), then EN -> RU (Russian pack).
++        for (lang in listOf(TranslateText.LANG_EN, TranslateText.LANG_RU)) {
++            body.addView(modelCard(lang, gms))
++        }
++
++        // 4. Privacy / offline intro and where the packs live.
++        body.addView(
++            card().apply {
++                addView(text(getString(R.string.translate_intro), 14f, palette.text).apply { setLineSpacing(0f, 1.15f) })
++            },
++        )
++        body.addView(
++            text(getString(R.string.translate_pack_footnote), 12f, palette.dim).apply {
++                setPadding(dp(this@TranslateActivity, 6), dp(this@TranslateActivity, 2), dp(this@TranslateActivity, 6), 0)
++                setLineSpacing(0f, 1.15f)
++            },
++        )
++    }
++
++    private fun sectionHeader(title: String): TextView = TextView(this).apply {
++        text = title.uppercase()
++        setTextColor(palette.dim)
++        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++        setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++        letterSpacing = 0.08f
++        setPadding(dp(this@TranslateActivity, 6), dp(this@TranslateActivity, 8), 0, dp(this@TranslateActivity, 8))
++    }
++
++    /** Interface language card: same three modes and LocaleHelper logic as the old Settings sheet. */
++    private fun interfaceLanguageCard(): LinearLayout {
++        val mode = LocaleHelper.mode(this)
++        val card = card()
++        card.addView(text(getString(R.string.languages_interface_section), 16f, palette.text, bold = true))
++        card.addView(
++            text(getString(R.string.languages_interface_hint), 12.5f, palette.dim).apply {
++                setPadding(0, dp(this@TranslateActivity, 4), 0, dp(this@TranslateActivity, 8))
++            },
++        )
++        val options = listOf(
++            Triple(LocaleHelper.MODE_SYSTEM, getString(R.string.settings_language_system), getString(R.string.settings_language_system_sub)),
++            Triple(LocaleHelper.MODE_EN, "English", null),
++            Triple(LocaleHelper.MODE_RU, "Русский", null),
++        )
++        for ((value, label, hint) in options) {
++            val selected = mode == value
++            val row = LinearLayout(this).apply {
++                orientation = LinearLayout.HORIZONTAL
++                gravity = Gravity.CENTER_VERTICAL
++                background = GradientDrawable().apply {
++                    cornerRadius = dp(this@TranslateActivity, 12).toFloat()
++                    setColor(if (selected) palette.accentSoft else Color.TRANSPARENT)
++                }
++                setPadding(dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 9), dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 9))
++                isClickable = true
++                isFocusable = true
++                contentDescription = if (hint != null) "$label, $hint" else label
++                setOnClickListener {
++                    if (LocaleHelper.mode(this@TranslateActivity) != value) {
++                        LocaleHelper.setMode(this@TranslateActivity, value)
++                        recreate()
++                    }
++                }
++            }
++            val column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
++            column.addView(text(label, 15f, if (selected) palette.accent else palette.text, bold = selected))
++            if (hint != null) {
++                column.addView(
++                    text(hint, 12f, palette.dim).apply {
++                        setPadding(0, dp(this@TranslateActivity, 2), 0, 0)
++                    },
++                )
++            }
++            row.addView(column, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++            row.addView(
++                ImageView(this).apply {
++                    setImageResource(R.drawable.ic_check)
++                    setColorFilter(palette.accent)
++                    alpha = if (selected) 1f else 0f
++                    layoutParams = LinearLayout.LayoutParams(dp(this@TranslateActivity, 22), dp(this@TranslateActivity, 22))
++                },
++            )
++            card.addView(
++                row,
++                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
++                    topMargin = dp(this@TranslateActivity, 2)
++                },
++            )
++        }
++        return card
++    }
++
++    /** Packs that are not on the device yet (includes ERROR and still-checking packs). */
++    private fun missingPacks(): List<String> =
++        TranslateEngine.LANGS.filter { TranslateEngine.status(it).phase != Phase.DOWNLOADED }
++
++    /**
++     * Summary for the ru<->en pair and the one primary action:
++     *  - neither pack downloaded -> "Скачать оба (Wi‑Fi)" (downloads both sequentially);
++     *  - one pack missing          -> "Скачать недостающий" (that pack only);
++     *  - both packs downloaded     -> no button, "Готово офлайн".
++     * The button is hidden while a check or a download is already running.
++     */
++    private fun translationStateCard(gms: Boolean): LinearLayout {
++        val card = card()
++        val phases = TranslateEngine.LANGS.map { TranslateEngine.status(it).phase }
++        val checking = phases.any { it == Phase.UNKNOWN || it == Phase.CHECKING }
++        val downloading = phases.any { it == Phase.DOWNLOADING }
++        val missing = missingPacks()
++        val allReady = missing.isEmpty()
++        val anyReady = phases.any { it == Phase.DOWNLOADED }
++
++        val stateText = when {
++            !gms -> getString(R.string.languages_sub_no_gms)
++            downloading -> getString(R.string.languages_sub_downloading)
++            checking -> getString(R.string.languages_sub_checking)
++            allReady -> getString(R.string.languages_sub_ready)
++            anyReady -> getString(R.string.languages_sub_partial)
++            else -> getString(R.string.languages_sub_off)
++        }
++        val ready = gms && allReady && !downloading && !checking
++
++        val head = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        head.addView(
++            text(stateText.replaceFirstChar { it.uppercase() }, 17f, if (ready) palette.accent else palette.text, bold = true),
++            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
++        )
++        head.addView(
++            TextView(this).apply {
++                text = getString(R.string.languages_pair_badge)
++                setTextColor(palette.accent)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++                background = GradientDrawable().apply {
++                    cornerRadius = 100f
++                    setColor(palette.accentSoft)
++                }
++                setPadding(dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 5), dp(this@TranslateActivity, 12), dp(this@TranslateActivity, 5))
++            },
++        )
++        card.addView(head)
++
++        val note = when {
++            !gms -> null
++            downloading -> getString(R.string.languages_state_downloading_hint)
++            checking -> null
++            allReady -> getString(R.string.languages_ready_note)
++            anyReady -> getString(R.string.languages_pair_hint_partial)
++            else -> getString(R.string.languages_pair_hint_off)
++        }
++        if (note != null) {
++            card.addView(
++                text(note, 13f, palette.dim).apply {
++                    setPadding(0, dp(this@TranslateActivity, 6), 0, 0)
++                    setLineSpacing(0f, 1.15f)
++                },
++            )
++        }
++
++        if (downloading) {
++            val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
++                isIndeterminate = true
++                indeterminateTintList = ColorStateList.valueOf(palette.accent)
++            }
++            card.addView(
++                progress,
++                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(this@TranslateActivity, 8)).apply {
++                    topMargin = dp(this@TranslateActivity, 12)
++                },
++            )
++        }
++
++        if (gms && !downloading && !checking && !allReady) {
++            val both = missing.size >= 2
++            val label = getString(if (both) R.string.languages_btn_download_both else R.string.languages_btn_download_missing)
++            card.addView(
++                translatePrimaryButton(this, label, palette) {
++                    // Explicit action only; sequential over Wi-Fi (RU target, then EN target when both are missing).
++                    TranslateEngine.downloadSequentially(this@TranslateActivity, missing)
++                },
++                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
++                    topMargin = dp(this@TranslateActivity, 14)
++                },
++            )
++        }
++        if (gms && !allReady) {
++            card.addView(
++                text(getString(R.string.translate_download_wifi_note), 12f, palette.dim).apply {
++                    setPadding(0, dp(this@TranslateActivity, 8), 0, 0)
++                },
++            )
++        }
++        return card
++    }
++
++    private fun modelCard(lang: String, gms: Boolean): LinearLayout {
++        val status = TranslateEngine.status(lang)
++        val card = card()
++
++        val head = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        head.addView(
++            text(translatePackTitle(this@TranslateActivity, lang), 16f, palette.text, bold = true),
++            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
++        )
++        val badge = when (status.phase) {
++            Phase.DOWNLOADED -> translateBadge(this, getString(R.string.translate_state_downloaded), true, palette)
++            Phase.DOWNLOADING -> translateBadge(this, getString(R.string.translate_state_downloading), false, palette)
++            Phase.CHECKING -> translateBadge(this, getString(R.string.translate_state_checking), false, palette)
++            Phase.ERROR -> translateBadge(this, getString(R.string.translate_state_error), false, palette)
++            Phase.NOT_DOWNLOADED -> translateBadge(this, getString(R.string.translate_state_not_downloaded), false, palette)
++            Phase.UNKNOWN -> translateBadge(this, getString(R.string.translate_state_unknown), false, palette)
++        }
++        head.addView(badge)
++        card.addView(head)
++
++        card.addView(
++            text(translateModelSubtitle(this@TranslateActivity, lang), 12.5f, palette.dim).apply {
++                setPadding(0, dp(this@TranslateActivity, 4), 0, 0)
++            },
++        )
++
++        if (status.phase == Phase.DOWNLOADING) {
++            val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
++                isIndeterminate = true
++                indeterminateTintList = ColorStateList.valueOf(palette.accent)
++            }
++            card.addView(
++                progress,
++                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(this@TranslateActivity, 8)).apply {
++                    topMargin = dp(this@TranslateActivity, 12)
++                },
++            )
++        }
++
++        if (status.phase == Phase.ERROR) {
++            val reason = if (status.failure == null || status.failure == Failure.GENERIC) {
++                getString(R.string.translate_err_download_generic)
++            } else {
++                translateFailureMessage(this, status.failure)
++            }
++            card.addView(
++                text(reason, 13f, translateErrorColor(this@TranslateActivity)).apply {
++                    setPadding(0, dp(this@TranslateActivity, 10), 0, 0)
++                    setLineSpacing(0f, 1.15f)
++                },
++            )
++        }
++
++        if (gms) {
++            val actions = ArrayList<View>()
++            when (status.phase) {
++                Phase.NOT_DOWNLOADED, Phase.UNKNOWN -> actions.add(
++                    translateActionButton(this, getString(R.string.translate_btn_download), palette.accent) {
++                        TranslateEngine.download(this@TranslateActivity, lang)
++                    },
++                )
++                Phase.ERROR -> actions.add(
++                    translateActionButton(this, getString(R.string.translate_btn_retry), palette.accent) {
++                        TranslateEngine.download(this@TranslateActivity, lang)
++                    },
++                )
++                Phase.DOWNLOADED -> actions.add(
++                    translateActionButton(this, getString(R.string.action_delete), palette.dim) {
++                        LucentDialogs.confirm(
++                            this@TranslateActivity,
++                            getString(R.string.translate_delete_title),
++                            getString(R.string.translate_delete_message, translatePackTitle(this@TranslateActivity, lang)),
++                            getString(R.string.action_delete),
++                        ) { TranslateEngine.delete(this@TranslateActivity, lang) }
++                    },
++                )
++                else -> {}
++            }
++            if (actions.isNotEmpty()) {
++                card.addView(
++                    translateButtonRow(this, actions).apply {
++                        setPadding(0, dp(this@TranslateActivity, 4), 0, 0)
++                    },
++                )
++            }
++            if (status.phase == Phase.NOT_DOWNLOADED || status.phase == Phase.UNKNOWN ||
++                status.phase == Phase.DOWNLOADING || status.phase == Phase.ERROR
++            ) {
++                card.addView(
++                    text(getString(R.string.translate_download_wifi_note), 12f, palette.dim).apply {
++                        setPadding(0, dp(this@TranslateActivity, 4), 0, 0)
++                    },
++                )
++            }
++        }
++        return card
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateEngine.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateEngine.kt
+new file mode 100755
+index 00000000000..2d74c505511
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateEngine.kt
+@@ -0,0 +1,453 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.net.ConnectivityManager
++import android.net.NetworkCapabilities
++import android.os.Handler
++import android.os.Looper
++import android.util.Log
++import com.google.android.gms.common.ConnectionResult
++import com.google.android.gms.common.GoogleApiAvailability
++import com.google.mlkit.common.MlKitException
++import com.google.mlkit.common.model.DownloadConditions
++import com.google.mlkit.common.model.RemoteModelManager
++import com.google.mlkit.nl.translate.TranslateLanguage
++import com.google.mlkit.nl.translate.TranslateRemoteModel
++import com.google.mlkit.nl.translate.Translation
++import com.google.mlkit.nl.translate.TranslatorOptions
++import java.util.concurrent.ConcurrentHashMap
++import java.util.concurrent.CopyOnWriteArrayList
++
++/**
++ * B7: on-device translation engine — a thin wrapper around ML Kit Translate (ru <-> en).
++ *
++ * Design constraints from the owner decision:
++ *  - local/on-device only: page text is sent to ML Kit on the phone, never to our servers;
++ *    there is no cloud provider and no API key in v1;
++ *  - language packs are downloaded ONCE over Wi-Fi (via Google Play services) and then
++ *    translate works fully offline (roaming);
++ *  - Google Play services is required for ML Kit (dynamite module + model delivery). If it
++ *    is missing we surface a clear error instead of crashing; there is no silent fallback.
++ *
++ * ML Kit model quirk: a downloaded model is keyed by the TARGET language. To translate
++ * ru -> en we need the English model; to translate en -> ru we need the Russian model.
++ * Both are managed on the "Page translation" screen.
++ *
++ * All model states live in this process-wide singleton so a download started from the
++ * translation overlay keeps going when the overlay closes, and the language-pack screen
++ * reflects it on the next open. Callbacks/listeners are delivered on the main thread.
++ */
++object TranslateEngine {
++    private const val TAG = "LadybirdTranslate"
++
++    val LANGS = listOf(TranslateText.LANG_RU, TranslateText.LANG_EN)
++
++    enum class Phase { UNKNOWN, CHECKING, NOT_DOWNLOADED, DOWNLOADING, DOWNLOADED, ERROR }
++
++    enum class Failure { GMS_MISSING, WIFI_REQUIRED, MODEL_NOT_DOWNLOADED, NETWORK, STORAGE, GENERIC }
++
++    data class Status(val phase: Phase, val failure: Failure? = null)
++
++    data class Outcome(
++        val ok: Boolean,
++        val text: String = "",
++        val failure: Failure? = null,
++        val detail: String? = null,
++    )
++
++    private val statuses = ConcurrentHashMap<String, Status>()
++    private val listeners = CopyOnWriteArrayList<(String, Status) -> Unit>()
++    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
++
++    // --- sequential download queue ("Скачать оба (Wi‑Fi)") --------------------------------
++    // ML Kit fetches one pack at a time; the queue lives in this process-wide singleton so the
++    // chain survives closing the overlay/screen. Only touched on the main thread: public
++    // methods are called from UI callbacks and publish() delivers listeners via mainHandler.
++    private val downloadQueue = ArrayList<String>() // packs waiting to start, in order
++    private var queueActive: String? = null // pack the queue is downloading right now
++    private var queueRunning = false
++    private var queueContext: Context? = null
++
++    private val queueListener: (String, Status) -> Unit = { lang, status ->
++        if (queueRunning && queueActive == lang) {
++            when (status.phase) {
++                Phase.DOWNLOADED -> {
++                    // Current pack is done: move on to the next one in the queue (if any).
++                    queueActive = null
++                    runNextInQueue()
++                }
++                Phase.ERROR -> {
++                    // Stop the chain on the first failure; the failed pack shows the reason and
++                    // the primary button recomputes what is still missing for the retry.
++                    Log.i(TAG, "sequential download stopped: $lang failed")
++                    downloadQueue.clear()
++                    queueActive = null
++                    queueRunning = false
++                    queueContext = null
++                }
++                else -> {}
++            }
++        }
++    }
++
++    init {
++        // Registered before any UI listener so the next pack starts as soon as the current one finishes.
++        listeners.add(queueListener)
++    }
++
++    // --- listeners ----------------------------------------------------------------------
++
++    fun addListener(listener: (String, Status) -> Unit) {
++        if (!listeners.contains(listener)) listeners.add(listener)
++    }
++
++    fun removeListener(listener: (String, Status) -> Unit) {
++        listeners.remove(listener)
++    }
++
++    fun status(lang: String): Status = statuses[lang] ?: Status(Phase.UNKNOWN)
++
++    private fun publish(lang: String, status: Status) {
++        statuses[lang] = status
++        Log.i(TAG, "model $lang -> ${status.phase}${status.failure?.let { " ($it)" } ?: ""}")
++        mainHandler.post {
++            for (listener in listeners) {
++                try {
++                    listener(lang, status)
++                } catch (t: Throwable) {
++                    Log.w(TAG, "model listener failed: ${t.javaClass.simpleName}")
++                }
++            }
++        }
++    }
++
++    // --- environment checks -------------------------------------------------------------
++
++    /** Google Play services must be present and usable; ML Kit needs it for models and runtime. */
++    fun isGmsAvailable(context: Context): Boolean = try {
++        GoogleApiAvailability.getInstance()
++            .isGooglePlayServicesAvailable(context.applicationContext) == ConnectionResult.SUCCESS
++    } catch (t: Throwable) {
++        Log.w(TAG, "GMS availability check failed: ${t.javaClass.simpleName}")
++        false
++    }
++
++    /** True when the active network is unmetered (Wi-Fi/Ethernet) and has internet access. */
++    fun isUnmeteredNetwork(context: Context): Boolean = try {
++        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
++        val network = manager?.activeNetwork
++        val capabilities = if (network != null) manager?.getNetworkCapabilities(network) else null
++        capabilities != null &&
++            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
++            capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
++    } catch (t: Throwable) {
++        false
++    }
++
++    // --- models -------------------------------------------------------------------------
++
++    private fun translateLanguage(lang: String): String =
++        if (lang == TranslateText.LANG_RU) TranslateLanguage.RUSSIAN else TranslateLanguage.ENGLISH
++
++    /** ML Kit stores models by TARGET language: ru->en uses English, en->ru uses Russian. */
++    private fun modelFor(lang: String): TranslateRemoteModel =
++        TranslateRemoteModel.Builder(translateLanguage(lang)).build()
++
++    private fun manager(): RemoteModelManager = RemoteModelManager.getInstance()
++
++    /**
++     * Re-reads the downloaded state of both language packs from ML Kit. Safe to call from
++     * onStart/onResume: an in-flight download is never overwritten by a stale query.
++     */
++    fun refresh(context: Context) {
++        if (!isGmsAvailable(context)) {
++            for (lang in LANGS) {
++                if (status(lang).phase != Phase.DOWNLOADING) publish(lang, Status(Phase.NOT_DOWNLOADED))
++            }
++            return
++        }
++        for (lang in LANGS) {
++            val current = status(lang)
++            if (current.phase == Phase.DOWNLOADING) continue
++            publish(lang, Status(Phase.CHECKING))
++            try {
++                manager().isModelDownloaded(modelFor(lang))
++                    .addOnSuccessListener { downloaded ->
++                        if (status(lang).phase == Phase.DOWNLOADING) return@addOnSuccessListener
++                        publish(lang, Status(if (downloaded) Phase.DOWNLOADED else Phase.NOT_DOWNLOADED))
++                    }
++                    .addOnFailureListener { error ->
++                        if (status(lang).phase == Phase.DOWNLOADING) return@addOnFailureListener
++                        publish(lang, Status(Phase.ERROR, mapFailure(error)))
++                    }
++            } catch (t: Throwable) {
++                publish(lang, Status(Phase.ERROR, mapFailure(t)))
++            }
++        }
++    }
++
++    /**
++     * Fresh asynchronous check for the translation overlay. While a download is already
++     * running the cached DOWNLOADING state is returned untouched (the overlay listens for
++     * the completion event instead of racing it).
++     */
++    fun checkModel(context: Context, lang: String, callback: (Status) -> Unit) {
++        if (status(lang).phase == Phase.DOWNLOADING) {
++            callback(status(lang))
++            return
++        }
++        if (!isGmsAvailable(context)) {
++            publish(lang, Status(Phase.NOT_DOWNLOADED))
++            callback(status(lang))
++            return
++        }
++        publish(lang, Status(Phase.CHECKING))
++        try {
++            manager().isModelDownloaded(modelFor(lang))
++                .addOnSuccessListener { downloaded ->
++                    if (status(lang).phase == Phase.DOWNLOADING) {
++                        callback(status(lang))
++                        return@addOnSuccessListener
++                    }
++                    val next = Status(if (downloaded) Phase.DOWNLOADED else Phase.NOT_DOWNLOADED)
++                    publish(lang, next)
++                    callback(next)
++                }
++                .addOnFailureListener { error ->
++                    val next = Status(Phase.ERROR, mapFailure(error))
++                    publish(lang, next)
++                    callback(next)
++                }
++        } catch (t: Throwable) {
++            val next = Status(Phase.ERROR, mapFailure(t))
++            publish(lang, next)
++            callback(next)
++        }
++    }
++
++    /**
++     * Starts downloading the pack for [lang] (target language), Wi-Fi only. Refuses early
++     * with an explicit failure when GMS is missing or the device is not on an unmetered
++     * network, so the UI can explain what to do instead of showing an endless spinner.
++     */
++    fun download(context: Context, lang: String) {
++        if (!isGmsAvailable(context)) {
++            publish(lang, Status(Phase.ERROR, Failure.GMS_MISSING))
++            return
++        }
++        if (!isUnmeteredNetwork(context)) {
++            publish(lang, Status(Phase.ERROR, Failure.WIFI_REQUIRED))
++            return
++        }
++        if (status(lang).phase == Phase.DOWNLOADING) return
++        Log.i(TAG, "download requested: $lang (target-language pack)")
++        publish(lang, Status(Phase.DOWNLOADING))
++        try {
++            val conditions = DownloadConditions.Builder().requireWifi().build()
++            manager().download(modelFor(lang), conditions)
++                .addOnSuccessListener {
++                    Log.i(TAG, "download finished: $lang")
++                    publish(lang, Status(Phase.DOWNLOADED))
++                }
++                .addOnFailureListener { error ->
++                    Log.w(TAG, "download failed: $lang code=${mlKitCode(error)} msg=${error.message}")
++                    publish(lang, Status(Phase.ERROR, mapFailure(error)))
++                }
++        } catch (t: Throwable) {
++            Log.w(TAG, "download threw: $lang ${t.javaClass.simpleName}: ${t.message}")
++            publish(lang, Status(Phase.ERROR, mapFailure(t)))
++        }
++    }
++
++    /**
++     * Explicit "download both / download the missing pack" action. Downloads [langs] strictly
++     * one after another over Wi-Fi (never in parallel), skipping packs that are already on the
++     * device or downloading. Nothing here is triggered automatically on install/first run.
++     *
++     * The Languages screen passes its missing list in [LANGS] order (RU target, then EN
++     * target); the translation overlay passes the direction target first so the auto-translate
++     * can start as soon as that pack is ready while the other one keeps downloading.
++     */
++    fun downloadSequentially(context: Context, langs: List<String>) {
++        val app = context.applicationContext
++        if (!isGmsAvailable(app)) {
++            for (lang in langs) if (status(lang).phase != Phase.DOWNLOADED) publish(lang, Status(Phase.ERROR, Failure.GMS_MISSING))
++            return
++        }
++        if (!isUnmeteredNetwork(app)) {
++            for (lang in langs) if (status(lang).phase != Phase.DOWNLOADED) publish(lang, Status(Phase.ERROR, Failure.WIFI_REQUIRED))
++            return
++        }
++        for (lang in langs) {
++            val phase = status(lang).phase
++            if (phase == Phase.DOWNLOADED || phase == Phase.DOWNLOADING || lang == queueActive || downloadQueue.contains(lang)) continue
++            downloadQueue.add(lang)
++        }
++        if (!queueRunning && downloadQueue.isNotEmpty()) {
++            queueContext = app
++            queueRunning = true
++            runNextInQueue()
++        }
++    }
++
++    /**
++     * Starts the next pack from [downloadQueue] (or finishes the chain when it is empty).
++     * Called on the main thread only. [queueActive] tracks the pack in flight so the listener
++     * can tell which completion belongs to the chain.
++     */
++    private fun runNextInQueue() {
++        val ctx = queueContext
++        while (downloadQueue.isNotEmpty()) {
++            val next = downloadQueue.removeAt(0)
++            if (status(next).phase == Phase.DOWNLOADED) continue
++            if (ctx == null) break
++            queueActive = next
++            download(ctx, next)
++            if (status(next).phase == Phase.DOWNLOADING) return
++            // Refused before starting (e.g. Wi-Fi dropped or GMS gone): download() already
++            // published the error for this pack; stop the chain and leave retry to the user.
++            queueActive = null
++            break
++        }
++        downloadQueue.clear()
++        queueActive = null
++        queueRunning = false
++        queueContext = null
++    }
++
++    /** Removes a downloaded pack to free storage. Ignored while a download is running. */
++    fun delete(context: Context, lang: String) {
++        if (status(lang).phase == Phase.DOWNLOADING) return
++        publish(lang, Status(Phase.CHECKING))
++        try {
++            manager().deleteDownloadedModel(modelFor(lang))
++                .addOnSuccessListener { publish(lang, Status(Phase.NOT_DOWNLOADED)) }
++                .addOnFailureListener { error -> publish(lang, Status(Phase.ERROR, mapFailure(error))) }
++        } catch (t: Throwable) {
++            publish(lang, Status(Phase.ERROR, mapFailure(t)))
++        }
++    }
++
++    // --- translation --------------------------------------------------------------------
++
++    /**
++     * Translates [text] on-device in [direction]. Long text is chunked (see TranslateText.chunk)
++     * and translated chunk by chunk with one ML Kit translator client, which is closed at the
++     * end. The callback is invoked exactly once on the main thread.
++     *
++     * Selected/translated page text is NOT logged: only direction, length and failure codes.
++     */
++    fun translate(
++        context: Context,
++        direction: TranslateText.Direction,
++        text: String,
++        callback: (Outcome) -> Unit,
++    ) {
++        if (text.isBlank()) {
++            callback(Outcome(false, failure = Failure.GENERIC, detail = "empty text"))
++            return
++        }
++        if (!isGmsAvailable(context)) {
++            callback(Outcome(false, failure = Failure.GMS_MISSING, detail = "Google Play services unavailable"))
++            return
++        }
++        val chunks = TranslateText.chunk(text)
++        Log.i(TAG, "translate ${direction.source}->${direction.target} chars=${text.length} chunks=${chunks.size}")
++        val translator = try {
++            Translation.getClient(
++                TranslatorOptions.Builder()
++                    .setSourceLanguage(translateLanguage(direction.source))
++                    .setTargetLanguage(translateLanguage(direction.target))
++                    .build()
++            )
++        } catch (t: Throwable) {
++            Log.w(TAG, "getClient failed: ${t.javaClass.simpleName}: ${t.message}")
++            callback(Outcome(false, failure = mapFailure(t), detail = t.message))
++            return
++        }
++        val translated = ArrayList<String>()
++        fun finish(outcome: Outcome) {
++            try {
++                translator.close()
++            } catch (_: Throwable) {
++            }
++            callback(outcome)
++        }
++        fun step(index: Int) {
++            if (index >= chunks.size) {
++                Log.i(TAG, "translate done chars=${text.length} chunks=${chunks.size}")
++                finish(Outcome(true, text = TranslateText.joinTranslated(translated)))
++                return
++            }
++            try {
++                translator.translate(chunks[index])
++                    .addOnSuccessListener { piece ->
++                        translated.add(piece)
++                        step(index + 1)
++                    }
++                    .addOnFailureListener { error ->
++                        Log.w(TAG, "translate failed chunk=$index code=${mlKitCode(error)} msg=${error.message}")
++                        finish(Outcome(false, failure = mapFailure(error), detail = error.message))
++                    }
++            } catch (t: Throwable) {
++                Log.w(TAG, "translate threw chunk=$index ${t.javaClass.simpleName}: ${t.message}")
++                finish(Outcome(false, failure = mapFailure(t), detail = t.message))
++            }
++        }
++        step(0)
++    }
++
++    // --- failure mapping ----------------------------------------------------------------
++
++    private fun mlKitCode(error: Throwable?): String {
++        val mlKit = error as? MlKitException ?: return "-"
++        return "${mlKit.errorCode} ${mlKit.message.orEmpty().take(120)}"
++    }
++
++    fun mapFailure(error: Throwable?): Failure {
++        if (error == null) return Failure.GENERIC
++        val mlKit = error as? MlKitException
++        if (mlKit != null) {
++            return when (mlKit.errorCode) {
++                MlKitException.UNAVAILABLE -> Failure.GMS_MISSING
++                MlKitException.NETWORK_ISSUE, MlKitException.DEADLINE_EXCEEDED -> Failure.NETWORK
++                MlKitException.RESOURCE_EXHAUSTED, MlKitException.NOT_ENOUGH_SPACE -> Failure.STORAGE
++                else -> mapFailureText(mlKit.message)
++            }
++        }
++        val text = (error.message ?: "").lowercase()
++        if (error is SecurityException) return Failure.GENERIC
++        return when {
++            text.contains("google play") || text.contains("play services") || text.contains("mlkit") ||
++                text.contains("ml kit") || text.contains("dynamite") || text.contains("unavailable") -> Failure.GMS_MISSING
++            text.contains("wifi") || text.contains("wi-fi") || text.contains("wi‑fi") -> Failure.WIFI_REQUIRED
++            text.contains("network") || text.contains("internet") || text.contains("offline") ||
++                text.contains("unable to resolve host") || text.contains("failed to connect") ||
++                text.contains("timeout") -> Failure.NETWORK
++            text.contains("space") || text.contains("storage") -> Failure.STORAGE
++            else -> mapFailureText(text)
++        }
++    }
++
++    private fun mapFailureText(message: String?): Failure {
++        val text = (message ?: "").lowercase()
++        return when {
++            text.contains("google play") || text.contains("play services") || text.contains("mlkit") ||
++                text.contains("ml kit") || text.contains("dynamite") -> Failure.GMS_MISSING
++            text.contains("wifi") || text.contains("wi-fi") || text.contains("wi‑fi") -> Failure.WIFI_REQUIRED
++            text.contains("not downloaded") || (text.contains("model") && text.contains("download")) ->
++                Failure.MODEL_NOT_DOWNLOADED
++            text.contains("network") || text.contains("internet") || text.contains("offline") ||
++                text.contains("unable to resolve host") || text.contains("failed to connect") ||
++                text.contains("timeout") || text.contains("connection") -> Failure.NETWORK
++            text.contains("space") || text.contains("storage") -> Failure.STORAGE
++            else -> Failure.GENERIC
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateOverlay.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateOverlay.kt
+new file mode 100755
+index 00000000000..deb2aaaf3f8
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateOverlay.kt
+@@ -0,0 +1,456 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.app.Dialog
++import android.content.ClipData
++import android.content.ClipboardManager
++import android.content.Context
++import android.content.Intent
++import android.content.res.ColorStateList
++import android.graphics.Color
++import android.graphics.Typeface
++import android.graphics.drawable.ColorDrawable
++import android.graphics.drawable.GradientDrawable
++import android.text.TextUtils
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.ProgressBar
++import android.widget.ScrollView
++import android.widget.TextView
++import android.widget.Toast
++import tech.tenlux.ladybird.TranslateEngine.Failure
++import tech.tenlux.ladybird.TranslateEngine.Phase
++
++/**
++ * B7: selection-first translation overlay.
++ *
++ * Shows the selected text and its on-device (ML Kit) translation in a Lucent-style bottom
++ * sheet. The page DOM is never rewritten: the JS bridge is used read-only to fetch the
++ * current selection when the user starts from the browser menu; the long-press context
++ * menu already hands us the selected text. Everything is rendered app-side, so scripts,
++ * Readability and selection on the page stay intact and the page can be closed at any time.
++ *
++ * States: checking the pack -> translating -> result, or a download/management state when
++ * the target-language pack is missing, plus explicit errors (no GMS, no Wi-Fi, offline...).
++ * Translation itself is delegated to [TranslateEngine]; this class is only UI + state.
++ */
++class TranslateOverlay(
++    private val activity: Activity,
++    rawText: String,
++    preferredSource: String? = null,
++) {
++    private val palette = ThemeHelper.palette(activity)
++    private val prepared = TranslateText.prepare(rawText)
++    private var direction: TranslateText.Direction = TranslateText.pickDirection(prepared.text, preferredSource)
++
++    private enum class State { IDLE, CHECKING, LOADING, NEEDS_DOWNLOAD, DOWNLOADING, RESULT, ERROR }
++
++    private var state = State.IDLE
++    private var resultText = ""
++    private var errorFailure: Failure? = null
++    private var dialog: Dialog? = null
++    private var generation = 0
++    private var dismissed = false
++
++    // One instance so add/removeListener match by identity.
++    private val modelListener: (String, TranslateEngine.Status) -> Unit = { lang, status ->
++        if (!dismissed && lang == direction.target && state == State.DOWNLOADING) {
++            when (status.phase) {
++                Phase.DOWNLOADED -> doTranslate()
++                Phase.ERROR -> fail(status.failure ?: Failure.GENERIC)
++                else -> {}
++            }
++        }
++    }
++
++    fun show() {
++        if (activity.isFinishing || activity.isDestroyed) return
++        val created = Dialog(activity, ThemeHelper.sheetThemeRes(activity))
++        dialog = created
++        created.setOnDismissListener {
++            dismissed = true
++            generation++
++            TranslateEngine.removeListener(modelListener)
++        }
++        TranslateEngine.addListener(modelListener)
++        render()
++        created.show()
++        begin()
++    }
++
++    fun dismiss() {
++        try {
++            dialog?.dismiss()
++        } catch (_: Throwable) {
++        }
++    }
++
++    // --- state machine ------------------------------------------------------------------
++
++    /** Checks GMS + the target-language pack, then translates (or offers the download). */
++    private fun begin() {
++        val gen = ++generation
++        errorFailure = null
++        resultText = ""
++        if (prepared.text.isEmpty()) {
++            fail(Failure.GENERIC)
++            return
++        }
++        if (!TranslateEngine.isGmsAvailable(activity)) {
++            fail(Failure.GMS_MISSING)
++            return
++        }
++        val target = direction.target
++        if (TranslateEngine.status(target).phase == Phase.DOWNLOADING) {
++            state = State.DOWNLOADING
++            render()
++            return
++        }
++        state = State.CHECKING
++        render()
++        TranslateEngine.checkModel(activity, target) { status ->
++            if (dismissed || gen != generation) return@checkModel
++            when (status.phase) {
++                Phase.DOWNLOADED -> doTranslate()
++                Phase.DOWNLOADING -> {
++                    state = State.DOWNLOADING
++                    render()
++                }
++                Phase.ERROR -> fail(status.failure ?: Failure.GENERIC)
++                else -> {
++                    state = State.NEEDS_DOWNLOAD
++                    render()
++                }
++            }
++        }
++    }
++
++    private fun doTranslate() {
++        val gen = ++generation
++        state = State.LOADING
++        errorFailure = null
++        render()
++        TranslateEngine.translate(activity, direction, prepared.text) { outcome ->
++            if (dismissed || gen != generation) return@translate
++            if (outcome.ok) {
++                resultText = outcome.text.ifBlank { prepared.text }
++                state = State.RESULT
++                render()
++            } else if (outcome.failure == Failure.MODEL_NOT_DOWNLOADED) {
++                state = State.NEEDS_DOWNLOAD
++                render()
++            } else {
++                fail(outcome.failure ?: Failure.GENERIC)
++            }
++        }
++    }
++
++    private fun startDownload() {
++        generation++
++        errorFailure = null
++        if (!TranslateEngine.isGmsAvailable(activity)) {
++            fail(Failure.GMS_MISSING)
++            return
++        }
++        if (!TranslateEngine.isUnmeteredNetwork(activity)) {
++            fail(Failure.WIFI_REQUIRED)
++            return
++        }
++        state = State.DOWNLOADING
++        render()
++        TranslateEngine.download(activity, direction.target)
++    }
++
++    /**
++     * "Скачать оба (Wi‑Fi)" from the missing-pack prompt: the direction target pack goes first
++     * (modelListener calls doTranslate() as soon as it is DOWNLOADED), then the other pack,
++     * still strictly over Wi‑Fi. Nothing is downloaded unless the user taps this button.
++     */
++    private fun startDownloadBoth() {
++        generation++
++        errorFailure = null
++        if (!TranslateEngine.isGmsAvailable(activity)) {
++            fail(Failure.GMS_MISSING)
++            return
++        }
++        if (!TranslateEngine.isUnmeteredNetwork(activity)) {
++            fail(Failure.WIFI_REQUIRED)
++            return
++        }
++        state = State.DOWNLOADING
++        render()
++        val order = listOf(direction.target) + TranslateEngine.LANGS.filter { it != direction.target }
++        TranslateEngine.downloadSequentially(activity, order)
++    }
++
++    private fun fail(failure: Failure) {
++        errorFailure = failure
++        state = State.ERROR
++        render()
++    }
++
++    private fun swapDirection() {
++        if (state == State.LOADING || state == State.CHECKING) return
++        direction = direction.swapped
++        generation++
++        begin()
++    }
++
++    // --- rendering ----------------------------------------------------------------------
++
++    private fun dp(value: Int): Int = dp(activity, value)
++
++    private fun render() {
++        val d = dialog ?: return
++        if (dismissed || activity.isFinishing || activity.isDestroyed) return
++        val ctx = activity
++        val root = LinearLayout(ctx).apply {
++            orientation = LinearLayout.VERTICAL
++            background = GradientDrawable().apply {
++                cornerRadius = dp(22).toFloat()
++                setColor(palette.sheet)
++                setStroke(dp(1), palette.line)
++            }
++            setPadding(dp(20), dp(16), dp(20), dp(16))
++        }
++
++        // Header: title + direction chip (tap to swap) + close.
++        val header = LinearLayout(ctx).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        header.addView(
++            TextView(ctx).apply {
++                text = ctx.getString(R.string.translate_overlay_title)
++                setTextColor(palette.text)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            },
++            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
++        )
++        val swap = TextView(ctx).apply {
++            text = TranslateText.directionLabel(direction)
++            setTextColor(palette.accent)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            background = GradientDrawable().apply {
++                cornerRadius = 100f
++                setColor(palette.accentSoft)
++            }
++            setPadding(dp(12), dp(6), dp(12), dp(6))
++            contentDescription = ctx.getString(R.string.translate_swap)
++            isClickable = true
++            isFocusable = true
++            setOnClickListener { swapDirection() }
++        }
++        header.addView(swap)
++        header.addView(
++            ImageView(ctx).apply {
++                setImageResource(R.drawable.ic_close)
++                setColorFilter(palette.dim)
++                setPadding(dp(10), dp(10), dp(10), dp(10))
++                contentDescription = ctx.getString(R.string.action_close)
++                setOnClickListener { d.dismiss() }
++            },
++            LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(8) },
++        )
++        root.addView(header)
++
++        // Selected text preview (dim, capped at 3 lines).
++        root.addView(
++            TextView(ctx).apply {
++                text = ctx.getString(R.string.translate_selected_label).uppercase()
++                setTextColor(palette.dim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
++                letterSpacing = 0.06f
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++                setPadding(dp(2), dp(14), 0, dp(4))
++            },
++        )
++        root.addView(
++            TextView(ctx).apply {
++                text = prepared.text
++                setTextColor(palette.dim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
++                maxLines = 3
++                ellipsize = TextUtils.TruncateAt.END
++                setLineSpacing(0f, 1.1f)
++            },
++        )
++        root.addView(
++            View(ctx).apply { setBackgroundColor(palette.line) },
++            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)).apply {
++                topMargin = dp(12)
++                bottomMargin = dp(12)
++            },
++        )
++
++        // Body per state.
++        when (state) {
++            State.IDLE, State.CHECKING -> root.addView(progressRow(ctx.getString(R.string.translate_checking_pack)))
++            State.LOADING -> root.addView(progressRow(ctx.getString(R.string.translate_working)))
++            State.NEEDS_DOWNLOAD -> {
++                // When the other pack is missing too, offer both over Wi‑Fi in one tap; the
++                // target pack is fetched first so translation starts automatically when ready.
++                val both = TranslateEngine.LANGS.count { TranslateEngine.status(it).phase != Phase.DOWNLOADED } >= 2
++                root.addView(
++                    message(
++                        if (both) ctx.getString(R.string.translate_need_pack_both)
++                        else ctx.getString(R.string.translate_need_pack, translatePackName(ctx, direction.target)),
++                        palette.text,
++                        15f,
++                    ),
++                )
++                root.addView(message(ctx.getString(if (both) R.string.translate_need_pack_hint_both else R.string.translate_need_pack_hint), palette.dim, 13f, top = 8))
++                root.addView(
++                    translateButtonRow(
++                        ctx,
++                        listOf(
++                            translateActionButton(
++                                ctx,
++                                ctx.getString(if (both) R.string.languages_btn_download_both else R.string.translate_btn_download),
++                                palette.accent,
++                            ) { if (both) startDownloadBoth() else startDownload() },
++                            translateActionButton(ctx, ctx.getString(R.string.translate_overlay_packs), palette.dim) { openPacks() },
++                        ),
++                    ),
++                )
++            }
++            State.DOWNLOADING -> {
++                root.addView(progressRow(ctx.getString(R.string.translate_downloading_pack), ctx.getString(R.string.translate_downloading_hint)))
++            }
++            State.RESULT -> {
++                root.addView(
++                    TextView(ctx).apply {
++                        text = ctx.getString(R.string.translate_result_label).uppercase()
++                        setTextColor(palette.dim)
++                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
++                        letterSpacing = 0.06f
++                        setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++                        setPadding(dp(2), 0, 0, dp(4))
++                    },
++                )
++                root.addView(
++                    TextView(ctx).apply {
++                        text = resultText
++                        setTextColor(palette.text)
++                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
++                        setTextIsSelectable(true)
++                        setLineSpacing(0f, 1.2f)
++                    },
++                )
++                if (prepared.truncated) {
++                    root.addView(message(ctx.getString(R.string.translate_truncated), palette.dim, 12f, top = 10))
++                }
++                root.addView(
++                    translateButtonRow(
++                        ctx,
++                        listOf(
++                            translateActionButton(ctx, ctx.getString(R.string.translate_btn_copy), palette.accent) { copyResult() },
++                        ),
++                    ),
++                )
++                root.addView(message(ctx.getString(R.string.translate_result_note), palette.dim, 11.5f, top = 2))
++            }
++            State.ERROR -> {
++                root.addView(message(translateFailureMessage(ctx, errorFailure), translateErrorColor(ctx), 14.5f))
++                val buttons = ArrayList<View>()
++                if (errorFailure != Failure.GMS_MISSING) {
++                    buttons.add(
++                        translateActionButton(ctx, ctx.getString(R.string.translate_btn_retry), palette.accent) { begin() },
++                    )
++                }
++                buttons.add(
++                    translateActionButton(ctx, ctx.getString(R.string.action_close), palette.dim) { d.dismiss() },
++                )
++                root.addView(translateButtonRow(ctx, buttons))
++            }
++        }
++
++        val scroll = ScrollView(ctx).apply {
++            isFillViewport = true
++            addView(root, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++        }
++        d.setContentView(scroll)
++        d.window?.let { window ->
++            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
++            val metrics = ctx.resources.displayMetrics
++            val widthLimit = metrics.widthPixels - dp(20)
++            val heightLimit = (metrics.heightPixels * 0.85f).toInt()
++            root.measure(
++                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
++                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
++            )
++            val desiredHeight = root.measuredHeight + dp(16)
++            val layoutHeight = if (desiredHeight <= dp(32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit)
++            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, layoutHeight)
++            window.setGravity(Gravity.BOTTOM)
++            window.setDimAmount(0.6f)
++            window.decorView.setPadding(dp(10), 0, dp(10), dp(10))
++        }
++    }
++
++    private fun message(value: String, color: Int, sizeSp: Float, top: Int = 0): TextView =
++        TextView(activity).apply {
++            text = value
++            setTextColor(color)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, sizeSp)
++            setLineSpacing(0f, 1.15f)
++            if (top > 0) setPadding(0, dp(top), 0, 0)
++        }
++
++    private fun progressRow(label: String, hint: String? = null): LinearLayout = LinearLayout(activity).apply {
++        orientation = LinearLayout.VERTICAL
++        val row = LinearLayout(activity).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++        }
++        row.addView(
++            ProgressBar(activity, null, android.R.attr.progressBarStyle).apply {
++                isIndeterminate = true
++                indeterminateTintList = ColorStateList.valueOf(palette.accent)
++            },
++            LinearLayout.LayoutParams(dp(24), dp(24)),
++        )
++        row.addView(
++            TextView(activity).apply {
++                text = label
++                setTextColor(palette.text)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++            },
++            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
++                marginStart = dp(10)
++            },
++        )
++        addView(row)
++        if (hint != null) addView(message(hint, palette.dim, 12.5f, top = 8))
++    }
++
++    // --- actions ------------------------------------------------------------------------
++
++    private fun copyResult() {
++        if (resultText.isEmpty()) return
++        val manager = activity.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
++        manager?.setPrimaryClip(ClipData.newPlainText("Limes", resultText))
++        Toast.makeText(activity, activity.getString(R.string.copied), Toast.LENGTH_SHORT).show()
++    }
++
++    /** Leaves the overlay and opens the language-pack screen; the user can retranslate afterwards. */
++    private fun openPacks() {
++        dismiss()
++        try {
++            activity.startActivity(Intent(activity, TranslateActivity::class.java))
++        } catch (_: Throwable) {
++        }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateText.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateText.kt
+new file mode 100755
+index 00000000000..b671622d08c
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateText.kt
+@@ -0,0 +1,140 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++/**
++ * B7: pure text helpers for the on-device page translator (ML Kit, ru<->en).
++ *
++ * No Android/ML Kit imports live here on purpose: direction detection, selection trimming
++ * and chunking are covered by fast host JUnit tests ([TranslateTextTest]).
++ */
++object TranslateText {
++    const val LANG_RU = "ru"
++    const val LANG_EN = "en"
++
++    /**
++     * ML Kit on-device translate is happy with a few thousand characters per call; longer
++     * selections are split on natural boundaries instead of being sent as one huge string.
++     */
++    const val MAX_CHUNK_CHARS = 3000
++
++    /** Selection-first MVP: very long selections are trimmed to keep latency and memory sane. */
++    const val MAX_SELECTION_CHARS = 12000
++
++    /** Translation direction: source language -> target language. */
++    data class Direction(val source: String, val target: String) {
++        val swapped: Direction get() = Direction(target, source)
++    }
++
++    /** Result of normalising a raw selection: the text to send and whether it was cut. */
++    data class Prepared(val text: String, val truncated: Boolean)
++
++    private val LANGS = listOf(LANG_RU, LANG_EN)
++
++    fun other(lang: String): String = if (lang == LANG_RU) LANG_EN else LANG_RU
++
++    fun isSupported(lang: String): Boolean = lang in LANGS
++
++    fun direction(source: String, target: String): Direction {
++        require(isSupported(source) && isSupported(target) && source != target) {
++            "unsupported translation direction: $source -> $target"
++        }
++        return Direction(source, target)
++    }
++
++    private fun isCyrillicLetter(c: Char): Boolean = c in '\u0400'..'\u04FF'
++
++    private fun isLatinLetter(c: Char): Boolean =
++        (c in 'A'..'Z') || (c in 'a'..'z') || (c in '\u00C0'..'\u024F')
++
++    /**
++     * Counts Cyrillic vs Latin letters. Digits, punctuation, whitespace and other scripts
++     * (CJK etc.) do not vote: ru/en is all the MVP translates.
++     */
++    fun scriptCounts(text: String): Pair<Int, Int> {
++        var cyrillic = 0
++        var latin = 0
++        for (c in text) {
++            if (isCyrillicLetter(c)) cyrillic++ else if (isLatinLetter(c)) latin++
++        }
++        return cyrillic to latin
++    }
++
++    /**
++     * Best-effort source language: "ru" when Cyrillic letters dominate, "en" otherwise.
++     * Returns null when the text has no Cyrillic/Latin letters at all (numbers, emoji, CJK).
++     */
++    fun detectSource(text: String): String? {
++        val (cyrillic, latin) = scriptCounts(text)
++        if (cyrillic == 0 && latin == 0) return null
++        return if (cyrillic > latin) LANG_RU else LANG_EN
++    }
++
++    /**
++     * Picks the direction for [text]. [preferredSource] forces a source language (used when
++     * the user flips the direction chip); otherwise the script decides. Text with no letters
++     * defaults to English -> Russian (the UI is Russian-first).
++     */
++    fun pickDirection(text: String, preferredSource: String? = null): Direction {
++        val source = preferredSource?.takeIf { isSupported(it) } ?: detectSource(text) ?: LANG_EN
++        return direction(source, other(source))
++    }
++
++    /**
++     * Normalises a raw selection: unifies line endings, trims, and caps the length at a word
++     * boundary. [Prepared.truncated] tells the UI to show a short "text was shortened" note.
++     */
++    fun prepare(raw: String, maxChars: Int = MAX_SELECTION_CHARS): Prepared {
++        require(maxChars > 0) { "maxChars must be positive" }
++        val normalized = raw.replace("\r\n", "\n").replace('\r', '\n').trim()
++        if (normalized.length <= maxChars) return Prepared(normalized, false)
++        var cut = maxChars
++        val space = normalized.lastIndexOf(' ', maxChars)
++        if (space > maxChars - 200) cut = space
++        return Prepared(normalized.substring(0, cut).trimEnd(), true)
++    }
++
++    /**
++     * Splits [text] into pieces of at most [maxChars] characters, preferring paragraph,
++     * line, sentence, clause and word boundaries (in that order). Pieces are trimmed;
++     * no attempt is made to keep the original whitespace between pieces.
++     */
++    fun chunk(text: String, maxChars: Int = MAX_CHUNK_CHARS): List<String> {
++        require(maxChars >= 32) { "maxChars too small" }
++        if (text.isEmpty()) return emptyList()
++        if (text.length <= maxChars) return listOf(text)
++        val pieces = ArrayList<String>()
++        var rest = text
++        val separators = arrayOf("\n\n", "\n", ". ", "! ", "? ", "; ", ", ", " ")
++        while (rest.length > maxChars) {
++            var cut = -1
++            for (separator in separators) {
++                val at = rest.lastIndexOf(separator, maxChars - separator.length)
++                if (at >= maxChars / 2) {
++                    cut = at + separator.length
++                    break
++                }
++            }
++            if (cut <= 0) cut = maxChars
++            // Never split a surrogate pair.
++            if (cut < rest.length && cut > 0 && Character.isHighSurrogate(rest[cut - 1])) cut -= 1
++            val piece = rest.substring(0, cut).trim()
++            if (piece.isNotEmpty()) pieces.add(piece)
++            rest = rest.substring(cut).trimStart()
++        }
++        if (rest.isNotEmpty()) pieces.add(rest)
++        return pieces
++    }
++
++    /** Joins translated pieces back into one readable block. */
++    fun joinTranslated(pieces: List<String>): String =
++        pieces.map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
++
++    /** "RU → EN" style label for the direction chip. */
++    fun directionLabel(direction: Direction): String =
++        "${direction.source.uppercase()} → ${direction.target.uppercase()}"
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateUi.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateUi.kt
+new file mode 100755
+index 00000000000..82c658e8697
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TranslateUi.kt
+@@ -0,0 +1,144 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.content.Context
++import android.graphics.Typeface
++import android.graphics.drawable.GradientDrawable
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.view.ViewGroup
++import android.widget.LinearLayout
++import android.widget.TextView
++import tech.tenlux.ladybird.TranslateEngine.Failure
++
++/**
++ * B7: read-only JS evaluated in the page's main world via the existing evaluateJavascript
++ * bridge (PW-138) to read the current selection when the user starts from the browser menu.
++ * It never writes to the DOM; the long-press context menu already receives the selection
++ * from the engine and does not need this script.
++ */
++internal const val TRANSLATE_SELECTION_JS =
++    "(function(){try{var s=window.getSelection?window.getSelection().toString():'';return String(s||'');}catch(e){return '';}})()"
++
++/** B7: small presentation helpers shared by the language-pack screen and the translation overlay. */
++
++/** User-facing explanation for an engine failure. Never contains raw exception text. */
++fun translateFailureMessage(context: Context, failure: Failure?): String = when (failure) {
++    Failure.GMS_MISSING -> context.getString(R.string.translate_err_gms)
++    Failure.WIFI_REQUIRED -> context.getString(R.string.translate_err_wifi)
++    Failure.MODEL_NOT_DOWNLOADED -> context.getString(R.string.translate_err_model_missing)
++    Failure.NETWORK -> context.getString(R.string.translate_err_network)
++    Failure.STORAGE -> context.getString(R.string.translate_err_storage)
++    else -> context.getString(R.string.translate_err_generic)
++}
++
++/** Error color that stays readable on both the light and the dark palette. */
++internal fun translateErrorColor(context: Context): Int =
++    if (ThemeHelper.isDark(context)) 0xFFFF8A80.toInt() else 0xFFC62828.toInt()
++
++/** Full display name of a language ("Английский язык" / "English"). */
++internal fun translateLanguageTitle(context: Context, lang: String): String =
++    context.getString(if (lang == TranslateText.LANG_RU) R.string.translate_lang_russian else R.string.translate_lang_english)
++
++/**
++ * Direction title of a pack, as shown in the "Языки" screen:
++ * the English target pack is "Русский → Английский" (RU → EN); the Russian target pack is
++ * "Английский → Русский" (EN → RU).
++ */
++internal fun translatePackTitle(context: Context, lang: String): String =
++    context.getString(if (lang == TranslateText.LANG_EN) R.string.translate_pack_title_en else R.string.translate_pack_title_ru)
++
++/** Lower-case pack name for sentences ("Нужен языковой пакет: английский."). */
++internal fun translatePackName(context: Context, lang: String): String =
++    context.getString(if (lang == TranslateText.LANG_RU) R.string.translate_pack_russian else R.string.translate_pack_english)
++
++/** Direction line under a pack title: "Перевод на английский · RU → EN". */
++internal fun translateModelSubtitle(context: Context, lang: String): String =
++    context.getString(if (lang == TranslateText.LANG_RU) R.string.translate_model_sub_ru else R.string.translate_model_sub_en)
++
++/** Palette-tinted pill used for the state ("скачан", "не скачан", ...). */
++internal fun translateBadge(
++    context: Context,
++    text: String,
++    accent: Boolean,
++    palette: ThemeHelper.Palette,
++): TextView = TextView(context).apply {
++    this.text = text
++    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++    setTextColor(if (accent) palette.onAccent else palette.dim)
++    background = GradientDrawable().apply {
++        cornerRadius = 100f
++        setColor(if (accent) palette.accent else palette.field)
++    }
++    setPadding(dp(context, 10), dp(context, 4), dp(context, 10), dp(context, 4))
++}
++
++/** Flat text action button in the Lucent style (accent or dim, no Material chrome). */
++internal fun translateActionButton(
++    context: Context,
++    label: String,
++    color: Int,
++    enabled: Boolean = true,
++    onClick: () -> Unit,
++): TextView = TextView(context).apply {
++    text = label
++    setTextColor(color)
++    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++    setPadding(dp(context, 12), dp(context, 10), dp(context, 12), dp(context, 10))
++    alpha = if (enabled) 1f else 0.4f
++    isClickable = enabled
++    isFocusable = enabled
++    contentDescription = label
++    if (enabled) setOnClickListener { onClick() }
++}
++
++/** Filled accent pill for the main action on the Languages screen ("Скачать оба (Wi‑Fi)"). */
++internal fun translatePrimaryButton(
++    context: Context,
++    label: String,
++    palette: ThemeHelper.Palette,
++    enabled: Boolean = true,
++    onClick: () -> Unit,
++): TextView = TextView(context).apply {
++    text = label
++    setTextColor(palette.onAccent)
++    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++    setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++    gravity = Gravity.CENTER
++    background = GradientDrawable().apply {
++        cornerRadius = dp(context, 100).toFloat()
++        setColor(palette.accent)
++    }
++    setPadding(dp(context, 18), dp(context, 12), dp(context, 18), dp(context, 12))
++    alpha = if (enabled) 1f else 0.4f
++    isClickable = enabled
++    isFocusable = enabled
++    contentDescription = label
++    if (enabled) setOnClickListener { onClick() }
++}
++
++internal fun dp(context: Context, value: Int): Int = (value * context.resources.displayMetrics.density).toInt()
++
++/** Rounded card background matching the rest of Limes. */
++internal fun translateCardBackground(context: Context, palette: ThemeHelper.Palette, radiusDp: Int = 18): GradientDrawable =
++    GradientDrawable().apply {
++        cornerRadius = dp(context, radiusDp).toFloat()
++        setColor(palette.sheet)
++        setStroke(dp(context, 1), palette.line)
++    }
++
++/** A horizontal wrapping row of action buttons. */
++internal fun translateButtonRow(context: Context, vars: List<View>): LinearLayout = LinearLayout(context).apply {
++    orientation = LinearLayout.HORIZONTAL
++    gravity = Gravity.CENTER_VERTICAL
++    setPadding(0, dp(context, 6), 0, 0)
++    for (v in vars) addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
++}
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 2c7c5b1eefc..1caa46fdcc1 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -794,4 +794,80 @@
+     <string name="offline_title">Нет связи с сайтом</string>
+     <string name="offline_body">Не удалось открыть %1$s. Проверьте подключение к интернету и попробуйте ещё раз.</string>
+     <string name="offline_retry">Повторить</string>
++    <!-- B7: перевод страниц на устройстве (ML Kit, ru<->en) -->
++    <string name="translate_title">Перевод страниц</string>
++    <string name="translate_back">Назад</string>
++    <string name="translate_menu">Перевести выделенное</string>
++    <string name="translate_no_selection">Сначала выделите текст на странице, затем выберите «Перевести выделенное».</string>
++    <string name="translate_intro">Перевод работает на устройстве: выделенный текст не уходит в интернет и не отправляется на серверы. Скачайте языковые пакеты один раз по Wi‑Fi — потом перевод работает без сети, в том числе в роуминге.</string>
++    <string name="translate_gms_warning_title">Нужен Google Play services</string>
++    <string name="translate_gms_warning">Google Play services не найдены или устарели. Без них ML Kit не может скачивать языковые пакеты и переводить текст. В этой версии нет облачного запасного варианта, поэтому перевод на устройстве недоступен.</string>
++    <string name="translate_pack_footnote">Языковые пакеты загружаются через Google Play services и хранятся во внутренней памяти приложения. После загрузки интернет для перевода не нужен.</string>
++    <string name="translate_lang_english">Английский язык</string>
++    <string name="translate_lang_russian">Русский язык</string>
++    <string name="translate_pack_english">английский</string>
++    <string name="translate_pack_russian">русский</string>
++    <string name="translate_pack_title_en">Русский → Английский</string>
++    <string name="translate_pack_title_ru">Английский → Русский</string>
++    <string name="translate_model_sub_en">Пакет английского языка · перевод RU → EN</string>
++    <string name="translate_model_sub_ru">Пакет русского языка · перевод EN → RU</string>
++    <string name="translate_state_unknown">Не проверено</string>
++    <string name="translate_state_checking">Проверяем…</string>
++    <string name="translate_state_not_downloaded">Не скачан</string>
++    <string name="translate_state_downloading">Скачивание…</string>
++    <string name="translate_state_downloaded">Скачан · работает офлайн</string>
++    <string name="translate_state_error">Ошибка</string>
++    <string name="translate_btn_download">Скачать по Wi‑Fi</string>
++    <string name="translate_btn_retry">Повторить</string>
++    <string name="translate_btn_copy">Копировать перевод</string>
++    <string name="translate_download_wifi_note">Языковые пакеты скачиваются только по Wi‑Fi.</string>
++    <string name="translate_delete_title">Удалить языковой пакет?</string>
++    <string name="translate_delete_message">Пакет «%1$s» будет удалён с устройства. Его можно скачать снова по Wi‑Fi.</string>
++    <string name="translate_need_pack">Нужен языковой пакет: %1$s.</string>
++    <string name="translate_need_pack_both">Для перевода ru ⇄ en нужны оба языковых пакета.</string>
++    <string name="translate_need_pack_hint">Скачайте его один раз по Wi‑Fi — потом перевод работает без интернета.</string>
++    <string name="translate_need_pack_hint_both">Оба пакета скачаются по Wi‑Fi по очереди. Перевод начнётся автоматически, как только нужный пакет будет готов.</string>
++    <string name="translate_overlay_packs">Языковые пакеты</string>
++    <string name="translate_overlay_title">Перевод</string>
++    <string name="translate_swap">Поменять направление перевода</string>
++    <string name="translate_selected_label">Выделенный текст</string>
++    <string name="translate_result_label">Перевод</string>
++    <string name="translate_checking_pack">Проверяем языковой пакет…</string>
++    <string name="translate_working">Переводим на устройстве…</string>
++    <string name="translate_downloading_pack">Скачиваем языковой пакет…</string>
++    <string name="translate_downloading_hint">Только по Wi‑Fi. Перевод начнётся автоматически, когда пакет будет готов.</string>
++    <string name="translate_truncated">Выделенный текст длинный — переведено только его начало.</string>
++    <string name="translate_result_note">Переведено на устройстве. Страница не изменялась.</string>
++    <string name="translate_err_gms">Google Play services не найдены или устарели — перевод на устройстве недоступен. В этой версии нет облачного запасного варианта.</string>
++    <string name="translate_err_wifi">Подключитесь к Wi‑Fi, чтобы скачать языковой пакет. Уже скачанные пакеты работают без интернета.</string>
++    <string name="translate_err_model_missing">Языковой пакет ещё не скачан.</string>
++    <string name="translate_err_network">Нет соединения с интернетом. Проверьте сеть и попробуйте ещё раз.</string>
++    <string name="translate_err_storage">Недостаточно места для языкового пакета.</string>
++    <string name="translate_err_generic">Не удалось перевести текст. Попробуйте ещё раз.</string>
++    <string name="translate_err_download_generic">Не удалось скачать языковой пакет. Попробуйте ещё раз.</string>
++    <string name="settings_translate">Перевод страниц</string>
++    <string name="settings_translate_sub_off">На устройстве, ru ⇄ en · пакеты не скачаны</string>
++    <string name="settings_translate_sub_ready">На устройстве, ru ⇄ en · готово офлайн</string>
++    <string name="settings_translate_sub_partial">На устройстве, ru ⇄ en · скачан один пакет</string>
++    <string name="settings_translate_sub_downloading">Скачивание языкового пакета по Wi‑Fi…</string>
++    <string name="settings_translate_sub_no_gms">Недоступно: нет Google Play services</string>
++    <!-- B7-lang: объединённый экран/вкладка «Языки» (язык интерфейса + пакеты перевода ru<->en). -->
++    <string name="settings_languages">Языки</string>
++    <string name="languages_back">Назад</string>
++    <string name="languages_interface_section">Язык интерфейса</string>
++    <string name="languages_interface_hint">Применяется ко всему интерфейсу сразу.</string>
++    <string name="languages_translate_section">Перевод страниц</string>
++    <string name="languages_pair_badge">ru ⇄ en</string>
++    <string name="languages_sub_ready">готово офлайн</string>
++    <string name="languages_sub_off">пакеты не скачаны</string>
++    <string name="languages_sub_partial">скачан один пакет</string>
++    <string name="languages_sub_downloading">скачивание по Wi‑Fi…</string>
++    <string name="languages_sub_checking">проверяем пакеты…</string>
++    <string name="languages_sub_no_gms">нет Google Play services</string>
++    <string name="languages_state_downloading_hint">Оба пакета скачиваются по очереди по Wi‑Fi. Экран можно закрыть — загрузка продолжится.</string>
++    <string name="languages_ready_note">Оба пакета на устройстве — перевод ru ⇄ en работает без сети.</string>
++    <string name="languages_pair_hint_off">Скачайте оба пакета один раз по Wi‑Fi — потом перевод работает без интернета, в том числе в роуминге.</string>
++    <string name="languages_pair_hint_partial">Скачайте недостающий пакет по Wi‑Fi — потом перевод ru ⇄ en работает без интернета.</string>
++    <string name="languages_btn_download_both">Скачать оба (Wi‑Fi)</string>
++    <string name="languages_btn_download_missing">Скачать недостающий</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 7992e4f5f0e..e01d2fc5a61 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -805,4 +805,80 @@
+     <string name="offline_title">Can’t reach this site</string>
+     <string name="offline_body">Couldn’t open %1$s. Check your internet connection and try again.</string>
+     <string name="offline_retry">Try again</string>
++    <!-- B7: on-device page translator (ML Kit, ru<->en) -->
++    <string name="translate_title">Page translation</string>
++    <string name="translate_back">Back</string>
++    <string name="translate_menu">Translate selection</string>
++    <string name="translate_no_selection">Select some text on the page first, then choose “Translate selection”.</string>
++    <string name="translate_intro">Translation runs on this device: selected text is not sent to the internet or to any server. Download the language packs once over Wi‑Fi — after that translation works offline, including while roaming.</string>
++    <string name="translate_gms_warning_title">Google Play services required</string>
++    <string name="translate_gms_warning">Google Play services is missing or outdated. ML Kit cannot download language packs or translate without it. This version has no cloud fallback, so translation is unavailable on this device.</string>
++    <string name="translate_pack_footnote">Language packs are delivered by Google Play services and stored in the app’s internal storage. After downloading, no internet connection is needed for translation.</string>
++    <string name="translate_lang_english">English</string>
++    <string name="translate_lang_russian">Russian</string>
++    <string name="translate_pack_english">English</string>
++    <string name="translate_pack_russian">Russian</string>
++    <string name="translate_pack_title_en">Russian → English</string>
++    <string name="translate_pack_title_ru">English → Russian</string>
++    <string name="translate_model_sub_en">English pack · translates RU → EN</string>
++    <string name="translate_model_sub_ru">Russian pack · translates EN → RU</string>
++    <string name="translate_state_unknown">Not checked</string>
++    <string name="translate_state_checking">Checking…</string>
++    <string name="translate_state_not_downloaded">Not downloaded</string>
++    <string name="translate_state_downloading">Downloading…</string>
++    <string name="translate_state_downloaded">Downloaded · works offline</string>
++    <string name="translate_state_error">Error</string>
++    <string name="translate_btn_download">Download over Wi‑Fi</string>
++    <string name="translate_btn_retry">Retry</string>
++    <string name="translate_btn_copy">Copy translation</string>
++    <string name="translate_download_wifi_note">Language packs download over Wi‑Fi only.</string>
++    <string name="translate_delete_title">Delete language pack?</string>
++    <string name="translate_delete_message">The “%1$s” pack will be removed from the device. You can download it again over Wi‑Fi.</string>
++    <string name="translate_need_pack">Language pack required: %1$s.</string>
++    <string name="translate_need_pack_both">Both language packs are needed for ru ⇄ en translation.</string>
++    <string name="translate_need_pack_hint">Download it once over Wi‑Fi — after that translation works offline.</string>
++    <string name="translate_need_pack_hint_both">Both packs are downloaded over Wi‑Fi one after another. Translation starts automatically as soon as the pack you need is ready.</string>
++    <string name="translate_overlay_packs">Language packs</string>
++    <string name="translate_overlay_title">Translation</string>
++    <string name="translate_swap">Swap translation direction</string>
++    <string name="translate_selected_label">Selected text</string>
++    <string name="translate_result_label">Translation</string>
++    <string name="translate_checking_pack">Checking the language pack…</string>
++    <string name="translate_working">Translating on-device…</string>
++    <string name="translate_downloading_pack">Downloading the language pack…</string>
++    <string name="translate_downloading_hint">Wi‑Fi only. Translation starts automatically when the pack is ready.</string>
++    <string name="translate_truncated">The selection was long, so only its beginning was translated.</string>
++    <string name="translate_result_note">Translated on-device. The page was not modified.</string>
++    <string name="translate_err_gms">Google Play services is missing or outdated, so on-device translation is unavailable. This version has no cloud fallback.</string>
++    <string name="translate_err_wifi">Connect to Wi‑Fi to download the language pack. Already downloaded packs keep working offline.</string>
++    <string name="translate_err_model_missing">The language pack is not downloaded yet.</string>
++    <string name="translate_err_network">No internet connection. Check your network and try again.</string>
++    <string name="translate_err_storage">Not enough free space for the language pack.</string>
++    <string name="translate_err_generic">Couldn’t translate the text. Please try again.</string>
++    <string name="translate_err_download_generic">Couldn’t download the language pack. Please try again.</string>
++    <string name="settings_translate">Page translation</string>
++    <string name="settings_translate_sub_off">On-device, ru ⇄ en · packs not downloaded</string>
++    <string name="settings_translate_sub_ready">On-device, ru ⇄ en · offline-ready</string>
++    <string name="settings_translate_sub_partial">On-device, ru ⇄ en · one pack downloaded</string>
++    <string name="settings_translate_sub_downloading">Downloading a language pack over Wi‑Fi…</string>
++    <string name="settings_translate_sub_no_gms">Unavailable: Google Play services not found</string>
++    <!-- B7-lang: combined "Languages" settings screen/tab (interface language + ru<->en packs). -->
++    <string name="settings_languages">Languages</string>
++    <string name="languages_back">Back</string>
++    <string name="languages_interface_section">Interface language</string>
++    <string name="languages_interface_hint">Applies to the whole interface right away.</string>
++    <string name="languages_translate_section">Page translation</string>
++    <string name="languages_pair_badge">ru ⇄ en</string>
++    <string name="languages_sub_ready">offline-ready</string>
++    <string name="languages_sub_off">packs not downloaded</string>
++    <string name="languages_sub_partial">one pack downloaded</string>
++    <string name="languages_sub_downloading">downloading over Wi‑Fi…</string>
++    <string name="languages_sub_checking">checking packs…</string>
++    <string name="languages_sub_no_gms">Google Play services not found</string>
++    <string name="languages_state_downloading_hint">Both packs are downloaded one after another over Wi‑Fi. You can leave this screen — the download keeps going.</string>
++    <string name="languages_ready_note">Both packs are on the device — ru ⇄ en translation works offline.</string>
++    <string name="languages_pair_hint_off">Download both packs once over Wi‑Fi — after that translation works offline, including while roaming.</string>
++    <string name="languages_pair_hint_partial">Download the missing pack over Wi‑Fi — after that ru ⇄ en translation works offline.</string>
++    <string name="languages_btn_download_both">Download both (Wi‑Fi)</string>
++    <string name="languages_btn_download_missing">Download missing pack</string>
+ </resources>

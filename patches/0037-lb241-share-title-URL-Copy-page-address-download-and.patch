@@ -1,0 +1,259 @@
+From 719c5c70e2b5dfc4bee7a84d7dc0af1b960a0aaf Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 15:14:01 +1000
+Subject: [PATCH 37/46] lb241: share title+URL, Copy page address, download and
+ page-error toasts
+
+Share sends title + URL instead of a bare link; new menu item "Copy page address"; an
+empty/start page no longer sends junk (clear toast). A failed download shows a notice and
+removes the progress card (no more hanging until the 10-minute timeout), fixing the dangling
+timer leak. A page load failure shows a short toast for the active tab while the engine error
+page stays underneath.
+
+Changes: LadybirdActivity.kt, ru/en strings.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 116 ++++++++++++++++--
+ UI/Android/src/main/res/values-ru/strings.xml |   6 +
+ UI/Android/src/main/res/values/strings.xml    |   6 +
+ 3 files changed, 116 insertions(+), 12 deletions(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index a2fc86295e6..1c5a328e7a5 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -1315,6 +1315,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 if (!killSwitch) {
+                     // Обычная ошибка без custom DNS или с включённым fallback: остаётся штатная
+                     // error page движка, заглушку не показываем.
++                    // B4: короткий локализованный тост поверх (error page движка англоязычная) —
++                    // сразу понятно, что страница не открылась и какой хост не отвечает.
++                    if (tab === tabs.getOrNull(activeIndex) && isAppInForeground)
++                        showPageLoadFailedToast(failedUrl)
+                     if (tab.secureDnsError) {
+                         tab.secureDnsError = false
+                         tab.secureDnsErrorServer = ""
+@@ -2583,6 +2587,7 @@ class LadybirdActivity : AppCompatActivity() {
+         }
+         browserDrawer?.close(immediate = true)
+         LucentDialogs.dismissCurrent()
++        dismissDownloadNotice()
+         findDialog?.dismiss()
+         findDialog = null
+         for (tab in tabs) {
+@@ -3137,17 +3142,55 @@ class LadybirdActivity : AppCompatActivity() {
+         Toast.makeText(this, getString(R.string.copied), Toast.LENGTH_SHORT).show()
+     }
+ 
+-    /** Поделиться текущей ссылкой. */
++    /**
++     * B4: URL текущей страницы для «Поделиться»/«Копировать ссылку». Пусто на стартовой,
++     * about:-страницах и когда адреса ещё нет — тогда честно говорим «нечем поделиться».
++     */
++    private fun shareablePageUrl(): String {
++        val tab = tabs.getOrNull(activeIndex) ?: return ""
++        if (tab.atStartPage)
++            return ""
++        val url = tab.lastCommittedUrl.ifEmpty { tab.lastNavigatedUrl }
++        return if (url.isEmpty() || url.startsWith("about:")) "" else url
++    }
++
++    /**
++     * B4: поделиться текущей страницей через системный шер-лист (Intent.ACTION_SEND).
++     * Заголовок идёт в EXTRA_SUBJECT и первой строкой EXTRA_TEXT: большинство мессенджеров
++     * показывают только текст. На стартовой/пустой странице — тост, без шер-листа с мусором;
++     * если шер-листа нет — тост вместо падения.
++     */
+     private fun shareCurrentPage() {
+         val tab = tabs.getOrNull(activeIndex) ?: return
+-        val url = tab.lastCommittedUrl
+-        if (url.isEmpty())
++        val url = shareablePageUrl()
++        if (url.isEmpty()) {
++            Toast.makeText(this, getString(R.string.share_nothing), Toast.LENGTH_SHORT).show()
+             return
++        }
++        val title = tab.pageTitle.replace(Regex("\\s+"), " ").trim()
+         val intent = Intent(Intent.ACTION_SEND).apply {
+             type = "text/plain"
+-            putExtra(Intent.EXTRA_TEXT, url)
++            putExtra(Intent.EXTRA_TEXT, if (title.isNotEmpty() && title != url) "$title\n$url" else url)
++            if (title.isNotEmpty())
++                putExtra(Intent.EXTRA_SUBJECT, title)
++        }
++        try {
++            startActivity(Intent.createChooser(intent, getString(R.string.ctx_share_link)))
++        } catch (error: android.content.ActivityNotFoundException) {
++            android.util.Log.w("Ladybird", "нечем поделиться страницей: ${error.message}")
++            Toast.makeText(this, getString(R.string.share_no_app), Toast.LENGTH_SHORT).show()
+         }
+-        startActivity(Intent.createChooser(intent, getString(R.string.ctx_share_link)))
++    }
++
++    /** B4: короткое сообщение о сбое загрузки главного фрейма (штатная error page движка остаётся). */
++    private fun showPageLoadFailedToast(failedUrl: String) {
++        if (isFinishing || isDestroyed || failedUrl.isEmpty() || failedUrl.startsWith("about:"))
++            return
++        val target = Uri.parse(failedUrl).host?.takeIf { it.isNotEmpty() }
++            ?: failedUrl.removePrefix("https://").removePrefix("http://").trimEnd('/')
++        if (target.isEmpty())
++            return
++        Toast.makeText(this, getString(R.string.page_load_failed_toast, target.take(64)), Toast.LENGTH_SHORT).show()
+     }
+ 
+     /**
+@@ -3544,6 +3587,8 @@ class LadybirdActivity : AppCompatActivity() {
+                     R.drawable.ic_bookmark,
+                 ) { toggleBookmark() },
+                 item(getString(R.string.ctx_paste), R.drawable.ic_paste) { tabs.getOrNull(activeIndex)?.webView?.pasteFromClipboard() },
++                // B4: «Поделиться» — системный шер-лист; «Копировать адрес страницы» — тот же URL без шер-листа.
++                item(getString(R.string.ctx_copy_page_url), R.drawable.ic_copy) { copyToClipboard(shareablePageUrl()) },
+                 item(getString(R.string.action_share), R.drawable.ic_share) { shareCurrentPage() },
+             ),
+         )
+@@ -4209,6 +4254,14 @@ class LadybirdActivity : AppCompatActivity() {
+     private var installWarningShown: Boolean = false
+ 
+     private var downloadNotice: android.view.View? = null
++    // B4: имя/путь файла на плашке и таймаут-страховка. Нужны, чтобы снять плашку по failed/canceled
++    // (раньше она висела до 10-минутного таймаута) и не держать Activity в Handler после onDestroy.
++    private var downloadNoticeName: String = ""
++    private var downloadNoticePath: String = ""
++    private var downloadNoticeTimeout: Runnable? = null
++    private val downloadNoticeHandler = android.os.Handler(android.os.Looper.getMainLooper())
++    /** Путь, выданный downloadPathFor последней загрузке: имя движок может дедуплицировать (file-1.ext). */
++    private var lastRequestedDownloadPath: String = ""
+ 
+     /**
+      * Куда сохранить скачиваемый файл. Пишем в каталог приложения для загрузок:
+@@ -4216,7 +4269,8 @@ class LadybirdActivity : AppCompatActivity() {
+      */
+     /** Движок начал загрузку: показываем плашку «Скачивание» над адресной строкой. */
+     fun onDownloadStarted(name: String) {
+-        showDownloadProgress(name)
++        showDownloadProgress(name, lastRequestedDownloadPath)
++        lastRequestedDownloadPath = ""
+     }
+ 
+     /**
+@@ -4226,6 +4280,34 @@ class LadybirdActivity : AppCompatActivity() {
+      */
+     fun onDownloadStateChanged(json: String) {
+         DownloadsRepo.onEngineState(json)
++        onDownloadOutcome(json)
++    }
++
++    /**
++     * B4: видимый итог загрузки, кроме успеха. Старт показывает плашка (onDownloadStarted),
++     * успех — шторка «Открыть/Поделиться» (onDownloadFinished). Неудача раньше была видна только
++     * в списке «Загрузки»: плашка висела до 10-минутной страховки, а пользователь ничего не видел.
++     * Теперь плашку этого файла снимаем (сверяем путь — имя движок мог дедуплицировать) и
++     * показываем тост с именем файла; отмена — просто снимаем плашку без тоста.
++     */
++    private fun onDownloadOutcome(json: String) {
++        val state = runCatching { org.json.JSONObject(json) }.getOrNull() ?: return
++        val status = state.optString("status")
++        if (status != DownloadsRepo.STATUS_FAILED && status != DownloadsRepo.STATUS_CANCELED)
++            return
++        val name = state.optString("name")
++        val path = state.optString("path")
++        val isNoticeEntry = (downloadNoticePath.isNotEmpty() && path == downloadNoticePath) ||
++            (downloadNoticeName.isNotEmpty() && name == downloadNoticeName)
++        if (isNoticeEntry)
++            dismissDownloadNotice()
++        if (status != DownloadsRepo.STATUS_FAILED || isFinishing || isDestroyed)
++            return
++        val url = state.optString("url")
++        val label = name.ifEmpty { url.substringAfterLast('/') }.take(60)
++        val message = if (label.isEmpty()) getString(R.string.download_failed_generic)
++            else getString(R.string.download_failed_toast, label)
++        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+     }
+ 
+     /** 0.3.1: запись загрузки убрана движком (download_removed). */
+@@ -4239,6 +4321,8 @@ class LadybirdActivity : AppCompatActivity() {
+         // Failed старая загрузка не должна давать ложную шторку «Скачать ещё один файл?».
+         val pending = DownloadsRepo.syncFromEngineAndCheckActive()
+         val path = makeDownloadPath(suggestedName)
++        // B4: запоминаем выданный путь до onDownloadStarted (имя на плашке может отличаться из-за дедупликации).
++        lastRequestedDownloadPath = path
+         if (pending) {
+             // Движок зовёт downloadPathFor на главном потоке, поэтому блокировать его нельзя: показываем
+             // шторку «Скачать ещё один файл?» и возвращаем путь; при отказе удалим файл по завершении.
+@@ -4403,7 +4487,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     /** Плашка о начале загрузки над адресной строкой: тап открывает список загрузок. */
+-    private fun showDownloadNotice(name: String) {
++    private fun showDownloadNotice(name: String, path: String) {
+         android.util.Log.i("LadybirdDownload", "DL-NOTICE показываю плашку для $name")
+         dismissDownloadNotice()
+         if (isFinishing || isDestroyed)
+@@ -4480,21 +4564,29 @@ class LadybirdActivity : AppCompatActivity() {
+         card.alpha = 1f
+         container.addView(card, params)
+         downloadNotice = card
++        downloadNoticeName = name
++        downloadNoticePath = path
+         android.util.Log.i("LadybirdDownload", "DL-NOTICE плашка добавлена")
+     }
+ 
+     private fun dismissDownloadNotice() {
++        downloadNoticeTimeout?.let { downloadNoticeHandler.removeCallbacks(it) }
++        downloadNoticeTimeout = null
++        downloadNoticeName = ""
++        downloadNoticePath = ""
+         val notice = downloadNotice ?: return
+         downloadNotice = null
+         (notice.parent as? android.view.ViewGroup)?.removeView(notice)
+     }
+ 
+     /** Неопределённый индикатор на время скачивания; страховка — 10 минут. */
+-    private fun showDownloadProgress(name: String) {
+-        showDownloadNotice(name)
+-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+-            dismissDownloadNotice()
+-        }, 10 * 60 * 1000L)
++    private fun showDownloadProgress(name: String, path: String) {
++        showDownloadNotice(name, path)
++        // B4: страховочный таймаут отменяем при закрытии плашки (dismissDownloadNotice), а onDestroy
++        // снимает и плашку, и Runnable — старая Activity не висит в главном Handler 10 минут.
++        val timeout = Runnable { dismissDownloadNotice() }
++        downloadNoticeTimeout = timeout
++        downloadNoticeHandler.postDelayed(timeout, 10 * 60 * 1000L)
+     }
+ 
+     /** MIME по расширению — чтобы система открыла файл нужным приложением. */
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index e83c7336b61..b16a1e81129 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -128,6 +128,12 @@
+     <string name="ctx_paste">Вставить</string>
+     <string name="ctx_copy_page_url">Копировать адрес страницы</string>
+     <string name="ctx_share_link">Поделиться ссылкой</string>
++    <!-- B4: share + download/page error feedback -->
++    <string name="share_nothing">На этой странице нечем поделиться</string>
++    <string name="share_no_app">Нет приложения, чтобы поделиться</string>
++    <string name="download_failed_toast">Не удалось скачать «%1$s». Повторить — в «Загрузках».</string>
++    <string name="download_failed_generic">Не удалось скачать файл. Повторить — в «Загрузках».</string>
++    <string name="page_load_failed_toast">Не удалось загрузить страницу: %1$s</string>
+ 
+     <string name="crash_report_title">Прошлый запуск завершился сбоем</string>
+     <string name="crash_report_share">Отправить отчёт</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index d087ee98489..dd962ff4c34 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -137,6 +137,12 @@
+     <string name="ctx_paste">Paste</string>
+     <string name="ctx_copy_page_url">Copy page address</string>
+     <string name="ctx_share_link">Share link</string>
++    <!-- B4: share + download/page error feedback -->
++    <string name="share_nothing">Nothing to share on this page</string>
++    <string name="share_no_app">No app available to share with</string>
++    <string name="download_failed_toast">Couldn’t download “%1$s”. Retry it in Downloads.</string>
++    <string name="download_failed_generic">Couldn’t download the file. Retry it in Downloads.</string>
++    <string name="page_load_failed_toast">Couldn’t load the page: %1$s</string>
+ 
+     <!-- Crash recovery -->
+     <string name="crash_report_title">Previous run crashed</string>

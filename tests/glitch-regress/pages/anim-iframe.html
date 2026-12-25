@@ -1,0 +1,29 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Animated iframe ad plane test</title>
+<style>
+  *{box-sizing:border-box} html,body{margin:0;padding:0}
+  body{background:#0b0b0b;color:#eee;font:13px/1.4 sans-serif;height:1600px}
+  header{position:sticky;top:0;z-index:97;height:36px;background:#1565C0;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:700;border-bottom:2px solid #0d47a1}
+  .feed{padding:0 12px}
+  .card{height:110px;margin:8px 0;border-radius:8px;background:#1d2430;display:flex;align-items:center;padding:0 10px;color:#9fb3c8;font-size:13px}
+  .adslot{width:100%;height:260px;margin:8px 0;border-radius:10px;overflow:hidden;background:#fff;position:relative}
+  .adslot iframe{width:100%;height:100%;border:0;display:block}
+  .adlabel{position:absolute;left:6px;top:4px;font:8px sans-serif;color:#555;background:#fff;padding:1px 4px;border-radius:4px;z-index:5}
+</style></head><body>
+<header>ШАПКА z=97</header>
+<div class="feed">
+  <div class="card">карточка 1</div>
+  <div class="card">карточка 2</div>
+  <div class="adslot" id="adslot">
+    <div class="adlabel">РЕКЛАМА</div>
+    <iframe src="ad-frame.html"></iframe>
+  </div>
+  <div class="card">карточка 3</div>
+  <div class="card">карточка 4</div>
+  <div class="card">карточка 5</div>
+  <div class="card">карточка 6</div>
+  <div class="card">карточка 7</div>
+  <div class="card">карточка 8</div>
+  <div class="card">карточка 9</div>
+</div>
+</body></html>

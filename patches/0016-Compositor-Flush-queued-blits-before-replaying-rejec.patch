@@ -1,0 +1,76 @@
+From 91cef856e6d1944c394691b266f88598686eb6ba Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 19:25:33 +1000
+Subject: [PATCH 16/26] Compositor: Flush queued blits before replaying
+ rejected quad-plan runs
+
+---
+ Libraries/LibCompositing/Rust/src/host/replay.rs  | 10 ++++++++++
+ Services/Compositor/Rust/src/presenting/layers.rs |  6 ++++++
+ Services/Compositor/SkiaPainter.cpp               |  1 +
+ 3 files changed, 17 insertions(+)
+
+diff --git a/Libraries/LibCompositing/Rust/src/host/replay.rs b/Libraries/LibCompositing/Rust/src/host/replay.rs
+index 40cee0c259f..b47ecb6a284 100644
+--- a/Libraries/LibCompositing/Rust/src/host/replay.rs
++++ b/Libraries/LibCompositing/Rust/src/host/replay.rs
+@@ -211,6 +211,10 @@ pub struct FfiRasterPainter {
+     /// one-entry memo so repeated keys skip the cache lookup); a key that is not cached yet is rasterized through
+     /// the single-quad path under the same translation. Answers false if any item could not be drawn.
+     pub draw_cached_rounded_rect_batch: unsafe extern "C" fn(*mut c_void, *const CachedRoundedRectBatchItem, usize) -> bool,
++    /// Draws any cached blits queued by the plan helpers. Must be called before handing the same painter to replay:
++    /// replay's clip/text/rounded-fill callbacks draw in place and would otherwise let the queued plan blits land on
++    /// top of them later (when the batch is finally flushed).
++    pub flush_batched_blits: unsafe extern "C" fn(*mut c_void),
+ }
+ 
+ impl FfiRasterPainter {
+@@ -219,6 +223,12 @@ impl FfiRasterPainter {
+         // SAFETY: The C++ painter reads the items synchronously.
+         unsafe { (self.draw_cached_rounded_rect_batch)(self.context, items.as_ptr(), items.len()) }
+     }
++
++    /// Flushes cached blits queued in the painter, restoring paint order before a replay draws directly.
++    pub fn flush_batched_blits(&mut self) {
++        // SAFETY: The C++ painter is alive for the duration of the plan paint; flushing touches only its canvas.
++        unsafe { (self.flush_batched_blits)(self.context) }
++    }
+ }
+ 
+ /// What a C++ painter calls to have a raster painted, with the painter that it made for the raster.
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index 4eed26de3d8..b07ea0e6a6d 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -2403,6 +2403,10 @@ impl ContextPresenting {
+                                 scratch.rounded_batch.clear();
+                                 split[3] += batch_start.elapsed().as_nanos() as u64;
+                             }
++                            // The plan helpers only queue cached blits in the painter (a drawAtlas batch). Replay draws
++                            // text/fills directly, so flush the queued earlier quads before it: otherwise the batch is
++                            // flushed at painter destruction and paints over everything the rejected runs just drew.
++                            painter.flush_batched_blits();
+                             let replay_t0 = std::time::Instant::now();
+                             replay_display_list(
+                                 tree,
+@@ -2547,6 +2551,8 @@ impl ContextPresenting {
+                         // in run order, instead of leaving the image undrawn. A raster quad whose cache draw
+                         // returned false replays the same way instead of dropping the run (094: no other fallback).
+                         if !drawn && (quads[index].image.is_some() || quads[index].raster_payload.is_some()) && !run_replayed {
++                            // Same ordering rule as for rejected runs: pending plan blits must land before replay.
++                            painter.flush_batched_blits();
+                             replay_display_list(
+                                 tree,
+                                 storage,
+diff --git a/Services/Compositor/SkiaPainter.cpp b/Services/Compositor/SkiaPainter.cpp
+index 3c50d40ae6d..de53576ca7c 100644
+--- a/Services/Compositor/SkiaPainter.cpp
++++ b/Services/Compositor/SkiaPainter.cpp
+@@ -149,6 +149,7 @@ struct SkiaPainter::PainterCallbacks {
+             .draw_image_quad = [](void* context, u64 frame_id, bool has_src, Gfx::FloatRect src_rect, Gfx::FloatRect dst_rect, float opacity, int32_t scaling_mode, bool apply_force_dark) { return PainterCallbacks::painter(context).draw_image_quad(frame_id, has_src, src_rect, dst_rect, opacity, scaling_mode, apply_force_dark); },
+             .draw_cached_raster_run = [](void* context, u64 key, Gfx::IntSize size, u8 command_type, u8 const* record_bytes, size_t record_len, Gfx::IntPoint origin, Gfx::IntRect rect, float opacity) { return PainterCallbacks::painter(context).draw_cached_raster_run(key, size, command_type, record_bytes, record_len, origin, rect, opacity); },
+             .draw_cached_rounded_rect_batch = [](void* context, RustFFI::CachedRoundedRectBatchItem const* items, size_t count) { return PainterCallbacks::painter(context).draw_cached_rounded_rect_batch({ items, count }); },
++            .flush_batched_blits = [](void* context) { PainterCallbacks::painter(context).flush_batched_blits(); },
+         };
+     }
+ };

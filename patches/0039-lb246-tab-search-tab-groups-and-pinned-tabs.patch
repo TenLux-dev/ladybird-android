@@ -1,0 +1,1549 @@
+From 4c96e994fc5aade7f1843cebcda89aa634b282e4 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Mon, 21 Dec 2026 15:14:25 +1000
+Subject: [PATCH 39/46] lb246: tab search, tab groups and pinned tabs
+
+Tab search matches a substring of the title or URL, case-insensitive; private tabs never
+appear; lazy/restored tabs are searched without loading them. Tabs are shown as
+Pinned -> groups -> Others: create, rename and delete a group, move a tab between groups,
+pin tabs; everything persists across launches in SessionStore. Private tabs are never
+grouped and never written to the session.
+
+Adds: TabGroups.kt, TabSearch.kt, ic_pin.xml; updates LadybirdActivity, LucentDialogs,
+SessionStore and ru/en strings.
+---
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 344 ++++++++-
+ .../tech/tenlux/ladybird/LucentDialogs.kt     | 691 +++++++++++++++---
+ .../java/tech/tenlux/ladybird/SessionStore.kt |  29 +-
+ .../java/tech/tenlux/ladybird/TabGroups.kt    | 122 ++++
+ .../java/tech/tenlux/ladybird/TabSearch.kt    |  57 ++
+ UI/Android/src/main/res/drawable/ic_pin.xml   |  11 +
+ UI/Android/src/main/res/values-ru/strings.xml |  28 +
+ UI/Android/src/main/res/values/strings.xml    |  24 +
+ 8 files changed, 1175 insertions(+), 131 deletions(-)
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/TabGroups.kt
+ create mode 100644 UI/Android/src/main/java/tech/tenlux/ladybird/TabSearch.kt
+ create mode 100644 UI/Android/src/main/res/drawable/ic_pin.xml
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 262ff27795a..fad5843f73c 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -94,6 +94,10 @@ class LadybirdActivity : AppCompatActivity() {
+         var pendingFaviconPng: ByteArray? = null
+         /** Приватная вкладка: ничего не пишем в журнал, фавиконки и сессию. */
+         var isPrivate: Boolean = false
++        /** B9b: имя группы вкладки (null — без группы). Только для обычных; приватные не группируются. */
++        var group: String? = null
++        /** B9b: вкладка закреплена и показывается в секции «Закреплённые». Только для обычных. */
++        var isPinned: Boolean = false
+         /** 0.3.1: вкладка выгружена (или ещё не загружена): WebView освобождён, модель сохранена. */
+         var discarded: Boolean = false
+         /** 0.3.1: когда вкладка стала неактивной (0 — активна); LRU-порядок выгрузки. */
+@@ -789,6 +793,10 @@ class LadybirdActivity : AppCompatActivity() {
+                 url = if (tab.atStartPage) "" else tab.lastCommittedUrl,
+                 title = title,
+                 reader = reader,
++                // B9b: группа и закрепление — часть сессии; visibleTabs уже без приватных вкладок,
++                // так что приватные группы/закрепления сюда не попадут даже при ошибке в модели.
++                group = TabGroups.cleanName(tab.group),
++                pinned = tab.isPinned,
+             )
+         }
+         val activeVisible = visibleTabs.indexOf(tabs.getOrNull(activeIndex)).let { if (it < 0) 0 else it }
+@@ -817,6 +825,9 @@ class LadybirdActivity : AppCompatActivity() {
+         tab.webView = null
+         tab.lastCommittedUrl = entry.url
+         tab.pageTitle = entry.title
++        // B9b: группа и закрепление из сессии (в старых файлах их нет → null/false).
++        tab.group = entry.group
++        tab.isPinned = entry.pinned
+         tab.atStartPage = entry.url.isEmpty()
+         tab.isLoading = false
+         tab.pendingNavigationUrl = null
+@@ -860,11 +871,15 @@ class LadybirdActivity : AppCompatActivity() {
+                 tabs.add(tab)
+             }
+             activeIndex = active
+-            // Активная грузится первой; остальные — без WebView, пока пользователь не выберет.
+-            activateTab(tabs[active])
++            // B9b: приводим порядок к каноническому (закреплённые → группы → остальные). Для файлов,
++            // записанных нами, порядок уже такой; для старых/ручных — раскладка не разъедется с моделью.
++            // Активная вкладка отслеживается по ссылке: после перестановки индекс пересчитывается.
++            canonicalizeTabs(tabs[active])
++            val restoredActive = tabs.getOrNull(activeIndex) ?: tabs[active]
++            activateTab(restoredActive)
+             android.util.Log.i(
+                 "LadybirdSession",
+-                "восстановлено вкладок: ${tabs.size}, активная: $active, ленивых: ${tabs.count { it.discarded && it !== tabs[active] }}, reader: ${tabs.count { it.readerDoc != null }}",
++                "восстановлено вкладок: ${tabs.size}, активная: $activeIndex, ленивых: ${tabs.count { it.discarded && it !== restoredActive }}, reader: ${tabs.count { it.readerDoc != null }}, групп: ${tabs.mapNotNull { it.group }.distinct().size}, закреплено: ${tabs.count { it.isPinned }}",
+             )
+         } catch (error: Exception) {
+             android.util.Log.w("LadybirdSession", "восстановление не удалось: ${error.message}")
+@@ -2255,6 +2270,9 @@ class LadybirdActivity : AppCompatActivity() {
+             active.atStartPage = true
+             active.lastCommittedUrl = ""
+             active.pageTitle = ""
++            // B9b: «Закрыть все вкладки» оставляет одну чистую стартовую — без группы и закрепления.
++            active.group = null
++            active.isPinned = false
+             goToStartPageInCurrentTab()
+         }
+         updateTabsButton()
+@@ -2342,58 +2360,318 @@ class LadybirdActivity : AppCompatActivity() {
+             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+     }
+ 
++    /**
++     * B9b: цель строки в шторке вкладок. Одна и та же таблица используется для выбора строки
++     * и для долгого нажатия — индекс строки на экране не путается с индексом вкладки в tabs.
++     */
++    private sealed class TabSheetTarget {
++        data class Tab(val index: Int) : TabSheetTarget()
++        object NewTab : TabSheetTarget()
++        object NewGroup : TabSheetTarget()
++        object CloseAll : TabSheetTarget()
++    }
++
++    /** B9b: раскладка вкладок по секциям (закреплённые → группы → остальные); чистая логика в TabGroups. */
++    private fun tabRows(): List<TabGroups.Row> =
++        TabGroups.arrange(tabs.mapIndexed { index, tab -> TabGroups.Tab(index, tab.group, tab.isPinned, tab.isPrivate) })
++
++    /**
++     * B9b: физически приводит tabs к каноническому порядку показа (закреплённые → группы → остальные).
++     * После любой операции с закреплением/группами порядок строк в шторке совпадает с порядком tabs,
++     * поэтому «влево/вправо» и индексы активной вкладки остаются согласованными.
++     * [activeTab] — вкладка, которая должна остаться активной после перестановки (по умолчанию
++     * текущая активная, взятая по ссылке ДО перестановки); индекс пересчитывается по ссылке.
++     */
++    private fun canonicalizeTabs(activeTab: TabState? = tabs.getOrNull(activeIndex)) {
++        if (tabs.size <= 1)
++            return
++        val reordered = tabRows().map { tabs[it.index] }
++        if (reordered.indices.all { reordered[it] === tabs[it] })
++            return
++        tabs.clear()
++        tabs.addAll(reordered)
++        activeIndex = activeTab?.let { tabs.indexOf(it) }?.takeIf { it >= 0 } ?: 0
++    }
++
+     private fun showTabsDialog() {
+-        val dialogItems = tabs.mapIndexed { index, tab ->
+-            val title = tabTitle(tab)
+-            val url = tab.lastCommittedUrl
+-            LucentDialogs.Item(
++        // B9a: поиск по вкладкам. Ничего не загружаем и не поднимаем WebView: берём последние
++        // известные название и адрес из модели (у выгруженных/ленивых они сохранены вкладкой/сессией).
++        val entries = tabs.mapIndexed { index, tab ->
++            TabSearch.Entry(index, tabTitle(tab), tab.lastCommittedUrl, tab.isPrivate)
++        }
++        // B9b: пустой запрос — секции «Закреплённые» → группы → «Остальные вкладки»; поиск — плоский
++        // список обычных вкладок в исходном порядке, как в B9a (без заголовков секций).
++        var targets: List<TabSheetTarget> = emptyList()
++        var labels: List<String?> = emptyList()
++        fun rowFor(entry: TabSearch.Entry): LucentDialogs.Item {
++            val title = entry.title
++            val url = entry.url
++            return LucentDialogs.Item(
+                 title,
+                 subtitle = if (url.isEmpty() || title == url) null else url,
+-                bitmap = if (tab.isPrivate) null else faviconFor(url),
+-                iconRes = if (tab.isPrivate) R.drawable.ic_incognito else R.drawable.ic_globe,
+-                checked = index == activeIndex,
+-                accent = tab.isPrivate,
++                bitmap = if (entry.isPrivate) null else faviconFor(url),
++                iconRes = if (entry.isPrivate) R.drawable.ic_incognito else R.drawable.ic_globe,
++                checked = entry.index == activeIndex,
++                accent = entry.isPrivate,
+             )
+-        } + LucentDialogs.Item(getString(R.string.menu_new_tab), iconRes = R.drawable.ic_plus, accent = true) +
+-            LucentDialogs.Item(getString(R.string.tabs_close_all), iconRes = R.drawable.ic_close)
+-        LucentDialogs.sheet(
++        }
++        LucentDialogs.searchSheet(
+             this,
+             getString(R.string.tabs_title),
+-            dialogItems,
++            searchHint = getString(R.string.tabs_search_hint),
++            emptyTitle = getString(R.string.tabs_search_empty),
++            emptyBody = getString(R.string.tabs_search_empty_body),
++            clearDescription = getString(R.string.tabs_search_clear),
++            rowsFor = { query ->
++                // Пустой запрос — вся шторка как раньше (включая приватные вкладки); непустой —
++                // только обычные вкладки, совпавшие по названию или адресу (TabSearch, без учёта регистра).
++                val matched = TabSearch.filter(entries, query)
++                val filtering = TabSearch.normalize(query).isNotEmpty()
++                val rows = ArrayList<LucentDialogs.Item>()
++                val rowTargets = ArrayList<TabSheetTarget>()
++                val rowLabels = ArrayList<String?>()
++                if (filtering) {
++                    for (entry in matched) {
++                        rows += rowFor(entry)
++                        rowTargets += TabSheetTarget.Tab(entry.index)
++                        rowLabels += null
++                    }
++                } else {
++                    val placed = tabRows()
++                    // «Остальные вкладки» подписываем, как только список разбит на секции (есть
++                    // закреплённые или группы): иначе строки без шапки выглядели бы частью «Закреплённых».
++                    val sectioned = placed.any { it.kind != TabGroups.Kind.UNGROUPED }
++                    for (row in placed) {
++                        val entry = entries.getOrNull(row.index) ?: continue
++                        rows += rowFor(entry)
++                        rowTargets += TabSheetTarget.Tab(entry.index)
++                        rowLabels += when (row.kind) {
++                            TabGroups.Kind.PINNED -> getString(R.string.tabs_section_pinned)
++                            TabGroups.Kind.GROUP -> row.group
++                            TabGroups.Kind.UNGROUPED -> if (sectioned) getString(R.string.tabs_section_other) else null
++                        }
++                    }
++                    rows += LucentDialogs.Item(getString(R.string.menu_new_tab), iconRes = R.drawable.ic_plus, accent = true)
++                    rowTargets += TabSheetTarget.NewTab
++                    rowLabels += null
++                    rows += LucentDialogs.Item(getString(R.string.tabs_new_group), iconRes = R.drawable.ic_layers)
++                    rowTargets += TabSheetTarget.NewGroup
++                    rowLabels += null
++                    rows += LucentDialogs.Item(getString(R.string.tabs_close_all), iconRes = R.drawable.ic_close)
++                    rowTargets += TabSheetTarget.CloseAll
++                    rowLabels += null
++                }
++                targets = rowTargets
++                labels = rowLabels
++                rows
++            },
++            sectionFor = { index -> labels.getOrNull(index) },
+             onPick = { index ->
+-                when (index) {
+-                    tabs.size -> openNewTab()
+-                    tabs.size + 1 -> closeAllTabs()
+-                    else -> switchToTab(index)
++                when (val target = targets.getOrNull(index)) {
++                    is TabSheetTarget.Tab -> switchToTab(target.index)
++                    TabSheetTarget.NewTab -> openNewTab()
++                    TabSheetTarget.NewGroup -> promptNewGroupForActiveTab()
++                    TabSheetTarget.CloseAll -> closeAllTabs()
++                    null -> Unit
+                 }
+             },
+             onLongPick = { index ->
+-                if (index < tabs.size)
+-                    showTabActions(index)
++                (targets.getOrNull(index) as? TabSheetTarget.Tab)?.let { showTabActions(it.index) }
+             },
+         )
+     }
+ 
+-    // Долгое нажатие на вкладке: закрыть или переставить.
++    /**
++     * B9b: меню вкладки (долгое нажатие в шторке). Обычным вкладкам добавляются закрепление и
++     * группы; приватные — только перестановка и закрытие, как раньше («private stays private»).
++     * Пункты и действия лежат в параллельных списках — срабатывание не зависит от текста строки.
++     */
+     private fun showTabActions(index: Int) {
++        val tab = tabs.getOrNull(index) ?: return
+         val items = mutableListOf<LucentDialogs.Item>()
+-        if (index > 0)
+-            items += LucentDialogs.Item(getString(R.string.tabs_move_left), iconRes = R.drawable.ic_arrow_back)
+-        if (index < tabs.size - 1)
+-            items += LucentDialogs.Item(getString(R.string.tabs_move_right), iconRes = R.drawable.ic_arrow_forward)
++        val actions = mutableListOf<() -> Unit>()
++        fun add(item: LucentDialogs.Item, action: () -> Unit) {
++            items += item
++            actions += action
++        }
++        if (!tab.isPrivate) {
++            if (tab.isPinned) {
++                add(LucentDialogs.Item(getString(R.string.tabs_unpin), iconRes = R.drawable.ic_pin)) { setTabPinned(index, false) }
++            } else {
++                add(LucentDialogs.Item(getString(R.string.tabs_pin), iconRes = R.drawable.ic_pin)) { setTabPinned(index, true) }
++            }
++            val group = TabGroups.cleanName(tab.group)
++            if (group == null) {
++                add(LucentDialogs.Item(getString(R.string.tabs_move_to_group), iconRes = R.drawable.ic_layers)) { showGroupPicker(index) }
++            } else {
++                add(LucentDialogs.Item(getString(R.string.tabs_rename_group), subtitle = group, iconRes = R.drawable.ic_layers)) { promptRenameGroup(group) }
++                add(LucentDialogs.Item(getString(R.string.tabs_move_to_group), iconRes = R.drawable.ic_layers)) { showGroupPicker(index) }
++                add(LucentDialogs.Item(getString(R.string.tabs_remove_from_group), iconRes = R.drawable.ic_close)) { assignTabGroup(index, null) }
++                add(LucentDialogs.Item(getString(R.string.tabs_delete_group), subtitle = group, iconRes = R.drawable.ic_delete)) { confirmDeleteGroup(group) }
++            }
++        }
++        // «Влево/вправо» — только внутри своей секции: закреплённые, группы и остальные не смешиваются.
++        val rows = tabRows()
++        val position = rows.indexOfFirst { it.index == index }
++        val left = if (position > 0 && TabGroups.sameSection(rows[position - 1], rows[position])) rows[position - 1].index else null
++        val right = if (position >= 0 && position < rows.lastIndex && TabGroups.sameSection(rows[position + 1], rows[position])) rows[position + 1].index else null
++        if (left != null)
++            add(LucentDialogs.Item(getString(R.string.tabs_move_left), iconRes = R.drawable.ic_arrow_back)) { moveTab(index, left) }
++        if (right != null)
++            add(LucentDialogs.Item(getString(R.string.tabs_move_right), iconRes = R.drawable.ic_arrow_forward)) { moveTab(index, right) }
+         if (tabs.size > 1)
+-            items += LucentDialogs.Item(getString(R.string.tabs_close), iconRes = R.drawable.ic_close)
++            add(LucentDialogs.Item(getString(R.string.tabs_close), iconRes = R.drawable.ic_close)) { closeTab(index) }
+         if (items.isEmpty()) {
+             Toast.makeText(this, getString(R.string.tabs_cannot_close_last), Toast.LENGTH_SHORT).show()
+             return
+         }
+-        LucentDialogs.sheet(this, tabTitle(tabs[index]), items) { pick ->
+-            val item = items[pick]
+-            when (item.title) {
+-                getString(R.string.tabs_move_left) -> moveTab(index, index - 1)
+-                getString(R.string.tabs_move_right) -> moveTab(index, index + 1)
+-                else -> closeTab(index)
++        LucentDialogs.sheet(this, tabTitle(tab), items) { pick ->
++            actions.getOrNull(pick)?.invoke()
++        }
++    }
++
++    /** B9b: закрепить/открепить обычную вкладку. Закреплённая встаёт в конец блока «Закреплённые». */
++    private fun setTabPinned(index: Int, pinned: Boolean) {
++        val tab = tabs.getOrNull(index) ?: return
++        if (tab.isPrivate || tab.isPinned == pinned)
++            return
++        tab.isPinned = pinned
++        canonicalizeTabs()
++        updateTabVisibilityModel()
++        updateTabsButton()
++        saveSession()
++    }
++
++    /** B9b: назначить вкладке группу (null — убрать из группы). Имя чистится [TabGroups.cleanName]. */
++    private fun assignTabGroup(index: Int, name: String?) {
++        val tab = tabs.getOrNull(index) ?: return
++        if (tab.isPrivate)
++            return
++        val cleaned = TabGroups.cleanName(name)
++        if (tab.group == cleaned)
++            return
++        tab.group = cleaned
++        canonicalizeTabs()
++        updateTabsButton()
++        saveSession()
++    }
++
++    /** B9b: выбор существующей группы или создание новой для вкладки. */
++    private fun showGroupPicker(index: Int) {
++        val tab = tabs.getOrNull(index) ?: return
++        if (tab.isPrivate)
++            return
++        val groups = TabGroups.groupNames(tabs.mapIndexed { i, t -> TabGroups.Tab(i, t.group, t.isPinned, t.isPrivate) })
++        val current = TabGroups.cleanName(tab.group)
++        if (groups.isEmpty() && current == null) {
++            // Групп ещё нет — сразу спрашиваем имя новой, лишний шаг ни к чему.
++            promptNewGroup(index)
++            return
++        }
++        val items = mutableListOf<LucentDialogs.Item>()
++        val actions = mutableListOf<() -> Unit>()
++        for (group in groups) {
++            val count = tabs.count { !it.isPrivate && TabGroups.cleanName(it.group) == group }
++            items += LucentDialogs.Item(
++                group,
++                subtitle = getString(R.string.tabs_group_count, count),
++                iconRes = R.drawable.ic_layers,
++                checked = group == current,
++                accent = group == current,
++            )
++            actions += { assignTabGroup(index, group) }
++        }
++        items += LucentDialogs.Item(getString(R.string.tabs_new_group), iconRes = R.drawable.ic_plus, accent = true)
++        actions += { promptNewGroup(index) }
++        if (current != null) {
++            items += LucentDialogs.Item(getString(R.string.tabs_remove_from_group), iconRes = R.drawable.ic_close)
++            actions += { assignTabGroup(index, null) }
++        }
++        LucentDialogs.sheet(this, getString(R.string.tabs_move_to_group), items) { pick ->
++            actions.getOrNull(pick)?.invoke()
++        }
++    }
++
++    /**
++     * B9b: спросить имя новой группы и поместить в неё вкладку [index].
++     * Если такое имя уже есть — вкладка просто переезжает в существующую группу (слияние).
++     */
++    private fun promptNewGroup(index: Int) {
++        LucentDialogs.inputSheet(
++            this,
++            getString(R.string.tabs_new_group_title),
++            getString(R.string.tabs_group_name_hint),
++            "",
++            getString(R.string.tabs_group_save),
++        ) { result ->
++            if (result == null)
++                return@inputSheet
++            val name = TabGroups.cleanName(result)
++            if (name == null) {
++                Toast.makeText(this, getString(R.string.tabs_group_name_empty), Toast.LENGTH_SHORT).show()
++                return@inputSheet
++            }
++            assignTabGroup(index, name)
++        }
++    }
++
++    /** B9b: пункт «Новая группа…» внизу шторки — создаёт группу для активной вкладки. */
++    private fun promptNewGroupForActiveTab() {
++        val tab = tabs.getOrNull(activeIndex) ?: return
++        if (tab.isPrivate) {
++            // Приватная вкладка остаётся приватной: в группы не попадает.
++            Toast.makeText(this, getString(R.string.tabs_group_private), Toast.LENGTH_SHORT).show()
++            return
++        }
++        promptNewGroup(activeIndex)
++    }
++
++    /**
++     * B9b: переименовать группу [oldName] во всех её вкладках. Совпадение с именем другой
++     * группы — это слияние: вкладки обеих оказываются в одной секции.
++     */
++    private fun promptRenameGroup(oldName: String) {
++        LucentDialogs.inputSheet(
++            this,
++            getString(R.string.tabs_rename_group_title),
++            getString(R.string.tabs_group_name_hint),
++            oldName,
++            getString(R.string.tabs_group_save),
++        ) { result ->
++            if (result == null)
++                return@inputSheet
++            val name = TabGroups.cleanName(result)
++            if (name == null) {
++                Toast.makeText(this, getString(R.string.tabs_group_name_empty), Toast.LENGTH_SHORT).show()
++                return@inputSheet
++            }
++            if (name == oldName)
++                return@inputSheet
++            for (tab in tabs) {
++                if (!tab.isPrivate && TabGroups.cleanName(tab.group) == oldName)
++                    tab.group = name
++            }
++            canonicalizeTabs()
++            updateTabsButton()
++            saveSession()
++        }
++    }
++
++    /** B9b: удалить группу — вкладки остаются открытыми и возвращаются в «Остальные вкладки». */
++    private fun confirmDeleteGroup(name: String) {
++        LucentDialogs.confirm(
++            this,
++            getString(R.string.tabs_delete_group_title, name),
++            getString(R.string.tabs_delete_group_body),
++            getString(R.string.tabs_delete_group_confirm),
++        ) {
++            for (tab in tabs) {
++                if (!tab.isPrivate && TabGroups.cleanName(tab.group) == name)
++                    tab.group = null
+             }
++            canonicalizeTabs()
++            updateTabsButton()
++            saveSession()
+         }
+     }
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+index aa4294aefed..9a954b56b49 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LucentDialogs.kt
+@@ -194,6 +194,126 @@ object LucentDialogs {
+         return ProgressHandle(dialog, message, bar, activity)
+     }
+ 
++    /**
++     * B9a: одна строка шторки (иконка/фавиконка → название + подпись → индикатор). Вынесено из [sheet],
++     * чтобы ту же строку использовала поисковая шторка [searchSheet].
++     */
++    private fun buildRow(
++        activity: Activity,
++        item: Item,
++        onClick: () -> Unit,
++        onLongClick: (() -> Boolean)? = null,
++    ): View {
++        val row = LinearLayout(activity).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 12))
++            background = activity.getDrawable(R.drawable.sheet_row_bg)
++            isClickable = true
++            alpha = if (item.enabled) 1f else 0.4f
++        }
++
++        // Слева: свотч цвета, фавиконка, векторная иконка или статус фоновой работы.
++        // Букв-заглушек больше нет — если иконки нет, строка просто идёт без неё.
++        val leading: View? = item.swatch?.let { color ->
++            View(activity).apply {
++                background = GradientDrawable().apply {
++                    shape = GradientDrawable.OVAL
++                    setColor(color)
++                    setStroke(dp(activity, 1), activity.palette.line)
++                }
++            }
++        } ?: item.bitmap?.let { bitmap ->
++            ImageView(activity).apply {
++                setImageBitmap(bitmap)
++                scaleType = ImageView.ScaleType.FIT_CENTER
++            }
++        } ?: item.iconRes?.let { icon ->
++            ImageView(activity).apply {
++                setImageResource(icon)
++                scaleType = ImageView.ScaleType.FIT_CENTER
++                setColorFilter(if (item.accent) activity.palette.accent else activity.palette.text)
++            }
++        } ?: item.checkState?.let { state -> statusIcon(activity, state) }
++        if (leading != null) {
++            leading.layoutParams = LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24))
++            row.addView(leading)
++        }
++
++        val texts = LinearLayout(activity).apply {
++            orientation = LinearLayout.VERTICAL
++            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
++                marginStart = if (leading != null) dp(activity, 12) else 0
++            }
++        }
++        texts.addView(TextView(activity).apply {
++            text = item.title
++            setTextColor(if (item.accent) activity.palette.accent else activity.palette.text)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++        })
++        item.subtitle?.let { subtitle ->
++            texts.addView(TextView(activity).apply {
++                text = subtitle
++                setTextColor(activity.palette.dim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++                maxLines = 1
++                ellipsize = android.text.TextUtils.TruncateAt.END
++            })
++        }
++        row.addView(texts)
++
++        // Статус фоновой работы: иконка справа, когда слева уже стоит тематическая иконка.
++        if (item.iconRes != null && item.checkState != null) {
++            val status = statusIcon(activity, item.checkState)
++            status.layoutParams = LinearLayout.LayoutParams(dp(activity, 20), dp(activity, 20)).apply {
++                marginStart = dp(activity, 8)
++            }
++            row.addView(status)
++        }
++
++        // Выбранный пункт отмечаем галочкой, а не точкой-заглушкой.
++        if (item.checked) {
++            val check = ImageView(activity).apply {
++                setImageResource(R.drawable.ic_check)
++                setColorFilter(activity.palette.accent)
++                scaleType = ImageView.ScaleType.FIT_CENTER
++            }
++            check.layoutParams = LinearLayout.LayoutParams(dp(activity, 20), dp(activity, 20)).apply {
++                marginStart = dp(activity, 8)
++            }
++            row.addView(check)
++        }
++
++        row.setOnClickListener {
++            if (item.enabled)
++                onClick()
++        }
++        val longClick = onLongClick
++        if (longClick != null) {
++            row.setOnLongClickListener {
++                if (!item.enabled) false else longClick()
++            }
++        }
++        return row
++    }
++
++    /**
++     * B9b: заголовок секции в поисковой шторке вкладок (закреплённые / имя группы / остальные).
++     * Тот же стиль, что у заголовка шторки, но с отступом сверху — отделяет одну секцию от другой.
++     */
++    private fun sectionHeader(activity: Activity, label: String): TextView =
++        TextView(activity).apply {
++            text = label
++            setTextColor(activity.palette.dim)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
++            letterSpacing = 0.08f
++            isAllCaps = true
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 2))
++            maxLines = 1
++            ellipsize = android.text.TextUtils.TruncateAt.END
++        }
++
+     /**
+      * PW-145: [bodyMonospace] = true — тело шторки моноширинным шрифтом и выделяемым текстом
+      * (показ сгенерированного пароля, чтобы символы не путались в пропорциональном шрифте).
+@@ -254,142 +374,525 @@ object LucentDialogs {
+         }
+ 
+         items.forEachIndexed { index, item ->
+-            val row = LinearLayout(activity).apply {
+-                orientation = LinearLayout.HORIZONTAL
+-                gravity = Gravity.CENTER_VERTICAL
+-                setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 12))
+-                background = activity.getDrawable(R.drawable.sheet_row_bg)
+-                isClickable = true
+-                alpha = if (item.enabled) 1f else 0.4f
+-            }
+-
+-            // Слева: свотч цвета, фавиконка, векторная иконка или статус фоновой работы.
+-            // Букв-заглушек больше нет — если иконки нет, строка просто идёт без неё.
+-            val leading: View? = item.swatch?.let { color ->
+-                View(activity).apply {
+-                    background = GradientDrawable().apply {
+-                        shape = GradientDrawable.OVAL
+-                        setColor(color)
+-                        setStroke(dp(activity, 1), activity.palette.line)
++            val row = buildRow(
++                activity,
++                item,
++                onClick = {
++                    picked = true
++                    dialog.dismiss()
++                    onPick(index)
++                },
++                onLongClick = onLongPick?.let { longPick ->
++                    {
++                        dialog.dismiss()
++                        longPick.invoke(index)
++                        true
+                     }
+-                }
+-            } ?: item.bitmap?.let { bitmap ->
+-                ImageView(activity).apply {
+-                    setImageBitmap(bitmap)
+-                    scaleType = ImageView.ScaleType.FIT_CENTER
+-                }
+-            } ?: item.iconRes?.let { icon ->
+-                ImageView(activity).apply {
+-                    setImageResource(icon)
+-                    scaleType = ImageView.ScaleType.FIT_CENTER
+-                    setColorFilter(if (item.accent) activity.palette.accent else activity.palette.text)
+-                }
+-            } ?: item.checkState?.let { state -> statusIcon(activity, state) }
+-            if (leading != null) {
+-                leading.layoutParams = LinearLayout.LayoutParams(dp(activity, 24), dp(activity, 24))
+-                row.addView(leading)
++                },
++            )
++            root.addView(row, LinearLayout.LayoutParams(
++                ViewGroup.LayoutParams.MATCH_PARENT,
++                ViewGroup.LayoutParams.WRAP_CONTENT
++            ))
++        }
++
++        // Длинные списки (история, закладки) и крупный системный шрифт легко делают шторку выше
++        // экрана — тогда последние пункты недостижимы. Кладём содержимое в прокрутку и ограничиваем
++        // высоту окна: короткие шторки остаются по содержимому, длинные прокручиваются.
++        val scroll = ScrollView(activity).apply {
++            isFillViewport = true
++            addView(root)
++        }
++        dialog.setContentView(scroll)
++        dialog.window?.let { window ->
++            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
++            val metrics = activity.resources.displayMetrics
++            val widthLimit = metrics.widthPixels - dp(activity, 20)
++            val heightLimit = (metrics.heightPixels * 0.85f).toInt()
++            root.measure(
++                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
++                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST)
++            )
++            val desiredHeight = root.measuredHeight + dp(activity, 16)
++            // Если по каким-то причинам измерить не удалось, отдаём высоту окну как есть.
++            val layoutHeight = if (desiredHeight <= dp(activity, 32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit)
++            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, layoutHeight)
++            window.setGravity(Gravity.BOTTOM)
++            window.setDimAmount(0.6f)
++            window.decorView.setPadding(dp(activity, 10), 0, dp(activity, 10), dp(activity, 10))
++        }
++        dialog.setOnDismissListener {
++            if (currentDialog === dialog)
++                currentDialog = null
++            // Закрыли тапом мимо окна: страница ждёт ответа, поэтому сообщаем об отмене.
++            if (!picked)
++                onDismiss?.invoke()
++        }
++        currentDialog = dialog
++        dialog.show()
++    }
++
++    /**
++     * B9a: шторка с живым поиском (вкладки). Сверху — поле ввода с кнопкой очистки, ниже — строки.
++     * [rowsFor] вызывается на каждое изменение запроса и возвращает строки для показа; пустой запрос —
++     * полный список. Если строк нет — показывается заглушка [emptyTitle] / [emptyBody].
++     *
++     * [onPick] и [onLongPick] получают индекс в списке, который [rowsFor] вернул последним, то есть
++     * индекс строки на экране (при поиске он не совпадает с индексом вкладки в tabs — вызывающий
++     * код сам переводит его в исходную вкладку).
++     *
++     * B9b: [sectionFor] (необязательный) возвращает заголовок секции для строки с тем же индексом
++     * или null — без заголовка. Заголовок рисуется перед первой строкой секции и при смене
++     * заголовка; индексы [onPick]/[onLongPick] по-прежнему считаются только по строкам [rowsFor].
++     */
++    fun searchSheet(
++        activity: Activity,
++        title: String?,
++        searchHint: String,
++        emptyTitle: String,
++        emptyBody: String?,
++        clearDescription: String,
++        rowsFor: (String) -> List<Item>,
++        onPick: (Int) -> Unit,
++        onLongPick: ((Int) -> Unit)? = null,
++        sectionFor: ((Int) -> String?)? = null,
++    ) {
++        // Activity уже уходит — показывать окно нельзя (BadTokenException).
++        if (activity.isFinishing || activity.isDestroyed)
++            return
++        dismissCurrent()
++        val dialog = Dialog(activity, ThemeHelper.sheetThemeRes(activity))
++        val root = LinearLayout(activity).apply {
++            orientation = LinearLayout.VERTICAL
++            background = GradientDrawable().apply {
++                cornerRadius = dp(activity, 20).toFloat()
++                setColor(activity.palette.sheet)
++                setStroke(dp(activity, 1), activity.palette.line)
+             }
++            setPadding(dp(activity, 6), dp(activity, 8), dp(activity, 6), dp(activity, 8))
++        }
+ 
+-            val texts = LinearLayout(activity).apply {
+-                orientation = LinearLayout.VERTICAL
+-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+-                    marginStart = if (leading != null) dp(activity, 12) else 0
+-                }
++        if (title != null) {
++            root.addView(TextView(activity).apply {
++                text = title
++                setTextColor(activity.palette.dim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++                letterSpacing = 0.06f
++                isAllCaps = true
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++                setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 6))
++            })
++        }
++
++        // Поле поиска в стиле полей PasswordsActivity/SitePermissionsActivity; фон — palette.field,
++        // чтобы поле читалось на фоне шторки (palette.sheet).
++        val searchInput = EditText(activity).apply {
++            hint = searchHint
++            setHintTextColor(activity.palette.dim)
++            setTextColor(activity.palette.text)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++            isSingleLine = true
++            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
++            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
++            background = GradientDrawable().apply {
++                cornerRadius = dp(activity, 14).toFloat()
++                setColor(activity.palette.field)
++                setStroke(dp(activity, 1), activity.palette.line)
+             }
+-            texts.addView(TextView(activity).apply {
+-                text = item.title
+-                setTextColor(if (item.accent) activity.palette.accent else activity.palette.text)
++            setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 12))
++            setCompoundDrawablesWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
++            compoundDrawablePadding = dp(activity, 8)
++            setCompoundDrawableTintList(android.content.res.ColorStateList.valueOf(activity.palette.dim))
++            contentDescription = searchHint
++        }
++        val clearButton = ImageView(activity).apply {
++            setImageResource(R.drawable.ic_close)
++            setColorFilter(activity.palette.dim)
++            scaleType = ImageView.ScaleType.FIT_CENTER
++            background = activity.getDrawable(R.drawable.sheet_row_bg)
++            setPadding(dp(activity, 10), dp(activity, 10), dp(activity, 10), dp(activity, 10))
++            contentDescription = clearDescription
++            visibility = View.GONE
++            isClickable = true
++            setOnClickListener {
++                searchInput.setText("")
++                searchInput.requestFocus()
++                searchInput.setSelection(0)
++            }
++        }
++        val searchRow = LinearLayout(activity).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 4))
++        }
++        searchRow.addView(searchInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++        searchRow.addView(
++            clearButton,
++            LinearLayout.LayoutParams(dp(activity, 40), dp(activity, 40)).apply { marginStart = dp(activity, 6) },
++        )
++        root.addView(searchRow, LinearLayout.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT,
++        ))
++
++        // Список строк перестраивается на каждый ввод; заглушка «ничего не найдено» — отдельным блоком.
++        val listContainer = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
++        root.addView(listContainer, LinearLayout.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT,
++        ))
++        val emptyView = LinearLayout(activity).apply {
++            orientation = LinearLayout.VERTICAL
++            gravity = Gravity.CENTER_HORIZONTAL
++            setPadding(dp(activity, 20), dp(activity, 24), dp(activity, 20), dp(activity, 26))
++            visibility = View.GONE
++            addView(ImageView(activity).apply {
++                setImageResource(R.drawable.ic_search)
++                setColorFilter(activity.palette.dim)
++                alpha = 0.7f
++                layoutParams = LinearLayout.LayoutParams(dp(activity, 36), dp(activity, 36))
++            })
++            addView(TextView(activity).apply {
++                text = emptyTitle
++                setTextColor(activity.palette.text)
+                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++                gravity = Gravity.CENTER
++                setPadding(0, dp(activity, 10), 0, 0)
+             })
+-            item.subtitle?.let { subtitle ->
+-                texts.addView(TextView(activity).apply {
+-                    text = subtitle
++            if (!emptyBody.isNullOrEmpty()) {
++                addView(TextView(activity).apply {
++                    text = emptyBody
+                     setTextColor(activity.palette.dim)
+-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+-                    maxLines = 1
+-                    ellipsize = android.text.TextUtils.TruncateAt.END
++                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++                    gravity = Gravity.CENTER
++                    setPadding(0, dp(activity, 6), 0, 0)
+                 })
+             }
+-            row.addView(texts)
++        }
++        root.addView(emptyView, LinearLayout.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT,
++        ))
+ 
+-            // Статус фоновой работы: иконка справа, когда слева уже стоит тематическая иконка.
+-            if (item.iconRes != null && item.checkState != null) {
+-                val status = statusIcon(activity, item.checkState)
+-                status.layoutParams = LinearLayout.LayoutParams(dp(activity, 20), dp(activity, 20)).apply {
+-                    marginStart = dp(activity, 8)
+-                }
+-                row.addView(status)
++        // Та же прокрутка и тот же расчёт высоты, что у sheet(): длинный список не вылезает за экран.
++        val scroll = ScrollView(activity).apply {
++            isFillViewport = true
++            addView(root)
++        }
++        dialog.setContentView(scroll)
++
++        val metrics = activity.resources.displayMetrics
++        val widthLimit = metrics.widthPixels - dp(activity, 20)
++        val heightLimit = (metrics.heightPixels * 0.85f).toInt()
++        // С открытой клавиатурой шторка поднимается к верху. Высота клавиатуры у Gboard ~35–45%
++        // экрана; под содержимое оставляем не больше 48% экрана — список прокручивается и не уходит
++        // под клавиатуру. Окно с gravity TOP начинается от y=0 и получает сверху inset статус-бара:
++        // его прибавляем к высоте окна, иначе содержимое обрезается на высоту статус-бара (проверено
++        // на Moto: inset 115 px, без добавки строка с адресом обрезалась снизу).
++        val focusedContentLimit = (metrics.heightPixels * 0.48f).toInt()
++        val statusBarInset = activity.window.decorView.rootWindowInsets
++            ?.getInsets(android.view.WindowInsets.Type.statusBars())?.top ?: 0
++
++        // Высота окна следует за содержимым: при поиске строк становится меньше — шторка схлопывается,
++        // а не остаётся высоким пустым прямоугольником; с клавиатурой — не выше focusedContentLimit.
++        fun updateWindowHeight() {
++            if (!dialog.isShowing)
++                return
++            val window = dialog.window ?: return
++            val focused = searchInput.hasFocus()
++            root.measure(
++                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
++                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
++            )
++            val contentHeight = root.measuredHeight + dp(activity, 16)
++            // Если по каким-то причинам измерить не удалось, отдаём высоту окну как есть.
++            val height = if (root.measuredHeight <= dp(activity, 32)) {
++                ViewGroup.LayoutParams.WRAP_CONTENT
++            } else if (focused) {
++                minOf(contentHeight, focusedContentLimit) + statusBarInset
++            } else {
++                minOf(contentHeight, heightLimit)
+             }
++            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, height)
++        }
+ 
+-            // Выбранный пункт отмечаем галочкой, а не точкой-заглушкой.
+-            if (item.checked) {
+-                val check = ImageView(activity).apply {
+-                    setImageResource(R.drawable.ic_check)
+-                    setColorFilter(activity.palette.accent)
+-                    scaleType = ImageView.ScaleType.FIT_CENTER
++        fun refresh() {
++            val query = searchInput.text?.toString().orEmpty()
++            val rows = rowsFor(query)
++            listContainer.removeAllViews()
++            // B9b: заголовок секции перед первой строкой секции (и при смене заголовка).
++            // null — строка без заголовка; после null следующий заголовок рисуется заново.
++            var lastSection: String? = null
++            rows.forEachIndexed { index, item ->
++                val section = sectionFor?.invoke(index)
++                if (section != lastSection) {
++                    lastSection = section
++                    if (section != null)
++                        listContainer.addView(sectionHeader(activity, section), LinearLayout.LayoutParams(
++                            ViewGroup.LayoutParams.MATCH_PARENT,
++                            ViewGroup.LayoutParams.WRAP_CONTENT,
++                        ))
+                 }
+-                check.layoutParams = LinearLayout.LayoutParams(dp(activity, 20), dp(activity, 20)).apply {
+-                    marginStart = dp(activity, 8)
+-                }
+-                row.addView(check)
++                val row = buildRow(
++                    activity,
++                    item,
++                    onClick = {
++                        dialog.dismiss()
++                        onPick(index)
++                    },
++                    onLongClick = onLongPick?.let { longPick ->
++                        {
++                            dialog.dismiss()
++                            longPick.invoke(index)
++                            true
++                        }
++                    },
++                )
++                listContainer.addView(row, LinearLayout.LayoutParams(
++                    ViewGroup.LayoutParams.MATCH_PARENT,
++                    ViewGroup.LayoutParams.WRAP_CONTENT,
++                ))
+             }
++            val empty = rows.isEmpty()
++            listContainer.visibility = if (empty) View.GONE else View.VISIBLE
++            emptyView.visibility = if (empty) View.VISIBLE else View.GONE
++            clearButton.visibility = if (query.isEmpty()) View.GONE else View.VISIBLE
++            updateWindowHeight()
++        }
+ 
+-            row.setOnClickListener {
+-                if (!item.enabled)
+-                    return@setOnClickListener
+-                picked = true
+-                dialog.dismiss()
+-                onPick(index)
++        searchInput.addTextChangedListener(object : TextWatcher {
++            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
++            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
++            override fun afterTextChanged(s: Editable?) {
++                refresh()
++                scroll.scrollTo(0, 0)
+             }
+-            if (onLongPick != null) {
+-                row.setOnLongClickListener {
+-                    if (!item.enabled)
+-                        return@setOnLongClickListener false
+-                    dialog.dismiss()
+-                    onLongPick.invoke(index)
+-                    true
+-                }
++        })
++
++        // Клавиатура не должна прятать шторку: при фокусе в поле поиска поднимаем окно к верху
++        // (тот же приём, что в colorPicker / PasswordsActivity), без фокуса возвращаем к низу.
++        searchInput.setOnFocusChangeListener { _, hasFocus ->
++            if (!dialog.isShowing)
++                return@setOnFocusChangeListener
++            val window = dialog.window ?: return@setOnFocusChangeListener
++            window.setGravity(if (hasFocus) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.BOTTOM)
++            updateWindowHeight()
++        }
++        searchInput.setOnEditorActionListener { _, actionId, _ ->
++            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
++                val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
++                imm?.hideSoftInputFromWindow(searchInput.windowToken, 0)
++                searchInput.clearFocus()
++                true
++            } else {
++                false
+             }
+-            root.addView(row, LinearLayout.LayoutParams(
+-                ViewGroup.LayoutParams.MATCH_PARENT,
+-                ViewGroup.LayoutParams.WRAP_CONTENT
+-            ))
+         }
+ 
+-        // Длинные списки (история, закладки) и крупный системный шрифт легко делают шторку выше
+-        // экрана — тогда последние пункты недостижимы. Кладём содержимое в прокрутку и ограничиваем
+-        // высоту окна: короткие шторки остаются по содержимому, длинные прокручиваются.
++        refresh()
++        dialog.window?.let { window ->
++            window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
++            root.measure(
++                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
++                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
++            )
++            val desiredHeight = root.measuredHeight + dp(activity, 16)
++            // Если по каким-то причинам измерить не удалось, отдаём высоту окну как есть.
++            val layoutHeight = if (desiredHeight <= dp(activity, 32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit)
++            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, layoutHeight)
++            window.setGravity(Gravity.BOTTOM)
++            window.setDimAmount(0.6f)
++            window.setSoftInputMode(
++                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
++                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
++            )
++            window.decorView.setPadding(dp(activity, 10), 0, dp(activity, 10), dp(activity, 10))
++        }
++        dialog.setOnDismissListener {
++            if (currentDialog === dialog)
++                currentDialog = null
++        }
++        currentDialog = dialog
++        dialog.show()
++    }
++
++    /**
++     * B9b: шторка ввода одной строки (название группы вкладок). В отличие от [prompt] (AlertDialog
++     * для JS prompt, у которого поле сливалось с тёмным фоном) поле здесь в стиле Lucent — pill
++     * palette.field с видимыми текстом и подсказкой, как у поиска вкладок. Пока поле в фокусе,
++     * шторка поднимается к верху и получает inset статус-бара, чтобы клавиатура не прятала ввод.
++     *
++     * [onResult] вызывается один раз: введённый текст по «Сохранить»/IME Done или null при отмене
++     * и закрытии шторки. Чистит и проверяет строку вызывающий код (TabGroups.cleanName).
++     */
++    fun inputSheet(
++        activity: Activity,
++        title: String,
++        hint: String,
++        defaultText: String,
++        positive: String,
++        onResult: (String?) -> Unit,
++    ) {
++        if (activity.isFinishing || activity.isDestroyed)
++            return
++        dismissCurrent()
++        val dialog = Dialog(activity, ThemeHelper.sheetThemeRes(activity))
++        val root = LinearLayout(activity).apply {
++            orientation = LinearLayout.VERTICAL
++            background = GradientDrawable().apply {
++                cornerRadius = dp(activity, 20).toFloat()
++                setColor(activity.palette.sheet)
++                setStroke(dp(activity, 1), activity.palette.line)
++            }
++            setPadding(dp(activity, 6), dp(activity, 8), dp(activity, 6), dp(activity, 8))
++        }
++        root.addView(TextView(activity).apply {
++            text = title
++            setTextColor(activity.palette.dim)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
++            letterSpacing = 0.06f
++            isAllCaps = true
++            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 6))
++        })
++        val input = EditText(activity).apply {
++            setHint(hint)
++            setHintTextColor(activity.palette.dim)
++            setTextColor(activity.palette.text)
++            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++            isSingleLine = true
++            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
++            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
++            setText(defaultText)
++            setSelection(defaultText.length)
++            background = GradientDrawable().apply {
++                cornerRadius = dp(activity, 14).toFloat()
++                setColor(activity.palette.field)
++                setStroke(dp(activity, 1), activity.palette.line)
++            }
++            setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 12))
++            contentDescription = hint
++        }
++        val inputRow = LinearLayout(activity).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(activity, 10), dp(activity, 4), dp(activity, 10), dp(activity, 6))
++        }
++        inputRow.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
++        root.addView(inputRow, LinearLayout.LayoutParams(
++            ViewGroup.LayoutParams.MATCH_PARENT,
++            ViewGroup.LayoutParams.WRAP_CONTENT,
++        ))
++
++        var answered = false
++        fun finish(value: String?) {
++            if (answered)
++                return
++            answered = true
++            try {
++                dialog.dismiss()
++            } catch (_: Exception) {
++            }
++            onResult(value)
++        }
++
++        root.addView(
++            buildRow(
++                activity,
++                Item(title = positive, iconRes = R.drawable.ic_check, accent = true),
++                onClick = { finish(input.text?.toString().orEmpty()) },
++            ),
++            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
++        )
++        root.addView(
++            buildRow(
++                activity,
++                Item(title = activity.getString(R.string.action_cancel), iconRes = R.drawable.ic_close),
++                onClick = { finish(null) },
++            ),
++            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
++        )
++
+         val scroll = ScrollView(activity).apply {
+             isFillViewport = true
+             addView(root)
+         }
+         dialog.setContentView(scroll)
++
++        val metrics = activity.resources.displayMetrics
++        val widthLimit = metrics.widthPixels - dp(activity, 20)
++        val heightLimit = (metrics.heightPixels * 0.85f).toInt()
++        val statusBarInset = activity.window.decorView.rootWindowInsets
++            ?.getInsets(android.view.WindowInsets.Type.statusBars())?.top ?: 0
++
++        fun updateWindowHeight() {
++            if (!dialog.isShowing)
++                return
++            val window = dialog.window ?: return
++            val focused = input.hasFocus()
++            root.measure(
++                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
++                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
++            )
++            val contentHeight = root.measuredHeight + dp(activity, 16)
++            val height = if (root.measuredHeight <= dp(activity, 32)) {
++                ViewGroup.LayoutParams.WRAP_CONTENT
++            } else if (focused) {
++                minOf(contentHeight, heightLimit) + statusBarInset
++            } else {
++                minOf(contentHeight, heightLimit)
++            }
++            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, height)
++        }
++
++        input.setOnFocusChangeListener { _, hasFocus ->
++            if (!dialog.isShowing)
++                return@setOnFocusChangeListener
++            val window = dialog.window ?: return@setOnFocusChangeListener
++            window.setGravity(if (hasFocus) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.BOTTOM)
++            updateWindowHeight()
++        }
++        input.setOnEditorActionListener { _, actionId, _ ->
++            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
++                finish(input.text?.toString().orEmpty())
++                true
++            } else {
++                false
++            }
++        }
++
+         dialog.window?.let { window ->
+             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+-            val metrics = activity.resources.displayMetrics
+-            val widthLimit = metrics.widthPixels - dp(activity, 20)
+-            val heightLimit = (metrics.heightPixels * 0.85f).toInt()
+             root.measure(
+                 View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
+-                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST)
++                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
+             )
+             val desiredHeight = root.measuredHeight + dp(activity, 16)
+-            // Если по каким-то причинам измерить не удалось, отдаём высоту окну как есть.
+             val layoutHeight = if (desiredHeight <= dp(activity, 32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit)
+             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, layoutHeight)
+             window.setGravity(Gravity.BOTTOM)
+             window.setDimAmount(0.6f)
++            window.setSoftInputMode(
++                android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or
++                    android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
++            )
+             window.decorView.setPadding(dp(activity, 10), 0, dp(activity, 10), dp(activity, 10))
+         }
+         dialog.setOnDismissListener {
+             if (currentDialog === dialog)
+                 currentDialog = null
+-            // Закрыли тапом мимо окна: страница ждёт ответа, поэтому сообщаем об отмене.
+-            if (!picked)
+-                onDismiss?.invoke()
++            // Закрыли кнопкой «назад» или программно — ответ всё равно должен прийти (null, если ещё не ответили).
++            finish(null)
+         }
+         currentDialog = dialog
+         dialog.show()
++        // Фокус и клавиатура после show: до показа у окна ещё нет token для showSoftInput.
++        dialog.window?.decorView?.post {
++            input.requestFocus()
++            input.setSelection(input.text?.length ?: 0)
++            val imm = activity.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
++            imm?.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
++        }
+     }
+ 
+     /**
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt
+index f3b7448cf61..451ba28fb99 100644
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SessionStore.kt
+@@ -28,6 +28,10 @@ import java.util.concurrent.TimeUnit
+  * Формат — versioned JSON в filesDir/session.json:
+  *   { "version": 1, "active": 0, "tabs": [ { "url": "https://…", "title": "…" }, … ] }
+  * Порядок вкладок — порядок элементов массива; пустой url — вкладка на стартовой странице.
++ * B9b: у обычной вкладки могут быть необязательные поля "group" (имя группы, строка) и
++ * "pinned" (true). Старые файлы без них читаются как раньше (без группы, не закреплена),
++ * старые версии приложения лишние ключи игнорируют — version остаётся 1. Приватные вкладки
++ * сюда не попадают (фильтрует LadybirdActivity), поэтому групп/закреплений у них нет.
+  *
+  * Запись идёт через одну IO-очередь (single-thread executor): дебаунс склеивает частые
+  * вызовы save() (title/loadStart), а flush(sync = true) в onPause/restart гарантирует, что
+@@ -51,7 +55,15 @@ class SessionStore(context: Context) {
+         val dir: String = "",
+         val url: String = "",
+     )
+-    data class TabEntry(val url: String, val title: String, val reader: ReaderEntry? = null)
++    data class TabEntry(
++        val url: String,
++        val title: String,
++        val reader: ReaderEntry? = null,
++        /** B9b: имя группы вкладки; null — без группы. */
++        val group: String? = null,
++        /** B9b: вкладка закреплена (секция «Закреплённые»). */
++        val pinned: Boolean = false,
++    )
+     data class Snapshot(val tabs: List<TabEntry>, val active: Int)
+ 
+     private val appContext = context.applicationContext
+@@ -116,7 +128,10 @@ class SessionStore(context: Context) {
+             // Кривая запись (не строка/недопустимая схема) пропускается, остальные вкладки живут.
+             val url = validUrl(item.optString("url", "")) ?: continue
+             val title = cleanTitle(item.optString("title", ""))
+-            tabs.add(TabEntry(url, title, parseReader(item.optJSONObject("reader"), url)))
++            // B9b: группа/закрепление необязательны; битое или пустое имя — просто без группы.
++            val group = if (item.has("group") && !item.isNull("group")) TabGroups.cleanName(item.optString("group", "")) else null
++            val pinned = item.optBoolean("pinned", false)
++            tabs.add(TabEntry(url, title, parseReader(item.optJSONObject("reader"), url), group, pinned))
+         }
+         if (tabs.isEmpty())
+             return null
+@@ -387,7 +402,8 @@ class SessionStore(context: Context) {
+             val url = validUrl(entry.url) ?: ""
+             val title = if (url.isEmpty()) "" else cleanTitle(entry.title)
+             val reader = if (url.isEmpty()) null else readers[index]
+-            tabs.add(TabEntry(url, title, reader))
++            // B9b: группа/закрепление переживают нормализацию; имя чистится теми же правилами, что и при вводе.
++            tabs.add(TabEntry(url, title, reader, TabGroups.cleanName(entry.group), entry.pinned))
+         }
+         return Snapshot(tabs, active)
+     }
+@@ -413,7 +429,9 @@ class SessionStore(context: Context) {
+             Log.i(
+                 TAG,
+                 "сессия сохранена: вкладок ${snapshot.tabs.size}, активная ${snapshot.active}, " +
+-                    "reader ${snapshot.tabs.count { it.reader != null }}, sync=$sync",
++                    "reader ${snapshot.tabs.count { it.reader != null }}, " +
++                    "групп ${snapshot.tabs.mapNotNull { it.group }.distinct().size}, " +
++                    "закреплено ${snapshot.tabs.count { it.pinned }}, sync=$sync",
+             )
+         } catch (error: Exception) {
+             // Старый файл остаётся целым: temp не переименован. Не роняем приложение.
+@@ -441,6 +459,9 @@ class SessionStore(context: Context) {
+             val item = JSONObject()
+             item.put("url", entry.url)
+             item.put("title", entry.title)
++            // B9b: пишем только непустые значения — старый формат для вкладок без группы/закрепления не меняется.
++            entry.group?.let { item.put("group", it) }
++            if (entry.pinned) item.put("pinned", true)
+             entry.reader?.let { reader ->
+                 val readerJson = JSONObject()
+                 readerJson.put("content", reader.content)
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TabGroups.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TabGroups.kt
+new file mode 100644
+index 00000000000..70dcf06230e
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TabGroups.kt
+@@ -0,0 +1,122 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++/**
++ * B9b: закреплённые вкладки и группы вкладок.
++ *
++ * Чистая логика без Android-зависимостей — её гоняет host-тест `TabGroupsTest`.
++ * Модель минимальная: группа — это просто имя в `TabState.group` (null — без группы),
++ * отдельного реестра групп нет: группа существует, пока в ней есть хотя бы одна вкладка.
++ * Закрепление (`TabState.isPinned`) независимо от группы: закреплённая вкладка показывается
++ * в секции «Закреплённые» и возвращается в свою группу после открепления.
++ *
++ * Порядок показа (он же канонический порядок `tabs` в LadybirdActivity):
++ *   1) закреплённые обычные вкладки — в порядке tabs;
++ *   2) группы обычных незакреплённых вкладок — в порядке первого появления группы в tabs;
++ *   3) остальные (без группы, включая приватные) — в порядке tabs.
++ * Приватные вкладки в группы и закрепление не попадают никогда: даже если в модели у них
++ * окажутся group/isPinned, [arrange] отправит их в «остальные».
++ */
++object TabGroups {
++    /** Максимальная длина названия группы (символов, после схлопывания пробелов). */
++    const val MAX_NAME_LENGTH = 40
++
++    /** Вкладка для раскладки: только поля модели, без ссылки на WebView. */
++    data class Tab(
++        /** Индекс вкладки в tabs на момент вызова. */
++        val index: Int,
++        val group: String? = null,
++        val pinned: Boolean = false,
++        val isPrivate: Boolean = false,
++    )
++
++    enum class Kind { PINNED, GROUP, UNGROUPED }
++
++    /** Строка списка: какая вкладка и в какой секции она показывается. */
++    data class Row(val index: Int, val kind: Kind, val group: String? = null)
++
++    /**
++     * Название группы из пользовательского ввода: управляющие символы убираются, пробелы
++     * схлопываются в один, края обрезаются, длина ограничена [MAX_NAME_LENGTH].
++     * null — пустое/пробельное имя (группу с таким названием создать нельзя).
++     */
++    fun cleanName(raw: String?): String? {
++        if (raw == null)
++            return null
++        val builder = StringBuilder()
++        var pendingSpace = false
++        for (char in raw) {
++            val isSpace = (char.isWhitespace() && !char.isISOControl()) || char == ' ' || char == '\t' || char == '\n' || char == '\r'
++            if (isSpace) {
++                if (builder.isNotEmpty())
++                    pendingSpace = true
++                continue
++            }
++            if (char.code < 0x20 || char.code == 0x7f)
++                continue
++            if (pendingSpace) {
++                builder.append(' ')
++                pendingSpace = false
++            }
++            builder.append(char)
++            if (builder.length >= MAX_NAME_LENGTH)
++                break
++        }
++        return builder.toString().trim().ifEmpty { null }
++    }
++
++    /** Имена существующих групп в порядке первого появления (только обычные вкладки). */
++    fun groupNames(tabs: List<Tab>): List<String> {
++        val names = LinkedHashSet<String>()
++        for (tab in tabs) {
++            if (tab.isPrivate)
++                continue
++            val name = cleanName(tab.group) ?: continue
++            names.add(name)
++        }
++        return names.toList()
++    }
++
++    /**
++     * Раскладка вкладок по секциям: закреплённые → группы → остальные.
++     * Возвращает все вкладки ровно по одному разу; [Row.group] заполнен только для Kind.GROUP.
++     */
++    fun arrange(tabs: List<Tab>): List<Row> {
++        val rows = ArrayList<Row>(tabs.size)
++        // 1) Закреплённые обычные вкладки.
++        for (tab in tabs) {
++            if (!tab.isPrivate && tab.pinned)
++                rows.add(Row(tab.index, Kind.PINNED))
++        }
++        // 2) Группы обычных незакреплённых вкладок — в порядке первого появления группы.
++        val names = LinkedHashSet<String>()
++        for (tab in tabs) {
++            if (tab.isPrivate || tab.pinned)
++                continue
++            val name = cleanName(tab.group) ?: continue
++            names.add(name)
++        }
++        for (name in names) {
++            for (tab in tabs) {
++                if (tab.isPrivate || tab.pinned)
++                    continue
++                if (cleanName(tab.group) == name)
++                    rows.add(Row(tab.index, Kind.GROUP, name))
++            }
++        }
++        // 3) Остальные: без группы, плюс все приватные — в исходном относительном порядке.
++        for (tab in tabs) {
++            if (tab.isPrivate || (!tab.pinned && cleanName(tab.group) == null))
++                rows.add(Row(tab.index, Kind.UNGROUPED))
++        }
++        return rows
++    }
++
++    /** Соседние строки в одной секции: только внутри неё имеет смысл «влево/вправо». */
++    fun sameSection(a: Row, b: Row): Boolean = a.kind == b.kind && a.group == b.group
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/TabSearch.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/TabSearch.kt
+new file mode 100644
+index 00000000000..20499562776
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/TabSearch.kt
+@@ -0,0 +1,57 @@
++/*
++ * Copyright (c) 2026-present, the Ladybird developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++/**
++ * B9a: поиск по вкладкам в шторке вкладок.
++ *
++ * Чистая логика без Android-зависимостей — её гоняет host-тест `TabSearchTest`.
++ * Правила (решение владельца по B9):
++ *  - ищем только среди обычных (не приватных) вкладок: приватные в поиске не участвуют;
++ *  - совпадение — подстрока в последнем известном названии ИЛИ адресе, без учёта регистра;
++ *  - выгруженные/ленивые вкладки ищутся по сохранённым названию и адресу, их WebView не
++ *    поднимается (поиск вообще не трогает WebView и не ходит в сеть);
++ *  - пустой запрос — полный исходный список, как до B9a (включая приватные вкладки).
++ */
++object TabSearch {
++    /** Вкладка для поиска: только последние известные данные, без ссылки на WebView. */
++    data class Entry(
++        /** Индекс вкладки в tabs на момент открытия шторки. */
++        val index: Int,
++        /** Последнее известное название (то же, что строка вкладки в шторке). */
++        val title: String,
++        /** Текущий/последний известный адрес (lastCommittedUrl модели вкладки). */
++        val url: String,
++        val isPrivate: Boolean,
++    )
++
++    /** Запрос без пробелов по краям: случайные пробелы не мешают, регистр не важен. */
++    fun normalize(query: String): String = query.trim()
++
++    /**
++     * Подходит ли вкладка под непустой запрос. Приватные не подходят никогда.
++     * Для обычной вкладки совпадение ищется в названии или адресе (подстрока, без учёта регистра).
++     */
++    fun matches(entry: Entry, query: String): Boolean {
++        if (entry.isPrivate)
++            return false
++        val needle = normalize(query)
++        if (needle.isEmpty())
++            return false
++        return entry.title.contains(needle, ignoreCase = true) || entry.url.contains(needle, ignoreCase = true)
++    }
++
++    /**
++     * Строки для показа: пустой (или из одних пробелов) запрос — все вкладки в исходном порядке;
++     * непустой — только обычные вкладки, совпавшие по названию или адресу, в исходном порядке.
++     */
++    fun filter(entries: List<Entry>, query: String): List<Entry> {
++        if (normalize(query).isEmpty())
++            return entries
++        return entries.filter { matches(it, query) }
++    }
++}
+diff --git a/UI/Android/src/main/res/drawable/ic_pin.xml b/UI/Android/src/main/res/drawable/ic_pin.xml
+new file mode 100644
+index 00000000000..72d8e93d9a8
+--- /dev/null
++++ b/UI/Android/src/main/res/drawable/ic_pin.xml
+@@ -0,0 +1,11 @@
++<?xml version="1.0" encoding="utf-8"?>
++<!-- Булавка (Material push_pin), 24dp, цвет задаёт tint. B9b: закрепить/открепить вкладку. -->
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <path
++        android:fillColor="#FFFFFFFF"
++        android:pathData="M16,12V4H17V2H7V4H8V12L6,14V16H11.2V22H12.8V16H18V14L16,12Z" />
++</vector>
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index 23df2bc6224..9670a7c687a 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -62,6 +62,34 @@
+     <string name="tabs_close_all">Закрыть все вкладки</string>
+     <string name="tabs_title">ВКЛАДКИ</string>
+     <string name="tabs_cannot_close_last">Последнюю вкладку закрыть нельзя</string>
++    <!-- B9b: пункты меню вкладки (раньше в RU-локали оставались английскими) -->
++    <string name="tabs_move_left">Переместить вкладку влево</string>
++    <string name="tabs_move_right">Переместить вкладку вправо</string>
++    <string name="tabs_close">Закрыть вкладку</string>
++    <string name="tabs_search_hint">Поиск по названию или адресу</string>
++    <string name="tabs_search_clear">Очистить поиск</string>
++    <string name="tabs_search_empty">Ничего не найдено</string>
++    <string name="tabs_search_empty_body">Попробуйте другое название или часть адреса, например ozon или github.com. Приватные вкладки в поиске не участвуют.</string>
++    <!-- B9b: закреплённые вкладки и группы -->
++    <string name="tabs_pin">Закрепить вкладку</string>
++    <string name="tabs_unpin">Открепить вкладку</string>
++    <string name="tabs_section_pinned">Закреплённые</string>
++    <string name="tabs_section_other">Остальные вкладки</string>
++    <string name="tabs_move_to_group">Переместить в группу…</string>
++    <string name="tabs_new_group">Новая группа…</string>
++    <string name="tabs_new_group_title">Новая группа</string>
++    <string name="tabs_rename_group">Переименовать группу…</string>
++    <string name="tabs_rename_group_title">Переименовать группу</string>
++    <string name="tabs_remove_from_group">Убрать из группы</string>
++    <string name="tabs_delete_group">Удалить группу</string>
++    <string name="tabs_delete_group_title">Удалить группу «%1$s»?</string>
++    <string name="tabs_delete_group_body">Вкладки останутся открытыми и перейдут в «Остальные вкладки».</string>
++    <string name="tabs_delete_group_confirm">Удалить</string>
++    <string name="tabs_group_name_hint">Название группы</string>
++    <string name="tabs_group_name_empty">Введите название группы</string>
++    <string name="tabs_group_save">Сохранить</string>
++    <string name="tabs_group_private">Приватные вкладки нельзя добавлять в группы и закреплять</string>
++    <string name="tabs_group_count">Вкладок: %1$d</string>
+ 
+     <string name="history_empty">История пуста — вы на первой странице</string>
+     <string name="history_back">назад</string>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index e6a562037b8..60fa9a2b840 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -68,6 +68,30 @@
+     <string name="tabs_close_all">Close all tabs</string>
+     <string name="tabs_title">TABS</string>
+     <string name="tabs_cannot_close_last">The last tab cannot be closed</string>
++    <string name="tabs_search_hint">Search by title or URL</string>
++    <string name="tabs_search_clear">Clear search</string>
++    <string name="tabs_search_empty">Nothing found</string>
++    <string name="tabs_search_empty_body">Try another title or part of the address, e.g. ozon or github.com. Private tabs are not searched.</string>
++    <!-- B9b: закреплённые вкладки и группы -->
++    <string name="tabs_pin">Pin tab</string>
++    <string name="tabs_unpin">Unpin tab</string>
++    <string name="tabs_section_pinned">Pinned</string>
++    <string name="tabs_section_other">Other tabs</string>
++    <string name="tabs_move_to_group">Move to group…</string>
++    <string name="tabs_new_group">New group…</string>
++    <string name="tabs_new_group_title">New group</string>
++    <string name="tabs_rename_group">Rename group…</string>
++    <string name="tabs_rename_group_title">Rename group</string>
++    <string name="tabs_remove_from_group">Remove from group</string>
++    <string name="tabs_delete_group">Delete group</string>
++    <string name="tabs_delete_group_title">Delete group “%1$s”?</string>
++    <string name="tabs_delete_group_body">The tabs stay open and move to Other tabs.</string>
++    <string name="tabs_delete_group_confirm">Delete</string>
++    <string name="tabs_group_name_hint">Group name</string>
++    <string name="tabs_group_name_empty">Enter a group name</string>
++    <string name="tabs_group_save">Save</string>
++    <string name="tabs_group_private">Private tabs can’t be grouped or pinned</string>
++    <string name="tabs_group_count">%1$d tabs</string>
+ 
+     <!-- History sheet -->
+     <string name="history_empty">History is empty — you are on the first page</string>

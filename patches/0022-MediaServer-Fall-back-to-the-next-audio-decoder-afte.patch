@@ -1,0 +1,345 @@
+From dce79c98e07ad88cad3bbddd7d66fb8cd23ecd38 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 21:02:02 +1000
+Subject: [PATCH 22/26] MediaServer: Fall back to the next audio decoder after
+ output errors
+
+---
+ .../src/producers/decoded_audio_producer.rs   |  29 +++
+ .../decoded_audio_producer/fallback_tests.rs  | 231 +++++++++++++++++-
+ 2 files changed, 257 insertions(+), 3 deletions(-)
+
+diff --git a/Services/MediaServer/Rust/src/producers/decoded_audio_producer.rs b/Services/MediaServer/Rust/src/producers/decoded_audio_producer.rs
+index ee5288dbacd..b9bf25bd989 100644
+--- a/Services/MediaServer/Rust/src/producers/decoded_audio_producer.rs
++++ b/Services/MediaServer/Rust/src/producers/decoded_audio_producer.rs
+@@ -601,6 +601,28 @@ impl ThreadData {
+             .record_fallback(decode_thread.decoder.as_ref().unwrap().name(), error.clone());
+     }
+ 
++    // Replaces a decoder that failed while writing decoded audio, for example a MediaCodec decoder that reports an
++    // internal error while collecting its output. The failure is recorded and the selection blacklisted, the failed
++    // decoder is dropped right away (releasing any MediaCodec instance), and playback is resubmitted from the last
++    // media time handed downstream so the next decoder (FFmpeg in the Android installation) produces that audio
++    // again instead of leaving a gap. Runs on the decode thread with no producer state lock held.
++    fn fall_back_after_output_decode_error(&self, decode_thread: &mut DecodeThreadState, error: &DecoderError) -> bool {
++        if !is_decoder_error_blacklistable(error.category()) {
++            return false;
++        }
++
++        self.record_decoder_fallback(decode_thread, error);
++        decode_thread.decoder_that_failed_due_to_missing_features = decode_thread.decoder_selection;
++        // Dropping the decoder stops and releases the platform codec before the next one is created. A decoder that
++        // was prepared for a pending drain is dropped with it; the resubmitted stream creates a new one from the kept
++        // codec configuration.
++        decode_thread.decoder = None;
++        decode_thread.replacement_decoder = None;
++        let mut state = self.take_lock();
++        self.seek_to_resubmit_while_locked(&mut state, decode_thread);
++        true
++    }
++
+     fn note_decoded_sample_specification(
+         &self,
+         decode_thread: &mut DecodeThreadState,
+@@ -1124,6 +1146,10 @@ impl ThreadData {
+                             new_seek_id = self.seek_id.load(Ordering::SeqCst);
+                             continue;
+                         }
++                        if self.fall_back_after_output_decode_error(decode_thread, &block_error) {
++                            new_seek_id = self.seek_id.load(Ordering::SeqCst);
++                            continue;
++                        }
+                         self.handle_seek_error(decode_thread, seek_id, block_error);
+                         return;
+                     }
+@@ -1275,6 +1301,9 @@ impl ThreadData {
+                 if self.seek_to_resubmit_if_decoder_lost_its_state(decode_thread, &block_error) {
+                     return;
+                 }
++                if self.fall_back_after_output_decode_error(decode_thread, &block_error) {
++                    return;
++                }
+                 if block_error.category() == DecoderErrorCategory::EndOfStream {
+                     if decode_thread.decoder_is_draining_before_unavailable_data {
+                         self.wait_for_another_seek_or_exit(self.last_processed_seek_id.load(Ordering::Relaxed));
+diff --git a/Services/MediaServer/Rust/src/producers/decoded_audio_producer/fallback_tests.rs b/Services/MediaServer/Rust/src/producers/decoded_audio_producer/fallback_tests.rs
+index a4f0b2c5fe5..5fb33e931b5 100755
+--- a/Services/MediaServer/Rust/src/producers/decoded_audio_producer/fallback_tests.rs
++++ b/Services/MediaServer/Rust/src/producers/decoded_audio_producer/fallback_tests.rs
+@@ -81,16 +81,21 @@ impl AudioConverter for PassThroughAudioConverter {
+ struct TestAudioDecoder {
+     sample_specification: SampleSpecification,
+     fail_once_on_receive: bool,
++    // Once the decoder has written this many blocks, its next write fails with a fatal decoder error.
++    fail_on_write: Option<usize>,
++    written_blocks: usize,
+     pending_coded_frames: VecDeque<Duration>,
+     reached_end_of_stream: bool,
+     name: &'static str,
+ }
+ 
+ impl TestAudioDecoder {
+-    fn new(fail_once_on_receive: bool, name: &'static str) -> Self {
++    fn new(fail_once_on_receive: bool, fail_on_write: Option<usize>, name: &'static str) -> Self {
+         Self {
+             sample_specification: TEST_SAMPLE_SPECIFICATION,
+             fail_once_on_receive,
++            fail_on_write,
++            written_blocks: 0,
+             pending_coded_frames: VecDeque::new(),
+             reached_end_of_stream: false,
+             name,
+@@ -117,6 +122,13 @@ impl AudioDecoder for TestAudioDecoder {
+     }
+ 
+     fn write_next_block(&mut self, block: &mut AudioBlock) -> DecoderErrorOr<()> {
++        if self.fail_on_write == Some(self.written_blocks) {
++            self.fail_on_write = None;
++            return Err(DecoderError::with_description(
++                DecoderErrorCategory::Unknown,
++                "Injected failure while writing decoded audio",
++            ));
++        }
+         let Some(timestamp) = self.pending_coded_frames.pop_front() else {
+             let category = if self.reached_end_of_stream {
+                 DecoderErrorCategory::EndOfStream
+@@ -132,6 +144,7 @@ impl AudioDecoder for TestAudioDecoder {
+         for channel in 0..usize::from(block.channel_count()) {
+             block.set_sample(channel, 0, 0.25);
+         }
++        self.written_blocks = self.written_blocks.wrapping_add(1);
+         Ok(())
+     }
+ 
+@@ -161,12 +174,16 @@ fn create_fail_once_audio_decoder(
+     _: &[u8],
+ ) -> DecoderErrorOr<Box<dyn AudioDecoder>> {
+     FAIL_ONCE_AUDIO_DECODERS_CREATED.fetch_add(1, Ordering::SeqCst);
+-    Ok(Box::new(TestAudioDecoder::new(true, "fail-once test audio decoder")))
++    Ok(Box::new(TestAudioDecoder::new(
++        true,
++        None,
++        "fail-once test audio decoder",
++    )))
+ }
+ 
+ fn create_good_audio_decoder(_: CodecID, _: &SampleSpecification, _: &[u8]) -> DecoderErrorOr<Box<dyn AudioDecoder>> {
+     GOOD_AUDIO_DECODERS_CREATED.fetch_add(1, Ordering::SeqCst);
+-    Ok(Box::new(TestAudioDecoder::new(false, "good test audio decoder")))
++    Ok(Box::new(TestAudioDecoder::new(false, None, "good test audio decoder")))
+ }
+ 
+ static FAIL_ONCE_AUDIO_DECODERS: [AudioDecoderRegistration; 1] = [AudioDecoderRegistration::Functions {
+@@ -313,3 +330,211 @@ fn a_failing_audio_decoder_is_blacklisted_and_the_next_decoder_retries_the_frame
+         0, 0
+     )));
+ }
++
++static FAIL_ONCE_AUDIO_OUTPUT_DECODERS_CREATED: AtomicUsize = AtomicUsize::new(0);
++static AUDIO_OUTPUT_FAILURE_AFTER_BLOCKS: AtomicUsize = AtomicUsize::new(0);
++
++fn create_fail_once_audio_output_decoder(
++    _: CodecID,
++    _: &SampleSpecification,
++    _: &[u8],
++) -> DecoderErrorOr<Box<dyn AudioDecoder>> {
++    FAIL_ONCE_AUDIO_OUTPUT_DECODERS_CREATED.fetch_add(1, Ordering::SeqCst);
++    let fail_on_write = Some(AUDIO_OUTPUT_FAILURE_AFTER_BLOCKS.load(Ordering::SeqCst));
++    Ok(Box::new(TestAudioDecoder::new(
++        false,
++        fail_on_write,
++        "fail-once output test audio decoder",
++    )))
++}
++
++static FAIL_ONCE_AUDIO_OUTPUT_DECODERS: [AudioDecoderRegistration; 1] = [AudioDecoderRegistration::Functions {
++    capabilities: audio_capable,
++    create: create_fail_once_audio_output_decoder,
++}];
++
++fn coded_timestamps_of_audio_stream(path: &str, count: usize) -> Vec<Duration> {
++    let stream: Arc<dyn MediaStream> = load_test_file(path);
++    let demuxer = create_demuxer(&stream).unwrap();
++    let track = demuxer.get_tracks_for_type(TrackType::Audio).unwrap().remove(0);
++    let mut reader = demuxer.create_context_for_track(&track).unwrap();
++    (0..count)
++        .map(|_| reader.get_next_sample_for_track().unwrap().presentation_timestamp())
++        .collect()
++}
++
++// The frame index of a block is rounded to a whole sample, so a block that is clamped to start at the previous
++// block's end can be off by a nanosecond from that end.
++fn assert_blocks_continue(previous_end: Duration, next_start: Duration, context: &str, index: usize) {
++    let difference = if next_start >= previous_end {
++        next_start - previous_end
++    } else {
++        previous_end - next_start
++    };
++    assert!(
++        difference <= Duration::from_nanoseconds(2),
++        "{context}: audio block {index} does not continue where the previous block ended: {difference:?}"
++    );
++}
++
++fn expect_blocks_at_coded_timestamps(
++    producer: &DecodedAudioProducer,
++    event_loop: &ManuallyPumpedEventLoop,
++    coded_timestamps: &[Duration],
++    context: &str,
++) {
++    let time_limit = Duration::from_seconds(5);
++    let mut last_block_end = Duration::zero();
++    for (index, &expected_timestamp) in coded_timestamps.iter().enumerate() {
++        let block = take_block_within_time_limit(producer, event_loop, time_limit)
++            .unwrap_or_else(|| panic!("{context}: timed out waiting for audio block {index}"));
++        assert!(!block.is_empty());
++        if index == 0 {
++            assert_eq!(
++                block.media_time_start(),
++                expected_timestamp,
++                "{context}: the first audio block is not at the stream's first timestamp"
++            );
++        } else {
++            assert_blocks_continue(last_block_end, block.media_time_start(), context, index);
++        }
++        last_block_end = block.media_time_end();
++    }
++}
++
++#[test]
++fn a_failing_audio_output_is_blacklisted_and_the_next_decoder_resubmits_from_the_start() {
++    let _installed_decoders = lock_installed_decoders_for_test();
++    FAIL_ONCE_AUDIO_OUTPUT_DECODERS_CREATED.store(0, Ordering::SeqCst);
++    GOOD_AUDIO_DECODERS_CREATED.store(0, Ordering::SeqCst);
++    AUDIO_OUTPUT_FAILURE_AFTER_BLOCKS.store(0, Ordering::SeqCst);
++    install_audio_decoders(vec![&FAIL_ONCE_AUDIO_OUTPUT_DECODERS, &GOOD_AUDIO_DECODERS]);
++
++    let event_loop = ManuallyPumpedEventLoop::create();
++    let path = "./aac_lc_in_matroska.mka";
++    let coded_timestamps = coded_timestamps_of_audio_stream(path, 5);
++    let (producer, _demuxer) = create_started_test_audio_producer(&event_loop, path);
++
++    // The first decoder accepts a coded frame but fails on its first write_next_block. Nothing was handed downstream
++    // yet, so the replacement is resubmitted from media time 0: the first block that covers 0 (-1 ms in this stream,
++    // after the negative-timestamp priming frames) and every block after it have to come from the replacement,
++    // instead of the frame that was accepted being lost.
++    let expected_timestamps_after_resubmit = &coded_timestamps[2..];
++    expect_blocks_at_coded_timestamps(
++        &producer,
++        &event_loop,
++        expected_timestamps_after_resubmit,
++        "first-write failure",
++    );
++
++    assert!(is_audio_decoder_selection_blacklisted(AudioDecoderSelection::new(0, 0)));
++    assert!(!is_audio_decoder_selection_blacklisted(AudioDecoderSelection::new(
++        1, 0
++    )));
++    assert_eq!(FAIL_ONCE_AUDIO_OUTPUT_DECODERS_CREATED.load(Ordering::SeqCst), 1);
++    assert!(GOOD_AUDIO_DECODERS_CREATED.load(Ordering::SeqCst) >= 1);
++
++    let debug_info = producer.debug_info();
++    assert_eq!(debug_info.decoding.fallbacks.len(), 1);
++    assert_eq!(
++        debug_info.decoding.fallbacks[0].decoder_name,
++        "fail-once output test audio decoder"
++    );
++    assert_eq!(
++        debug_info.decoding.fallbacks[0].error.category(),
++        DecoderErrorCategory::Unknown
++    );
++    assert_eq!(
++        debug_info.decoding.decoder_name.as_deref(),
++        Some("good test audio decoder")
++    );
++    drop(producer);
++
++    // A second stream in the same process goes straight to the next decoder: the blacklisted one is never created
++    // again.
++    let second_event_loop = ManuallyPumpedEventLoop::create();
++    let (second_producer, _second_demuxer) = create_started_test_audio_producer(&second_event_loop, path);
++    let second_first_block =
++        take_block_within_time_limit(&second_producer, &second_event_loop, Duration::from_seconds(5))
++            .expect("The second stream produced no audio block");
++    assert_eq!(second_first_block.media_time_start(), coded_timestamps[0]);
++    assert_eq!(FAIL_ONCE_AUDIO_OUTPUT_DECODERS_CREATED.load(Ordering::SeqCst), 1);
++    assert_eq!(GOOD_AUDIO_DECODERS_CREATED.load(Ordering::SeqCst), 2);
++    assert!(second_producer.debug_info().decoding.fallbacks.is_empty());
++    drop(second_producer);
++
++    // Installing the decoders again, as a fresh process would, clears the blacklist.
++    install_audio_decoders(vec![&FAIL_ONCE_AUDIO_OUTPUT_DECODERS, &GOOD_AUDIO_DECODERS]);
++    assert!(!is_audio_decoder_selection_blacklisted(AudioDecoderSelection::new(
++        0, 0
++    )));
++}
++
++#[test]
++fn a_mid_stream_audio_output_failure_resubmits_without_losing_or_repeating_audio() {
++    let _installed_decoders = lock_installed_decoders_for_test();
++    FAIL_ONCE_AUDIO_OUTPUT_DECODERS_CREATED.store(0, Ordering::SeqCst);
++    GOOD_AUDIO_DECODERS_CREATED.store(0, Ordering::SeqCst);
++    // Two blocks are written by the failed decoder; its third write fails after the stream has been playing.
++    AUDIO_OUTPUT_FAILURE_AFTER_BLOCKS.store(2, Ordering::SeqCst);
++    install_audio_decoders(vec![&FAIL_ONCE_AUDIO_OUTPUT_DECODERS, &GOOD_AUDIO_DECODERS]);
++
++    let event_loop = ManuallyPumpedEventLoop::create();
++    let path = "./aac_lc_in_matroska.mka";
++    let coded_timestamps = coded_timestamps_of_audio_stream(path, 6);
++    let (producer, _demuxer) = create_started_test_audio_producer(&event_loop, path);
++
++    let time_limit = Duration::from_seconds(5);
++    let mut blocks = Vec::new();
++    for index in 0..coded_timestamps.len() {
++        blocks.push(
++            take_block_within_time_limit(&producer, &event_loop, time_limit)
++                .unwrap_or_else(|| panic!("mid-stream failure: timed out waiting for audio block {index}")),
++        );
++    }
++    // Blocks written before the failure: the first block starts at the stream's first timestamp, and the second is
++    // clamped to continue exactly where the first ended.
++    assert_eq!(blocks[0].media_time_start(), coded_timestamps[0]);
++    assert_blocks_continue(
++        blocks[0].media_time_end(),
++        blocks[1].media_time_start(),
++        "mid-stream failure",
++        1,
++    );
++    // The failing write was for the third coded frame (-1 ms in this stream). The replacement has to produce that
++    // frame's audio — not skip it — and the following blocks continue from it (the 0.333 ms between the previous
++    // block's end and this container timestamp is just millisecond rounding of 1024 samples at 48 kHz).
++    assert_eq!(blocks[2].media_time_start(), coded_timestamps[2]);
++    assert!(
++        blocks[2].media_time_start() >= blocks[1].media_time_end()
++            && blocks[2].media_time_start() <= blocks[1].media_time_end() + Duration::from_milliseconds(1)
++    );
++    for index in 3..blocks.len() {
++        assert_blocks_continue(
++            blocks[index - 1].media_time_end(),
++            blocks[index].media_time_start(),
++            "mid-stream failure",
++            index,
++        );
++    }
++
++    assert!(is_audio_decoder_selection_blacklisted(AudioDecoderSelection::new(0, 0)));
++    assert_eq!(FAIL_ONCE_AUDIO_OUTPUT_DECODERS_CREATED.load(Ordering::SeqCst), 1);
++    assert!(GOOD_AUDIO_DECODERS_CREATED.load(Ordering::SeqCst) >= 1);
++
++    let debug_info = producer.debug_info();
++    assert_eq!(debug_info.decoding.fallbacks.len(), 1);
++    assert_eq!(
++        debug_info.decoding.fallbacks[0].decoder_name,
++        "fail-once output test audio decoder"
++    );
++    assert_eq!(
++        debug_info.decoding.fallbacks[0].error.category(),
++        DecoderErrorCategory::Unknown
++    );
++    assert_eq!(
++        debug_info.decoding.decoder_name.as_deref(),
++        Some("good test audio decoder")
++    );
++    drop(producer);
++}

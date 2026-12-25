@@ -1,0 +1,56 @@
+From ee4e35b676afbe5ed3ac0f799724529bbd42fe77 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 20:28:36 +1000
+Subject: [PATCH 20/26] ALooper: Ignore stale notifier callbacks after
+ unregister
+
+---
+ .../cpp/ALooperEventLoopImplementation.cpp    | 28 +++++++++++++++++--
+ 1 file changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+index a598c78b7e7..2b7a3e52282 100644
+--- a/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
++++ b/UI/Android/src/main/cpp/ALooperEventLoopImplementation.cpp
+@@ -243,7 +243,31 @@ void ALooperEventLoopImplementation::wake()
+ 
+ static int notifier_callback(int fd, int events, void* data)
+ {
+-    auto& notifier = *static_cast<Core::Notifier*>(data);
++    auto* notifier_pointer = static_cast<Core::Notifier*>(data);
++    auto& live_notifiers = EventLoopThreadData::the().notifiers;
++
++    // LB218: ALooper может доставить уже поставленный в очередь callback для fd, который успели снять через
++    // ALooper_removeFd, а сам Notifier — уничтожить (например, при пачке завершений запросов/таймеров во время
++    // логина или навигации). Сырой data тогда указывает на освобождённый объект. Сначала проверяем участие
++    // указателя в живом реестре текущего потока (contains не разыменовывает data), только потом берём RefPtr.
++    if (!live_notifiers.contains(notifier_pointer)) {
++        static Atomic<u64> s_stale_notifier_callbacks { 0 };
++        auto count = s_stale_notifier_callbacks.fetch_add(1, MemoryOrder::memory_order_relaxed) + 1;
++        if (count == 1 || count % 256 == 0)
++            warnln("ALooperEventLoop: пропущен устаревший notifier_callback fd={} data={} (всего {})", fd, data, count);
++        return 1;
++    }
++
++    auto& notifier = *notifier_pointer;
++    // Адрес мог быть переиспользован новым Notifier. Сверка fd не даёт принять чужое событие за валидное;
++    // живой Notifier с тем же адресом и fd — уже актуальный владелец этого дескриптора.
++    if (notifier.fd() != fd) {
++        static Atomic<u64> s_stale_notifier_fd_mismatches { 0 };
++        auto count = s_stale_notifier_fd_mismatches.fetch_add(1, MemoryOrder::memory_order_relaxed) + 1;
++        if (count == 1 || count % 256 == 0)
++            warnln("ALooperEventLoop: пропущен notifier_callback со старым fd={} (сейчас {}, всего {})", fd, notifier.fd(), count);
++        return 1;
++    }
+ 
+     // NB: держим notifier живым на время dispatch. on_activation может уронить последний RefPtr
+     // (например, Request::on_finish обнуляет read_notifier/read_stream при завершении загрузки);
+@@ -251,8 +275,6 @@ static int notifier_callback(int fd, int events, void* data)
+     // VERIFY(may_defer || !called_from_inside_function) в AK::Function::clear → SIGTRAP.
+     NonnullRefPtr<Core::Notifier> keep_alive { notifier };
+ 
+-    VERIFY(fd == notifier.fd());
+-
+     Core::NotificationType type = Core::NotificationType::None;
+     if (events & ALOOPER_EVENT_INPUT)
+         type |= Core::NotificationType::Read;

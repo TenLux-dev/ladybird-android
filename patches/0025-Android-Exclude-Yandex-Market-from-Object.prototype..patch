@@ -1,0 +1,57 @@
+From 97c8a0dd8e093a1a44e634dcf95ea36eca35fe4b Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 21:39:24 +1000
+Subject: [PATCH 25/26] Android: Exclude Yandex Market from
+ Object.prototype.adSystem scriptlet
+
+---
+ .../tech/tenlux/ladybird/ContentBlocker.kt    | 22 ++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+index dd0a0876c34..7f9670dc584 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ContentBlocker.kt
+@@ -40,6 +40,24 @@ object ContentBlocker {
+     )
+     private const val LEGACY_RU_LIST_ID = "ruAdList"
+ 
++    // LB221: RU AdList / AdGuard Annoyances содержат
++    //   widgets.kinopoisk.ru,www.kinopoisk.ru,yandex.*##+js(abort-on-property-write, Object.prototype.adSystem)
++    // На market.yandex.ru этот scriptlet ставит enumerable throwing setter на Object.prototype.adSystem.
++    // React при копировании contextTypes делает for (f in c) e[f] = b[f], натыкается на унаследованный
++    // enumerable setter, получает ReferenceError и не гидрирует страницу: остаются только статические
++    // категории и пустое место. Исключение отменяет ровно этот scriptlet только на Маркете; остальные
++    // правила списков и блокировка на других сайтах продолжают работать.
++    private const val MARKET_AD_SYSTEM_SCRIPTLET_EXCEPTION =
++        "market.yandex.ru#@#+js(abort-on-property-write, Object.prototype.adSystem)"
++
++    private fun ensureCompatibilityFilters(blockers: JSONObject) {
++        val existing = blockers.optString("customFilters", "")
++        if (existing.lineSequence().any { it.trim() == MARKET_AD_SYSTEM_SCRIPTLET_EXCEPTION })
++            return
++        val separator = if (existing.isEmpty() || existing.endsWith("\n")) "" else "\n"
++        blockers.put("customFilters", existing + separator + MARKET_AD_SYSTEM_SCRIPTLET_EXCEPTION + "\n")
++    }
++
+     private fun userDir(context: Context): File = context.getExternalFilesDir(null)!!
+ 
+     // Профиль движка живёт в подкаталоге Ladybird: config/Ladybird/Settings.json и
+@@ -64,6 +82,7 @@ object ContentBlocker {
+         val root = if (file.isFile) runCatching { JSONObject(file.readText()) }.getOrElse { JSONObject() } else JSONObject()
+         val blockers = root.optJSONObject("contentBlockers") ?: JSONObject()
+         blockers.put("enabled", enabled)
++        ensureCompatibilityFilters(blockers)
+ 
+         // Список встроенных переписываем с нуля: только easyList и easyPrivacy.
+         val builtIn = JSONObject()
+@@ -130,7 +149,8 @@ object ContentBlocker {
+                 return
+             val builtIn = blockers.optJSONObject("builtInLists") ?: JSONObject()
+             val builtInIds = ENABLED_LISTS.filter { !it.local }.map { it.id }.toSet()
+-            var needsMigration = false
++            var needsMigration = blockers.optString("customFilters", "").lineSequence()
++                .none { it.trim() == MARKET_AD_SYSTEM_SCRIPTLET_EXCEPTION }
+             for (spec in ENABLED_LISTS) {
+                 if (spec.local)
+                     continue

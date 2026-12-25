@@ -106,9 +106,9 @@ if (ANDROID)
     target_include_directories(compositorservice PRIVATE "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/include")
     target_link_libraries(compositorservice PRIVATE vulkan)
 
-    # WebGPU Q6 integration spike: Rust wgpu 29 staticlib (libwgpu_poc.a, built from
-    # /root/lb-webgpu-gch/poc/rust; C ABI in webgpu/wgpu_poc.h). Used only when
-    # webgpu-spike.flag is present (WebGpuSpike.cpp); otherwise dormant.
+    # WebGPU: Rust wgpu 29 staticlib (libwgpu_poc.a), source in webgpu/poc-src/ (see its README);
+    # C ABI in webgpu/wgpu_poc.h. Built and committed as a prebuilt; the Android build links it
+    # as-is. The Q6 spike path (WebGpuSpike.cpp, webgpu-spike.flag) is dormant.
     target_include_directories(compositorservice PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/webgpu")
     target_link_libraries(compositorservice PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/webgpu/libwgpu_poc.a")
 

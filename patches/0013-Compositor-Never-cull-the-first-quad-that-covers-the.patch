@@ -1,0 +1,30 @@
+From 4381bd5db4c38b69ca576eea3f0b50154710b63e Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 18:22:41 +1000
+Subject: [PATCH 13/26] Compositor: Never cull the first quad that covers the
+ store
+
+---
+ Services/Compositor/Rust/src/presenting/layers.rs | 9 ++++++++-
+ 1 file changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index 365468c6747..4eed26de3d8 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -2448,7 +2448,14 @@ impl ContextPresenting {
+                         if dst_int.is_empty() {
+                             continue;
+                         }
+-                        let is_covered = scratch.opaque_big_fills.iter().any(|(later, cover)| {
++                        // LB212: never cull the first quad. When it is the opaque full-store fill that stands in for
++                        // clearing the store, culling it as "covered by a later opaque fill" is only safe if that
++                        // later fill really covers the whole store. On real pages (Google AI Mode light theme after a
++                        // scroll) the later fill did not, so pixels from previous frames stayed and piled up into a
++                        // ghost mosaic. Drawing the first quad guarantees the store is overwritten; the extra clear
++                        // used while diagnosing this (47e1cd7e2dd) was reverted because it made Skia's Ganesh resource
++                        // cache assert on VK's login page when the keyboard resized the surface.
++                        let is_covered = index != 0 && scratch.opaque_big_fills.iter().any(|(later, cover)| {
+                             *later > index && cover.contains_rect(*full_int)
+                         });
+                         if is_covered {

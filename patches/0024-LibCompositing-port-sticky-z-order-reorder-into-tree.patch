@@ -1,0 +1,563 @@
+From ad6581d63e59b59d05a4336b16cb622fd5ea7e60 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 20 Dec 2026 21:18:43 +1000
+Subject: [PATCH 24/26] LibCompositing: port sticky z-order reorder into tree
+ planning, restore planning tests
+
+2026.51 plans layers as a compositing tree indexed in leaf order; frames composite by walking it. Apply the c5fadaf360b sticky-vs-viewport-anchored reorder to the planned sibling nodes before LayerStack indexing, and port the five planning tests plus a runtime planning test. Fix the stale RecordingPainter override so libcompositing_rust tests build, and keep layer push/bounds tests on real layers. Document why SystemFFmpegAndroid is an intentional API stub.
+---
+ .../Rust/src/display_list/layers.rs           |  98 ++++++---
+ .../Rust/src/display_list/layers/planning.rs  |  13 +-
+ .../src/display_list/layers/planning/tests.rs | 204 +++++++++++++++++-
+ .../Rust/src/display_list/replay.rs           |  47 ++--
+ .../FFmpeg/SystemFFmpegAndroid.cpp            |  25 ++-
+ 5 files changed, 326 insertions(+), 61 deletions(-)
+
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/layers.rs b/Libraries/LibCompositing/Rust/src/display_list/layers.rs
+index fa954f87eb6..44c739fc338 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/layers.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/layers.rs
+@@ -687,6 +687,78 @@ pub struct LayeredPlan {
+     reach_of_animated_content: Option<Vec<AnimatedContentReach>>,
+ }
+ 
++/// Whether `space_index` is a plane anchored at the viewport: a fixed box or a plane anchored by an animated
++/// transform at the viewport, but not the viewport's own space or the document scroller's space.
++fn space_is_a_viewport_anchored_plane(spaces: &[RasterSpace], space_index: RasterSpaceIndex) -> bool {
++    if space_index == RasterSpaceIndex::VIEWPORT {
++        return false;
++    }
++    let space = &spaces[space_index.0];
++    space.parent_index == RasterSpaceIndex::VIEWPORT
++        && !matches!(
++            space.anchor_kind,
++            RasterSpaceAnchorKind::Viewport | RasterSpaceAnchorKind::ViewportScroller
++        )
++}
++
++fn space_chain_reaches_viewport(spaces: &[RasterSpace], mut space_index: RasterSpaceIndex) -> bool {
++    for _ in 0..spaces.len() {
++        if space_index == RasterSpaceIndex::VIEWPORT {
++            return true;
++        }
++        space_index = spaces[space_index.0].parent_index;
++    }
++    false
++}
++
++/// The reorder of c5fadaf360b: a sticky-box plane with a greater z-index in the viewport stacking context
++/// composites above a viewport-anchored plane that the paint order put above it.
++fn sticky_box_composites_above_viewport_anchored_plane(
++    spaces: &[RasterSpace],
++    sticky_space: RasterSpaceIndex,
++    plane_space: RasterSpaceIndex,
++) -> bool {
++    matches!(spaces[sticky_space.0].anchor_kind, RasterSpaceAnchorKind::StickyBox { .. })
++        && space_is_a_viewport_anchored_plane(spaces, plane_space)
++        && spaces[sticky_space.0].z_index > spaces[plane_space.0].z_index
++        && space_chain_reaches_viewport(spaces, sticky_space)
++}
++
++impl LayeredPlan {
++    /// Port of the c5fadaf360b reorder to the tree plan of 2026.51: LayerIndex is the depth-first leaf order of the
++    /// compositing tree, and frames composite layers by walking that tree, so the reorder has to move the planned
++    /// sibling nodes before `LayerStack::of_layered_plan` indexes them. Only painted sibling planes are swapped;
++    /// effect groups, foreign layers and the root base layer keep their places.
++    pub(super) fn put_viewport_anchored_planes_below_sticky_boxes(&mut self, spaces: &[RasterSpace]) {
++        for (group_index, group) in self.groups.iter_mut().enumerate() {
++            let children = &mut group.0;
++            let first_swappable = usize::from(group_index == 0);
++            let mut swapped = true;
++            while swapped {
++                swapped = false;
++                let mut i = first_swappable;
++                while i + 1 < children.len() {
++                    let (below_space, above_space) = match (&children[i], &children[i + 1]) {
++                        (CompositingNode::Painted(below), CompositingNode::Painted(above)) => (
++                            below.placement.raster_space_index,
++                            above.placement.raster_space_index,
++                        ),
++                        _ => {
++                            i += 1;
++                            continue;
++                        }
++                    };
++                    if sticky_box_composites_above_viewport_anchored_plane(spaces, below_space, above_space) {
++                        children.swap(i, i + 1);
++                        swapped = true;
++                    }
++                    i += 1;
++                }
++            }
++        }
++    }
++}
++
+ impl LayerStack {
+     pub fn one_layer_replaying_whole_list(
+         viewport_rect: IntRect,
+@@ -998,26 +1070,6 @@ impl LayerStack {
+         let mut order: Vec<LayerIndex> = (self.base_layer.0..self.layers().len()).map(LayerIndex).collect();
+         order.retain(|&layer_index| layer_index == self.base_layer || !self.layer(layer_index).reach.is_empty());
+         let spaces = self.spaces.as_slice();
+-        let space_is_viewport_anchored_plane = |space_index: RasterSpaceIndex| -> bool {
+-            if space_index == RasterSpaceIndex::VIEWPORT {
+-                return false;
+-            }
+-            let space = &spaces[space_index.0];
+-            space.parent_index == RasterSpaceIndex::VIEWPORT
+-                && !matches!(
+-                    space.anchor_kind,
+-                    RasterSpaceAnchorKind::Viewport | RasterSpaceAnchorKind::ViewportScroller
+-                )
+-        };
+-        let space_chain_reaches_viewport = |mut space_index: RasterSpaceIndex| -> bool {
+-            for _ in 0..spaces.len() {
+-                if space_index == RasterSpaceIndex::VIEWPORT {
+-                    return true;
+-                }
+-                space_index = spaces[space_index.0].parent_index;
+-            }
+-            false
+-        };
+         let mut swapped = true;
+         while swapped {
+             swapped = false;
+@@ -1025,11 +1077,7 @@ impl LayerStack {
+             while i + 1 < order.len() {
+                 let (below, above) = (order[i], order[i + 1]);
+                 let (space_below, space_above) = (self.space_of_layer(below), self.space_of_layer(above));
+-                if matches!(spaces[space_below.0].anchor_kind, RasterSpaceAnchorKind::StickyBox { .. })
+-                    && space_is_viewport_anchored_plane(space_above)
+-                    && spaces[space_below.0].z_index > spaces[space_above.0].z_index
+-                    && space_chain_reaches_viewport(space_below)
+-                {
++                if sticky_box_composites_above_viewport_anchored_plane(spaces, space_below, space_above) {
+                     order.swap(i, i + 1);
+                     swapped = true;
+                 }
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/layers/planning.rs b/Libraries/LibCompositing/Rust/src/display_list/layers/planning.rs
+index 6c7cb4fb20f..41efa8f545c 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/layers/planning.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/layers/planning.rs
+@@ -113,10 +113,15 @@ fn build_layer_stack(
+     layering_obstacles: LayeringObstacles,
+ ) -> PlannedLayers {
+     match plan {
+-        Ok(plan) => PlannedLayers {
+-            stack: LayerStack::of_layered_plan(plan, spaces, inputs.tree, layering_obstacles),
+-            placement,
+-        },
++        Ok(mut plan) => {
++            // renderer-v2 (c5fadaf360b port): frames composite layers in compositing-tree order, so the sticky-box
++            // vs viewport-anchored-plane reorder has to be baked into the plan before the stack indexes its leaves.
++            plan.put_viewport_anchored_planes_below_sticky_boxes(&spaces);
++            PlannedLayers {
++                stack: LayerStack::of_layered_plan(plan, spaces, inputs.tree, layering_obstacles),
++                placement,
++            }
++        }
+         Err(why_list_is_one_layer) => one_layer(inputs, why_list_is_one_layer, layering_obstacles, placement),
+     }
+ }
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs b/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
+index a4be2353cc8..15b0841fc3e 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/layers/planning/tests.rs
+@@ -15,13 +15,14 @@ use crate::display_list::commands::{
+     VISUAL_VIEWPORT_NODE_INDEX,
+ };
+ use crate::display_list::layers::{
+-    AnimatedContentReach, LARGEST_SUMMED_READ_REACH_OF_COMPOSITED_FILTERS_IN_DEVICE_PIXELS, LayerContent,
+-    LayerIdentity, LayerIndex, LayerPresentation, MAXIMUM_LAYER_COUNT_OF_LIVE_CONTENT_DRAWN_BY_ITS_RECORD,
++    AnimatedContentReach, CompositingNode, GroupChildren, LARGEST_SUMMED_READ_REACH_OF_COMPOSITED_FILTERS_IN_DEVICE_PIXELS,
++    LayerContent, LayerIdentity, LayerIndex, LayerPlacement, LayerPresentation, LayerStack, LayeredPlan,
++    LayeringObstacles, MAXIMUM_LAYER_COUNT_OF_LIVE_CONTENT_DRAWN_BY_ITS_RECORD, PaintedLayer,
+     MAXIMUM_NESTING_OF_COMPOSITED_EFFECTS, MAXIMUM_REACH_OF_NESTED_CONTEXT_SHOWN_FROM_OWN_SURFACE_IN_VIEWPORTS,
+     NodeNamesFromIndices, WhatWindowServerShowsOfFrame, WhyCompositorCannotCompositeEffect, WhyFrameHoldsLayer,
+     WindowServerCompositing, WindowServerPresentationOfMedia, media_name,
+ };
+-use crate::display_list::placement::{RasterSpaceAnchorKind, RasterSpaceIndex, RasterSpaces, raster_space_anchors};
++use crate::display_list::placement::{RasterSpace, RasterSpaceAnchorKind, RasterSpaceIndex, RasterSpaces, raster_space_anchors};
+ use crate::display_list::summary::LiveContent;
+ use crate::display_list::test_fixtures::{
+     GREEN, ListOfOneChunk, VIEWPORT, animation_of, box_sticking_to_top_of_document, canvas, caret, chunk_of, effects,
+@@ -34,7 +35,7 @@ use crate::node_slot_id::NodeSlotId;
+ use crate::visual_context::{
+     CompositorScrollNodeRecord, CompositorScrollTable, SpatialData, SpatialNodeTransforms, TransformData,
+ };
+-use libgfx_rust::{Color, CompositingAndBlendingOperator, FloatMatrix4x4, FloatRect};
++use libgfx_rust::{Color, CompositingAndBlendingOperator, FloatMatrix4x4, FloatPoint, FloatRect};
+ 
+ fn layer_kinds(stack: &LayerStack) -> Vec<String> {
+     stack
+@@ -3327,3 +3328,198 @@ fn anchors_are_chosen_shallowest_first_and_past_candidates_that_are_turned_away(
+         .collect();
+     assert_eq!(parent_indices, [0, 1, 1, 2, 4, 5, 6, 1, 1, 1]);
+ }
++
++
++// ===== Ported from c5fadaf360b (sticky planes above viewport-anchored planes, z-index to raster spaces) =====
++
++// A viewport-anchored plane (a fixed ad) whose layer the plan hands the compositor above a sticky-box
++// plane with a higher effective z-index: the plan's order, fixed plane above sticky plane, is the bug.
++#[test]
++fn the_plan_hands_a_viewport_anchored_plane_above_a_sticky_plane_with_a_higher_z_index() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 97);
++    let layer_spaces = space_indices_of_layers(&stack);
++    let order_names = space_names_of_layers(&stack, layer_spaces);
++    assert_eq!(
++        order_names,
++        ["viewport", "document", "sticky@s2 in document", "viewport-anchored ad"],
++        "the plan's layer order is what WebContent paint order produced: the ad plane above the sticky plane"
++    );
++}
++
++// The fix: with the z-index data filled, the compositing order puts the sticky-box plane (z 97) above the
++// viewport-anchored plane (z 0).
++#[test]
++fn a_viewport_anchored_plane_with_a_lower_z_index_composites_below_a_sticky_plane_with_a_higher_one() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 97);
++    let order = stack.compositing_order_of_layers();
++    let order_names = space_names_of_layers(&stack, order);
++    assert_eq!(
++        order_names,
++        ["viewport", "document", "viewport-anchored ad", "sticky@s2 in document"],
++        "the viewport-anchored ad plane (z 0) must composite below the sticky toolbar plane (z 97)"
++    );
++}
++
++// Equal z-indices keep the plan's order: a fixed plane above a sticky plane is then the paint order of equals.
++#[test]
++fn a_viewport_anchored_plane_keeps_its_order_against_a_sticky_plane_with_an_equal_z_index() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 0);
++    assert_eq!(stack.compositing_order_of_layers(), space_indices_of_layers(&stack));
++}
++
++// A fixed plane with a greater z-index stays above the sticky plane: only the inverted pair is reordered.
++#[test]
++fn a_viewport_anchored_plane_with_a_higher_z_index_stays_above_a_sticky_plane() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(200, 97);
++    assert_eq!(stack.compositing_order_of_layers(), space_indices_of_layers(&stack));
++}
++
++// The document scroller space (viewport-anchored, parent VIEWPORT) is not a fixed plane: the reorder never
++// moves it, only the ad plane moves below the sticky plane.
++#[test]
++fn the_document_scroller_space_is_not_treated_as_a_viewport_anchored_plane() {
++    let stack = stack_with_viewport_anchored_plane_above_sticky_plane(0, 97);
++    let order = stack.compositing_order_of_layers();
++    let spaces = order.iter().map(|&layer| stack.space_of_layer(layer)).collect::<Vec<_>>();
++    assert_eq!(spaces[1], RasterSpaceIndex(1), "the document layer keeps its place");
++    assert_eq!(spaces[2], RasterSpaceIndex(3), "the ad plane moved below the sticky plane");
++    assert_eq!(spaces[3], RasterSpaceIndex(2), "the sticky plane now composites above the ad plane");
++}
++
++// The runtime path of 2026.51 composites layers by walking the planning tree (LayerIndex is its leaf order), not by
++// `compositing_order_of_layers`, so the reorder is baked into the plan before the stack indexes its leaves.
++#[test]
++fn a_planned_viewport_anchored_plane_is_composited_below_a_sticky_plane_with_a_higher_z_index() {
++    let (mut tree, viewport, document) = tree_with_document_scroll();
++    let sticky_data = box_sticking_to_top_of_document(document.spatial, 0.0, 96.0);
++    let sticky_node = tree.append_spatial_with_z(SpatialData::Sticky(sticky_data), document.spatial, Some(97));
++    let sticky = ContextRef {
++        spatial: sticky_node,
++        ..document
++    };
++    let ad_node = tree.append_spatial_with_z(
++        SpatialData::Transform(transform(FloatRect::new(0.0, 0.0, 800.0, 96.0))),
++        viewport.spatial,
++        Some(0),
++    );
++    let ad = ContextRef {
++        spatial: ad_node,
++        ..viewport
++    };
++    // An animated transform anchored at the viewport gets a viewport-anchored raster space (gpu-zorder-test2).
++    tree.set_visual_animations(vec![spinning(ad_node)]);
++    let list = ListOfOneChunk::default()
++        .with(fill(IntRect::new(0, 0, 800, 2600), GREEN), document)
++        .with(fill(IntRect::new(0, 0, 800, 96), GREEN), sticky)
++        .with(fill(IntRect::new(0, 0, 800, 96), GREEN), ad);
++    let planned = list.planned(&tree, &[]);
++    let names: Vec<String> = planned
++        .stack
++        .layers()
++        .map(|layer| space_name(&planned.stack, layer.placement.raster_space_index))
++        .collect();
++    assert_eq!(names.len(), 3, "base document, the ad plane and the sticky plane: {names:?}");
++    assert_eq!(names[0], "document", "the base layer stays the document: {names:?}");
++    assert_eq!(names[1], "viewport-anchored ad", "the z 0 ad plane moves below the sticky plane: {names:?}");
++    assert!(
++        names[2].starts_with("sticky@") && names[2].ends_with(" in document"),
++        "the z 97 sticky plane composites on top: {names:?}"
++    );
++    assert_eq!(planned.stack.compositing_order_of_layers(), space_indices_of_layers(&planned.stack));
++}
++
++fn stack_with_viewport_anchored_plane_above_sticky_plane(ad_z_index: i32, sticky_z_index: i32) -> LayerStack {
++    let viewport_space = RasterSpace::of_viewport(VIEWPORT);
++    let document_space = RasterSpace {
++        anchor: SpatialNodeIndex(1),
++        identity: 1,
++        parent_index: RasterSpaceIndex::VIEWPORT,
++        anchor_kind: RasterSpaceAnchorKind::ViewportScroller,
++        lowest_anchor_translation: FloatPoint::default(),
++        highest_anchor_translation: FloatPoint::default(),
++        extent: VIEWPORT,
++        z_index: 0,
++    };
++    let sticky_space = RasterSpace {
++        anchor: SpatialNodeIndex(2),
++        identity: 2,
++        parent_index: RasterSpaceIndex(1),
++        anchor_kind: RasterSpaceAnchorKind::StickyBox {
++            border_box_origin: FloatPoint::default(),
++        },
++        lowest_anchor_translation: FloatPoint::default(),
++        highest_anchor_translation: FloatPoint::default(),
++        extent: VIEWPORT,
++        z_index: sticky_z_index,
++    };
++    let ad_plane = RasterSpace {
++        anchor: SpatialNodeIndex(3),
++        identity: 3,
++        parent_index: RasterSpaceIndex::VIEWPORT,
++        anchor_kind: RasterSpaceAnchorKind::AnimatedTransform { raster_scale: 1.0 },
++        lowest_anchor_translation: FloatPoint::default(),
++        highest_anchor_translation: FloatPoint::default(),
++        extent: VIEWPORT,
++        z_index: ad_z_index,
++    };
++    let spaces = vec![viewport_space, document_space, sticky_space, ad_plane];
++    let painted = |space_index: usize| {
++        CompositingNode::Painted(PaintedLayer {
++            placement: LayerPlacement {
++                raster_space_index: RasterSpaceIndex(space_index),
++                composite_clips: Default::default(),
++            },
++            reach: VIEWPORT,
++            runs: Vec::new(),
++        })
++    };
++    let plan = LayeredPlan {
++        groups: vec![GroupChildren(vec![painted(0), painted(1), painted(2), painted(3)])],
++        tiles_hold_content_moving_within_space_by_space_index: vec![false; spaces.len()],
++        swept_reach_in_parent_space_by_space_index: vec![None; spaces.len()],
++        reach_of_animated_content: None,
++    };
++    let (tree, _, _) = tree_with_document_scroll();
++    LayerStack::of_layered_plan(plan, spaces, &tree, LayeringObstacles::default())
++}
++
++fn space_indices_of_layers(stack: &LayerStack) -> Vec<LayerIndex> {
++    (stack.base_layer.0..stack.layers().len()).map(LayerIndex).collect()
++}
++
++fn space_names_of_layers(stack: &LayerStack, layer_indices: Vec<LayerIndex>) -> Vec<String> {
++    layer_indices
++        .iter()
++        .map(|&layer| space_name(stack, stack.space_of_layer(layer)))
++        .collect()
++}
++
++fn space_name(stack: &LayerStack, space_index: RasterSpaceIndex) -> String {
++    fn kind(anchor_kind: RasterSpaceAnchorKind) -> &'static str {
++        match anchor_kind {
++            RasterSpaceAnchorKind::Viewport => "viewport",
++            RasterSpaceAnchorKind::ViewportScroller => "document",
++            RasterSpaceAnchorKind::Scroller => "scroller",
++            RasterSpaceAnchorKind::StickyBox { .. } => "sticky",
++            RasterSpaceAnchorKind::AnimatedTransform { .. } => "viewport-anchored ad",
++            RasterSpaceAnchorKind::Plane { .. } => "plane",
++        }
++    }
++    let space = &stack.spaces[space_index.0];
++    let space_kind = kind(space.anchor_kind);
++    if space_index == RasterSpaceIndex::VIEWPORT {
++        return space_kind.to_string();
++    }
++    let parent_kind = kind(stack.spaces[space.parent_index.0].anchor_kind);
++    match space.anchor_kind {
++        // The document scroller and a viewport-anchored plane are named by their kind alone: the fixture
++        // asserts on their place in the compositing order, not on their space indices.
++        RasterSpaceAnchorKind::ViewportScroller | RasterSpaceAnchorKind::AnimatedTransform { .. } => {
++            space_kind.to_string()
++        }
++        RasterSpaceAnchorKind::StickyBox { .. } => {
++            format!("sticky@s{index} in {parent_kind}", index = space_index.0)
++        }
++        _ => format!("{space_kind}@s{index} in {parent_kind}", index = space_index.0),
++    }
++}
+diff --git a/Libraries/LibCompositing/Rust/src/display_list/replay.rs b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
+index 4bb2bcfc7d7..d2810edfc61 100644
+--- a/Libraries/LibCompositing/Rust/src/display_list/replay.rs
++++ b/Libraries/LibCompositing/Rust/src/display_list/replay.rs
+@@ -2663,15 +2663,6 @@ mod tests {
+             false
+         }
+ 
+-        fn draw_cached_rect_fill_run(
+-            _canvas: &mut ReplayCanvas<'_, Self>,
+-            _display_list: &DisplayListStorage,
+-            _run_index: usize,
+-            _context: &RecordsContext<'_, 't>,
+-        ) -> bool {
+-            false
+-        }
+-
+         fn execute_run<'t>(
+             canvas: &mut ReplayCanvas<'_, Self>,
+             run_index: usize,
+@@ -2724,6 +2715,14 @@ mod tests {
+         })
+     }
+ 
++    // The direct-alpha fold replaces an opacity-only layer with PushDirectAlpha when its own records are one rect fill.
++    // Tests of layer pushes and content bounds need a real layer, so they use an effect the fold is not eligible for.
++    fn effects_that_open_a_layer(opacity: f32) -> EffectNodeData {
++        let EffectNodeData::Effects(mut effects_data) = effects(opacity) else { unreachable!() };
++        effects_data.blend_mode = CompositingAndBlendingOperator::Multiply;
++        EffectNodeData::Effects(effects_data)
++    }
++
+     fn mask(rect: IntRect) -> EffectNodeData {
+         EffectNodeData::Mask(MaskData {
+             rect,
+@@ -3039,7 +3038,7 @@ mod tests {
+         let mut tree = identity_tree();
+         let root = effect_under(&mut tree, effects(1.0), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
+         tree.root_isolation_effect = Some(root);
+-        let nested = effect_under(&mut tree, effects(0.5), root, ClipNodeIndex::NONE);
++        let nested = effect_under(&mut tree, effects_that_open_a_layer(0.5), root, ClipNodeIndex::NONE);
+         let runs = [root, nested].map(|effect| {
+             run(
+                 VISUAL_VIEWPORT_NODE_INDEX,
+@@ -3123,7 +3122,7 @@ mod tests {
+         let mut tree = identity_tree();
+         let clip_node = root_clip(&mut tree, FloatRect::new(1.0, 2.0, 3.0, 4.0));
+         let clip_context = context_of(clip_node, EffectNodeIndex::NONE);
+-        let layer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, clip_node);
++        let layer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, clip_node);
+         let layer_context = context_of(clip_node, layer);
+         let runs = [
+             run(VISUAL_VIEWPORT_NODE_INDEX, clip_context, visible_bounds()),
+@@ -3175,8 +3174,8 @@ mod tests {
+     fn a_fully_clipped_layer_is_culled_and_the_next_run_pushes_the_stack_again() {
+         let mut tree = identity_tree();
+         let clip_node = root_clip(&mut tree, FloatRect::new(0.0, 0.0, 50.0, 50.0));
+-        let off_screen_layer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, clip_node);
+-        let layer = effect_under(&mut tree, effects(0.25), EffectNodeIndex::NONE, clip_node);
++        let off_screen_layer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, clip_node);
++        let layer = effect_under(&mut tree, effects_that_open_a_layer(0.25), EffectNodeIndex::NONE, clip_node);
+         let context_in = |effect| context_of(clip_node, effect);
+         let off_screen = IntRect::new(999, 0, 10, 10);
+         let runs = [
+@@ -3267,7 +3266,7 @@ mod tests {
+     #[test]
+     fn a_layer_is_bounded_by_everything_drawn_into_it() {
+         let mut tree = identity_tree();
+-        let outer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
++        let outer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
+         let blur = effect_under(&mut tree, blurring(1.0), outer, ClipNodeIndex::NONE);
+         let runs = [
+             run(
+@@ -3297,7 +3296,7 @@ mod tests {
+         let mut tree = identity_tree();
+         let half = tree.append_spatial(transform(scale_matrix(0.5, 0.5, 1.0), None), VISUAL_VIEWPORT_NODE_INDEX);
+         let double = tree.append_spatial(transform(scale_matrix(4.0, 4.0, 1.0), None), half);
+-        let layer = tree.append_effect(effects(0.5), EffectNodeIndex::NONE, half, ClipNodeIndex::NONE);
++        let layer = tree.append_effect(effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, half, ClipNodeIndex::NONE);
+         let runs = [run(double, effect_context(layer), IntRect::new(0, 0, 10, 10))];
+         let mut painter = RecordingPainter::new();
+         replay(&tree, &runs, &mut painter);
+@@ -3322,8 +3321,8 @@ mod tests {
+     fn a_layer_over_or_in_a_tilted_space_is_bounded_where_its_content_projects() {
+         let mut tree = identity_tree();
+         let tilted = tree.append_spatial(transform(rotate_y(60.0), None), VISUAL_VIEWPORT_NODE_INDEX);
+-        let flat_layer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
+-        let tilted_layer = tree.append_effect(effects(0.5), EffectNodeIndex::NONE, tilted, ClipNodeIndex::NONE);
++        let flat_layer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
++        let tilted_layer = tree.append_effect(effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, tilted, ClipNodeIndex::NONE);
+         let runs = [
+             run(tilted, effect_context(flat_layer), IntRect::new(0, 0, 10, 10)),
+             run(tilted, effect_context(tilted_layer), IntRect::new(0, 0, 10, 10)),
+@@ -3346,8 +3345,8 @@ mod tests {
+             transform(perspective_matrix(100.0).multiplied(rotate_y(60.0)), None),
+             VISUAL_VIEWPORT_NODE_INDEX,
+         );
+-        let flat_layer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
+-        let tilted_layer = tree.append_effect(effects(0.5), EffectNodeIndex::NONE, tilted, ClipNodeIndex::NONE);
++        let flat_layer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
++        let tilted_layer = tree.append_effect(effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, tilted, ClipNodeIndex::NONE);
+         let runs = [
+             run(tilted, effect_context(flat_layer), IntRect::new(-1000, 0, 2000, 10)),
+             run(tilted, effect_context(tilted_layer), IntRect::new(-1000, 0, 2000, 10)),
+@@ -3432,8 +3431,8 @@ mod tests {
+             outer_clip,
+             VISUAL_VIEWPORT_NODE_INDEX,
+         );
+-        let layer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, outer_clip);
+-        let nested = effect_under(&mut tree, effects(0.25), layer, inner_clip);
++        let layer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, outer_clip);
++        let nested = effect_under(&mut tree, effects_that_open_a_layer(0.25), layer, inner_clip);
+         let outer_context = context_of(outer_clip, layer);
+         let nested_context = context_of(inner_clip, nested);
+         let runs = [
+@@ -3812,7 +3811,7 @@ mod tests {
+     #[test]
+     fn a_background_color_animation_marker_pushes_nothing_and_keeps_the_matrix() {
+         let mut tree = identity_tree();
+-        let layer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
++        let layer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, ClipNodeIndex::NONE);
+         let marker = effect_under(
+             &mut tree,
+             EffectNodeData::BackgroundColorAnimation,
+@@ -3847,8 +3846,8 @@ mod tests {
+     fn culling_the_second_of_two_new_layers_unwinds_to_the_shared_prefix() {
+         let mut tree = identity_tree();
+         let clip_node = root_clip(&mut tree, FloatRect::new(0.0, 0.0, 50.0, 50.0));
+-        let outer = effect_under(&mut tree, effects(0.5), EffectNodeIndex::NONE, clip_node);
+-        let inner = effect_under(&mut tree, effects(0.25), outer, clip_node);
++        let outer = effect_under(&mut tree, effects_that_open_a_layer(0.5), EffectNodeIndex::NONE, clip_node);
++        let inner = effect_under(&mut tree, effects_that_open_a_layer(0.25), outer, clip_node);
+         let context_in = |effect| context_of(clip_node, effect);
+         let off_screen = IntRect::new(999, 0, 10, 10);
+         let runs = [
+diff --git a/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp b/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+index eda29d0a6e3..6b8cc81240d 100644
+--- a/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
++++ b/Libraries/LibMediaCodecs/FFmpeg/SystemFFmpegAndroid.cpp
+@@ -4,10 +4,27 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-// Android: системный FFmpeg (dlopen «ffmpeg из системы») на Android не используется и не загружается.
+-// Заглушка под API upstream 2026.51: load() — no-op, the() всегда null, try_load() всегда ошибка
+-// NotImplemented. В Android-сборку LibMediaCodecs входит только этот файл (FFmpeg/SystemFFmpeg.cpp
+-// собирается лишь при LINUX), поэтому конфликта символов с upstream-реализацией нет.
++// Android: намеренная заглушка API upstream 2026.51 (SystemFFmpeg::load/the/try_load), не реализация.
++//
++// Системный FFmpeg на Android не используется:
++//  - PlatformFeatures::this_build.has_system_ffmpeg == false на Android (LibPlatformFeatures/Build.h: true только
++//    для AK_OS_LINUX && !AK_OS_ANDROID); все SystemFFmpeg-фичи (Vulkan/VAAPI system FFmpeg, H265 alpha layers)
++//    через Build::includes() выключены;
++//  - Rust-крейт регистрирует system_ffmpeg_decoders только под cfg(target_os = "linux"); на Android
++//    target_os = "android", поэтому в рабочем пути FFmpegLibrary::system() не вызывается. Реальное декодирование
++//    идёт через бандл FFmpegFunctions::bundled() (Rust-бэкенд/MediaCodec), а не через dlopen системной libavcodec.
++//
++// Почему заглушка всё же нужна для линковки: в AK/Platform.h __linux__ определяет AK_OS_LINUX и на Android, а
++// FFmpegDecoderShim.cpp под #ifdef AK_OS_LINUX компилируется всегда: его ladybird_media_ffmpeg_system_library()
++// зовёт SystemFFmpeg::the() (должен вернуть nullptr — тогда Rust-декодеры видят «системной библиотеки нет»).
++// SystemFFmpeg::load() под #if defined(AK_OS_LINUX) зовёт MediaServer/main.cpp (и SystemProbe под
++// if constexpr (this_build.has_system_ffmpeg) — на Android false); no-op безопасен.
++// try_load()/load_from_path() в рабочем Android-сценарии не вызываются: SystemProbe отключён constexpr-веткой,
++// а Rust LoadedFFmpegLibrary/load_system_library — cfg(all(test, target_os = "linux")); они возвращают
++// NotImplemented только в тестовом/отладочном пути, не в рантайме.
++// FFmpeg/SystemFFmpeg.cpp (настоящий dlopen) в Android-сборку не входит: CMakeLists LibMediaCodecs добавляет его
++// под LINUX, а для ANDROID добавляет FFmpeg/SystemFFmpegAndroid.cpp. Системной libavcodec на Android нет.
++
+ 
+ #include <AK/StringView.h>
+ #include <LibMediaCodecs/DecoderError.h>

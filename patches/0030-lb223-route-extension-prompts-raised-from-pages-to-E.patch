@@ -1,0 +1,92 @@
+From ab7375afc6d00439004761137c038e3f6204bff2 Mon Sep 17 00:00:00 2001
+From: lb223 <lb223@local>
+Date: Mon, 21 Dec 2026 01:17:41 +1000
+Subject: [PATCH 30/30] lb223: route extension prompts raised from pages to
+ ExtensionsActivity (permission prompt fix)
+
+---
+ .../tenlux/ladybird/ExtensionsActivity.kt     | 19 +++++++++++++++++++
+ .../tech/tenlux/ladybird/LadybirdActivity.kt  | 14 ++++++++++++++
+ 2 files changed, 33 insertions(+)
+
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+index 2ee62e12997..345467e0c18 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+@@ -43,6 +43,9 @@ class ExtensionsActivity : Activity() {
+     private var permissionDialog: AlertDialog? = null
+     private var installPromptRequestId: Long = -1
+     private var permissionPromptRequestId: Long = -1
++    private var initialEventType: String? = null
++    private var initialEventRequestId: Long = -1
++    private var initialEventPayload: String? = null
+ 
+     private data class Ext(
+         val id: String,
+@@ -99,12 +102,25 @@ class ExtensionsActivity : Activity() {
+         scroll.addView(listContainer)
+         root.addView(scroll)
+         setContentView(root)
++        if (intent?.hasExtra(EXTRA_EVENT_TYPE) == true) {
++            initialEventType = intent.getStringExtra(EXTRA_EVENT_TYPE)
++            initialEventRequestId = intent.getLongExtra(EXTRA_EVENT_REQUEST_ID, -1)
++            initialEventPayload = intent.getStringExtra(EXTRA_EVENT_PAYLOAD)
++        }
+     }
+ 
+     override fun onResume() {
+         super.onResume()
+         ExtensionsBridge.setListener { type, requestId, payload -> handleEvent(type, requestId, payload) }
+         refreshList()
++        val initialType = initialEventType
++        if (initialType != null) {
++            val payload = initialEventPayload ?: "{}"
++            val requestId = initialEventRequestId
++            initialEventType = null
++            initialEventPayload = null
++            handleEvent(initialType, requestId, payload)
++        }
+     }
+ 
+     override fun onPause() {
+@@ -483,5 +499,8 @@ class ExtensionsActivity : Activity() {
+ 
+     companion object {
+         private const val REQUEST_INSTALL = 4401
++        const val EXTRA_EVENT_TYPE = "ext_event_type"
++        const val EXTRA_EVENT_REQUEST_ID = "ext_event_request_id"
++        const val EXTRA_EVENT_PAYLOAD = "ext_event_payload"
+     }
+ }
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+index 495a35e3a38..3bac91be451 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/LadybirdActivity.kt
+@@ -2428,6 +2428,19 @@ class LadybirdActivity : AppCompatActivity() {
+         ThemeHelper.applySystemBars(this)
+         super.onResume()
+         registerBackCallbackIfNeeded()
++        // lb224: extension prompts can be raised from any page; hand them to ExtensionsActivity,
++        // which owns the dialogs and the native answer calls.
++        ExtensionsBridge.setListener { type, requestId, payload ->
++            if (type == "install_prompt" || type == "permission_prompt" || type == "notice") {
++                startActivity(
++                    Intent(this, ExtensionsActivity::class.java).apply {
++                        putExtra(ExtensionsActivity.EXTRA_EVENT_TYPE, type)
++                        putExtra(ExtensionsActivity.EXTRA_EVENT_REQUEST_ID, requestId)
++                        putExtra(ExtensionsActivity.EXTRA_EVENT_PAYLOAD, payload)
++                    },
++                )
++            }
++        }
+         // 0.3.1: плашка «Скачивание» не должна висеть, если загрузку отменили/поставили на паузу
+         // или она упала, пока пользователь был на экране «Загрузки».
+         if (downloadNotice != null && DownloadsRepo.engineDownloads().none { it.isInProgress })
+@@ -2513,6 +2526,7 @@ class LadybirdActivity : AppCompatActivity() {
+     }
+ 
+     override fun onPause() {
++        ExtensionsBridge.setListener(null)
+         isAppInForeground = false
+         lastBackgroundedAtMs = System.currentTimeMillis()
+         // v194: ушли в фон/в другое Activity — меню закрываем сразу, без анимации, чтобы оно

@@ -1,0 +1,16 @@
+[package]
+name = "wgpu_poc"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "wgpu_poc"
+crate-type = ["staticlib"]
+
+[workspace]
+
+[dependencies]
+pollster = "0.4"
+wgpu = { version = "29", features = ["vulkan", "wgsl"] }
+ash = "0.38"

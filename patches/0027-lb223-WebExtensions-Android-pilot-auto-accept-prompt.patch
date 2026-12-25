@@ -1,0 +1,181 @@
+From 8436bb1e7007f317045a8c250da7f7d3bd261701 Mon Sep 17 00:00:00 2001
+From: lb223 <lb223@local>
+Date: Mon, 21 Dec 2026 00:17:09 +1000
+Subject: [PATCH 27/30] =?UTF-8?q?lb223:=20WebExtensions=20Android=20pilot?=
+ =?UTF-8?q?=20=E2=80=94=20auto-accept=20prompts,=20scan=20pending=20XPI,?=
+ =?UTF-8?q?=20force=20profile=20Owner=20(debug)?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Libraries/LibWebView/Application.cpp         |   4 +-
+ UI/Android/src/main/cpp/LadybirdActivity.cpp | 105 +++++++++++++++++++
+ 2 files changed, 108 insertions(+), 1 deletion(-)
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index d54c11d3e24..fc4a2e053a4 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -924,7 +924,9 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
+     initialize_page_options();
+     // NB: A browser that does not coordinate with the others of its profile, as a headless one, may run next to the one
+     //     that owns the profile.
+-    initialize_extensions(coordinate_browser_process ? ProfileOwnership::Owner : ProfileOwnership::NotOwner);
++    // EXT_PILOT (lb223, debug-only): Android runs the engine in-process and does not coordinate a browser process,
++    // but it is the single owner of its profile p. Without Owner, ExtensionRegistry refuses to install packages.
++    initialize_extensions(ProfileOwnership::Owner);
+ 
+     return {};
+ }
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index 474e4fa059b..d480f229447 100755
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -27,6 +27,8 @@
+ #include "AndroidPictureInPictureWindow.h"
+ #include <LibSandbox/SandboxStats.h>
+ #include <LibWebView/Application.h>
++#include <LibWebView/ExtensionRegistry.h>
++#include <stdio.h>
+ #include <LibWebView/PictureInPictureManager.h>
+ #include <LibWebView/ProcessSnapshot.h>
+ #include <LibWebView/WebContentClient.h>
+@@ -47,6 +49,7 @@ void rebind_helper_service(ByteString const& service_name);
+ Optional<ByteString> helper_service_name_for_pid(pid_t synthetic_pid);
+ }
+ #include <jni.h>
++#include <dirent.h>
+ #include <sys/stat.h>
+ 
+ JavaVM* global_vm;
+@@ -245,6 +248,55 @@ void exit_picture_in_picture_for_engine()
+ void enter_picture_in_picture_for_engine(Gfx::IntSize video_size);
+ void update_picture_in_picture_params_for_engine(Gfx::IntSize video_size);
+ 
++// EXT_PILOT (lb223, debug-only pilot): minimal in-process WebExtensions plumbing.
++// Not for release: answers extension prompts automatically and logs everything to logcat.
++static ByteString s_pilot_user_dir;
++
++static void pilot_log_installed(char const* when)
++{
++    auto& registry = WebView::Application::the().extension_registry();
++    auto installed = registry.installed();
++    warnln("EXT_PILOT[{}] installed_count={}", when, installed.size());
++    for (auto const& extension : installed) {
++        auto error = extension.load_error.has_value() ? extension.load_error->bytes_as_string_view() : "<none>"sv;
++        warnln("EXT_PILOT[{}] id={} name={} version={} enabled={} loaded={} error={} can_review={} update_pending={} removed={} removal_pending={}",
++            when, extension.id, extension.name, extension.version, extension.enabled, extension.is_loaded, error,
++            extension.can_review, extension.is_update_pending, extension.removed, extension.is_removal_pending);
++    }
++}
++
++static void pilot_scan_pending_extensions()
++{
++    if (s_pilot_user_dir.is_empty())
++        return;
++    auto directory = ByteString::formatted("{}/extensions-pending", s_pilot_user_dir);
++    (void)mkdir(directory.characters(), 0700);
++    auto* dir = opendir(directory.characters());
++    if (!dir) {
++        warnln("EXT_PILOT pending dir missing: {}", directory);
++        return;
++    }
++    while (auto* entry = readdir(dir)) {
++        StringView name { entry->d_name, __builtin_strlen(entry->d_name) };
++        if (!name.ends_with(".xpi"sv))
++            continue;
++        auto path = ByteString::formatted("{}/{}", directory, name);
++        auto marker = ByteString::formatted("{}.requested", path);
++        auto marker_file = fopen(marker.characters(), "r");
++        if (marker_file) {
++            fclose(marker_file);
++            warnln("EXT_PILOT skip already-requested {}", path);
++            continue;
++        }
++        marker_file = fopen(marker.characters(), "w");
++        if (marker_file)
++            fclose(marker_file);
++        warnln("EXT_PILOT begin_extension_install path={}", path);
++        WebView::Application::the().begin_extension_install(path);
++    }
++    closedir(dir);
++}
++
+ class Application : public WebView::Application {
+     WEB_VIEW_APPLICATION(Application);
+ 
+@@ -258,6 +310,56 @@ public:
+ private:
+     virtual bool should_coordinate_browser_process() const override { return false; }
+ 
++    // EXT_PILOT (lb223, debug-only pilot): log extension lifecycle and auto-answer prompts.
++    virtual void extensions_did_change() override
++    {
++        pilot_log_installed("did_change");
++    }
++
++    virtual void show_extension_install_prompt(WebView::ExtensionInstallPrompt const& prompt) override
++    {
++        warnln("EXT_PILOT install_prompt request_id={} is_update={} is_signed={} title={} version_line={} intro={} groups={}",
++            prompt.request_id, prompt.is_update, prompt.is_signed, prompt.title, prompt.version_line, prompt.intro, prompt.groups.size());
++        for (auto const& group : prompt.groups) {
++            warnln("EXT_PILOT install_prompt group: {}", group.heading);
++            for (auto const& line : group.lines)
++                warnln("EXT_PILOT install_prompt   line: {}", line);
++        }
++        if (!prompt.notice.is_empty())
++            warnln("EXT_PILOT install_prompt notice: {}", prompt.notice);
++        auto request_id = prompt.request_id;
++        Core::deferred_invoke([request_id] {
++            warnln("EXT_PILOT install_prompt auto-accept request_id={}", request_id);
++            WebView::Application::the().answer_extension_install(request_id, true);
++            Core::deferred_invoke([] { pilot_log_installed("after_install_answer"); });
++        });
++    }
++
++    virtual void show_extension_permission_prompt(WebView::ExtensionPermissionPrompt const& prompt) override
++    {
++        warnln("EXT_PILOT permission_prompt request_id={} title={} intro={} groups={}", prompt.request_id, prompt.title, prompt.intro, prompt.groups.size());
++        for (auto const& group : prompt.groups) {
++            warnln("EXT_PILOT permission_prompt group: {}", group.heading);
++            for (auto const& line : group.lines)
++                warnln("EXT_PILOT permission_prompt   line: {}", line);
++        }
++        auto request_id = prompt.request_id;
++        Core::deferred_invoke([request_id] {
++            warnln("EXT_PILOT permission_prompt auto-accept request_id={}", request_id);
++            WebView::Application::the().answer_extension_permission_prompt(request_id, true);
++        });
++    }
++
++    virtual void close_extension_permission_prompt(u64 request_id) override
++    {
++        warnln("EXT_PILOT close_extension_permission_prompt request_id={}", request_id);
++    }
++
++    virtual void show_extension_notice(String const& title, String const& text) override
++    {
++        warnln("EXT_PILOT notice title={} text={}", title, text);
++    }
++
+     // Системный Picture-in-Picture у Activity включён в манифесте (android:supportsPictureInPicture),
+     // значит страница может просить PiP: Document.pictureInPictureEnabled == true, а запрос
+     // requestPictureInPicture() доводим до Activity.enterPictureInPictureMode (см. create_picture_in_picture_window).
+@@ -464,6 +566,7 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     // While setting XDG environment variables in order to store user data may seem silly
+     // but in our case it seems to be the most rational idea.
+     char const* raw_user_dir = env->GetStringUTFChars(user_dir, nullptr);
++    s_pilot_user_dir = ByteString { raw_user_dir };
+     setenv("XDG_CONFIG_HOME", ByteString::formatted("{}/config", raw_user_dir).characters(), 1);
+     setenv("XDG_DATA_HOME", ByteString::formatted("{}/userdata", raw_user_dir).characters(), 1);
+     // Android: /tmp и /run недоступны, поэтому runtime-каталог и TMPDIR держим в данных приложения.
+@@ -590,6 +693,8 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+ 
+     s_main_event_loop = Core::EventLoop::current_weak();
+     s_initialized = true;
++    pilot_log_installed("startup");
++    pilot_scan_pending_extensions();
+ /*     warnln("ANDROID uiloop: главный цикл сохранён для execMainEventLoop"); */
+ 
+ }

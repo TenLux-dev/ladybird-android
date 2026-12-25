@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+ body{margin:0;background:#0b0b10;color:#fff;font-family:monospace}
+ #hud{position:fixed;top:0;left:0;right:0;background:#000c;padding:8px 10px;font-size:22px;z-index:10}
+ #stage{position:relative;height:100vh;overflow:hidden}
+ .el{position:absolute;width:26px;height:26px;border-radius:6px;background:#7c5cff;opacity:.85;will-change:transform}
+</style></head><body>
+<div id="hud">FPS: <span id="fps">-</span> · <span id="mode">-</span></div>
+<div id="stage"></div>
+<script>
+ const params = new URLSearchParams(location.search);
+ const mode = params.get('mode') || 'divs';
+ const N = parseInt(params.get('n') || '600', 10);
+ const stage = document.getElementById('stage');
+ const hud = document.getElementById('fps');
+ document.getElementById('mode').textContent = mode + ' x' + N;
+ let els = [];
+ if (mode === 'divs') {
+   const W = stage.clientWidth, H = stage.clientHeight;
+   for (let i = 0; i < N; i++) {
+     const d = document.createElement('div'); d.className = 'el';
+     d.style.left = (Math.random() * (W - 26)) + 'px';
+     d.style.top = (Math.random() * (H - 26)) + 'px';
+     stage.appendChild(d); els.push(d);
+   }
+ } else {
+   const c = document.createElement('canvas');
+   c.width = stage.clientWidth; c.height = stage.clientHeight;
+   stage.appendChild(c);
+   window.__ctx = c.getContext('2d');
+ }
+ let last = performance.now(), frames = 0, acc = 0, total = 0;
+ function frame(now) {
+   const dt = now - last; last = now; frames++; total += dt;
+   if (mode === 'divs') {
+     for (let i = 0; i < els.length; i++) {
+       const t = now / 600 + i;
+       els[i].style.transform = 'translate(' + (Math.sin(t) * 40) + 'px,' + (Math.cos(t * 1.3) * 40) + 'px)';
+     }
+   } else {
+     const ctx = window.__ctx; const W = ctx.canvas.width, H = ctx.canvas.height;
+     ctx.clearRect(0, 0, W, H);
+     for (let i = 0; i < N; i++) {
+       const t = now / 500 + i;
+       ctx.beginPath();
+       ctx.arc(W/2 + Math.sin(t) * (W/3), H/2 + Math.cos(t * 1.2) * (H/3), 14, 0, Math.PI * 2);
+       ctx.fillStyle = 'hsl(' + (i % 360) + ',80%,60%)'; ctx.fill();
+     }
+   }
+   if (total >= 1000) {
+     hud.textContent = (frames * 1000 / total).toFixed(1);
+     frames = 0; total = 0;
+   }
+   requestAnimationFrame(frame);
+ }
+ requestAnimationFrame(frame);
+</script></body></html>

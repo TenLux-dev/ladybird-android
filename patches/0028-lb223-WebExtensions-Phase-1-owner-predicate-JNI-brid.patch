@@ -1,0 +1,1055 @@
+From d828143dee2b2d741d8a0f4db00409ee8655f5e0 Mon Sep 17 00:00:00 2001
+From: lb223 <lb223@local>
+Date: Mon, 21 Dec 2026 00:30:20 +1000
+Subject: [PATCH 28/30] =?UTF-8?q?lb223:=20WebExtensions=20Phase=201=20?=
+ =?UTF-8?q?=E2=80=94=20owner=20predicate,=20JNI=20bridge,=20Extensions=20s?=
+ =?UTF-8?q?creen,=20SAF=20install,=20prompts?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+---
+ Libraries/LibWebView/Application.cpp          |   4 +-
+ Libraries/LibWebView/Application.h            |   3 +
+ UI/Android/src/main/AndroidManifest.xml       |   7 +
+ UI/Android/src/main/cpp/LadybirdActivity.cpp  | 292 ++++++++---
+ .../tenlux/ladybird/ExtensionsActivity.kt     | 463 ++++++++++++++++++
+ .../tech/tenlux/ladybird/ExtensionsBridge.kt  |  56 +++
+ .../tech/tenlux/ladybird/SettingsActivity.kt  |   7 +
+ UI/Android/src/main/res/values-ru/strings.xml |  20 +
+ UI/Android/src/main/res/values/strings.xml    |  20 +
+ 9 files changed, 797 insertions(+), 75 deletions(-)
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+ create mode 100755 UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
+
+diff --git a/Libraries/LibWebView/Application.cpp b/Libraries/LibWebView/Application.cpp
+index fc4a2e053a4..687bcd73a8d 100644
+--- a/Libraries/LibWebView/Application.cpp
++++ b/Libraries/LibWebView/Application.cpp
+@@ -924,9 +924,7 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
+     initialize_page_options();
+     // NB: A browser that does not coordinate with the others of its profile, as a headless one, may run next to the one
+     //     that owns the profile.
+-    // EXT_PILOT (lb223, debug-only): Android runs the engine in-process and does not coordinate a browser process,
+-    // but it is the single owner of its profile p. Without Owner, ExtensionRegistry refuses to install packages.
+-    initialize_extensions(ProfileOwnership::Owner);
++    initialize_extensions(profile_is_owner_for_extensions() ? ProfileOwnership::Owner : ProfileOwnership::NotOwner);
+ 
+     return {};
+ }
+diff --git a/Libraries/LibWebView/Application.h b/Libraries/LibWebView/Application.h
+index 9ae50ad3380..4dcebcd0200 100755
+--- a/Libraries/LibWebView/Application.h
++++ b/Libraries/LibWebView/Application.h
+@@ -599,6 +599,9 @@ protected:
+     virtual NonnullOwnPtr<DefaultBrowser> create_default_browser();
+ 
+     virtual bool should_coordinate_browser_process() const { return true; }
++    // Whether this process is the one that owns the profile for extensions. A process may own its profile without
++    // coordinating it with other browser instances, as the in-process Android UI does.
++    virtual bool profile_is_owner_for_extensions() const { return should_coordinate_browser_process(); }
+     // The process that shows this browser to the user, if that is not this process.
+     virtual Optional<pid_t> ui_process_id() const { return {}; }
+     virtual bool captures_browser_crashes() const { return false; }
+diff --git a/UI/Android/src/main/AndroidManifest.xml b/UI/Android/src/main/AndroidManifest.xml
+index daa38b8da47..b7c3154c022 100644
+--- a/UI/Android/src/main/AndroidManifest.xml
++++ b/UI/Android/src/main/AndroidManifest.xml
+@@ -115,6 +115,13 @@
+             android:label="@string/site_permissions_title"
+             android:theme="@style/Theme_Ladybird"
+             android:windowSoftInputMode="adjustResize" />
++        <!-- lb224: экран управления WebExtensions (только из настроек, exported=false). -->
++        <activity
++            android:name=".ExtensionsActivity"
++            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
++            android:exported="false"
++            android:label="@string/settings_extensions"
++            android:theme="@style/Theme_Ladybird" />
+         <!-- pw-137: локальный менеджер паролей (M1). Только из настроек (exported=false); экран ставит FLAG_SECURE. -->
+         <activity
+             android:name=".PasswordsActivity"
+diff --git a/UI/Android/src/main/cpp/LadybirdActivity.cpp b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+index d480f229447..80cb1a81c76 100755
+--- a/UI/Android/src/main/cpp/LadybirdActivity.cpp
++++ b/UI/Android/src/main/cpp/LadybirdActivity.cpp
+@@ -28,7 +28,6 @@
+ #include <LibSandbox/SandboxStats.h>
+ #include <LibWebView/Application.h>
+ #include <LibWebView/ExtensionRegistry.h>
+-#include <stdio.h>
+ #include <LibWebView/PictureInPictureManager.h>
+ #include <LibWebView/ProcessSnapshot.h>
+ #include <LibWebView/WebContentClient.h>
+@@ -49,7 +48,6 @@ void rebind_helper_service(ByteString const& service_name);
+ Optional<ByteString> helper_service_name_for_pid(pid_t synthetic_pid);
+ }
+ #include <jni.h>
+-#include <dirent.h>
+ #include <sys/stat.h>
+ 
+ JavaVM* global_vm;
+@@ -248,53 +246,77 @@ void exit_picture_in_picture_for_engine()
+ void enter_picture_in_picture_for_engine(Gfx::IntSize video_size);
+ void update_picture_in_picture_params_for_engine(Gfx::IntSize video_size);
+ 
+-// EXT_PILOT (lb223, debug-only pilot): minimal in-process WebExtensions plumbing.
+-// Not for release: answers extension prompts automatically and logs everything to logcat.
+-static ByteString s_pilot_user_dir;
++// Phase 1 (lb224): WebExtensions bridge between the engine (WebView::Application) and Kotlin.
++// Native -> Kotlin events go through static ExtensionsBridge.onEvent(type, requestId, payloadJson).
++// Everything here runs on the UI thread.
++static bool s_extension_ui_ready { false };
++static jclass s_extensions_bridge_class { nullptr };
++static jmethodID s_extensions_on_event_method { nullptr };
+ 
+-static void pilot_log_installed(char const* when)
++static JsonArray extension_groups_to_json(Vector<WebView::ExtensionPermissionGroup> const& groups)
+ {
+-    auto& registry = WebView::Application::the().extension_registry();
+-    auto installed = registry.installed();
+-    warnln("EXT_PILOT[{}] installed_count={}", when, installed.size());
+-    for (auto const& extension : installed) {
+-        auto error = extension.load_error.has_value() ? extension.load_error->bytes_as_string_view() : "<none>"sv;
+-        warnln("EXT_PILOT[{}] id={} name={} version={} enabled={} loaded={} error={} can_review={} update_pending={} removed={} removal_pending={}",
+-            when, extension.id, extension.name, extension.version, extension.enabled, extension.is_loaded, error,
+-            extension.can_review, extension.is_update_pending, extension.removed, extension.is_removal_pending);
++    JsonArray result;
++    for (auto const& group : groups) {
++        JsonObject object;
++        object.set("heading"sv, group.heading);
++        JsonArray lines;
++        for (auto const& line : group.lines)
++            lines.must_append(line);
++        object.set("lines"sv, move(lines));
++        result.must_append(move(object));
+     }
++    return result;
+ }
+ 
+-static void pilot_scan_pending_extensions()
++static bool dispatch_extension_event(StringView type, u64 request_id, JsonObject const& payload)
+ {
+-    if (s_pilot_user_dir.is_empty())
+-        return;
+-    auto directory = ByteString::formatted("{}/extensions-pending", s_pilot_user_dir);
+-    (void)mkdir(directory.characters(), 0700);
+-    auto* dir = opendir(directory.characters());
+-    if (!dir) {
+-        warnln("EXT_PILOT pending dir missing: {}", directory);
+-        return;
++    if (!global_vm || !s_extensions_bridge_class || !s_extensions_on_event_method) {
++        warnln("EXT_BRIDGE: no Kotlin bridge for event {}", type);
++        return false;
+     }
+-    while (auto* entry = readdir(dir)) {
+-        StringView name { entry->d_name, __builtin_strlen(entry->d_name) };
+-        if (!name.ends_with(".xpi"sv))
+-            continue;
+-        auto path = ByteString::formatted("{}/{}", directory, name);
+-        auto marker = ByteString::formatted("{}.requested", path);
+-        auto marker_file = fopen(marker.characters(), "r");
+-        if (marker_file) {
+-            fclose(marker_file);
+-            warnln("EXT_PILOT skip already-requested {}", path);
+-            continue;
+-        }
+-        marker_file = fopen(marker.characters(), "w");
+-        if (marker_file)
+-            fclose(marker_file);
+-        warnln("EXT_PILOT begin_extension_install path={}", path);
+-        WebView::Application::the().begin_extension_install(path);
++    auto payload_string = payload.serialized();
++    Ladybird::JavaEnvironment env(global_vm);
++    auto jtype = env.jstring_from_ak_string(MUST(String::from_utf8(type)));
++    auto jpayload = env.jstring_from_ak_string(payload_string);
++    env.get()->CallStaticVoidMethod(s_extensions_bridge_class, s_extensions_on_event_method, jtype, static_cast<jlong>(request_id), jpayload);
++    env.get()->DeleteLocalRef(jtype);
++    env.get()->DeleteLocalRef(jpayload);
++    if (env.get()->ExceptionCheck()) {
++        env.get()->ExceptionDescribe();
++        env.get()->ExceptionClear();
++        warnln("EXT_BRIDGE: Kotlin onEvent threw for {}", type);
++        return false;
+     }
+-    closedir(dir);
++    return true;
++}
++
++static JsonObject extension_install_prompt_to_json(WebView::ExtensionInstallPrompt const& prompt)
++{
++    JsonObject object;
++    object.set("request_id"sv, prompt.request_id);
++    object.set("is_update"sv, prompt.is_update);
++    object.set("title"sv, prompt.title);
++    object.set("version_line"sv, prompt.version_line);
++    object.set("intro"sv, prompt.intro);
++    object.set("groups"sv, extension_groups_to_json(prompt.groups));
++    if (prompt.kept_intro.has_value())
++        object.set("kept_intro"sv, *prompt.kept_intro);
++    object.set("kept_groups"sv, extension_groups_to_json(prompt.kept_groups));
++    object.set("notice"sv, prompt.notice);
++    object.set("is_signed"sv, prompt.is_signed);
++    object.set("is_reapproval"sv, prompt.is_reapproval);
++    object.set("replaces_folder_copy"sv, prompt.replaces_folder_copy);
++    return object;
++}
++
++static JsonObject extension_permission_prompt_to_json(WebView::ExtensionPermissionPrompt const& prompt)
++{
++    JsonObject object;
++    object.set("request_id"sv, prompt.request_id);
++    object.set("title"sv, prompt.title);
++    object.set("intro"sv, prompt.intro);
++    object.set("groups"sv, extension_groups_to_json(prompt.groups));
++    return object;
+ }
+ 
+ class Application : public WebView::Application {
+@@ -310,54 +332,51 @@ public:
+ private:
+     virtual bool should_coordinate_browser_process() const override { return false; }
+ 
+-    // EXT_PILOT (lb223, debug-only pilot): log extension lifecycle and auto-answer prompts.
++    // Phase 1 (lb224): the Android UI runs the engine in-process and does not coordinate a browser process,
++    // but it is the only owner of its profile, so extensions may be installed from it.
++    virtual bool profile_is_owner_for_extensions() const override { return true; }
++
+     virtual void extensions_did_change() override
+     {
+-        pilot_log_installed("did_change");
++        warnln("EXT_BRIDGE: extensions_did_change (ui_ready={})", s_extension_ui_ready);
++        if (!s_extension_ui_ready)
++            return;
++        JsonObject payload;
++        dispatch_extension_event("changed"sv, 0, payload);
+     }
+ 
+     virtual void show_extension_install_prompt(WebView::ExtensionInstallPrompt const& prompt) override
+     {
+-        warnln("EXT_PILOT install_prompt request_id={} is_update={} is_signed={} title={} version_line={} intro={} groups={}",
+-            prompt.request_id, prompt.is_update, prompt.is_signed, prompt.title, prompt.version_line, prompt.intro, prompt.groups.size());
+-        for (auto const& group : prompt.groups) {
+-            warnln("EXT_PILOT install_prompt group: {}", group.heading);
+-            for (auto const& line : group.lines)
+-                warnln("EXT_PILOT install_prompt   line: {}", line);
++        warnln("EXT_BRIDGE: install_prompt request_id={} title={} signed={}", prompt.request_id, prompt.title, prompt.is_signed);
++        if (!s_extension_ui_ready || !dispatch_extension_event("install_prompt"sv, prompt.request_id, extension_install_prompt_to_json(prompt))) {
++            WebView::Application::the().answer_extension_install(prompt.request_id, false);
++            return;
+         }
+-        if (!prompt.notice.is_empty())
+-            warnln("EXT_PILOT install_prompt notice: {}", prompt.notice);
+-        auto request_id = prompt.request_id;
+-        Core::deferred_invoke([request_id] {
+-            warnln("EXT_PILOT install_prompt auto-accept request_id={}", request_id);
+-            WebView::Application::the().answer_extension_install(request_id, true);
+-            Core::deferred_invoke([] { pilot_log_installed("after_install_answer"); });
+-        });
+     }
+ 
+     virtual void show_extension_permission_prompt(WebView::ExtensionPermissionPrompt const& prompt) override
+     {
+-        warnln("EXT_PILOT permission_prompt request_id={} title={} intro={} groups={}", prompt.request_id, prompt.title, prompt.intro, prompt.groups.size());
+-        for (auto const& group : prompt.groups) {
+-            warnln("EXT_PILOT permission_prompt group: {}", group.heading);
+-            for (auto const& line : group.lines)
+-                warnln("EXT_PILOT permission_prompt   line: {}", line);
++        warnln("EXT_BRIDGE: permission_prompt request_id={} title={}", prompt.request_id, prompt.title);
++        if (!s_extension_ui_ready || !dispatch_extension_event("permission_prompt"sv, prompt.request_id, extension_permission_prompt_to_json(prompt))) {
++            WebView::Application::the().answer_extension_permission_prompt(prompt.request_id, false);
++            return;
+         }
+-        auto request_id = prompt.request_id;
+-        Core::deferred_invoke([request_id] {
+-            warnln("EXT_PILOT permission_prompt auto-accept request_id={}", request_id);
+-            WebView::Application::the().answer_extension_permission_prompt(request_id, true);
+-        });
+     }
+ 
+     virtual void close_extension_permission_prompt(u64 request_id) override
+     {
+-        warnln("EXT_PILOT close_extension_permission_prompt request_id={}", request_id);
++        warnln("EXT_BRIDGE: close_extension_permission_prompt request_id={}", request_id);
++        JsonObject payload;
++        dispatch_extension_event("permission_prompt_closed"sv, request_id, payload);
+     }
+ 
+     virtual void show_extension_notice(String const& title, String const& text) override
+     {
+-        warnln("EXT_PILOT notice title={} text={}", title, text);
++        warnln("EXT_BRIDGE: notice title={} text={}", title, text);
++        JsonObject payload;
++        payload.set("title"sv, title);
++        payload.set("text"sv, text);
++        dispatch_extension_event("notice"sv, 0, payload);
+     }
+ 
+     // Системный Picture-in-Picture у Activity включён в манифесте (android:supportsPictureInPicture),
+@@ -566,7 +585,6 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+     // While setting XDG environment variables in order to store user data may seem silly
+     // but in our case it seems to be the most rational idea.
+     char const* raw_user_dir = env->GetStringUTFChars(user_dir, nullptr);
+-    s_pilot_user_dir = ByteString { raw_user_dir };
+     setenv("XDG_CONFIG_HOME", ByteString::formatted("{}/config", raw_user_dir).characters(), 1);
+     setenv("XDG_DATA_HOME", ByteString::formatted("{}/userdata", raw_user_dir).characters(), 1);
+     // Android: /tmp и /run недоступны, поэтому runtime-каталог и TMPDIR держим в данных приложения.
+@@ -642,6 +660,22 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+         env->ExceptionClear();
+     env->DeleteLocalRef(clazz);
+ 
++    {
++        auto bridge_class = env->FindClass("tech/tenlux/ladybird/ExtensionsBridge");
++        if (bridge_class) {
++            s_extensions_bridge_class = reinterpret_cast<jclass>(env->NewGlobalRef(bridge_class));
++            s_extensions_on_event_method = env->GetStaticMethodID(s_extensions_bridge_class, "onEvent", "(Ljava/lang/String;JLjava/lang/String;)V");
++            if (!s_extensions_on_event_method) {
++                env->ExceptionClear();
++                warnln("EXT_BRIDGE: static onEvent not found");
++            }
++            env->DeleteLocalRef(bridge_class);
++        } else {
++            env->ExceptionClear();
++            warnln("EXT_BRIDGE: ExtensionsBridge class not found");
++        }
++    }
++
+     jobject timer_service_ref = env->NewGlobalRef(timer_service);
+ 
+     auto* event_loop_manager = new Ladybird::ALooperEventLoopManager(timer_service_ref);
+@@ -693,12 +727,126 @@ Java_tech_tenlux_ladybird_LadybirdActivity_initNativeCode(JNIEnv* env, jobject t
+ 
+     s_main_event_loop = Core::EventLoop::current_weak();
+     s_initialized = true;
+-    pilot_log_installed("startup");
+-    pilot_scan_pending_extensions();
++    s_extension_ui_ready = true;
++    warnln("EXT_BRIDGE: ready");
+ /*     warnln("ANDROID uiloop: главный цикл сохранён для execMainEventLoop"); */
+ 
+ }
+ 
++extern "C" JNIEXPORT jstring JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_installedJson(JNIEnv*, jclass);
++extern "C" JNIEXPORT jboolean JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_install(JNIEnv*, jclass, jstring);
++extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_answerInstall(JNIEnv*, jclass, jlong, jboolean);
++extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_answerPermission(JNIEnv*, jclass, jlong, jboolean);
++extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_setEnabled(JNIEnv*, jclass, jstring, jboolean);
++extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_remove(JNIEnv*, jclass, jstring);
++extern "C" JNIEXPORT void JNICALL Java_tech_tenlux_ladybird_ExtensionsBridge_review(JNIEnv*, jclass, jstring);
++
++static bool extension_path_from_jstring(JNIEnv* env, jstring jpath, ByteString& out)
++{
++    if (!jpath)
++        return false;
++    auto const* raw = env->GetStringUTFChars(jpath, nullptr);
++    if (!raw)
++        return false;
++    out = ByteString { raw };
++    env->ReleaseStringUTFChars(jpath, raw);
++    return true;
++}
++
++// Phase 1 (lb224): JNI surface of the WebExtensions registry, called by tech.tenlux.ladybird.ExtensionsBridge.
++extern "C" JNIEXPORT jstring JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_installedJson(JNIEnv*, jclass)
++{
++    if (!global_vm || !s_initialized || !s_application)
++        return nullptr;
++    JsonArray array;
++    for (auto const& extension : WebView::Application::the().extension_registry().installed()) {
++        JsonObject object;
++        object.set("id"sv, extension.id);
++        object.set("name"sv, extension.name);
++        object.set("version"sv, extension.version);
++        object.set("enabled"sv, extension.enabled);
++        object.set("loaded"sv, extension.is_loaded);
++        object.set("can_review"sv, extension.can_review);
++        object.set("install_time"sv, extension.install_time);
++        if (extension.load_error.has_value())
++            object.set("load_error"sv, *extension.load_error);
++        object.set("update_pending"sv, extension.is_update_pending);
++        object.set("removed"sv, extension.removed);
++        object.set("removal_pending"sv, extension.is_removal_pending);
++        array.must_append(move(object));
++    }
++    Ladybird::JavaEnvironment env(global_vm);
++    return env.jstring_from_ak_string(array.serialized());
++}
++
++extern "C" JNIEXPORT jboolean JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_install(JNIEnv* env, jclass, jstring jpath)
++{
++    if (!s_initialized || !s_application)
++        return JNI_FALSE;
++    ByteString path;
++    if (!extension_path_from_jstring(env, jpath, path))
++        return JNI_FALSE;
++    warnln("EXT_BRIDGE: begin_extension_install({})", path);
++    WebView::Application::the().begin_extension_install(path);
++    return JNI_TRUE;
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_answerInstall(JNIEnv*, jclass, jlong request_id, jboolean accepted)
++{
++    if (!s_initialized || !s_application)
++        return;
++    warnln("EXT_BRIDGE: answer_extension_install({}, {})", static_cast<u64>(request_id), accepted == JNI_TRUE);
++    WebView::Application::the().answer_extension_install(static_cast<u64>(request_id), accepted == JNI_TRUE);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_answerPermission(JNIEnv*, jclass, jlong request_id, jboolean accepted)
++{
++    if (!s_initialized || !s_application)
++        return;
++    warnln("EXT_BRIDGE: answer_extension_permission_prompt({}, {})", static_cast<u64>(request_id), accepted == JNI_TRUE);
++    WebView::Application::the().answer_extension_permission_prompt(static_cast<u64>(request_id), accepted == JNI_TRUE);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_setEnabled(JNIEnv* env, jclass, jstring jid, jboolean enabled)
++{
++    if (!s_initialized || !s_application)
++        return;
++    ByteString id;
++    if (!extension_path_from_jstring(env, jid, id))
++        return;
++    warnln("EXT_BRIDGE: set_installed_extension_enabled({}, {})", id, enabled == JNI_TRUE);
++    WebView::Application::the().set_installed_extension_enabled(id, enabled == JNI_TRUE);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_remove(JNIEnv* env, jclass, jstring jid)
++{
++    if (!s_initialized || !s_application)
++        return;
++    ByteString id;
++    if (!extension_path_from_jstring(env, jid, id))
++        return;
++    warnln("EXT_BRIDGE: remove_installed_extension({})", id);
++    WebView::Application::the().remove_installed_extension(id);
++}
++
++extern "C" JNIEXPORT void JNICALL
++Java_tech_tenlux_ladybird_ExtensionsBridge_review(JNIEnv* env, jclass, jstring jid)
++{
++    if (!s_initialized || !s_application)
++        return;
++    ByteString id;
++    if (!extension_path_from_jstring(env, jid, id))
++        return;
++    warnln("EXT_BRIDGE: review installed extension {}", id);
++    WebView::Application::the().begin_extension_install(id, WebView::Application::ExtensionInstallSource::Installed);
++}
++
+ extern "C" JNIEXPORT void JNICALL
+ Java_tech_tenlux_ladybird_LadybirdActivity_execMainEventLoop(JNIEnv*, jobject /* thiz */);
+ 
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+new file mode 100755
+index 00000000000..a808761b7e4
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsActivity.kt
+@@ -0,0 +1,463 @@
++/*
++ * Copyright (c) 2026-present, the TenLux developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.app.Activity
++import android.app.AlertDialog
++import android.content.Intent
++import android.graphics.Typeface
++import android.graphics.drawable.GradientDrawable
++import android.net.Uri
++import android.os.Bundle
++import android.util.TypedValue
++import android.view.Gravity
++import android.view.View
++import android.widget.Button
++import android.widget.ImageView
++import android.widget.LinearLayout
++import android.widget.ScrollView
++import android.widget.Switch
++import android.widget.TextView
++import android.widget.Toast
++import org.json.JSONArray
++import org.json.JSONObject
++import java.io.File
++import java.io.FileOutputStream
++
++/**
++ * 0.4.1+ (lb224): управление расширениями WebExtensions.
++ *
++ * Список, вкл/выкл, удаление и установка XPI идут через [ExtensionsBridge] (JNI к
++ * WebView::Application::extension_registry()). Движок сам присылает промпты установки,
++ * опциональных разрешений и notice — [ExtensionsBridge.onEvent] доставляет их сюда.
++ */
++class ExtensionsActivity : Activity() {
++    private lateinit var listContainer: LinearLayout
++    private val palette by lazy { ThemeHelper.palette(this) }
++
++    private var installDialog: AlertDialog? = null
++    private var permissionDialog: AlertDialog? = null
++    private var installPromptRequestId: Long = -1
++    private var permissionPromptRequestId: Long = -1
++
++    private data class Ext(
++        val id: String,
++        val name: String,
++        val version: String,
++        val enabled: Boolean,
++        val loaded: Boolean,
++        val loadError: String?,
++        val canReview: Boolean,
++        val updatePending: Boolean,
++        val removed: Boolean,
++        val removalPending: Boolean,
++    )
++
++    override fun attachBaseContext(newBase: android.content.Context) {
++        super.attachBaseContext(ThemeHelper.wrap(LocaleHelper.wrap(newBase)))
++    }
++
++    override fun onCreate(savedInstanceState: Bundle?) {
++        setTheme(ThemeHelper.themeRes(this))
++        super.onCreate(savedInstanceState)
++        ThemeHelper.applySystemBars(this)
++        window.statusBarColor = palette.bg
++        window.navigationBarColor = palette.bg
++
++        val root = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setBackgroundColor(palette.bg)
++        }
++        root.addView(buildTopBar())
++        root.addView(
++            Button(this).apply {
++                text = getString(R.string.extensions_install_from_file)
++                isAllCaps = false
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++                setOnClickListener { pickXpi() }
++                layoutParams = LinearLayout.LayoutParams(
++                    LinearLayout.LayoutParams.MATCH_PARENT,
++                    LinearLayout.LayoutParams.WRAP_CONTENT,
++                ).apply { setMargins(dp(16), dp(4), dp(16), dp(8)) }
++            },
++        )
++        val scroll = ScrollView(this).apply {
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                0,
++                1f,
++            )
++        }
++        listContainer = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(12), dp(4), dp(12), dp(24))
++        }
++        scroll.addView(listContainer)
++        root.addView(scroll)
++        setContentView(root)
++    }
++
++    override fun onResume() {
++        super.onResume()
++        ExtensionsBridge.setListener { type, requestId, payload -> handleEvent(type, requestId, payload) }
++        refreshList()
++    }
++
++    override fun onPause() {
++        ExtensionsBridge.setListener(null)
++        super.onPause()
++    }
++
++    override fun onDestroy() {
++        installDialog?.dismiss()
++        permissionDialog?.dismiss()
++        installDialog = null
++        permissionDialog = null
++        super.onDestroy()
++    }
++
++    private fun dp(value: Int): Int = TypedValue.applyDimension(
++        TypedValue.COMPLEX_UNIT_DIP,
++        value.toFloat(),
++        resources.displayMetrics,
++    ).toInt()
++
++    private fun buildTopBar(): LinearLayout {
++        val bar = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(dp(8), dp(12), dp(16), dp(8))
++            setBackgroundColor(palette.bg)
++        }
++        bar.addView(
++            ImageView(this).apply {
++                setImageResource(R.drawable.ic_arrow_back)
++                setColorFilter(palette.text)
++                setPadding(dp(12), dp(12), dp(12), dp(12))
++                alpha = 0.9f
++                contentDescription = getString(R.string.extensions_back)
++                layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
++                setOnClickListener { finish() }
++            },
++        )
++        bar.addView(
++            TextView(this).apply {
++                text = getString(R.string.settings_extensions)
++                setTextColor(palette.text)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            },
++        )
++        return bar
++    }
++
++    private fun refreshList() {
++        if (!::listContainer.isInitialized)
++            return
++        val items = runCatching { parseInstalled() }.getOrElse { e ->
++            android.util.Log.w("LadybirdExt", "installedJson failed: $e")
++            emptyList()
++        }
++        listContainer.removeAllViews()
++        if (items.isEmpty()) {
++            listContainer.addView(
++                TextView(this).apply {
++                    text = getString(R.string.extensions_empty)
++                    setTextColor(palette.dim)
++                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
++                    setPadding(dp(8), dp(16), dp(8), dp(8))
++                },
++            )
++            return
++        }
++        for (ext in items)
++            listContainer.addView(buildRow(ext))
++    }
++
++    private fun parseInstalled(): List<Ext> {
++        val raw = ExtensionsBridge.installedJson() ?: return emptyList()
++        val array = JSONArray(raw)
++        val result = ArrayList<Ext>(array.length())
++        for (i in 0 until array.length()) {
++            val o = array.optJSONObject(i) ?: continue
++            result.add(
++                Ext(
++                    id = o.optString("id"),
++                    name = o.optString("name"),
++                    version = o.optString("version"),
++                    enabled = o.optBoolean("enabled"),
++                    loaded = o.optBoolean("loaded"),
++                    loadError = if (o.has("load_error") && !o.isNull("load_error")) o.optString("load_error") else null,
++                    canReview = o.optBoolean("can_review"),
++                    updatePending = o.optBoolean("update_pending"),
++                    removed = o.optBoolean("removed"),
++                    removalPending = o.optBoolean("removal_pending"),
++                ),
++            )
++        }
++        return result
++    }
++
++    private fun buildRow(ext: Ext): View {
++        val card = LinearLayout(this).apply {
++            orientation = LinearLayout.VERTICAL
++            setPadding(dp(14), dp(12), dp(14), dp(10))
++            background = GradientDrawable().apply {
++                cornerRadius = dp(14).toFloat()
++                setColor(palette.surface)
++                setStroke(dp(1), palette.line)
++            }
++            layoutParams = LinearLayout.LayoutParams(
++                LinearLayout.LayoutParams.MATCH_PARENT,
++                LinearLayout.LayoutParams.WRAP_CONTENT,
++            ).apply { setMargins(0, dp(4), 0, dp(6)) }
++        }
++        card.addView(
++            TextView(this).apply {
++                text = if (ext.version.isEmpty()) ext.name else "${ext.name} ${ext.version}"
++                setTextColor(palette.text)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
++                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
++            },
++        )
++        val status = StringBuilder()
++        status.append(getString(if (ext.enabled) R.string.extensions_enabled else R.string.extensions_disabled))
++        if (ext.enabled)
++            status.append(" · ").append(getString(if (ext.loaded) R.string.extensions_loaded else R.string.extensions_disabled))
++        if (ext.updatePending)
++            status.append(" · ").append(getString(R.string.extensions_update_pending))
++        if (ext.removalPending || ext.removed)
++            status.append(" · ").append(getString(R.string.extensions_removal_pending))
++        if (!ext.loadError.isNullOrEmpty())
++            status.append("\n").append(getString(R.string.extensions_load_error, ext.loadError))
++        card.addView(
++            TextView(this).apply {
++                text = status.toString()
++                setTextColor(if (!ext.loadError.isNullOrEmpty()) 0xFFD05050.toInt() else palette.dim)
++                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
++                setPadding(0, dp(2), 0, dp(2))
++            },
++        )
++        val controls = LinearLayout(this).apply {
++            orientation = LinearLayout.HORIZONTAL
++            gravity = Gravity.CENTER_VERTICAL
++            setPadding(0, dp(4), 0, 0)
++        }
++        val toggle = Switch(this).apply {
++            isChecked = ext.enabled
++            text = getString(if (ext.enabled) R.string.extensions_enabled else R.string.extensions_disabled)
++            setTextColor(palette.text)
++            setOnCheckedChangeListener { _, checked ->
++                android.util.Log.i("LadybirdExt", "setEnabled ${ext.id} = $checked")
++                ExtensionsBridge.setEnabled(ext.id, checked)
++                refreshList()
++            }
++        }
++        controls.addView(toggle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
++        if (ext.canReview) {
++            controls.addView(
++                Button(this).apply {
++                    text = getString(R.string.extensions_review)
++                    isAllCaps = false
++                    setOnClickListener { ExtensionsBridge.review(ext.id) }
++                },
++            )
++        }
++        controls.addView(
++            Button(this).apply {
++                text = getString(R.string.extensions_remove)
++                isAllCaps = false
++                setOnClickListener { confirmRemove(ext) }
++            },
++        )
++        card.addView(controls)
++        return card
++    }
++
++    private fun confirmRemove(ext: Ext) {
++        AlertDialog.Builder(this)
++            .setTitle(R.string.extensions_remove_confirm_title)
++            .setMessage(getString(R.string.extensions_remove_confirm_text, ext.name))
++            .setPositiveButton(R.string.extensions_remove) { _, _ ->
++                android.util.Log.i("LadybirdExt", "remove ${ext.id}")
++                ExtensionsBridge.remove(ext.id)
++                refreshList()
++            }
++            .setNegativeButton(R.string.action_cancel, null)
++            .show()
++    }
++
++    private fun pickXpi() {
++        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
++            addCategory(Intent.CATEGORY_OPENABLE)
++            type = "*/*"
++            putExtra(
++                Intent.EXTRA_MIME_TYPES,
++                arrayOf("application/x-xpinstall", "application/zip", "application/octet-stream"),
++            )
++        }
++        try {
++            @Suppress("DEPRECATION")
++            startActivityForResult(intent, REQUEST_INSTALL)
++        } catch (e: Exception) {
++            Toast.makeText(this, getString(R.string.extensions_install_failed), Toast.LENGTH_SHORT).show()
++        }
++    }
++
++    @Deprecated("Activity result for ACTION_OPEN_DOCUMENT")
++    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
++        super.onActivityResult(requestCode, resultCode, data)
++        if (requestCode != REQUEST_INSTALL || resultCode != RESULT_OK)
++            return
++        val uri = data?.data ?: return
++        copyXpiAndInstall(uri)
++    }
++
++    private fun copyXpiAndInstall(uri: Uri) {
++        val dir = File(filesDir, "extensions-pending")
++        dir.mkdirs()
++        val target = File(dir, "pending-${System.currentTimeMillis()}.xpi")
++        Thread({
++            val copied = runCatching {
++                contentResolver.openInputStream(uri)?.use { input ->
++                    FileOutputStream(target).use { output -> input.copyTo(output) }
++                } ?: error("no stream")
++                target.length()
++            }.getOrNull()
++            runOnUiThread {
++                if (copied == null || copied <= 0) {
++                    Toast.makeText(this, getString(R.string.extensions_install_failed), Toast.LENGTH_SHORT).show()
++                    return@runOnUiThread
++                }
++                android.util.Log.i("LadybirdExt", "install ${target.absolutePath} ($copied bytes)")
++                val started = ExtensionsBridge.install(target.absolutePath)
++                if (!started)
++                    Toast.makeText(this, getString(R.string.extensions_install_failed), Toast.LENGTH_SHORT).show()
++            }
++        }, "extensions-copy").start()
++    }
++
++    private fun handleEvent(type: String, requestId: Long, payload: String) {
++        when (type) {
++            "changed" -> refreshList()
++            "notice" -> showNotice(payload)
++            "install_prompt" -> showInstallPrompt(JSONObject(payload), requestId)
++            "permission_prompt" -> showPermissionPrompt(JSONObject(payload), requestId)
++            "permission_prompt_closed" -> {
++                if (requestId == permissionPromptRequestId) {
++                    permissionPromptRequestId = -1
++                    permissionDialog?.dismiss()
++                    permissionDialog = null
++                }
++            }
++        }
++    }
++
++    private fun appendGroups(sb: StringBuilder, groups: JSONArray?) {
++        if (groups == null)
++            return
++        for (i in 0 until groups.length()) {
++            val group = groups.optJSONObject(i) ?: continue
++            val heading = group.optString("heading")
++            if (heading.isNotEmpty())
++                sb.append("\n").append(heading).append("\n")
++            val lines = group.optJSONArray("lines")
++            if (lines != null) {
++                for (j in 0 until lines.length())
++                    sb.append("• ").append(lines.optString(j)).append("\n")
++            }
++        }
++    }
++
++    private fun showInstallPrompt(o: JSONObject, requestId: Long) {
++        val sb = StringBuilder()
++        val versionLine = o.optString("version_line")
++        val intro = o.optString("intro")
++        if (versionLine.isNotEmpty())
++            sb.append(versionLine).append("\n\n")
++        if (intro.isNotEmpty())
++            sb.append(intro).append("\n")
++        appendGroups(sb, o.optJSONArray("groups"))
++        val keptIntro = o.optString("kept_intro")
++        val keptGroups = o.optJSONArray("kept_groups")
++        if (keptIntro.isNotEmpty() || (keptGroups != null && keptGroups.length() > 0)) {
++            sb.append("\n").append(keptIntro).append("\n")
++            appendGroups(sb, keptGroups)
++        }
++        val notice = o.optString("notice")
++        if (notice.isNotEmpty())
++            sb.append("\n").append(notice)
++
++        installDialog?.dismiss()
++        installPromptRequestId = requestId
++        val builder = AlertDialog.Builder(this)
++            .setTitle(o.optString("title", getString(R.string.settings_extensions)))
++            .setMessage(sb.toString().trim())
++            .setCancelable(true)
++            .setPositiveButton(R.string.extensions_install_button) { _, _ ->
++                installPromptRequestId = -1
++                ExtensionsBridge.answerInstall(requestId, true)
++                refreshList()
++            }
++            .setNegativeButton(R.string.action_cancel) { _, _ ->
++                installPromptRequestId = -1
++                ExtensionsBridge.answerInstall(requestId, false)
++            }
++        builder.setOnCancelListener {
++            if (installPromptRequestId == requestId) {
++                installPromptRequestId = -1
++                ExtensionsBridge.answerInstall(requestId, false)
++            }
++        }
++        installDialog = builder.show()
++    }
++
++    private fun showPermissionPrompt(o: JSONObject, requestId: Long) {
++        val sb = StringBuilder()
++        val intro = o.optString("intro")
++        if (intro.isNotEmpty())
++            sb.append(intro).append("\n")
++        appendGroups(sb, o.optJSONArray("groups"))
++
++        permissionDialog?.dismiss()
++        permissionPromptRequestId = requestId
++        val builder = AlertDialog.Builder(this)
++            .setTitle(o.optString("title", getString(R.string.settings_extensions)))
++            .setMessage(sb.toString().trim())
++            .setCancelable(true)
++            .setPositiveButton(R.string.extensions_allow_button) { _, _ ->
++                permissionPromptRequestId = -1
++                ExtensionsBridge.answerPermission(requestId, true)
++            }
++            .setNegativeButton(R.string.extensions_deny_button) { _, _ ->
++                permissionPromptRequestId = -1
++                ExtensionsBridge.answerPermission(requestId, false)
++            }
++        builder.setOnCancelListener {
++            if (permissionPromptRequestId == requestId) {
++                permissionPromptRequestId = -1
++                ExtensionsBridge.answerPermission(requestId, false)
++            }
++        }
++        permissionDialog = builder.show()
++    }
++
++    private fun showNotice(payload: String) {
++        val o = runCatching { JSONObject(payload) }.getOrNull() ?: return
++        val title = o.optString("title")
++        val text = o.optString("text")
++        AlertDialog.Builder(this)
++            .setTitle(title.ifEmpty { getString(R.string.settings_extensions) })
++            .setMessage(text)
++            .setPositiveButton(android.R.string.ok, null)
++            .show()
++    }
++
++    companion object {
++        private const val REQUEST_INSTALL = 4401
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
+new file mode 100755
+index 00000000000..00d79c0aad4
+--- /dev/null
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/ExtensionsBridge.kt
+@@ -0,0 +1,56 @@
++/*
++ * Copyright (c) 2026-present, the TenLux developers.
++ *
++ * SPDX-License-Identifier: BSD-2-Clause
++ */
++
++package tech.tenlux.ladybird
++
++import android.os.Handler
++import android.os.Looper
++
++/**
++ * 0.4.1+ (lb224): JNI-мост к реестру WebExtensions движка.
++ *
++ * Нативная сторона — UI/Android/src/main/cpp/LadybirdActivity.cpp:
++ * native -> Kotlin идёт через статический [onEvent] (вызывается из UI-потока движка),
++ * Kotlin -> native — обычные external-функции. Все методы, кроме [onEvent], вызывать из UI-потока.
++ */
++object ExtensionsBridge {
++    init {
++        System.loadLibrary("Ladybird")
++    }
++
++    /** JSON-массив установленных расширений (id, name, version, enabled, loaded, load_error, ...). */
++    @JvmStatic external fun installedJson(): String?
++
++    /** Начать установку XPI из файла (путь на файловой системе приложения). */
++    @JvmStatic external fun install(path: String): Boolean
++
++    @JvmStatic external fun answerInstall(requestId: Long, accepted: Boolean)
++
++    @JvmStatic external fun answerPermission(requestId: Long, accepted: Boolean)
++
++    @JvmStatic external fun setEnabled(id: String, enabled: Boolean)
++
++    @JvmStatic external fun remove(id: String)
++
++    /** Повторно показать промпт для установленного, но заблокированного пакета (can_review). */
++    @JvmStatic external fun review(id: String)
++
++    @JvmStatic fun prewarm(): Boolean = true
++
++    private val mainHandler = Handler(Looper.getMainLooper())
++    private var listener: ((type: String, requestId: Long, payload: String) -> Unit)? = null
++
++    fun setListener(listener: ((String, Long, String) -> Unit)?) {
++        this.listener = listener
++    }
++
++    @JvmStatic
++    fun onEvent(type: String?, requestId: Long, payload: String?) {
++        val eventType = type ?: return
++        val eventPayload = payload ?: "{}"
++        mainHandler.post { listener?.invoke(eventType, requestId, eventPayload) }
++    }
++}
+diff --git a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+index f4d4baf826b..be3a5fb5234 100755
+--- a/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
++++ b/UI/Android/src/main/java/tech/tenlux/ladybird/SettingsActivity.kt
+@@ -193,6 +193,13 @@ class SettingsActivity : Activity() {
+                 iconRes = R.drawable.ic_shield,
+             ) { showAdblockSheet() },
+         )
++        body.addView(
++            row(
++                title = getString(R.string.settings_extensions),
++                subtitle = getString(R.string.extensions_install_from_file),
++                iconRes = R.drawable.ic_apps,
++            ) { startActivity(Intent(this, ExtensionsActivity::class.java)) },
++        )
+         body.addView(
+             row(
+                 title = getString(R.string.site_permissions_title),
+diff --git a/UI/Android/src/main/res/values-ru/strings.xml b/UI/Android/src/main/res/values-ru/strings.xml
+index ff6e1ed9405..f9d8cfd3b41 100755
+--- a/UI/Android/src/main/res/values-ru/strings.xml
++++ b/UI/Android/src/main/res/values-ru/strings.xml
+@@ -627,4 +627,24 @@
+     <string name="sandbox_violations_kind_deny">deny-list: errno %1$d</string>
+     <string name="sandbox_violations_syscall">%1$s (#%2$d)</string>
+     <string name="sandbox_violations_syscall_unknown">syscall #%1$d</string>
++
++    <!-- lb224: WebExtensions -->
++    <string name="settings_extensions">Расширения</string>
++    <string name="extensions_back">Назад</string>
++    <string name="extensions_install_from_file">Установить из файла…</string>
++    <string name="extensions_empty">Расширения не установлены.</string>
++    <string name="extensions_enabled">Вкл</string>
++    <string name="extensions_disabled">Выкл</string>
++    <string name="extensions_loaded">Загружено</string>
++    <string name="extensions_load_error">Ошибка загрузки: %1$s</string>
++    <string name="extensions_remove">Удалить</string>
++    <string name="extensions_remove_confirm_title">Удалить расширение?</string>
++    <string name="extensions_remove_confirm_text">%1$s будет удалено.</string>
++    <string name="extensions_install_button">Установить</string>
++    <string name="extensions_allow_button">Разрешить</string>
++    <string name="extensions_deny_button">Запретить</string>
++    <string name="extensions_review">Проверить</string>
++    <string name="extensions_update_pending">Обновление после перезапуска</string>
++    <string name="extensions_removal_pending">Будет удалено после перезапуска</string>
++    <string name="extensions_install_failed">Не удалось прочитать файл расширения</string>
+ </resources>
+diff --git a/UI/Android/src/main/res/values/strings.xml b/UI/Android/src/main/res/values/strings.xml
+index 1487821721a..2bf09b2e161 100755
+--- a/UI/Android/src/main/res/values/strings.xml
++++ b/UI/Android/src/main/res/values/strings.xml
+@@ -642,4 +642,24 @@
+     <string name="sandbox_violations_kind_deny">deny-list: errno %1$d</string>
+     <string name="sandbox_violations_syscall">%1$s (#%2$d)</string>
+     <string name="sandbox_violations_syscall_unknown">syscall #%1$d</string>
++
++    <!-- lb224: WebExtensions -->
++    <string name="settings_extensions">Extensions</string>
++    <string name="extensions_back">Back</string>
++    <string name="extensions_install_from_file">Install from file…</string>
++    <string name="extensions_empty">No extensions installed.</string>
++    <string name="extensions_enabled">On</string>
++    <string name="extensions_disabled">Off</string>
++    <string name="extensions_loaded">Loaded</string>
++    <string name="extensions_load_error">Load error: %1$s</string>
++    <string name="extensions_remove">Remove</string>
++    <string name="extensions_remove_confirm_title">Remove extension?</string>
++    <string name="extensions_remove_confirm_text">%1$s will be removed.</string>
++    <string name="extensions_install_button">Install</string>
++    <string name="extensions_allow_button">Allow</string>
++    <string name="extensions_deny_button">Deny</string>
++    <string name="extensions_review">Review</string>
++    <string name="extensions_update_pending">Update on restart</string>
++    <string name="extensions_removal_pending">Will be removed on restart</string>
++    <string name="extensions_install_failed">Couldn’t read the extension file</string>
+ </resources>

@@ -1,2 +1,7 @@
-custom: https://donorbox.org/ladybird
-open_collective: ladybird
+# Funding links for the Limes (Ladybird for Android) repository.
+# Shown in the GitHub "Sponsor" button. Up to four custom URLs are supported.
+# Support pages open the Lava widget (EN — USD, RU — RUB); payments are
+# processed by Lava.top.
+custom:
+  - https://tenlux.tech/support/
+  - https://tenlux.tech/support/en/
