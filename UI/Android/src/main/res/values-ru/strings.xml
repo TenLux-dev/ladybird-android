@@ -924,4 +924,42 @@
     <string name="bookmarks_search_found">Найдено: %1$d из %2$d</string>
     <string name="bookmarks_search_empty">Ничего не найдено</string>
     <string name="bookmarks_search_empty_body">Попробуйте другое название или часть адреса либо очистите поиск.</string>
+    <!-- 0.6: стартовая Limes — 3 экрана, редактируемая сетка (StartPageView) -->
+    <string name="start_edit">Изменить</string>
+    <string name="start_done">Готово</string>
+    <string name="start_reset">Сбросить</string>
+    <string name="start_reset_title">Сбросить стартовую?</string>
+    <string name="start_reset_message">Виджеты вернутся к стандартному набору. Заметки будут удалены.</string>
+    <string name="start_reset_done">Стартовая сброшена</string>
+    <string name="start_add_widget">Добавить виджет</string>
+    <string name="start_page_empty">Здесь пока пусто · + Добавить виджет</string>
+    <string name="start_private_empty">В приватном режиме личные виджеты скрыты</string>
+    <string name="start_widget_search">Поиск</string>
+    <string name="start_widget_top_sites">Топ-сайты</string>
+    <string name="start_widget_clock">Часы</string>
+    <string name="start_widget_note">Заметка</string>
+    <string name="start_widget_unknown">Виджет</string>
+    <string name="start_widget_label">Виджет «%1$s», изменить</string>
+    <string name="start_catalog_item">%1$s · %2$s</string>
+    <string name="start_move_up">Переместить выше</string>
+    <string name="start_move_down">Переместить ниже</string>
+    <string name="start_move_to_page">Переместить на экран…</string>
+    <string name="start_move_to_page_title">На какой экран?</string>
+    <string name="start_page_name">Экран %1$d</string>
+    <string name="start_delete">Удалить</string>
+    <string name="start_undo_removed">Виджет убран</string>
+    <string name="start_undo">Вернуть</string>
+    <string name="start_search_locked">Поиск остаётся на стартовой</string>
+    <string name="start_limit_total">Сначала уберите что-нибудь</string>
+    <string name="start_limit_page">На экране уже 8 виджетов — сначала уберите что-нибудь</string>
+    <string name="start_move_handle">Перетащить</string>
+    <string name="start_item_menu">Меню виджета</string>
+    <string name="start_remove_item">Удалить виджет</string>
+    <string name="start_page_dot_desc">Страница %1$d из %2$d</string>
+    <string name="start_page_announce">Страница %1$d из %2$d</string>
+    <string name="start_note_hint">Заметка…</string>
+    <string name="start_top_sites_empty">Здесь появятся частые сайты</string>
+    <string name="start_move_page_item">%1$s · экран %2$d</string>
+    <!-- 0.6 (rebuild): пасхалка №1 — сценка в hint поиска -->
+    <string name="placeholder_egg_help">Помогите, я запер…</string>
 </resources>
