@@ -26,6 +26,7 @@ use crate::layout::feedback::{CallFeedbackForwarding, KeyedFeedback};
 use crate::layout::object::IndexedStorageKind;
 use crate::layout::value::Value;
 use crate::runtime::byte_length::ByteLength;
+use crate::runtime::native_javascript_backed_function::NativeJavaScriptBackedFunction;
 use crate::runtime::typed_array::TypedArrayBase;
 
 /// Calls `record` with the feedback of the running executable, if the interpreter collects it.
@@ -262,6 +263,54 @@ pub fn record_forwarded_call(
     }
     #[cfg(not(feature = "jit"))]
     let _ = changed;
+}
+
+/// Q4 V2 (caller-slot): records on `builtin` the caller's call-site feedback (the executable of `frame` and the call
+/// feedback slot of the `Call` at `pc`) when that call site passed the builtin a single callback. When the builtin is
+/// compiled standalone, its callback call is built from that call site's feedback instead of the builtin's own
+/// feedback shared by all callers. A site that saw several different callbacks clears the slot: the standalone code
+/// then stays generic (no specialization, no deopt storm).
+pub fn record_caller_slot_for_callback(
+    vm: &Vm,
+    frame: &ExecutionContext,
+    pc: u32,
+    builtin: Gc<NativeJavaScriptBackedFunction>,
+) {
+    if !vm.jit.collects_feedback() {
+        return;
+    }
+    let Some(executable) = frame.executable.get() else {
+        return;
+    };
+    let executable = Executable::from_head(executable);
+    let Some(feedback) = executable.feedback() else {
+        builtin.clear_caller_feedback();
+        return;
+    };
+    let bytecode = executable.bytecode();
+    if pc as usize >= bytecode.len() || bytecode[pc as usize] != OpCode::Call as u8 {
+        return;
+    }
+    let call = instruction_at::<op::Call>(&executable, pc);
+    let call_feedback = &feedback.call()[usize::from(call.call_feedback)];
+    if call_feedback.target() != Some(builtin.upcast::<CellHeader>())
+        || call_feedback.forwarded_target().is_none()
+        || call_feedback.forwarding.get() != CallFeedbackForwarding::Callback as u8
+    {
+        return;
+    }
+    let flags = call_feedback.flags.get();
+    if flags & call_feedback_flags::FORWARDED_POLYMORPHIC != 0 {
+        // The call site saw several different callbacks (or forwarding kinds): caller-slot is not a stable target.
+        builtin.clear_caller_feedback();
+        return;
+    }
+    // Q4 V2 / GCh: remember whether the caller site passes closures of one function (`FORWARDED_CLOSURES`). Such
+    // callbacks are different objects per call; the standalone builtin's call stays generic (the explicit closures
+    // gate in the builder), not relying on the identity branch. A later slow-path call may be the one that sees the
+    // second closure and sets the flag, so the bit is updated with the slot.
+    let closures = flags & call_feedback_flags::FORWARDED_CLOSURES != 0;
+    builtin.set_caller_feedback(executable, call.call_feedback, closures);
 }
 
 /// record_forwarded_call() for the call that the running frame, the frame the interpreter's call fast path built for a

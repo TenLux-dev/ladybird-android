@@ -37,6 +37,15 @@ use crate::runtime::shared_function_instance_data::{FunctionKind, SharedFunction
 pub struct NativeJavaScriptBackedFunction {
     base: NativeFunction,
     shared_function_instance_data: Cell<Gc<SharedFunctionInstanceData>>,
+    /// Q4 V2 (caller-slot): the caller executable and call feedback slot of the latest call site that passed this
+    /// builtin a callback (recorded by the interpreter when it called the builtin). Used when the builtin is compiled
+    /// standalone: its call of the callback is then built from the caller's call-site feedback, not from the
+    /// builtin's own feedback shared by all callers.
+    caller_feedback_executable: Cell<Option<Gc<Executable>>>,
+    caller_feedback_slot: Cell<u16>,
+    /// Q4 V2 / GCh: whether that caller site passes closures of one function (`FORWARDED_CLOSURES`): such callbacks
+    /// are different objects per call, so the standalone builtin keeps the generic call (explicit closures gate).
+    caller_feedback_closures: Cell<bool>,
 }
 
 static NATIVE_JAVASCRIPT_BACKED_FUNCTION_VIRTUAL_METHODS: NativeFunctionMethods = NativeFunctionMethods {
@@ -101,6 +110,9 @@ impl NativeJavaScriptBackedFunction {
         let function = realm.create_object(vm, |_| NativeJavaScriptBackedFunction {
             base: NativeFunction::new_with_prototype(vm, Self::CLASS, realm, prototype, Some(shared_data.name())),
             shared_function_instance_data: Cell::new(shared_data),
+            caller_feedback_executable: Cell::new(None),
+            caller_feedback_slot: Cell::new(0),
+            caller_feedback_closures: Cell::new(false),
         });
 
         function.unsafe_set_shape(realm.native_function_shape());
@@ -215,6 +227,32 @@ impl NativeJavaScriptBackedFunction {
             return None;
         }
         self.bytecode_executable(vm).ok()
+    }
+
+    /// Q4 V2 (caller-slot): remember the caller's call-site feedback (executable + call feedback slot) that passed
+    /// this builtin a callback.
+    pub fn set_caller_feedback(&self, executable: Gc<Executable>, slot: u16, closures: bool) {
+        self.caller_feedback_executable.set(Some(executable));
+        self.caller_feedback_slot.set(slot);
+        self.caller_feedback_closures.set(closures);
+    }
+
+    /// Q4 V2 / GCh: whether the remembered caller site passes closures of one function.
+    pub fn caller_feedback_is_closures(&self) -> bool {
+        self.caller_feedback_closures.get()
+    }
+
+    /// Q4 V2: forget the caller slot (the caller's callbacks are polymorphic or the target is not stable).
+    pub fn clear_caller_feedback(&self) {
+        self.caller_feedback_executable.set(None);
+        self.caller_feedback_closures.set(false);
+    }
+
+    /// Q4 V2: the caller's call-site feedback (executable, call feedback slot), if one is remembered.
+    pub fn caller_feedback(&self) -> Option<(Gc<Executable>, u16)> {
+        self.caller_feedback_executable
+            .get()
+            .map(|executable| (executable, self.caller_feedback_slot.get()))
     }
 
     pub fn shared_data(&self) -> Gc<SharedFunctionInstanceData> {

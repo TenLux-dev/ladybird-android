@@ -1219,7 +1219,7 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         // NB: The feedback of a builtin's calls comes from all its callers,
         //     whose callbacks it calls, so it says nothing about this one.
         //     Calls of its callback inline what its call site passed it.
-        if self.function.executable.is_inlined_builtin() {
+        if self.function.executable.builtin {
             let Some(Some(callback)) = self.callback_call_feedback(*call_feedback) else {
                 return Ok(None);
             };
@@ -1227,7 +1227,25 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
                 return Ok(None);
             };
             let closures = callback.flags & call_feedback_flags::POLYMORPHIC != 0;
-            return checked_call(self, index, closures, None);
+            if self.function.inline.is_some() {
+                // An inlined builtin: its call site is the caller's, which checks the callback as it passes it.
+                return checked_call(self, index, closures, None);
+            }
+            // Q4 V2 (caller-slot): a standalone builtin with several callers/callbacks. Inline the callback the caller
+            // slot named and take the generic slow path for any other, in the same code (no exit, no deopt storm).
+            // Closures of one function are different objects per site, not a single target to branch on: an explicit
+            // gate (GCh Q4 review). `closures` comes from the caller's FORWARDED_CLOSURES carried into the row by the
+            // snapshot producer; the closure callback keeps the generic CallSlowPath, as before this patch.
+            if closures {
+                return Ok(None);
+            }
+            let Some(target) = callback.target else {
+                return Ok(None);
+            };
+            if let Some(flow) = self.try_inline_standalone_callback(instruction, index, target)? {
+                return Ok(Some(flow));
+            }
+            return Ok(None);
         }
         if let Some(flow) = self.try_inline_callee_cases(instruction)? {
             return Ok(Some(flow));
@@ -1338,7 +1356,10 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
     /// one, which the call is built from like a call of a site whose single
     /// callee it is.
     pub(super) fn callback_call_feedback(&self, slot: u16) -> Option<Option<CallFeedbackSnapshot>> {
-        if !self.function.executable.is_inlined_builtin() {
+        // Q4 V2 (caller-slot): also standalone builtins (compiled as the root executable, with no inlined function
+        // object) build their call of the callback from the feedback of that call. Inlined builtins have both flags;
+        // the root builtin has only `builtin`.
+        if !self.function.executable.builtin {
             return None;
         }
         let instruction = self.function.instructions.get(self.function.instruction_index)?;
@@ -1351,7 +1372,18 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         if *call_feedback != slot || *callee != Operand::from_raw(self.function.layout.arguments_base()) {
             return None;
         }
-        Some(self.function.inline.as_ref().and_then(|call| call.callback))
+        if let Some(inline) = self.function.inline.as_ref() {
+            return Some(inline.callback);
+        }
+        // Q4 V2 (caller-slot): the standalone builtin has no inline call site; the snapshot's feedback for this call
+        // of its callback carries the caller's call-site forwarding (target = the callback that caller passed, and
+        // its inline candidate), recorded when the interpreter called the builtin. Without it the call stays generic.
+        Some(
+            self.snapshot[self.function.executable.feedback.call]
+                .get(usize::from(slot))
+                .copied()
+                .and_then(|feedback| forwarded_callback(&feedback)),
+        )
     }
 
     // NB: Kept for upstream parity; the base has no `ReflectApply` intrinsic, the only caller in afa5.
@@ -2621,6 +2653,114 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
             function: callee_function,
             has_legacy_arguments,
         })
+    }
+
+    /// Q4 V2 (caller-slot): the standalone builtin's call of its callback, when the caller slot named `target`:
+    /// branch on the callback value, inline the callback for `target`, and take the call's generic slow path for any
+    /// other callback in the same code. A callback the caller's slot did not name must not exit with BadCallTarget;
+    /// that would be a deopt storm when several callers pass different callbacks. Returns None, having built
+    /// nothing, if the call cannot be built this way.
+    fn try_inline_standalone_callback(
+        &mut self,
+        instruction: &Instruction,
+        index: u32,
+        target: CellId,
+    ) -> Result<Option<Flow>, CompileFailure> {
+        let Instruction::Call {
+            dst,
+            callee,
+            this_value,
+            argument_count,
+            arguments,
+            ..
+        } = instruction
+        else {
+            return Ok(None);
+        };
+        if !self.may_inline_callee_case(index) {
+            return Ok(None);
+        }
+        let Handling::Generic(info) = handling(OpCode::Call) else {
+            unreachable!("calls are generic instructions");
+        };
+        let Some(dst_slot) = self.function.layout.tracked_index(*dst) else {
+            return Ok(None);
+        };
+        let mut operands = core::iter::once(*callee)
+            .chain(core::iter::once(*this_value))
+            .chain(arguments.iter().copied());
+        if self.graph.legacy_arguments.contains(&dst.raw())
+            || info.reads_whole_frame
+            || crate::codegen::slow_path_call(OpCode::Call).is_none()
+            || operands.any(|operand| self.holds_virtual_arguments(operand))
+        {
+            return Ok(None);
+        }
+        let frame = self.frame.clone();
+        let callee_value = self.read(*callee)?;
+        let bits = self.boxed_object(target);
+        let expected = self.constant(bits);
+        let (if_true, if_false) =
+            self.branch_both_ways(BranchCondition::TaggedEquals { equal: true }, &[callee_value, expected]);
+        let mut results: ZoneVec<'a, (BlockId, NodeId)> = ZoneVec::new_in(self.work);
+        let mut case_shapes = ZoneVec::new_in(self.work);
+        // The callback the caller slot named: inline it (or call it directly); the branch checked the callee.
+        self.block = if_true;
+        self.function.eager_frame_state = None;
+        let inlined = self.inline_call(InlinedCallSite::new(
+            index,
+            InlineValue::Operand(*this_value),
+            self.inline_operands(arguments),
+            *argument_count,
+            *dst,
+        ))?;
+        let inlined_flow = match inlined {
+            Some(flow) => Some(flow),
+            None => self.try_direct_call_of_function(instruction, bits)?,
+        };
+        let flow = match inlined_flow {
+            Some(flow) => flow,
+            None => self
+                .try_build_slow_path_call(instruction, info)?
+                .expect("calls have a slow path on values"),
+        };
+        if matches!(flow, Flow::Continue) {
+            let node = self.frame.slots[dst_slot].node;
+            results.push((self.block, node));
+            case_shapes.push(self.frame.fresh_shapes.take());
+        }
+        self.frame.clone_from(&frame);
+        // Any other callback: the call's generic slow path, in this code (no exit).
+        self.block = if_false;
+        self.function.eager_frame_state = None;
+        let flow = self
+            .try_build_slow_path_call(instruction, info)?
+            .expect("calls have a slow path on values");
+        if let Flow::Continue = flow {
+            let node = self.frame.slots[dst_slot].node;
+            results.push((self.block, node));
+            case_shapes.push(self.frame.fresh_shapes.take());
+        }
+        self.frame.clone_from(&frame);
+        self.function.eager_frame_state = None;
+        if results.is_empty() {
+            return Ok(Some(Flow::Ended));
+        }
+        self.join_blocks(&ZoneVec::from_iter_in(results.iter().map(|(block, _)| *block), self.work));
+        let mut values = ZoneVec::new_in(self.work);
+        for (block, value) in &results {
+            let value = self.tagged_at_end_of(*block, *value);
+            values.push(value);
+        }
+        let result = if values.iter().all(|value| *value == values[0]) {
+            values[0]
+        } else {
+            self.add_phi(&values)
+        };
+        self.frame
+            .set_common_fresh_shapes(case_shapes.iter().map(|shapes| shapes.as_slice()));
+        self.write(*dst, result)?;
+        Ok(Some(Flow::Continue))
     }
 
     /// Inlines the call `call` describes, if its callee qualifies.

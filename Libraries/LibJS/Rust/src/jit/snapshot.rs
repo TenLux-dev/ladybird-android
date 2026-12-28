@@ -147,6 +147,11 @@ struct SnapshotBuilder<'vm> {
     /// For the derived constructors with fields among the inlining candidates, by index: how they add their fields
     /// (see `ExecutableSnapshot::derived_instance_fields`).
     derived_instance_fields: HashMap<u32, DerivedInstanceFields>,
+    /// Q4 V2 (caller-slot): for a standalone builtin compile, the caller's call-site feedback (executable + slot)
+    /// and whether that site passes closures of one function (`FORWARDED_CLOSURES`).
+    caller_feedback: Option<(Gc<Executable>, u16, bool)>,
+    /// Q4 V2: the call feedback slot of the standalone builtin's call of its callback (its first argument).
+    builtin_callback_slot: Option<u16>,
 }
 
 /// The property offset of a literal field, its value, and the shape its definition gives the object if it adds the
@@ -1447,8 +1452,27 @@ impl SnapshotBuilder<'_> {
         feedback.update_value_feedback();
         let call = self.snapshot.begin();
         let call_caches = feedback.call_caches();
+        let caller_slot = if entry.function.is_none() { self.builtin_callback_slot } else { None };
         for (index, call) in feedback.call().iter().enumerate() {
-            let row = self.call_feedback(call, call_caches.get(index), entry);
+            let mut row = self.call_feedback(call, call_caches.get(index), entry);
+            // Q4 V2 (caller-slot): for the standalone builtin's call of its callback, put the caller's call-site
+            // forwarding in the row (target = the callback that caller passed, and its inline candidate). Only when
+            // the builtin's own feedback for that site saw a single callback: with several callbacks the code stays
+            // generic (no specialization, no deopt storm).
+            if caller_slot == Some(index as u16)
+                && let Some((caller_executable, slot, caller_closures)) = self.caller_feedback
+                && let Some(caller_call) = caller_executable.ensure_feedback().call().get(usize::from(slot))
+                && let Some(forwarded) = self.forwarded_call(caller_call, entry)
+            {
+                // GCh Q4 review: an explicit closures gate. A caller site whose callbacks are closures of one
+                // function (its feedback has FORWARDED_CLOSURES, or the runtime remembered that for the slot) carries
+                // the bit into the row: forwarded_callback() then marks the callback polymorphic and the builder sends
+                // the call to the generic path, instead of relying on the identity branch not matching.
+                if caller_closures || caller_call.flags.get() & call_feedback_flags::FORWARDED_CLOSURES != 0 {
+                    row.flags |= call_feedback_flags::FORWARDED_CLOSURES;
+                }
+                row.forwarded = Some(forwarded);
+            }
             self.snapshot.push(row);
         }
         let call = self.snapshot.end(call);
@@ -1920,6 +1944,31 @@ fn captured_binding_accesses(executable: &Executable) -> CapturedBindingAccesses
     }
 }
 
+/// Q4 V2 (caller-slot): the call feedback slot of the `Call` that a builtin written in JavaScript makes to its
+/// callback (its first argument): the callee operand is the arguments base. `None` if the builtin has no such call.
+fn builtin_callback_call_slot(executable: &Executable) -> Option<u16> {
+    let bytecode = executable.bytecode();
+    let arguments_base = executable.registers_and_locals_count()
+        + u32::try_from(executable.constants().len()).ok()?;
+    let mut pc = 0;
+    while pc < bytecode.len() {
+        let opcode = bytecode[pc];
+        if opcode == OpCode::Call as u8 {
+            let at = u32::try_from(pc).ok()?;
+            let call = instruction_at::<op::Call>(executable, at);
+            // NB: the raw instruction holds the operand's frame slot index (encoding::Operand(u8)).
+            if u32::from(call.callee.0) == arguments_base {
+                return Some(call.call_feedback);
+            }
+        }
+        let Ok(length) = instruction_length_from_bytes(opcode, bytecode, pc) else {
+            return None;
+        };
+        pc += length;
+    }
+    None
+}
+
 /// Captures the snapshot of a compile job for `executable` in the running frame. `osr_pc` is the loop back edge
 /// whose tier-up budget ran out, if a loop triggered the compile.
 pub(super) fn capture_snapshot<'d>(
@@ -1951,6 +2000,27 @@ pub(super) fn capture_snapshot<'d>(
         .iter()
         .map(|template| template.as_ref().map(|(sample, _)| *sample))
         .collect::<Vec<_>>();
+    // Q4 V2 (caller-slot): when a builtin written in JavaScript is compiled standalone, take the call-site feedback
+    // of the caller that passed it a callback (recorded by the runtime in the builtin's caller slot) and the slot of
+    // the builtin's own call of its callback.
+    let caller_feedback = if matches!(target, CompileTarget::Builtin) {
+        vm.running_execution_context_ref()
+            .function
+            .get()
+            .and_then(|function| function.downcast::<NativeJavaScriptBackedFunction>())
+            .and_then(|builtin| {
+                builtin
+                    .caller_feedback()
+                    .map(|(executable, slot)| (executable, slot, builtin.caller_feedback_is_closures()))
+            })
+    } else {
+        None
+    };
+    let builtin_callback_slot = if matches!(target, CompileTarget::Builtin) {
+        builtin_callback_call_slot(&executable)
+    } else {
+        None
+    };
     let mut builder = SnapshotBuilder {
         vm,
         defer_gc,
@@ -1975,6 +2045,8 @@ pub(super) fn capture_snapshot<'d>(
         super_constructors: HashMap::new(),
         literal_instance_fields: HashMap::new(),
         derived_instance_fields: HashMap::new(),
+        caller_feedback,
+        builtin_callback_slot,
     };
     if let Some(function) = function {
         note_frame_field_cells(&mut builder.cells, function);

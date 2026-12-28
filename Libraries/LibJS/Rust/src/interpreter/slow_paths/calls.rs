@@ -972,6 +972,8 @@ pub(crate) fn record_callback(
         CallFeedbackForwarding::Callback,
         0,
     );
+    // Q4 V2 (caller-slot): remember the caller's call-site feedback on the builtin, for its standalone compile.
+    feedback::record_caller_slot_for_callback(vm, frame, pc, builtin);
 }
 
 /// `value` as a builtin written in JavaScript, if it is one.
