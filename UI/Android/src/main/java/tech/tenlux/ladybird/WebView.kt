@@ -224,6 +224,9 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
      * одного события: иначе на границе порога она дёргается.
      */
     var onScrollDelta: (dy: Float) -> Unit = { }
+    // Короткий тап по странице (без движения): по нему возвращается автоскрытая нижняя панель.
+    // Клик страницы при этом не подавляется — колбэк только уведомляет Activity.
+    var onPageTapped: () -> Unit = { }
 
     fun initialize(resourceDir: String) {
         viewImpl.initialize(resourceDir)
@@ -1759,12 +1762,14 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
                             }, 120L)
                         }
                         scheduleImeCheck()
+                        onPageTapped()
                         return true
                     }
                     // Короткое касание без движения — тап: touchstart уже ушёл на ACTION_DOWN,
                     // теперь завершаем контакт, клик LibWeb синтезирует сам.
                     viewImpl.touchEvent(2, event.x, event.y, event.rawX, event.rawY)
                     scheduleImeCheck()
+                    onPageTapped()
                 } else {
                     if (!touchContactCanceled) {
                         if (gestureOwner == GestureOwner.Page) {

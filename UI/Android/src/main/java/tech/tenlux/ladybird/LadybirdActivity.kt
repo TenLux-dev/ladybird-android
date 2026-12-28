@@ -1703,6 +1703,7 @@ class LadybirdActivity : AppCompatActivity() {
                     if (!loading) {
                         urlEditText.clearFocus()
                         hideSoftKeyboard()
+                        scheduleBottomBarIdleHide()
                         wv.invalidate()
                         if (tab.lastCommittedUrl.isNotEmpty() && !tab.isPrivate) {
                             visitStore.record(tab.lastCommittedUrl)
@@ -1754,6 +1755,12 @@ class LadybirdActivity : AppCompatActivity() {
             runOnUiThread {
                 if (tab.webView === wv && !tab.discarded && tab === tabs.getOrNull(activeIndex))
                     onPageScrolledBy(dy)
+            }
+        }
+        wv.onPageTapped = {
+            runOnUiThread {
+                if (tab.webView === wv && !tab.discarded && tab === tabs.getOrNull(activeIndex))
+                    onPageTappedForBottomBar()
             }
         }
 
@@ -3033,6 +3040,7 @@ class LadybirdActivity : AppCompatActivity() {
         ThemeHelper.applySystemBars(this)
         super.onResume()
         registerBackCallbackIfNeeded()
+        scheduleBottomBarIdleHide()
         // B6b: движок мог быть перепривязан к PwaActivity (тот же процесс) — возвращаем s_java_instance
         // себе. При s_initialized initNativeCode только перевязывает global ref и перечитывает jmethodID.
         if (::resourceDir.isInitialized && ::userDir.isInitialized) {
@@ -3234,6 +3242,7 @@ class LadybirdActivity : AppCompatActivity() {
         dismissExtensionPopup()
         ExtensionsBridge.setListener(null)
         isAppInForeground = false
+        cancelBottomBarIdleHide()
         lastBackgroundedAtMs = System.currentTimeMillis()
         // v194: ушли в фон/в другое Activity — меню закрываем сразу, без анимации, чтобы оно
         // не осталось висеть поверх браузера при возврате (и с актуальными enabled-состояниями).
@@ -3680,6 +3689,13 @@ class LadybirdActivity : AppCompatActivity() {
     // «спрятана/показана» читалось неверно — панель дёргалась и выезжала через раз.
     private var bottomBarHidden = false
     private var bottomBarScrollAccumulator = 0f
+    // Автоскрытие адресной панели по бездействию (идея владельца, 28.12.2026): если пользователь
+    // не трогает экран и ничего не скроллит, панель сама уезжает через 6 с — тем же путём, что и
+    // после скролла вниз. Возвращается тапом по странице или скроллом вверх. Пока идёт ввод
+    // (фокус в адресной строке / клавиатура), открыт трей/меню/попап или страница грузится —
+    // не прячем; на стартовой странице с поиском — тоже.
+    private val bottomBarIdleHideDelayMs = 6000L
+    private val bottomBarIdleHideRunnable = Runnable { maybeHideBottomBarByIdle() }
     private val bottomBarToggleThreshold by lazy { resources.displayMetrics.density * 48f }
 
     /**
@@ -3702,6 +3718,8 @@ class LadybirdActivity : AppCompatActivity() {
             bottomBarScrollAccumulator = 0f
             setBottomBarHidden(false)
         }
+        // Любой скролл — пользователь активен: отсчёт автоскрытия начинается заново (0 — если панель уже скрыта).
+        scheduleBottomBarIdleHide()
     }
 
     private fun setBottomBarHidden(hidden: Boolean) {
@@ -3715,10 +3733,99 @@ class LadybirdActivity : AppCompatActivity() {
 
     /** Показать панель без анимации спора: например, при загрузке новой страницы или смене вкладки. */
     private fun revealBottomBar() {
-        if (!bottomBarHidden)
-            return
         bottomBarScrollAccumulator = 0f
-        setBottomBarHidden(false)
+        if (bottomBarHidden)
+            setBottomBarHidden(false)
+        // Панель видна — запускаем (перезапускаем) отсчёт автоскрытия по бездействию.
+        scheduleBottomBarIdleHide()
+    }
+
+    private fun cancelBottomBarIdleHide() {
+        if (::binding.isInitialized)
+            binding.root.removeCallbacks(bottomBarIdleHideRunnable)
+    }
+
+    private fun isImeVisible(): Boolean {
+        if (!::binding.isInitialized)
+            return false
+        val insets = binding.root.rootWindowInsets ?: return false
+        return insets.isVisible(android.view.WindowInsets.Type.ime())
+    }
+
+    /** Почему панель сейчас нельзя спрятать по бездействию ("" — можно). */
+    private fun bottomBarIdleBlockReason(): String {
+        if (!::binding.isInitialized)
+            return "no-binding"
+        if (!isAppInForeground || isFinishing || isDestroyed)
+            return "background"
+        if (bottomBarHidden)
+            return "already-hidden"
+        if (binding.bottomBar.visibility != View.VISIBLE)
+            return "bar-invisible"
+        if (binding.bottomBar.height == 0)
+            return "bar-zero"
+        if (isBrowserFullscreen)
+            return "fullscreen"
+        if (binding.urlEditText.hasFocus())
+            return "url-focus"
+        if (isImeVisible())
+            return "ime"
+        if (extensionPopupOverlay != null || permissionPopup != null)
+            return "popup"
+        val tab = tabs.getOrNull(activeIndex) ?: return "no-tab"
+        if (tab.discarded)
+            return "discarded"
+        if (tab.atStartPage)
+            return "start-page"
+        if (tab.webView == null)
+            return "no-webview"
+        if (tab.isLoading)
+            return "loading"
+        return ""
+    }
+
+    private fun canAutoHideBottomBarByIdle(): Boolean = bottomBarIdleBlockReason().isEmpty()
+
+    /** Перезапускает отсчёт бездействия; если панель скрыта — не планирует. */
+    private fun scheduleBottomBarIdleHide() {
+        if (!::binding.isInitialized)
+            return
+        binding.root.removeCallbacks(bottomBarIdleHideRunnable)
+        if (bottomBarHidden)
+            return
+        binding.root.postDelayed(bottomBarIdleHideRunnable, bottomBarIdleHideDelayMs)
+    }
+
+    private fun maybeHideBottomBarByIdle() {
+        val blocked = bottomBarIdleBlockReason()
+        if (blocked.isNotEmpty()) {
+            // Условия временно неподходящие (загрузка, клавиатура, трей/меню, фон): проверим ещё раз позже.
+            if (::binding.isInitialized && isAppInForeground && !bottomBarHidden && binding.bottomBar.visibility == View.VISIBLE) {
+                if (blocked != "tray" && blocked != "url-focus" && blocked != "ime" && blocked != "fullscreen" && blocked != "popup")
+                    android.util.Log.i("LBChrome", "BOTTOM-BAR: idle postponed reason=$blocked")
+                binding.root.postDelayed(bottomBarIdleHideRunnable, bottomBarIdleHideDelayMs)
+            }
+            return
+        }
+        android.util.Log.i("LBChrome", "BOTTOM-BAR: auto-hide idle (delay=${bottomBarIdleHideDelayMs}ms)")
+        setBottomBarHidden(true)
+    }
+
+    /** Тап по странице: вернуть панель, если она скрыта, иначе просто перезапустить отсчёт бездействия. */
+    private fun onPageTappedForBottomBar() {
+        if (bottomBarHidden) {
+            android.util.Log.i("LBChrome", "BOTTOM-BAR: reveal on page tap")
+            revealBottomBar()
+        } else {
+            scheduleBottomBarIdleHide()
+        }
+    }
+
+    /** Любое касание/клавиша в окне — пользователь активен: отсчёт бездействия начинается заново. */
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        if (::binding.isInitialized && !bottomBarHidden)
+            scheduleBottomBarIdleHide()
     }
 
     /**
@@ -3961,6 +4068,7 @@ class LadybirdActivity : AppCompatActivity() {
         val bar = binding.bottomBar
         if (bar.translationY != 0f)
             bar.animate().translationY(0f).setDuration(150).start()
+        scheduleBottomBarIdleHide()
     }
 
     /**
