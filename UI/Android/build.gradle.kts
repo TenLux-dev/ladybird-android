@@ -40,7 +40,10 @@ android {
                     // Android-сборка статическая: Rust-архивы попадают в несколько C++ библиотек,
                     // что даёт дубли символов при линковке. Для спайка разрешаем дубликаты.
                     "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--allow-multiple-definition -Wl,--strip-debug",
-                    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-multiple-definition"
+                    "-DCMAKE_EXE_LINKER_FLAGS=-Wl,--allow-multiple-definition",
+                    // Q4 V2 / rebuild 0.6: JS JIT ON (Android default is OFF; the rebuilt 0.5.4 baseline
+                    // was built interpreter-only — see RECOVERY/REPLAY-Q4V2.md).
+                    "-DENABLE_JS_JIT=ON"
                 )
                 // Адресный санитайзер — только для диагностических сборок (LB_ASAN=1).
                 if (System.getenv("LB_ASAN") == "1") {
