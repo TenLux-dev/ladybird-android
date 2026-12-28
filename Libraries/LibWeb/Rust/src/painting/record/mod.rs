@@ -599,12 +599,23 @@ impl<O: Observer> PaintRecorder<'_, O> {
     fn default_selection_style(
         &self,
         style_source: crate::layout::node_data::NodeSlotId,
-        window_is_focused: bool,
+        _window_is_focused: bool,
     ) -> paint::text::SelectionStyleAnswer {
-        let background_color = self.default_selection_background(style_source, window_is_focused);
+        // Rebuild 0.6: use a classic inverse selection instead of the platform highlight colour.
+        // The old palette selection could coincide with the text colour (e.g. white on a dark page),
+        // making selected text appear to disappear. Pick a white background with black text on a dark
+        // palette and a black background with white text on a light palette; this stays readable in
+        // both schemes and looks like a classic inverted selection.
+        let _ = style_source;
+        let (background_color, text_color) = if self.inputs.palette_is_dark {
+            (libgfx_rust::Color::from_rgb(255, 255, 255), libgfx_rust::Color::from_rgb(0, 0, 0))
+        } else {
+            (libgfx_rust::Color::from_rgb(0, 0, 0), libgfx_rust::Color::from_rgb(255, 255, 255))
+        };
         paint::text::SelectionStyleAnswer {
             facts: crate::painting::host::FfiSelectionStyleFacts {
                 background_color,
+                text_color: Some(text_color).into(),
                 wash_color: background_color,
                 ..Default::default()
             },
