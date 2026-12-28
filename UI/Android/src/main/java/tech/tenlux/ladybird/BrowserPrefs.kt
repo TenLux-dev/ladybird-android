@@ -14,6 +14,8 @@ object BrowserPrefs {
     private const val KEY_START_PAGE = "start_page_style"
 
     const val START_PAGE_FULL = "full"
+    // 0.5.10: пасхалка №1 — версия, на которой уже показали сценку в hint поиска (1 раз на версию).
+    private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
     const val START_PAGE_MINIMAL = "minimal"
     private const val KEY_DESKTOP_MODE = "desktop_mode"
 
@@ -27,6 +29,14 @@ object BrowserPrefs {
     const val DISCARD_24_HOURS = 1440
     const val DISCARD_DEFAULT_MINUTES = DISCARD_2_HOURS
     val DISCARD_OPTIONS = intArrayOf(DISCARD_NEVER, DISCARD_30_MIN, DISCARD_2_HOURS, DISCARD_24_HOURS)
+
+    fun lastSeenVersionCode(context: Context): Long =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_LAST_SEEN_VERSION_CODE, 0L)
+
+    fun setLastSeenVersionCode(context: Context, code: Long) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_LAST_SEEN_VERSION_CODE, code).apply()
+    }
 
     fun startPageStyle(context: Context): String =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0.6: поле поиска стартовой (виджет search). id start_search и контракт PlaceholderEgg сохранены. -->
+<EditText xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/start_search"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@null"
+    android:drawableStart="@drawable/ic_search"
+    android:drawablePadding="10dp"
+    android:gravity="center_vertical"
+    android:hint="@string/url_edit_default"
+    android:imeOptions="actionGo"
+    android:inputType="textUri"
+    android:autofillHints="url"
+    android:paddingStart="16dp"
+    android:paddingEnd="16dp"
+    android:singleLine="true"
+    android:textColor="?attr/lucent_text"
+    android:textColorHint="?attr/lucent_dim"
+    android:textSize="15sp" />

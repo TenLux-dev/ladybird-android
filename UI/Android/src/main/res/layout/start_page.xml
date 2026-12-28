@@ -1,76 +1,61 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Нативная стартовая страница: поиск, частые сайты, недавно (токены Lucent, тёмная тема). -->
+<!-- 0.6: стартовая Limes — ViewPager2 на 3 экрана (центр=1), сетка 2 колонки, точки страниц bottom 14dp. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
-    android:background="?attr/lucent_bg"
-    android:paddingStart="18dp"
-    android:paddingEnd="18dp"
-    tools:context=".LadybirdActivity">
+    android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/start_brand"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="30dp"
-        android:text="@string/start_brand"
-        android:textColor="?attr/lucent_text"
-        android:textSize="30sp"
-        android:visibility="gone" />
-
-    <EditText
-        android:id="@+id/start_search"
-        android:layout_width="match_parent"
-        android:layout_height="54dp"
-        android:layout_marginTop="34dp"
-        android:background="@drawable/start_search_bg"
-        android:drawableStart="@drawable/ic_search"
-        android:drawablePadding="10dp"
-        android:hint="@string/url_edit_default"
-        android:imeOptions="actionGo"
-        android:inputType="textUri"
-        android:autofillHints="url"
-        android:paddingStart="16dp"
-        android:paddingEnd="16dp"
-        android:singleLine="true"
-        android:textColor="?attr/lucent_text"
-        android:textColorHint="?attr/lucent_dim"
-        android:textSize="15sp" />
-
-    <TextView
-        android:id="@+id/start_tiles_title"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="28dp"
-        android:layout_marginBottom="12dp"
-        android:letterSpacing="0.08"
-        android:text="@string/start_frequent"
-        android:textColor="?attr/lucent_dim"
-        android:textSize="11.5sp" />
-
+    <!-- Верхняя панель стартовой: «Изменить»/«Готово» + «Сбросить» (только в edit-mode). 48dp тач-цели. -->
     <LinearLayout
-        android:id="@+id/start_tiles"
+        android:id="@+id/start_top_bar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        android:layout_height="48dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical|end"
+        android:paddingStart="8dp"
+        android:paddingEnd="8dp">
 
-    <TextView
-        android:id="@+id/start_recent_title"
+        <TextView
+            android:id="@+id/start_reset_button"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:minWidth="48dp"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="@string/start_reset"
+            android:textSize="13sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/start_edit_button"
+            android:layout_width="wrap_content"
+            android:layout_height="48dp"
+            android:minWidth="48dp"
+            android:gravity="center"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:text="@string/start_edit"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="30dp"
-        android:layout_marginBottom="12dp"
-        android:letterSpacing="0.08"
-        android:text="@string/start_recent"
-        android:textColor="?attr/lucent_dim"
-        android:textSize="11.5sp" />
+        android:layout_height="0dp"
+        android:layout_weight="1">
 
-    <LinearLayout
-        android:id="@+id/start_recent"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical" />
+        <androidx.viewpager2.widget.ViewPager2
+            android:id="@+id/start_pager"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
 
+        <!-- Точки страниц — в самом низу экрана (bottom 14dp). Кнопки 48dp, строятся кодом. -->
+        <LinearLayout
+            android:id="@+id/start_dots"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="14dp"
+            android:orientation="horizontal" />
+    </FrameLayout>
 </LinearLayout>

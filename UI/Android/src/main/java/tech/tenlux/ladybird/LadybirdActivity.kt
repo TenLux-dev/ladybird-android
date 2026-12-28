@@ -58,6 +58,8 @@ private var isAppInForeground = false
 // не краш страницы; шторку не показываем, вкладку чиним тихо в onResume.
 @Volatile
 private var lastBackgroundedAtMs = 0L
+// 0.5.10: пасхалка №1 — задержка сценки в hint поиска после показа стартовой (после первого кадра).
+private const val PLACEHOLDER_EGG_DELAY_MS = 700L
 // 112: в фоне пришла смерть сервиса/процесса — onResume один раз запускает тихое восстановление вкладки.
 @Volatile
 private var pendingBackgroundServiceDeath = false
@@ -187,6 +189,11 @@ class LadybirdActivity : AppCompatActivity() {
     private var lastDeliberateDiscardAtMs = 0L
 
     private lateinit var startPage: StartPageView
+    // 0.5.10: пасхалка №1 — сценка в hint поиска на первом запуске после обновления (1 раз на версию).
+    private var placeholderEgg: PlaceholderEgg? = null
+    private var placeholderEggPending = false
+    private val placeholderEggScheduler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var placeholderEggRunnable: Runnable? = null
     // 0.3.1: заглушка «Secure DNS недоступен» (kill-switch); лежит в webViewContainer поверх страницы.
     private lateinit var secureDnsErrorView: SecureDnsErrorView
     // B6e (W3): офлайн-заглушка обычных вкладок (сетевой сбой главного фрейма, SW не отдал страницу).
@@ -436,6 +443,8 @@ class LadybirdActivity : AppCompatActivity() {
             setBrowserFullscreen(false)
             return
         }
+        // 0.6: стартовая в режиме редактирования — Back сначала выходит из edit-mode (шаг 0).
+        if (::startPage.isInitialized && startPage.visibility == View.VISIBLE && startPage.exitEditModeIfNeeded()) return
         val tab = tabs.getOrNull(activeIndex)
         android.util.Log.i(
             "LadybirdNav",
@@ -695,6 +704,7 @@ class LadybirdActivity : AppCompatActivity() {
         sessionStore = SessionStore(this)
         startPage = StartPageView(this)
         startPage.onSearch = { raw -> navigateToUserInput(raw) }
+        initPlaceholderEgg()
         binding.webViewContainer.addView(
             startPage,
             android.widget.FrameLayout.LayoutParams(
@@ -768,6 +778,7 @@ class LadybirdActivity : AppCompatActivity() {
 
         urlEditText.setOnFocusChangeListener { field, hasFocus ->
             if (hasFocus) {
+                cancelPlaceholderEgg()
                 showBottomBar()
                 // Как в обычных браузерах: фокус в адресной строке выделяет весь адрес,
                 // чтобы набор заменял его, а не дописывал в конец.
@@ -3137,7 +3148,89 @@ class LadybirdActivity : AppCompatActivity() {
                 tab.webView?.applySystemDisplayRefreshRate()
     }
 
+    // ------------------------------------------------------------------
+    // 0.5.10: пасхалка №1 — сценка в hint поиска на первом запуске после обновления
+    // ------------------------------------------------------------------
+
+    private fun appVersionCode(): Long = packageManager.getPackageInfo(packageName, 0).longVersionCode
+
+    /** Создаёт контроллер сценки (hint обоих полей поиска: стартовая + адресная строка) и вешает стоп-хуки. */
+    private fun initPlaceholderEgg() {
+        val searchField = startPage.searchFieldForEgg()
+        placeholderEgg = PlaceholderEgg(
+            listOf(searchField, urlEditText),
+            getString(R.string.url_edit_default),
+            getString(R.string.placeholder_egg_help),
+        )
+        val stopOnInput = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                if (!s.isNullOrEmpty()) cancelPlaceholderEgg()
+            }
+        }
+        searchField.addTextChangedListener(stopOnInput)
+        urlEditText.addTextChangedListener(stopOnInput)
+        searchField.setOnFocusChangeListener { _, hasFocus -> if (hasFocus) cancelPlaceholderEgg() }
+        // 0.6 (rebuild 0.5.4): если стартовая уже показана до initPlaceholderEgg — планируем сценку сейчас.
+        android.util.Log.i("LBSwap", "PLACEHOLDER-EGG: init (startPageVisible=${startPage.visibility == View.VISIBLE})")
+        if (startPage.visibility == View.VISIBLE) schedulePlaceholderEgg()
+    }
+
+    /** Планирует сценку после первого кадра стартовой, если версия ещё не «видела» пасхалку. */
+    private fun schedulePlaceholderEgg() {
+        cancelPlaceholderEgg()
+        val code = appVersionCode()
+        android.util.Log.i("LBSwap", "PLACEHOLDER-EGG: schedule code=$code lastSeen=${BrowserPrefs.lastSeenVersionCode(this)} egg=${placeholderEgg != null} shown=${startPage.isShown} vis=${startPage.visibility}")
+        if (BrowserPrefs.lastSeenVersionCode(this) == code) return
+        val egg = placeholderEgg ?: return
+        val searchField = startPage.searchFieldForEgg()
+        // 0.6 (rebuild 0.5.4): schedule зовётся и из onCreate (окно ещё не показано, isShown=false), поэтому
+        // isShown/hasFocus здесь не проверяем — их проверит egg.start() в runnable (с ретраями ~2 с).
+        if (searchField.text.isNotEmpty() || urlEditText.text.isNotEmpty()) return
+        placeholderEggPending = true
+        val runnable = object : Runnable {
+            private var attempts = 0
+
+            override fun run() {
+                placeholderEggPending = false
+                placeholderEggRunnable = null
+                if (isFinishing || isDestroyed) return
+                if (startPage.visibility != View.VISIBLE) return
+                if (BrowserPrefs.lastSeenVersionCode(this@LadybirdActivity) == code) return
+                if (egg.start()) {
+                    // Записываем версию только после фактического показа — второй запуск сценку не повторит.
+                    BrowserPrefs.setLastSeenVersionCode(this@LadybirdActivity, code)
+                    android.util.Log.i("LBSwap", "PLACEHOLDER-EGG: сценка показана (versionCode=$code)")
+                    return
+                }
+                // 0.6 (rebuild 0.5.4): на холодном старте 0.5.4 поле поиска внутри ViewPager2 может ещё не быть
+                // показано к +700 мс — пробуем ещё несколько раз (до ~2 с), потом сдаёмся.
+                attempts += 1
+                val sf = startPage.searchFieldForEgg()
+                android.util.Log.i("LBSwap", "PLACEHOLDER-EGG: retry=$attempts startShown=${startPage.isShown} sfShown=${sf.isShown} sfFocus=${sf.hasFocus()} sfText=${sf.text.length} urlShown=${urlEditText.isShown} urlFocus=${urlEditText.hasFocus()} urlText=${urlEditText.text.length}")
+                if (attempts < 10) {
+                    placeholderEggPending = true
+                    placeholderEggRunnable = this
+                    placeholderEggScheduler.postDelayed(this, 200L)
+                }
+            }
+        }
+        placeholderEggRunnable = runnable
+        placeholderEggScheduler.postDelayed(runnable, PLACEHOLDER_EGG_DELAY_MS)
+    }
+
+    /** Немедленно отменяет сценку (фокус/ввод/onPause/hideStartPage) и возвращает обычный hint. */
+    private fun cancelPlaceholderEgg() {
+        placeholderEggPending = false
+        placeholderEggRunnable?.let { placeholderEggScheduler.removeCallbacks(it) }
+        placeholderEggRunnable = null
+        placeholderEgg?.cancel()
+    }
+
     override fun onPause() {
+        cancelPlaceholderEgg()
+        if (::startPage.isInitialized) startPage.onPause()
         dismissExtensionPopup()
         ExtensionsBridge.setListener(null)
         isAppInForeground = false
@@ -3172,6 +3265,7 @@ class LadybirdActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        cancelPlaceholderEgg()
         // Пересоздание (recreate) не финиширует активити, но закрывает вкладки: процесс WebContent
         // умирает штатно, и без этого флага новая активити показала бы шторку «сервис упал».
         if (!isFinishing)
@@ -3350,7 +3444,15 @@ class LadybirdActivity : AppCompatActivity() {
         tab.webView?.visibility = View.GONE
         tab.webView?.setSystemVisibility(false)
         startPage.visibility = View.VISIBLE
+        startPage.setPrivate(tab.isPrivate)
         startPage.refresh(visitStore)
+        startPage.resetToCenter()
+        val barInset = binding.bottomBar.height
+        if (barInset > 0) {
+            startPage.setBottomInset(barInset)
+        } else {
+            binding.bottomBar.post { if (::startPage.isInitialized) startPage.setBottomInset(binding.bottomBar.height) }
+        }
         urlEditText.setText("", TextView.BufferType.EDITABLE)
         urlEditText.clearFocus()
         binding.progressBar.finishLoading()
@@ -3365,10 +3467,13 @@ class LadybirdActivity : AppCompatActivity() {
         notifyPasswordActiveTab(tab, "")
         if (tab === tabs.getOrNull(activeIndex))
             syncReaderBar()
+        schedulePlaceholderEgg()
     }
 
     /** Прячет стартовую страницу и возвращает web-view вкладки. */
     private fun hideStartPage(tab: TabState) {
+        cancelPlaceholderEgg()
+        startPage.cancelEditMode()
         revealBottomBar()
         tab.atStartPage = false
         startPage.visibility = View.GONE

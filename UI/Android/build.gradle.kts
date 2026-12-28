@@ -13,8 +13,8 @@ android {
         applicationId = "tech.tenlux.ladybird"
         minSdk = 30
         targetSdk = 35
-        versionCode = 58
-        versionName = "0.6.0-engine"
+        versionCode = 60
+        versionName = "0.6.0"
 
         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
         // -PupdateUrl=http://127.0.0.1:8099/latest.json
@@ -160,6 +160,9 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    // 0.6 (rebuild): стартовая Limes — 3 экрана (ViewPager2) и редактируемая сетка (RecyclerView).
+    implementation("androidx.viewpager2:viewpager2:1.1.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
     // B7: ML Kit on-device translation (ru<->en). Unbundled: language packs are downloaded
     // via Google Play services (Wi-Fi only in our UI) and then work fully offline; no cloud API/keys.
     implementation("com.google.mlkit:translate:17.0.3")
