@@ -606,17 +606,18 @@ impl<O: Observer> PaintRecorder<'_, O> {
         // making selected text appear to disappear. Pick a white background with black text on a dark
         // palette and a black background with white text on a light palette; this stays readable in
         // both schemes and looks like a classic inverted selection.
-        use crate::css::color_resolution::{PREFERRED_COLOR_SCHEME_DARK, PREFERRED_COLOR_SCHEME_LIGHT};
-        let palette_color_scheme = if self.inputs.palette_is_dark {
-            PREFERRED_COLOR_SCHEME_DARK
-        } else {
-            PREFERRED_COLOR_SCHEME_LIGHT
-        };
-        let color_scheme = self
+        // Use the actual text colour of the element: light text (dark page) gets a white
+        // background with black text; dark text (light page) gets a black background with white text.
+        // This is a true inverse of the text/background pair and works regardless of how the page
+        // gets its dark appearance (color-scheme property, media query, or plain dark colours).
+        let text_is_light = self
             .source
             .node_style_if_live(style_source)
-            .map_or(palette_color_scheme, |style| style.inherited_ui().color_scheme);
-        let (background_color, text_color) = if color_scheme == PREFERRED_COLOR_SCHEME_DARK {
+            .map_or(false, |style| {
+                let c = libgfx_rust::Color(style.inherited_text().webkit_text_fill_color);
+                u32::from(c.red()) + u32::from(c.green()) + u32::from(c.blue()) > 383
+            });
+        let (background_color, text_color) = if text_is_light {
             (libgfx_rust::Color::from_rgb(255, 255, 255), libgfx_rust::Color::from_rgb(0, 0, 0))
         } else {
             (libgfx_rust::Color::from_rgb(0, 0, 0), libgfx_rust::Color::from_rgb(255, 255, 255))
