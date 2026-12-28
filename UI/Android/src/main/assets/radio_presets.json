@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "stations": [
+    {
+      "id": "radioparadise-mp3-192",
+      "name": "Radio Paradise — Main Mix",
+      "url": "https://stream.radioparadise.com/mp3-192",
+      "codec": "MP3",
+      "bitrate_kbps": 192,
+      "lang": "en",
+      "genre": "eclectic/rock"
+    },
+    {
+      "id": "radioparadise-aac-128",
+      "name": "Radio Paradise — Main Mix (AAC)",
+      "url": "https://stream.radioparadise.com/aac-128",
+      "codec": "AAC",
+      "bitrate_kbps": 128,
+      "lang": "en",
+      "genre": "eclectic/rock"
+    },
+    {
+      "id": "bbc-world-service",
+      "name": "BBC World Service",
+      "url": "https://stream.live.vc.bbcmedia.co.uk/bbc_world_service",
+      "codec": "MP3",
+      "bitrate_kbps": 56,
+      "lang": "en",
+      "genre": "news/talk"
+    },
+    {
+      "id": "classic-fm-uk",
+      "name": "Classic FM UK",
+      "url": "https://media-ice.musicradio.com/ClassicFMMP3",
+      "codec": "MP3",
+      "bitrate_kbps": 128,
+      "lang": "en",
+      "genre": "classical"
+    },
+    {
+      "id": "record-main-aac",
+      "name": "Radio Record — Main",
+      "url": "https://radiorecord.hostingradio.ru/rr_main96.aacp",
+      "codec": "AAC",
+      "bitrate_kbps": 96,
+      "lang": "ru",
+      "genre": "dance/pop"
+    },
+    {
+      "id": "record-bighits-aac",
+      "name": "Radio Record — Big Hits",
+      "url": "https://radiorecord.hostingradio.ru/bighits96.aacp",
+      "codec": "AAC",
+      "bitrate_kbps": 96,
+      "lang": "ru",
+      "genre": "hits"
+    },
+    {
+      "id": "record-deep-aac",
+      "name": "Radio Record — Deep",
+      "url": "https://radiorecord.hostingradio.ru/deep96.aacp",
+      "codec": "AAC",
+      "bitrate_kbps": 96,
+      "lang": "ru",
+      "genre": "deep house"
+    },
+    {
+      "id": "europa-plus-128",
+      "name": "Европа Плюс",
+      "url": "https://ep128.hostingradio.ru:8030/ep128",
+      "codec": "MP3",
+      "bitrate_kbps": 128,
+      "lang": "ru",
+      "genre": "pop"
+    },
+    {
+      "id": "russkoe-radio-128",
+      "name": "Русское Радио",
+      "url": "https://rusradio.hostingradio.ru/rusradio128.mp3",
+      "codec": "MP3",
+      "bitrate_kbps": 128,
+      "lang": "ru",
+      "genre": "pop/folk"
+    },
+    {
+      "id": "russkoe-radio-aac",
+      "name": "Русское Радио (AAC)",
+      "url": "https://rusradio.hostingradio.ru/rusradio96.aacp",
+      "codec": "AAC",
+      "bitrate_kbps": 96,
+      "lang": "ru",
+      "genre": "pop/folk"
+    }
+  ]
+}

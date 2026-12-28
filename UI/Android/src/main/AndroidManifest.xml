@@ -334,6 +334,14 @@
         <receiver
             android:name=".PwaPinReceiver"
             android:exported="false" />
+        <!-- 0.6 «Эфир» (all-via-engine): ярлык открывает локальную страницу-плеер движка (radio.html через loopback RadioAssetServer). -->
+        <activity
+            android:name=".RadioActivity"
+            android:label="@string/radio_app_name"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme_Ladybird"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density" />
     </application>
 
 </manifest>

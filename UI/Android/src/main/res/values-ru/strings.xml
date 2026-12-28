@@ -924,4 +924,21 @@
     <string name="bookmarks_search_found">Найдено: %1$d из %2$d</string>
     <string name="bookmarks_search_empty">Ничего не найдено</string>
     <string name="bookmarks_search_empty_body">Попробуйте другое название или часть адреса либо очистите поиск.</string>
+    <!-- 0.6 «Эфир» (all-via-engine) -->
+    <string name="radio_app_name">Эфир</string>
+    <string name="radio_subtitle">Интернет-радио</string>
+    <string name="radio_play">Играть</string>
+    <string name="radio_pause">Пауза</string>
+    <string name="radio_stop">Стоп</string>
+    <string name="radio_prev">Пред.</string>
+    <string name="radio_next">След.</string>
+    <string name="radio_state_idle">Готово — выберите станцию</string>
+    <string name="radio_state_connecting">Подключение…</string>
+    <string name="radio_state_playing">Играет</string>
+    <string name="radio_state_paused">Пауза</string>
+    <string name="radio_state_error">Ошибка потока — нажмите «Играть»</string>
+    <string name="radio_state_stopped">Остановлено</string>
+    <string name="radio_no_stations">Нет станций</string>
+    <string name="radio_channel_name">Эфир — воспроизведение</string>
+    <string name="radio_channel_desc">Управление интернет-радио</string>
 </resources>

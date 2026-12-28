@@ -935,4 +935,21 @@
     <string name="bookmarks_search_found">Found: %1$d of %2$d</string>
     <string name="bookmarks_search_empty">Nothing found</string>
     <string name="bookmarks_search_empty_body">Try another title or part of the address, or clear the search.</string>
+    <!-- 0.6 «Эфир» (all-via-engine) -->
+    <string name="radio_app_name">Ether</string>
+    <string name="radio_subtitle">Internet radio</string>
+    <string name="radio_play">Play</string>
+    <string name="radio_pause">Pause</string>
+    <string name="radio_stop">Stop</string>
+    <string name="radio_prev">Previous</string>
+    <string name="radio_next">Next</string>
+    <string name="radio_state_idle">Ready — pick a station</string>
+    <string name="radio_state_connecting">Connecting…</string>
+    <string name="radio_state_playing">Playing</string>
+    <string name="radio_state_paused">Paused</string>
+    <string name="radio_state_error">Stream error — tap Play to retry</string>
+    <string name="radio_state_stopped">Stopped</string>
+    <string name="radio_no_stations">No stations</string>
+    <string name="radio_channel_name">Ether — playback</string>
+    <string name="radio_channel_desc">Internet radio playback controls</string>
 </resources>

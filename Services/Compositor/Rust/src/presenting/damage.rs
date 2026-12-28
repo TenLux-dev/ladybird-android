@@ -221,12 +221,24 @@ impl ContextPresenting {
                 crate::diag_log(&format!("DIAG-DAMAGE: layer_update_us={} damage_us={}", LU.swap(0, Ordering::Relaxed) / 30, TOT.swap(0, Ordering::Relaxed) / 30));
             }
         }
+        // W4 scrollbar/content sync (0.6 replay, default ON): a frame whose damage is only the narrow scrollbar
+        // gutter strip at the right edge carries the new scroll offset on the scrollbar while the content is still
+        // at the previous offset — grow such damage to the whole raster so content and scrollbar show the same offset.
+        let mut frame_damage_rect = if repaints_everything {
+            raster_rect
+        } else {
+            layer_update.damage_grown_over_what_composited_effects_read(overlay_damage_rect.united(stale_rect))
+        };
+        if !repaints_everything
+            && !frame_damage_rect.is_empty()
+            && frame_damage_rect.width <= 96
+            && frame_damage_rect.x >= viewport_rect.x + viewport_rect.width - 96
+            && frame_damage_rect.height >= viewport_rect.height - 8
+        {
+            frame_damage_rect = raster_rect;
+        }
         Some(FrameDamage {
-            rect_in_raster_device_pixels: if repaints_everything {
-                raster_rect
-            } else {
-                layer_update.damage_grown_over_what_composited_effects_read(overlay_damage_rect.united(stale_rect))
-            },
+            rect_in_raster_device_pixels: frame_damage_rect,
             layers: layer_update,
         })
     }

@@ -1058,6 +1058,47 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
     // Когда закончился жест прокрутки: тап сразу после него иначе только останавливает инерцию.
     private var lastScrollGestureEndAt = 0L
     // Был ли активен fling в момент ACTION_DOWN: тап, которым останавливают инерцию, не должен открывать ссылку.
+    // 5b-3 scroll-physics (0.6 replay, default ON): инерция «как Firefox/Vedalia» — затухание по времени
+    // exp(-k*dt) (единая физика 60/120 Гц) + quad-нормировка скорости + перенос импульса при повторном флике.
+    // ВЫКЛ: ff-fling-off.flag; тюнинг-файлы: scroll-decay-k.flag, scroll-stop.flag, scroll-quad-{exp,vref}.flag,
+    // scroll-carry-{factor,min-gesture,min-carried,cap}.flag, scroll-cadence-{off,alpha,ref}.flag.
+    private fun flagExists(name: String): Boolean {
+        return try {
+            java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, name).exists()
+        } catch (_: Exception) {
+            false
+        }
+    }
+    private fun scrollTune(name: String, default: Float): Float {
+        return try {
+            val dir = context.getExternalFilesDir(null) ?: context.filesDir
+            val f = java.io.File(dir, name)
+            if (f.exists()) f.readText().trim().toFloatOrNull()?.takeIf { it > 0f && it.isFinite() } ?: default else default
+        } catch (_: Exception) {
+            default
+        }
+    }
+    private val scrollPhysicsEnabled: Boolean by lazy { !flagExists("ff-fling-off.flag") }
+    // k затухания, 1/с: 1.25 ≈ FF 162 Moto (dt-метрика); меньше k — дольше едет.
+    private val spDecayK: Float by lazy { scrollTune("scroll-decay-k.flag", 1.25f) }
+    private val spStop: Float by lazy { scrollTune("scroll-stop.flag", 25f) }
+    // Quad-нормировка: v_eff = v0*(v0/vref)^(exp-1) — medium-фикс (как FF/Vedalia), exp 2.33/vref 10000.
+    private val spQuadEnabled: Boolean by lazy { !flagExists("scroll-quad-off.flag") }
+    private val spQuadExp: Float by lazy { scrollTune("scroll-quad-exp.flag", 2.33f) }
+    private val spQuadVref: Float by lazy { scrollTune("scroll-quad-vref.flag", 10000f) }
+    private val spMinFling: Float by lazy { scrollTune("scroll-min-fling.flag", 120f) }
+    // Carry (повторный флик): жесты >=1500 и остаток >=1500 px/s, то же направление, factor 0.68, кап 22000.
+    private val spCarryEnabled: Boolean by lazy { !flagExists("scroll-carry-off.flag") }
+    private val spCarryFactor: Float by lazy { scrollTune("scroll-carry-factor.flag", 0.68f) }
+    private val spCarryMinGesture: Float by lazy { scrollTune("scroll-carry-min-gesture.flag", 1500f) }
+    private val spCarryMinCarried: Float by lazy { scrollTune("scroll-carry-min-carried.flag", 1500f) }
+    private val spCarryCap: Float by lazy { scrollTune("scroll-carry-cap.flag", 22000f) }
+    // Cadence-adapt: k_eff = kBase*(dtEma/8.33)^alpha (dt-метрика; present-метрика HUD-148 в 0.5.4 отсутствует).
+    private val spCadenceAdapt: Boolean by lazy { !flagExists("scroll-cadence-off.flag") }
+    private val spCadenceAlpha: Float by lazy { scrollTune("scroll-cadence-alpha.flag", 0.31f) }
+    private val spCadenceRefMs: Float by lazy { scrollTune("scroll-cadence-ref.flag", 8.33f) }
+    private var carriedFlingVx = 0f
+    private var carriedFlingVy = 0f
     private var flingWasActiveAtDown = false
     // Порог касания платформы (8 dp на устройстве), измеряется от точки ACTION_DOWN, а не от предыдущего MOVE.
     private val touchSlopPx: Float get() = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -1255,20 +1296,62 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
 
     /** Скорость в пикселях в секунду; знак — как у колеса (вниз положительно). */
     private fun startFling(velocityX: Float, velocityY: Float) {
-        if (kotlin.math.hypot(velocityX, velocityY) < 120f)
+        val v0 = kotlin.math.hypot(velocityX, velocityY)
+        if (v0 < (if (scrollPhysicsEnabled) spMinFling else 120f))
             return
         cancelFling()
-        flingVelocityX = velocityX
-        flingVelocityY = velocityY
+        var vx = velocityX
+        var vy = velocityY
+        if (scrollPhysicsEnabled && spQuadEnabled && v0 > 0f) {
+            val ratio = (v0 / spQuadVref).coerceIn(0.05f, 3.2f)
+            val scale = Math.pow(ratio.toDouble(), (spQuadExp - 1f).toDouble()).toFloat()
+            vx *= scale
+            vy *= scale
+            android.util.Log.i(
+                "LadybirdScroll",
+                "SCROLL-PHYS: quad v=$v0 -> ${kotlin.math.hypot(vx, vy).toInt()} px/s (exp=$spQuadExp vref=$spQuadVref)",
+            )
+        }
+        if (scrollPhysicsEnabled) {
+            android.util.Log.i(
+                "LadybirdScroll",
+                "SCROLL-PHYS: fling v=${v0.toInt()} -> ${kotlin.math.hypot(vx, vy).toInt()} px/s k=$spDecayK stop=$spStop",
+            )
+        }
+        flingVelocityX = vx
+        flingVelocityY = vy
         flingLastFrameMillis = 0L
         val centerX = width / 2f
         val centerY = height / 2f
+        // 5b-3 cadence: статистика кадров этого флинга (для k_eff и лога).
+        var flingFrames = 0
+        var flingDtSum = 0f
+        var flingStartMs = 0L
+        var dtEmaMs = 0f
+        var flingKEff = spDecayK
         val callback = object : android.view.Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 val now = android.os.SystemClock.uptimeMillis()
                 val last = flingLastFrameMillis
                 flingLastFrameMillis = now
                 val dtSeconds = if (last == 0L) 0.016f else ((now - last).coerceAtMost(50L)) / 1000f
+                // 5b-3 cadence: фактический dt кадров флинга → EMA → k_eff = kBase*(dtEma/8.33)^alpha.
+                flingFrames += 1
+                flingDtSum += dtSeconds
+                if (flingFrames == 1) {
+                    flingStartMs = now
+                    dtEmaMs = dtSeconds * 1000f
+                } else if (flingFrames == 2) {
+                    dtEmaMs = dtSeconds * 1000f
+                } else {
+                    dtEmaMs = dtEmaMs * 0.8f + dtSeconds * 1000f * 0.2f
+                }
+                flingKEff = if (scrollPhysicsEnabled && spCadenceAdapt) {
+                    val ratio = (dtEmaMs / spCadenceRefMs).coerceIn(0.5f, 4f)
+                    spDecayK * Math.pow(ratio.toDouble(), spCadenceAlpha.toDouble()).toFloat()
+                } else {
+                    spDecayK
+                }
                 val dx = flingVelocityX * dtSeconds
                 val dy = flingVelocityY * dtSeconds
                 // Дельты колеса движок ждёт в CSS-пикселях. Шлём как обычное продолжение
@@ -1286,12 +1369,22 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
                 // стоял минус, и панель навигации, спрятавшись при драге, на инерции выезжала обратно и
                 // оставалась поверх футера страницы.
                 onScrollDelta(dy * cssPixelDensity)
-                // Затухание инерции: 0.975 за кадр реальной частоты дисплея (120 Гц на Moto G60s
-                // в 120 Гц режиме; fallback 60 Гц, пока значение не прочитано из DisplayManager).
-                val decay = Math.pow(0.975, dtSeconds * displayRefreshRate.toDouble()).toFloat()
+                // Затухание инерции: 5b-3 — exp(-k_eff*dt) (k_eff по фактической каденции), единая физика;
+                // без физики (ff-fling-off.flag) — прежняя формула 0.975/кадр по реальной частоте.
+                val decay = if (scrollPhysicsEnabled)
+                    Math.exp(-flingKEff.toDouble() * dtSeconds.toDouble()).toFloat()
+                else
+                    Math.pow(0.975, dtSeconds * displayRefreshRate.toDouble()).toFloat()
                 flingVelocityX *= decay
                 flingVelocityY *= decay
-                if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < 25f) {
+                if (kotlin.math.hypot(flingVelocityX, flingVelocityY) < (if (scrollPhysicsEnabled) spStop else 25f)) {
+                    if (scrollPhysicsEnabled) {
+                        val dtAvg = if (flingFrames > 0) 1000f * flingDtSum / flingFrames else 0f
+                        android.util.Log.i(
+                            "LadybirdScroll",
+                            "SCROLL-PHYS: fling end frames=$flingFrames dtAvg=${"%.2f".format(dtAvg)}ms dur=${now - flingStartMs}ms kBase=$spDecayK kEff=${"%.3f".format(flingKEff)} alpha=$spCadenceAlpha adapt=$spCadenceAdapt",
+                        )
+                    }
                     flingCallback = null
                     // Инерция закончилась — закрываем жест прокрутки, чтобы движок
                     // не считал его висящим (иначе следующий тап может промахиваться).
@@ -1405,6 +1498,10 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
                 if (!hasFocus())
                     requestFocus()
                 flingWasActiveAtDown = flingCallback != null
+                if (scrollPhysicsEnabled && spCarryEnabled) {
+                    carriedFlingVx = if (flingWasActiveAtDown) flingVelocityX else 0f
+                    carriedFlingVy = if (flingWasActiveAtDown) flingVelocityY else 0f
+                }
                 cancelFling()
                 gestureOwner = GestureOwner.Undecided
                 probeMoveSent = false
@@ -1713,6 +1810,30 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
                         // а startFling ожидает скорость колеса в тех же координатах, что и
                         // дельта жеста, — поэтому передаём как есть. Инверсия знака
                         // заставляла инерцию крутить страницу обратно к началу.
+                        if (scrollPhysicsEnabled && spCarryEnabled) {
+                            val carried = kotlin.math.hypot(carriedFlingVx, carriedFlingVy)
+                            val gesture = kotlin.math.hypot(flingVx, flingVy)
+                            if (carried >= spCarryMinCarried && gesture >= spCarryMinGesture) {
+                                val dot = flingVx * carriedFlingVx + flingVy * carriedFlingVy
+                                if (dot > 0f) {
+                                    var nx = flingVx + carriedFlingVx * spCarryFactor
+                                    var ny = flingVy + carriedFlingVy * spCarryFactor
+                                    val mag = kotlin.math.hypot(nx, ny)
+                                    if (mag > spCarryCap) {
+                                        nx = nx / mag * spCarryCap
+                                        ny = ny / mag * spCarryCap
+                                    }
+                                    flingVx = nx
+                                    flingVy = ny
+                                    android.util.Log.i(
+                                        "LadybirdScroll",
+                                        "SCROLL-PHYS: carry gesture=${gesture.toInt()} carried=${carried.toInt()} -> ${kotlin.math.hypot(nx, ny).toInt()} px/s",
+                                    )
+                                }
+                            }
+                        }
+                        carriedFlingVx = 0f
+                        carriedFlingVy = 0f
                         startFling(flingVx, flingVy)
                         // NB: forceRepaintAfterFling() здесь больше не вызываем: в движке
                         // 2026.50.1 смена высоты вьюпорта сбрасывает позицию скролла в начало,
