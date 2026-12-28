@@ -546,11 +546,11 @@ pub enum Holes {
 }
 
 // 23.1.3.30.1 SortIndexedProperties ( obj, len, SortCompare, holes ), https://tc39.es/ecma262/#sec-sortindexedproperties
-pub fn sort_indexed_properties<'vm>(
+pub fn sort_indexed_properties<'vm, F: Fn(Value, Value) -> ThrowCompletionOr<f64>>(
     vm: &'vm Vm,
     object: &Object,
     length: u64,
-    sort_compare: &dyn Fn(Value, Value) -> ThrowCompletionOr<f64>,
+    sort_compare: F,
     holes: Holes,
 ) -> ThrowCompletionOr<MarkedVec<'vm, Value>> {
     // 1. Let items be a new empty List.

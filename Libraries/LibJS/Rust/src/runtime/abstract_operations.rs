@@ -316,7 +316,37 @@ impl SortComparator {
         }
         Ok(value_number.as_f64())
     }
+
+    /// `CompareTypedArrayElements` with a comparator: typed-array items are Numbers/BigInts, so the `undefined`
+    /// checks of `compare` are unreachable, and the frameless/direct frame is reused for the whole typed-array sort.
+    #[inline]
+    pub(crate) fn compare_typed(&self, x: Value, y: Value) -> ThrowCompletionOr<f64> {
+        debug_assert!((x.is_number() && y.is_number()) || (x.is_bigint() && y.is_bigint()));
+        let vm = unsafe { &*self.vm };
+        let value = match &self.direct {
+            Some(direct) => {
+                if let Some(frameless) = &self.frameless {
+                    frameless.run(vm, x, y)?
+                } else {
+                    let arguments = [x, y];
+                    with_callee_context(vm, &direct.function, &arguments, direct.info, |context| {
+                        direct.callee.prepare_for_ordinary_call(vm, context, None);
+                        let result = vm.run_executable(NonNull::from(context), direct.executable, 0);
+                        vm.pop_execution_context();
+                        result.map_err(Throw::new)
+                    })?
+                }
+            }
+            None => call_function_object(vm, self.comparefn, Value::UNDEFINED, &[x, y])?,
+        };
+        let value_number = value.to_number(vm)?;
+        if value_number.is_nan() {
+            return Ok(0.0);
+        }
+        Ok(value_number.as_f64())
+    }
 }
+
 
 /// Q2 S1 (0.6 default ON): reuse one frame for all comparator calls of a sort.
 ///

@@ -18,7 +18,7 @@ use crate::layout::cell::Gc;
 use crate::layout::object::Object;
 use crate::layout::value::Value;
 use crate::layout_forward::RawNativeFunctionPointer;
-use crate::runtime::abstract_operations::{call_function_object, checked_js_string_length_sum, species_constructor};
+use crate::runtime::abstract_operations::{call_function_object, checked_js_string_length_sum, species_constructor, SortComparator};
 use crate::runtime::array::Array;
 use crate::runtime::array_buffer::{ArrayBuffer, ElementType, Order, clone_array_buffer, numeric_to_raw_bytes};
 use crate::runtime::array_iterator::ArrayIterator;
@@ -2532,9 +2532,14 @@ impl TypedArrayPrototype {
         // 5. NOTE: The following closure performs a numeric comparison rather than the string comparison used in 23.1.3.30.
         // 6. Let SortCompare be a new Abstract Closure with parameters (x, y) that captures comparefn and performs the following steps when called:
         let comparefn = (!compare_function.is_undefined()).then(|| compare_function.as_function());
+        let sort_comparator = comparefn.map(|function| SortComparator::new(vm, function));
         let sort_compare = |x: Value, y: Value| -> ThrowCompletionOr<f64> {
-            // a. Return ? CompareTypedArrayElements(x, y, comparefn).
-            compare_typed_array_elements(vm, x, y, comparefn)
+            // a. Return ? CompareTypedArrayElements(x, y, comparefn): typed-array items are Numbers/BigInts, so the
+            //    `undefined` checks are unreachable, and a plain JS comparator keeps the reusable frame for the sort.
+            match &sort_comparator {
+                Some(comparator) => comparator.compare_typed(x, y),
+                None => compare_typed_array_elements(vm, x, y, None),
+            }
         };
 
         // 7. Let sortedList be ? SortIndexedProperties(obj, len, SortCompare, read-through-holes).
@@ -2719,9 +2724,14 @@ impl TypedArrayPrototype {
 
         // 6. NOTE: The following closure performs a numeric comparison rather than the string comparison used in 23.1.3.34.
         let comparefn = (!compare_function.is_undefined()).then(|| compare_function.as_function());
+        let sort_comparator = comparefn.map(|function| SortComparator::new(vm, function));
         let sort_compare = |x: Value, y: Value| -> ThrowCompletionOr<f64> {
-            // a. Return ? CompareTypedArrayElements(x, y, comparefn).
-            compare_typed_array_elements(vm, x, y, comparefn)
+            // a. Return ? CompareTypedArrayElements(x, y, comparefn): typed-array items are Numbers/BigInts, so the
+            //    `undefined` checks are unreachable, and a plain JS comparator keeps the reusable frame for the sort.
+            match &sort_comparator {
+                Some(comparator) => comparator.compare_typed(x, y),
+                None => compare_typed_array_elements(vm, x, y, None),
+            }
         };
 
         // 8. Let sortedList be ? SortIndexedProperties(O, len, SortCompare, read-through-holes).
