@@ -188,6 +188,11 @@ RustFFI::FfiRasterPainter SkiaPainter::raster_painter()
 
 void SkiaPainter::play_command_bytes(DisplayListCommandType command_type, ReadonlyBytes payload)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     TemporaryChange current_command_payload_change { m_current_command_payload, payload };
     switch (command_type) {
 #define PLAY_DISPLAY_LIST_COMMAND(command_type)                        \
@@ -230,6 +235,11 @@ static bool rect_is_pixel_aligned(SkRect const& rect)
 
 void SkiaPainter::paint_scrollbar(PresentedScrollbar const& scrollbar)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     auto opacity = scrollbar.opacity;
     if (opacity <= 0)
         return;
@@ -1481,12 +1491,22 @@ static bool raster_command_type_is_cacheable(DisplayListCommandType command_type
 
 void SkiaPainter::push_direct_alpha(float alpha)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     m_direct_alpha_stack.append(m_direct_alpha);
     m_direct_alpha = max(0.0f, min(1.0f, alpha));
 }
 
 void SkiaPainter::fill_rect_with_rounded_corners(RustFFI::ResolvedFillRectWithRoundedCorners const& fill)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     auto& canvas = surface().canvas();
     SkPaint paint;
     paint.setColor(to_skia_color(fill.color));
@@ -1908,6 +1928,8 @@ bool SkiaPainter::draw_vector_image_from_raster(RustFFI::VectorImagePlacement co
         return true;
 
     auto draw_raster = [&](SkImage& image, Gfx::IntRect raster_rect) {
+        // 0.6 rebuild render fix (P-A flush-holes): flush deferred cached-content blits before the direct raster draw.
+        flush_batched_blits();
         auto source_rect = visible_rect_in_raster_pixels.translated(-raster_rect.location());
         auto destination_rect = placement.mapRect(to_skia_rect(visible_rect_in_raster_pixels));
         auto sampling = draws_pixel_exact ? SkSamplingOptions() : SkSamplingOptions(SkFilterMode::kLinear);
@@ -1958,6 +1980,11 @@ bool SkiaPainter::draw_vector_image_from_raster(RustFFI::VectorImagePlacement co
 
 void SkiaPainter::push_clip(ReplayClip const& clip)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     auto& canvas = surface().canvas();
     canvas.save();
     clip_to_rounded_rect(canvas, clip.rect, clip.corner_radii, clip.mode == ClipMode::Difference ? SkClipOp::kDifference : SkClipOp::kIntersect, clip.anti_aliased);
@@ -1965,6 +1992,11 @@ void SkiaPainter::push_clip(ReplayClip const& clip)
 
 void SkiaPainter::push_clip_path(Gfx::PathData const& path, u64 path_identity, Gfx::WindingRule winding_rule)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     surface().canvas().save();
     // A path that stays the same keeps one Skia path, so caches that are keyed on it work.
     clip_path(raster_cache().clip_path(path_identity, path), winding_rule, true);
@@ -1972,6 +2004,11 @@ void SkiaPainter::push_clip_path(Gfx::PathData const& path, u64 path_identity, G
 
 void SkiaPainter::push_clip_path_bytes(ReadonlyBytes path_bytes, Gfx::WindingRule winding_rule, Compositing::ClipMode mode)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     surface().canvas().save();
     auto path = Gfx::skia_path_from_serialized_bytes(path_bytes);
     path.setFillType(to_skia_path_fill_type(winding_rule));
@@ -1980,6 +2017,11 @@ void SkiaPainter::push_clip_path_bytes(ReadonlyBytes path_bytes, Gfx::WindingRul
 
 void SkiaPainter::push_transform(Gfx::AffineTransform const& transform)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     auto& canvas = surface().canvas();
     canvas.save();
     canvas.concat(to_skia_matrix(transform));
@@ -1991,6 +2033,11 @@ void SkiaPainter::push_transform(Gfx::AffineTransform const& transform)
 // backdrop region, since that would clip the box's overflowing content along with it.
 void SkiaPainter::push_layer(ReplayLayer const& layer)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     auto& canvas = surface().canvas();
     if (layer.can_draw_directly_for_lcd_text && !m_opaque_text_background.is_empty()) {
         m_direct_alpha = 1.0f;
@@ -2132,6 +2179,11 @@ sk_sp<SkImageFilter> SkiaPainter::image_filter_from_bytes(ReadonlyBytes filter_b
 
 void SkiaPainter::pop()
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     surface().canvas().restore();
     if (!m_direct_alpha_stack.is_empty()) {
         m_direct_alpha = m_direct_alpha_stack.take_last();
@@ -2142,6 +2194,11 @@ void SkiaPainter::pop()
 
 void SkiaPainter::push_device_space_plane_clip(ReadonlySpan<Gfx::FloatVector3> polygon_vertices)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     Vector<SkPoint, 8> polygon_points;
     polygon_points.ensure_capacity(polygon_vertices.size());
     for (auto const& vertex : polygon_vertices)
@@ -2155,6 +2212,11 @@ void SkiaPainter::push_device_space_plane_clip(ReadonlySpan<Gfx::FloatVector3> p
 
 void SkiaPainter::set_matrix(Gfx::FloatMatrix4x4 const& matrix)
 {
+    // 0.6 rebuild render fix (replay of 0.5.8 batchfix + 0.5.9 P-A flush-holes): deferred cached-content blits
+    // (m_batched_blit_origins) were queued under the clip/transform/direct-alpha of that moment; before any
+    // clip/transform/layer/pop/direct draw we must flush them, otherwise they are drawn later under another
+    // clip/matrix -> holes / stale / wrongly-clipped content while scrolling.
+    flush_batched_blits();
     surface().canvas().setMatrix(to_skia_matrix4x4(matrix));
 }
 
