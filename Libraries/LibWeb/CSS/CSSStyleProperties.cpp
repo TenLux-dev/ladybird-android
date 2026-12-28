@@ -152,6 +152,16 @@ Vector<Utf16FlyString> const& CSSStyleProperties::computed_custom_property_names
     update_style_for_computed_style_read(element);
     auto data = element.custom_property_data();
     auto registration_generation = document.custom_property_registration_generation();
+    // OPTIMIZATION: With no custom properties on the element and none ever registered in the document, there
+    //               are no names to collect: answer with an empty list without building and sorting a table.
+    if (!data && registration_generation == 0) {
+        if (!m_cached_computed_custom_property_names.is_empty())
+            m_cached_computed_custom_property_names.clear_with_capacity();
+        m_cached_computed_custom_property_document = document;
+        m_cached_computed_custom_property_data = nullptr;
+        m_cached_custom_property_registration_generation = 0;
+        return m_cached_computed_custom_property_names;
+    }
     if (m_cached_computed_custom_property_document.ptr().ptr() == &document
         && m_cached_computed_custom_property_data == data
         && m_cached_custom_property_registration_generation == registration_generation)
