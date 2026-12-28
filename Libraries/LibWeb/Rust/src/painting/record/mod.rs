@@ -606,8 +606,17 @@ impl<O: Observer> PaintRecorder<'_, O> {
         // making selected text appear to disappear. Pick a white background with black text on a dark
         // palette and a black background with white text on a light palette; this stays readable in
         // both schemes and looks like a classic inverted selection.
-        let _ = style_source;
-        let (background_color, text_color) = if self.inputs.palette_is_dark {
+        use crate::css::color_resolution::{PREFERRED_COLOR_SCHEME_DARK, PREFERRED_COLOR_SCHEME_LIGHT};
+        let palette_color_scheme = if self.inputs.palette_is_dark {
+            PREFERRED_COLOR_SCHEME_DARK
+        } else {
+            PREFERRED_COLOR_SCHEME_LIGHT
+        };
+        let color_scheme = self
+            .source
+            .node_style_if_live(style_source)
+            .map_or(palette_color_scheme, |style| style.inherited_ui().color_scheme);
+        let (background_color, text_color) = if color_scheme == PREFERRED_COLOR_SCHEME_DARK {
             (libgfx_rust::Color::from_rgb(255, 255, 255), libgfx_rust::Color::from_rgb(0, 0, 0))
         } else {
             (libgfx_rust::Color::from_rgb(0, 0, 0), libgfx_rust::Color::from_rgb(255, 255, 255))
