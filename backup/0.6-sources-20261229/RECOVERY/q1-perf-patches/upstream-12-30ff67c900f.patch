@@ -1,0 +1,90 @@
+commit 30ff67c900fde04787e687bb0d8fc618b05c5092
+2026-12-14 17:48:17 +0100
+LibWeb: Skip revalidating pseudo-classes covered by style sharing
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs b/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs
+index 77c81033bd3..fa969673a0b 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs
+@@ -132,7 +132,13 @@ fn simple_revalidates(simple: &SimpleSelector<'_>) -> bool {
+         | SimpleSelector::Id(_)
+         | SimpleSelector::Class(_) => false,
+         SimpleSelector::PseudoClass(pseudo_class) => match pseudo_class.pseudo_class {
+-            PseudoClassType::Root => false,
++            // The style sharing key already compares the element's language, directionality
++            // and heading level. SharingCache::find() also compares the custom states.
++            PseudoClassType::Root
++            | PseudoClassType::Lang
++            | PseudoClassType::Dir
++            | PseudoClassType::Heading
++            | PseudoClassType::State => false,
+             PseudoClassType::Is | PseudoClassType::Where | PseudoClassType::Not => {
+                 any(pseudo_class.argument_selector_list)
+             }
+diff --git a/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-pseudo-classes.txt b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-pseudo-classes.txt
+new file mode 100644
+index 00000000000..8579585c1f8
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-pseudo-classes.txt
+@@ -0,0 +1,10 @@
++0px 0px 0px 0px 0px
++1px 0px 0px 0px 0px
++0px 2px 0px 0px 0px
++0px 0px 3px 0px 0px
++0px 0px 0px 4px 5px
++0px 0px 3px 0px 0px
++0px 0px 0px 0px 5px
++0px 0px 0px 0px 0px
++0px 0px 0px 0px 0px
++0px 0px 0px 0px 0px
+diff --git a/Tests/LibWeb/Text/input/css/style-engine/style-sharing-pseudo-classes.html b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-pseudo-classes.html
+new file mode 100644
+index 00000000000..9a5bfee6c9c
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-pseudo-classes.html
+@@ -0,0 +1,44 @@
++<!DOCTYPE html>
++<script src="../../include.js"></script>
++<style>
++    x-row:lang(fr) h1 { padding-top: 1px; }
++    x-row:dir(rtl) h1 { padding-right: 2px; }
++    x-row:state(active) h1 { padding-bottom: 3px; }
++    h1:heading(2) { padding-left: 4px; }
++    x-row:state(active) + x-row h1 { margin-left: 5px; }
++</style>
++<main>
++    <x-row lang="en" dir="ltr"><h1></h1></x-row>
++    <x-row lang="fr" dir="ltr"><h1></h1></x-row>
++    <x-row lang="en" dir="rtl"><h1></h1></x-row>
++    <x-row lang="en" dir="ltr"><h1></h1></x-row>
++    <x-row lang="en" dir="ltr" headingoffset="1"><h1></h1></x-row>
++</main>
++<script>
++    customElements.define("x-row", class extends HTMLElement {
++        constructor() {
++            super();
++            this.states = this.attachInternals().states;
++        }
++    });
++
++    test(() => {
++        const rows = document.querySelectorAll("x-row");
++        function checkHeadings() {
++            for (const row of rows) {
++                const style = getComputedStyle(row.firstElementChild);
++                println(`${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft} ${style.marginLeft}`);
++            }
++        }
++
++        rows[3].states.add("active");
++        checkHeadings();
++
++        rows[0].states.add("active");
++        rows[1].lang = "en";
++        rows[2].dir = "ltr";
++        rows[3].states.delete("active");
++        rows[4].removeAttribute("headingoffset");
++        checkHeadings();
++    });
++</script>

@@ -1,0 +1,26 @@
+commit 442633d27cd38242dd840a0b4e90d3b3a171ba27
+2026-12-17 21:26:27 +0100
+LibWeb: Skip the top layer scan when the top layer is empty
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs b/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
+index 6df71cf411e..f9679584308 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
+@@ -1121,10 +1121,12 @@ fn record_subtree_arrivals_with(
+                     }
+ 
+                     // The top layer is published whole, naming only the members that have arrived.
+-                    if arrival_list.as_slice().iter().any(|node| {
+-                        node.element_core()
+-                            .is_some_and(|core| core.extra_flags() & ELEMENT_EXTRA_IN_TOP_LAYER != 0)
+-                    }) {
++                    if top_layer::top_layer_len(document) != 0
++                        && arrival_list.as_slice().iter().any(|node| {
++                            node.element_core()
++                                .is_some_and(|core| core.extra_flags() & ELEMENT_EXTRA_IN_TOP_LAYER != 0)
++                        })
++                    {
+                         record_top_layer_changed(document);
+                     }
+                     true

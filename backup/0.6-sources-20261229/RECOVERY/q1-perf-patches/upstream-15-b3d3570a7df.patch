@@ -1,0 +1,117 @@
+commit b3d3570a7dfef32721612ea26e67b301b223b6a5
+2026-12-15 23:07:21 +0100
+LibWeb: Install the host facts when writing an arriving element
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
+index c0dc1b1401b..96b08102ffb 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
+@@ -902,6 +902,7 @@ pub(in crate::css::style) struct Projection {
+ 
+ /// Everything an element arrives with that its selectors test, which its row takes in one write.
+ pub(in crate::css::style) struct ArrivalFacts<'a> {
++    pub host_facts: HostFactSet,
+     /// How the element stands in the tree, where it arrives there with its facts.
+     pub relations: Option<TreeRelations>,
+     pub tag: StyleAtomID,
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs
+index 3e4b8361e25..b34f547a167 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs
+@@ -27,6 +27,7 @@ use super::super::super::element_declarations::{
+     InlineDeclarationColumn, InlineDeclarationSnapshot, InlineDeclarations,
+ };
+ use super::super::super::element_host_facts::HostFactSet;
++use super::super::super::element_host_facts::HostFactSetID;
+ use super::super::super::element_host_facts::HostFactSets;
+ use super::ArrivalFacts;
+ use super::Catalogs;
+@@ -630,6 +631,16 @@ impl ProjectionWriter {
+         });
+     }
+ 
++    fn host_fact_set_id(&mut self, set: HostFactSet) -> HostFactSetID {
++        if set == HostFactSet::default() {
++            return HostFactSetID::default();
++        }
++        match self.host_fact_sets.id_of(&set) {
++            Some(id) => id,
++            None => Arc::make_mut(&mut self.host_fact_sets).intern(set),
++        }
++    }
++
+     /// The host facts of the element as written.
+     #[must_use]
+     pub(in crate::css::style) fn written_host_facts(&self, node: StyleNodeID) -> HostFactSet {
+@@ -652,10 +663,7 @@ impl ProjectionWriter {
+         if set == previous {
+             return previous;
+         }
+-        let id = match self.host_fact_sets.id_of(&set) {
+-            Some(id) => id,
+-            None => Arc::make_mut(&mut self.host_fact_sets).intern(set),
+-        };
++        let id = self.host_fact_set_id(set);
+         let slot = node.element_slot();
+         self.rows.grow_to(slot + 1);
+         self.slot_count = self.slot_count.max(slot + 1);
+@@ -766,7 +774,9 @@ impl ProjectionWriter {
+             self.relations_written.insert(node, node.element_slot());
+             self.note_links_written(node);
+         }
+-        self.edit(node, |row| {
++        // The arrival already records the row as written, including any change of pseudo-element.
++        let host_facts = self.host_fact_set_id(arrival.host_facts);
++        let host_facts_changed = self.edit(node, |row| {
+             if let Some(relations) = arrival.relations {
+                 assert!(row.live(), "linking an identity that is not live");
+                 row.links.parent = relations.parent;
+@@ -785,7 +795,9 @@ impl ProjectionWriter {
+             }
+             facts.lists = lists;
+             facts.refresh_dispatch_bloom();
++            std::mem::replace(&mut facts.host_facts, host_facts) != host_facts
+         });
++        self.host_facts_written |= host_facts_changed;
+     }
+ 
+     pub(in crate::css::style) fn set_parts(&mut self, node: StyleNodeID, parts: &[StyleAtomID]) {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs b/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs
+index 0261b3f5a01..520a0746fe5 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs
+@@ -14,6 +14,7 @@
+ 
+ use super::bridge::ElementBoxKind;
+ use super::bridge::FfiElementArrival;
++use super::element_host_facts::HostFactSet;
+ use super::index::AttributeFact;
+ use super::index::FeatureValue;
+ use super::index::LocalFeatureKey;
+@@ -212,6 +213,12 @@ impl ProjectionWrites<'_> {
+             self.count(InputKey::TreeRelations(node));
+         }
+         let facts = ArrivalFacts {
++            host_facts: HostFactSet {
++                adjustment_facts: arrival.adjustment_facts,
++                construction_facts: arrival.construction_facts,
++                box_kind: arrival.box_kind,
++                associated_pseudo_kind_plus_one: arrival.associated_pseudo_kind_plus_one,
++            },
+             relations,
+             tag: element.tag,
+             folded_tag: element.folded_tag,
+@@ -240,12 +247,6 @@ impl ProjectionWrites<'_> {
+         self.projection.counters.add(Counter::RawMutationRecords, folded);
+         self.projection.counters.add(Counter::LocalFeatureDeltas, folded);
+         self.projection.write_arrival_facts(node, &facts);
+-        self.projection.edit_host_facts(node, |set| {
+-            set.adjustment_facts = arrival.adjustment_facts;
+-            set.construction_facts = arrival.construction_facts;
+-            set.box_kind = arrival.box_kind;
+-            set.associated_pseudo_kind_plus_one = arrival.associated_pseudo_kind_plus_one;
+-        });
+     }
+ 
+     /// Replace the element facts the style computation's adjustments read, answering the bits that moved.

@@ -1,0 +1,90 @@
+commit 250e6d8f930562058d2f0bb19f30b2eb4ec2865c
+2026-12-14 14:16:27 +0100
+LibWeb: Reuse an element's matches when revalidating a shared style
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/traversal.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/traversal.rs
+index d8e79f04e43..e9d93f2b7c7 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/traversal.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/traversal.rs
+@@ -953,11 +953,11 @@ impl<'a> Scratch<'a> {
+         let key = facts
+             .filter(|_| backed.is_none() && context.uses_caches)
+             .and_then(|facts| super::sharing::key_of(state, context.index, context.records, node, facts));
+-        // The ancestor filter holds the element's ancestors in its own tree, which the rules of
+-        // that tree test, and not the flat tree ancestors it inherits from. An element keeping
+-        // its matches tests rules only to share a style.
+-        let parent = state.projection.parent(node);
+-        if !rematched || key.is_some() {
++        // A rematched element already has all its matches, including the ones that
++        // revalidate for style sharing. Only a fresh match needs the ancestor filter.
++        if !rematched {
++            // Match against the ancestors in the element's own tree, even when it inherits along the flat tree.
++            let parent = state.projection.parent(node);
+             self.enter_parent(context, parent);
+             debug_assert!(
+                 self.ancestors
+@@ -973,6 +973,9 @@ impl<'a> Scratch<'a> {
+             let (matcher, filter, revalidation_matches) =
+                 (&mut self.matcher, &self.filter, &mut self.revalidation_matches);
+             let shared = self.sharing.find(&context.state.projection, key, facts, || {
++                if rematched {
++                    return Some(super::sharing::revalidation_of(context.index, &self.matches));
++                }
+                 revalidation_matches.clear();
+                 matcher
+                     .match_revalidation_entries(node, facts, filter, revalidation_matches)
+diff --git a/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-after-partial-rematch.txt b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-after-partial-rematch.txt
+new file mode 100644
+index 00000000000..0fbb87e065a
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-after-partial-rematch.txt
+@@ -0,0 +1,4 @@
++10px 0px none, 0px 20px none, 0px 0px none, 10px 0px none, 0px 20px none, 0px 0px none
++20px 0px "odd", 0px 40px none, 0px 0px "odd", 20px 0px none, 0px 40px "odd", 0px 0px none
++0px 0px none, 10px 0px none, 0px 20px none, 10px 0px none, 0px 20px none, 0px 0px none
++0px 0px "odd", 0px 0px none, 20px 0px "odd", 0px 40px none, 20px 0px "odd", 0px 40px none, 0px 0px "odd"
+diff --git a/Tests/LibWeb/Text/input/css/style-engine/style-sharing-after-partial-rematch.html b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-after-partial-rematch.html
+new file mode 100644
+index 00000000000..0d87857b72a
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-after-partial-rematch.html
+@@ -0,0 +1,38 @@
++<!DOCTYPE html>
++<script src="../../include.js"></script>
++<style>
++    #list { font-size: 10px; }
++    #list.large { font-size: 20px; }
++    [data-mark] { padding-left: 1em; }
++    [data-mark] + span { padding-right: 2em; }
++    .large span:nth-child(odd)::before { content: "odd"; }
++</style>
++<div id="list">
++    <span data-mark></span><span></span><span></span>
++    <span data-mark></span><span></span><span></span>
++</div>
++<script>
++    test(() => {
++        function dump() {
++            const values = Array.from(list.children, item => {
++                const style = getComputedStyle(item);
++                const before = getComputedStyle(item, "::before").content;
++                return `${style.paddingLeft} ${style.paddingRight} ${before}`;
++            });
++            println(values.join(", "));
++        }
++
++        dump();
++        // Keep the matches for the attribute and sibling selectors while changing the
++        // inherited font size and the matches for the pseudo-element.
++        list.className = "large";
++        dump();
++        list.firstElementChild.removeAttribute("data-mark");
++        list.children[1].setAttribute("data-mark", "");
++        list.className = "";
++        dump();
++        list.prepend(document.createElement("span"));
++        list.className = "large";
++        dump();
++    });
++</script>

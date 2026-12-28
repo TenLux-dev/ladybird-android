@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E3 CSS animation only</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #10151a; color: #e6e9ef; font: 20px/1.5 system-ui, sans-serif; padding: 16px 18px 400px; }
+  h1 { font-size: 30px; margin: 10px 0 16px; }
+  p { margin: 0 0 14px; }
+  .box { display: inline-block; padding: 10px 16px; border-radius: 10px; background: #1d2a36; color: #dfe7ef; }
+  #anim { margin-top: 10px; }
+  @keyframes pulse { 0% { transform: translateX(0) scale(1); background: #1d2a36; } 50% { transform: translateX(80px) scale(1.15); background: #4c3a8a; } 100% { transform: translateX(0) scale(1); background: #1d2a36; } }
+  #anim.go { animation: pulse 2.5s linear 1; }
+</style>
+</head>
+<body>
+<h1>E3: только CSS-анимация</h1>
+<p>Статический текст. Страница для замера damage rect'ов: только CSS-анимация блока #anim.</p>
+<div id="anim" class="box">ANIM: блок, который начнёт двигаться через 1.5 секунды.</div>
+<p>Межстрочный текст 1. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 2. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 3. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 4. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 5. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 6. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 7. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 8. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 9. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 10. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 11. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 12. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 13. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 14. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 15. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 16. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 17. Проверка того, что damage при анимации должен быть локальным.</p>
+<p>Межстрочный текст 18. Проверка того, что damage при анимации должен быть локальным.</p>
+<p id="tail">Хвост страницы. Конец.</p>
+<script>
+  setTimeout(function () {
+    document.getElementById('anim').classList.add('go');
+  }, 1500);
+</script>
+</body>
+</html>

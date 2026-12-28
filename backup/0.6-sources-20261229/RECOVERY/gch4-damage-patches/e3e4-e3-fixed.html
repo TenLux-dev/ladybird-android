@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fixed + sticky test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #10151a; color: #e6e9ef; font: 20px/1.5 system-ui, sans-serif; padding: 0 18px 400px; }
+  #hdr { position: fixed; left: 0; top: 0; width: 100%; height: 80px; background: #24384a; color: #fff; font-size: 24px; line-height: 80px; padding-left: 20px; z-index: 10; }
+  #sub { position: sticky; top: 80px; background: #3b2f5a; color: #fff; padding: 10px 16px; z-index: 9; }
+  h1 { font-size: 28px; margin: 100px 0 12px; }
+  p { margin: 0 0 12px; }
+  .filler { height: 40px; }
+</style></head>
+<body>
+<div id="hdr">FIXED HEADER (position:fixed)</div>
+<div id="sub">STICKY SUBHEADER (position:sticky; top:80px)</div>
+<h1>fixed/sticky: скролл страницы</h1>
+<p>Проверка: при скролле fixed-шапка остаётся на месте, sticky-подзаголовок прилипает под ней.</p>
+<p>Межстрочный текст 1. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 2. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 3. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 4. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 5. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 6. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 7. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 8. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 9. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 10. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 11. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 12. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 13. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 14. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 15. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 16. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 17. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 18. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 19. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p>Межстрочный текст 20. Проверка fixed/sticky при скролле: dirty-режим должен давать full на scroll-кадрах.</p>
+<p id="tail">Хвост страницы.</p>
+</body></html>

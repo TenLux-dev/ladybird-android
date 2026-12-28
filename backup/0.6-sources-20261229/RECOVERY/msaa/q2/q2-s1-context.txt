@@ -1,0 +1,236 @@
+        let Some(internal_call) = function.internal_call_method() else {
+            unimplemented_runtime_function(&format!("[[Call]] of a {}", function.class().name), 0);
+        };
+        internal_call(&function, vm, context, this_value)
+    })
+}
+
+/// A comparator that `Array.prototype.sort` and `%TypedArray%.prototype.sort` call many times: an ordinary function
+/// that needs neither a new environment nor a `this` binding runs in a frame whose size the sort found once, with no
+/// per-call downcast, size computation or closure through the general call path.
+pub(crate) struct SortComparator {
+    vm: *const Vm,
+    comparefn: Gc<FunctionObject>,
+    direct: Option<DirectComparator>,
+    /// Q2 S1 prototype (flag `q2-frameless.flag`, default OFF): a frame allocated and set up once for the sort,
+    /// reset and reused per comparator call (see `FramelessComparator`). None -> the per-call allocate path above.
+    frameless: Option<FramelessComparator>,
+}
+
+struct DirectComparator {
+    function: Gc<Object>,
+    callee: Gc<EcmascriptFunctionObject>,
+    executable: Gc<Executable>,
+    info: StackFrameInfo,
+}
+
+impl SortComparator {
+    /// `vm` must outlive the comparator; sort holds both for the duration of the sort.
+    pub(crate) fn new(vm: &Vm, comparefn: Gc<FunctionObject>) -> Self {
+        let function = function_object_as_object(comparefn);
+        let direct = function
+            .downcast::<EcmascriptFunctionObject>()
+            .filter(|callee| callee.can_inline_call() && !callee.function_environment_needed() && !callee.uses_this())
+            .map(|callee| {
+                let executable = callee.inline_call_executable();
+                let info = callee.frame_info_for_executable(&executable, 2);
+                DirectComparator { function, callee, executable, info }
+            });
+        let frameless = if q2_frameless_enabled() {
+            direct.as_ref().and_then(|direct| FramelessComparator::new(vm, &direct.callee, &direct.executable, direct.info))
+        } else {
+            None
+        };
+        Self { vm: core::ptr::from_ref(vm), comparefn, direct, frameless }
+    }
+
+    /// `CompareArrayElements` with a comparator: `Call(comparefn, undefined, « x, y »)` and its number, NaN as +0.
+    #[inline]
+    pub(crate) fn compare(&self, x: Value, y: Value) -> ThrowCompletionOr<f64> {
+        // SAFETY: the comparator is used inside the sort that created it, while the VM is alive.
+        let vm = unsafe { &*self.vm };
+        // 1. If x and y are both undefined, return +0.
+        if x.is_undefined() && y.is_undefined() {
+            return Ok(0.0);
+        }
+        // 2. If x is undefined, return 1. 3. If y is undefined, return -1.
+        if x.is_undefined() {
+            return Ok(1.0);
+        }
+        if y.is_undefined() {
+            return Ok(-1.0);
+        }
+        let value = match &self.direct {
+            Some(direct) => {
+                if let Some(frameless) = &self.frameless {
+                    frameless.run(vm, x, y)?
+                } else {
+                    let arguments = [x, y];
+                    with_callee_context(vm, &direct.function, &arguments, direct.info, |context| {
+                        direct.callee.prepare_for_ordinary_call(vm, context, None);
+                        let result = vm.run_executable(NonNull::from(context), direct.executable, 0);
+                        vm.pop_execution_context();
+                        result.map_err(Throw::new)
+                    })?
+                }
+            }
+            None => call_function_object(vm, self.comparefn, Value::UNDEFINED, &[x, y])?,
+        };
+        let value_number = value.to_number(vm)?;
+        if value_number.is_nan() {
+            return Ok(0.0);
+        }
+        Ok(value_number.as_f64())
+    }
+}
+
+/// Q2 S1 prototype flag `q2-frameless.flag` (default OFF): reuse one frame for all comparator calls of a sort.
+/// Read once per process.
+fn q2_frameless_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        let paths = [
+            "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/q2-frameless.flag",
+            "/sdcard/Download/q2-frameless.flag",
+        ];
+        paths.iter().any(|path| std::fs::exists(path).unwrap_or(false))
+    })
+}
+
+/// Q2 S1 prototype: the frame of the direct comparator, allocated once per sort and reused for every call.
+///
+/// A fresh frame is otherwise allocated (and initialized) per call by `with_callee_context`, set up by
+/// `prepare_for_ordinary_call`, entered via `run_executable` and freed when the call returns. Here the parts that are
+/// the same for every call of one sort (the slot layout, the function, its closure environment) are done once, and a
+/// call only restores the fields a fresh frame has, fills the two arguments, pushes the execution context and runs
+/// the executable — the same `run_executable` as before, so JIT entry, interpreter fallback, exceptions and discarded
+/// code all keep their existing contract. The frame is freed by `SortComparator`'s `Drop`.
+struct FramelessComparator {
+    stack_mark: *mut u8,
+    context: NonNull<ExecutionContext>,
+    executable: Gc<Executable>,
+    lexical_environment: Option<Gc<Environment>>,
+}
+
+/// Writes a marker file the first time a frameless comparator frame is made (so an A/B run can confirm the flag
+/// was read and the path taken).
+fn q2_frameless_log_once() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static LOGGED: AtomicBool = AtomicBool::new(false);
+    if !LOGGED.swap(true, Ordering::Relaxed) {
+        let _ = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/q2-frameless-active.log")
+            .and_then(|mut file| {
+                use std::io::Write;
+                writeln!(file, "frameless-comparator frame created")
+            });
+    }
+}
+
+impl FramelessComparator {
+    fn new(
+        vm: &Vm,
+        callee: &Gc<EcmascriptFunctionObject>,
+        executable: &Gc<Executable>,
+        info: StackFrameInfo,
+    ) -> Option<Self> {
+        q2_frameless_log_once();
+        let stack = vm.interpreter_stack();
+        let stack_mark = stack.top.get();
+        let context = stack.allocate(info.registers_and_locals_count, info.constant_count, info.argument_count)?;
+        // SAFETY: the frame was just allocated and is not freed until this value is dropped.
+        let context_ref = unsafe { context.as_ref() };
+        context_ref.function.set(Some(callee.as_function_object_gc()));
+        let lexical_environment = callee.environment();
+        context_ref.lexical_environment.set(lexical_environment);
+        Some(Self { stack_mark, context, executable: *executable, lexical_environment })
+    }
+
+    #[inline]
+    fn run(&self, vm: &Vm, x: Value, y: Value) -> ThrowCompletionOr<Value> {
+        // SAFETY: the frame lives in the interpreter stack until the sort's comparator is dropped.
+        let context_ref = unsafe { self.context.as_ref() };
+        // Restore what a fresh frame has (see ExecutionContext::initialize_at) that a previous call may have changed.
+        // The JIT code's lazy frame initialization re-initializes the registers/locals because frame_initialized is
+        // false here, as it is on a fresh frame.
+        context_ref.frame_initialized.set(false);
+        context_ref.program_counter.set(0);
+        context_ref.new_target.set(Value::UNDEFINED);
+        context_ref.this_value.set(Value::EMPTY);
+        context_ref.lexical_environment.set(self.lexical_environment);
+        context_ref.variable_environment_in_frame.set(None);
+        context_ref.private_environment_in_frame.set(None);
+        context_ref.returns_to_native_caller.set(false);
+        context_ref.runs_jit_code.set(false);
+        context_ref.yield_continuation.set(ExecutionContext::NO_YIELD_CONTINUATION);
+        context_ref.yield_is_await.set(false);
+        context_ref.yield_value_is_iterator_result.set(false);
+        for slot in context_ref.slots().iter().take(libjs_abi::register::RESERVED_REGISTER_COUNT as usize) {
+            slot.set(Value::EMPTY);
+        }
+        let arguments = context_ref.arguments();
+        arguments[0].set(x);
+        arguments[1].set(y);
+        for slot in &arguments[2..] {
+            slot.set(Value::UNDEFINED);
+        }
+        context_ref.passed_argument_count.set(2);
+        vm.push_execution_context_in_realm(self.context, context_ref.realm());
+        let result = vm.run_executable(self.context, self.executable, 0);
+        vm.pop_execution_context();
+        result.map_err(Throw::new)
+    }
+}
+
+impl Drop for SortComparator {
+    fn drop(&mut self) {
+        if let Some(frameless) = &self.frameless {
+            // SAFETY: the comparator is used inside the sort that created it, while the VM is alive.
+            let vm = unsafe { &*self.vm };
+            vm.interpreter_stack().deallocate(frameless.stack_mark);
+        }
+    }
+}
+
+// 7.3.15 Construct ( F [ , newTarget ] ), https://tc39.es/ecma262/#sec-construct
+pub fn construct(
+    vm: &Vm,
+    function: Gc<FunctionObject>,
+    arguments_list: &[Value],
+    new_target: Option<Gc<FunctionObject>>,
+) -> ThrowCompletionOr<Gc<Object>> {
+    // 1. If newTarget is not present, set newTarget to F.
+    let new_target = new_target.unwrap_or(function);
+
+    // 2. If argumentsList is not present, set argumentsList to a new empty List.
+
+    // 3. Return ? F.[[Construct]](argumentsList, newTarget).
+    let function = function_object_as_object(function);
+    let Some(internal_construct) = function.internal_construct_method() else {
+        unimplemented_runtime_function(&format!("[[Construct]] of a {}", function.class().name), 0);
+    };
+    let info = frame_info_for_call(vm, &function, arguments_list)?;
+    with_callee_context(vm, &function, arguments_list, info, |callee_context| {
+        internal_construct(&function, vm, callee_context, new_target)
+    })
+}
+
+// 7.3.19 LengthOfArrayLike ( obj ), https://tc39.es/ecma262/#sec-lengthofarraylike
+pub fn length_of_array_like(vm: &Vm, object: &Object) -> ThrowCompletionOr<u64> {
+    // OPTIMIZATION: For Array objects with a magical "length" property, it should always reflect the size of indexed property storage.
+    if object.has_magical_length_property() {
+        return Ok(u64::from(object.indexed_array_like_size()));
+    }
+
+    // 1. Return ℝ(? ToLength(? Get(obj, "length"))).
+    object
+        .get_with_cache(
+            vm,
+            &vm.names.length,
+            vm.static_property_lookup_cache(StaticPropertyLookupCacheSite::LengthOfArrayLike),
+        )?
+        .to_length(vm)
+}
+

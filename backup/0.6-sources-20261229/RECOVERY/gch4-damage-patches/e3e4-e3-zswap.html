@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>z-order swap test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #10151a; color: #e6e9ef; font: 20px/1.5 system-ui, sans-serif; padding: 16px 18px; }
+  h1 { font-size: 28px; margin: 10px 0 12px; }
+  p { margin: 0 0 12px; }
+  #stage { position: relative; height: 420px; margin-top: 8px; }
+  #a { position: absolute; left: 100px; top: 60px; width: 500px; height: 200px; background: #c0392b; z-index: 1; }
+  #b { position: absolute; left: 200px; top: 120px; width: 500px; height: 200px; background: #2e86de; z-index: 2; }
+</style></head>
+<body>
+<h1>z-order swap: два перекрывающихся fill-квада</h1>
+<p>Красный #a (z=1) и синий #b (z=2). Через 2.5 с #a получает z-index 3 → должен стать поверх синего.</p>
+<p>До мутации в области пересечения виден синий (#2e86de), после — красный (#c0392b).</p>
+<div id="stage"><div id="a"></div><div id="b"></div></div>
+<p>Межстрочный текст 1. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<p>Межстрочный текст 2. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<p>Межстрочный текст 3. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<p>Межстрочный текст 4. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<p>Межстрочный текст 5. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<p>Межстрочный текст 6. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<p>Межстрочный текст 7. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<p>Межстрочный текст 8. Проверка, что порядок отрисовки квадов учтён в dirty-диффе.</p>
+<script>
+  setTimeout(function () { document.getElementById('a').style.zIndex = '3'; }, 2500);
+</script>
+</body></html>

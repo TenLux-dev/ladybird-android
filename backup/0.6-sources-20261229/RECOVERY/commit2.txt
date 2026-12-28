@@ -1,0 +1,36 @@
+LibJS: sort comparator keeps one direct callee frame for the whole sort; %TypedArray% comparator fast path (round 29, Q2)
+
+Array.prototype.sort and %TypedArray%.prototype.sort kept the round-28 direct
+comparator (precomputed executable + frame size, no per-call downcast, no
+per-call call-site lookup, no generic call path), but still paid
+with_callee_context per comparison: bump-allocate + free a callee frame and its
+argument slots on every one of the ~41.6M sort1 comparator calls.
+
+- SortComparator::new allocates the direct callee frame once (interpreter
+  stack; argument slots and passed count are filled per call, function/realm/
+  environment written once) and Drop frees it at the end of the sort. When the
+  interpreter stack cannot take the frame, direct stays None and the generic
+  call_function_object path runs (bound/native/proxy comparators, functions
+  needing an environment or this) - same fallback as round 28 had implicitly.
+- call_direct keeps the per-call running-context push/pop and run_executable
+  (JIT or interpreter entry; executable and frame layout identical to the
+  round-28 path), and leaves ToNumber + NaN -> +0 to the compare/compare_typed
+  tails. This is the "direct/JIT path" part of A-deep: a compiled comparator
+  already enters its JIT code through run_executable; the per-call frame
+  allocate/deallocate and the constant field writes were the remaining obвязка.
+- compare_typed skips the three unreachable undefined checks for typed-array
+  items (debug_assert Number/BigInt): %TypedArray%.sort with a JS comparator
+  stops going through compare_typed_array_elements -> call_function_object and
+  reuses the same direct frame.
+- The Option-branch and undefined-branch costs were already hoistable thanks
+  to the round-29 monomorphization; compare_typed only adds the typed-array
+  comparator fast path (comparefn = None keeps sort_unstable_by / the plain
+  CompareTypedArrayElements(None) default path).
+
+Behavior change intended: none - CompareArrayElements / CompareTypedArrayElements
+semantics are unchanged (ToNumber(? Call(comparefn, undefined, « x, y »)),
+NaN -> +0, stability, holes (SkipHoles/ReadThroughHoles), proxy/getter paths
+and the non-comparator paths untouched).
+
+Compile check host only (cargo check -p libjs_rust); no device run in this
+window; correctness gates listed in Q2-SORT-RESULT.md.

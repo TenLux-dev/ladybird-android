@@ -1,0 +1,29 @@
+LibJS: reset the reused sort comparator frame before every call (round 30, Q2; Test262 blocker fix)
+
+The round-29 reused `DirectComparatorFrame` kept the callee context's per-run cells (program_counter,
+frame_initialized, runs_jit_code, caller/yield/this/new_target, preserved-register GC slots) from the previous
+comparator invocation. The fresh-frame paths (`with_callee_context`/`prepare_for_ordinary_call`) get these from
+`ExecutionContext::initialize_at` at allocate time; reuse skipped it, so:
+
+- a JIT-compiled comparator re-entered `enter_jit_code` (entry_exit.rs:71-74, assert program_counter == 0)
+  with the stale pc of its previous run -> abort/PROCESS_ERROR;
+- an interpreted comparator restarted the prologue at the stale pc.
+
+Reset the reused frame per call with the same `ExecutionContext::initialize_at` the allocator uses (bit-exact
+fresh-frame state, including stale-GC-slot clearing), then re-establish the per-sort constants (function,
+lexical environment for functions without their own environment, new_target) exactly as
+`prepare_for_ordinary_call` does for every call. The interpreter-stack bump allocation stays one per sort
+(Drop frees it at the end, as before).
+
+Parity check with the pre-reuse path for every per-call state: pc 0 / frame_initialized false /
+runs_jit_code false (initialize_at), argument slots + passed_argument_count (per-call fill, unchanged),
+push_execution_context_in_realm + run_executable + pop (unchanged). The direct-frame fallback (allocate
+failure, bound/native/proxy comparator, env/this-using comparator) is untouched: call_function_object every
+call exactly as round 28/29.
+
+Fixes the q4-jit-dev Q2 blocker: Test262 6 PROCESS_ERROR (sort/comparefn-resizable-buffer, TypedArray
+sort-tonumber, intl Collator/localeCompare, staging TypedArray sort_modifications); sort1 host was ~1275 vs
+1463 (-13%) pre-fix, measure after integration.
+
+Host: cargo check -p libjs_rust and cargo test -p libjs_rust (81 passed; 0 failed) - separate from the
+device/Test262 runs the integrator owns.

@@ -1,0 +1,61 @@
+commit f8f2ed58bce0d70e2afb82f8a4027962cc8a1fc1
+2026-12-15 22:42:00 +0100
+LibWeb: Collect retired style nodes once
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/inputs.rs b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+index 0f905dd0ee6..a83f7cbfd63 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/inputs.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+@@ -2254,23 +2254,16 @@ impl StyleEngine {
+                 .deepest_element
+                 .fetch_max(deepest, std::sync::atomic::Ordering::Relaxed);
+         }
+-        let live_animation_overlays_before = self.retained.computed_group_sets.live_animation_overlay_records();
+-        let mut retired_nodes: Vec<StyleNodeID> = Vec::new();
+-        let mut departed: Vec<StyleNodeID> = self
+-            .retained
+-            .projection
++        let mut retired_nodes: Vec<_> = projection
+             .relations_written()
+-            .filter(|&node| self.retained.projection.written_relations(node).is_none())
++            .filter(|&node| projection.written_relations(node).is_none() && self.retained.tree.is_live(node))
+             .collect();
+-        departed.sort_unstable();
+-        for node in departed {
+-            if !self.retained.tree.is_live(node) {
+-                continue;
+-            }
+-            self.retained.retire_node_state(node);
+-            retired_nodes.push(node);
+-        }
+         if !retired_nodes.is_empty() {
++            let live_animation_overlays_before = self.retained.computed_group_sets.live_animation_overlay_records();
++            retired_nodes.sort_unstable();
++            for &node in &retired_nodes {
++                self.retained.retire_node_state(node);
++            }
+             // NB: The host retired the elements' rows as it published their departure.
+             self.retained.tree.retire_elements(&retired_nodes);
+             let live_animation_overlays_after = self.retained.computed_group_sets.live_animation_overlay_records();
+diff --git a/Libraries/LibWeb/Rust/src/css/style/ordering.rs b/Libraries/LibWeb/Rust/src/css/style/ordering.rs
+index 18a5a6cba6e..962621e0139 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/ordering.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/ordering.rs
+@@ -235,14 +235,10 @@ impl StyleEngine {
+     /// boundary keeps the row alive for exactly as long as routing needs it.
+     pub(super) fn forget_departed_elements(&mut self) {
+         let projection = &self.retained.projection;
+-        let departed: Vec<StyleNodeID> = projection
++        for node in projection
+             .relations_written()
+             .filter(|&node| projection.written_relations(node).is_none())
+-            .collect();
+-        if departed.is_empty() {
+-            return;
+-        }
+-        for node in departed {
++        {
+             // NB: The host forgot the element's row as it published its departure.
+             self.retained.element_declarations.forget(node);
+             if let Some(tree_scope) = self.retained.scope_by_root.remove(node) {

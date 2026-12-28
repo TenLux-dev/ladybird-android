@@ -1,0 +1,444 @@
+commit 87610cf8c467ffbc78f21b3e024514fd64544dd5
+2026-12-14 17:48:17 +0100
+LibWeb: Ignore trailing classes no selector tests when sharing styles
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/invalidation.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/invalidation.rs
+index 01dc0d5ef9e..e2110e7dc3a 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/invalidation.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/invalidation.rs
+@@ -1448,7 +1448,7 @@ fn rebased(dependency: &Dependency, part: usize, first_entry: u32) -> Dependency
+ }
+ 
+ /// The dispatch key the bucket of the name `trigger` is of has, where it is an id's or a class's.
+-fn name_key_of(trigger: Trigger) -> Option<DispatchKey> {
++pub(super) fn name_key_of(trigger: Trigger) -> Option<DispatchKey> {
+     match trigger {
+         Trigger::Class(class) => Some(DispatchKey::Class(class)),
+         Trigger::Id(id) => Some(DispatchKey::Id(id)),
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/rules.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/rules.rs
+index 89966c76d75..d349af96df7 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/rules.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/rules.rs
+@@ -20,12 +20,12 @@
+ //!     join the buckets the index has, and nothing else is indexed again.
+ 
+ use super::super::index::dispatch_bloom_bit;
+-use super::super::selector_analysis::{EntryFacts, collect_tested_ids, state_dispatch_key, subject_dispatch_keys};
++use super::super::selector_analysis::{EntryFacts, collect_tested_names, state_dispatch_key, subject_dispatch_keys};
+ use super::super::weak_pool::WeakPool;
+ use super::super::*;
+ use super::bloom::AncestorHashes;
+ use super::extent_map::{Extent, ExtentMap, FrozenExtentMap, KeyHash, PagedExtentMap};
+-use super::invalidation::MAX_SEGMENT_PARTS;
++use super::invalidation::{MAX_SEGMENT_PARTS, Trigger, name_key_of};
+ use super::rule_changes::{Regrouped, RuleIndexChanges, StayedEntry};
+ use super::rule_store::UserAgentVariant;
+ use super::shared_pages::{PagePool, SharedPages};
+@@ -1019,9 +1019,9 @@ pub(super) struct RuleIndex {
+     groups_by_sheets: HashMap<Box<[SheetID]>, SmallVec<[ScopeGroupID; 1]>>,
+     /// The number of the next group.
+     next_group: u32,
+-    /// The ids an entry that does not revalidate tests for. No such entry tells an element with any
+-    /// other id from one with none.
+-    pub(super) tested_ids: HashSet<StyleAtomID>,
++    /// The ids and classes tested by entries that do not revalidate. Other names do not affect
++    /// whether two elements can share a style.
++    tested_names: HashSet<DispatchKey>,
+     /// The selector entries this build or update analyzed for its buckets, those of a user agent
+     /// index it built among them.
+     pub(super) compiled_selectors: u64,
+@@ -1427,8 +1427,6 @@ pub(in crate::css::style) struct SheetSegment {
+     selector_space: SelectorSpace,
+     /// The entries, numbered from zero, bucketed as the document's entries of a scope are.
+     index: ScopeIndex,
+-    /// The ids an entry that does not revalidate tests for.
+-    tested_ids: HashSet<StyleAtomID>,
+     /// The invalidation map of the entries, numbered from zero, which the maps of the documents
+     /// binding the segment share.
+     pub(super) invalidation: super::invalidation::InvalidationPart,
+@@ -1442,7 +1440,6 @@ impl SheetSegment {
+ 
+     fn build(held: Vec<HeldEntry>) -> Self {
+         let mut index = ScopeIndex::default();
+-        let mut tested_ids = HashSet::default();
+         let mut selector_space = SelectorSpace::default();
+         let mut entries = Vec::with_capacity(held.len());
+         let mut scopes = Vec::new();
+@@ -1454,18 +1451,12 @@ impl SheetSegment {
+             let slot = BucketEntry::new(entry_selector.selector, number, selector, held.scope.is_some());
+             let (keys, families) = placement_in_buckets(entry_selector.selector, facts);
+             index.insert(slot, &keys, families);
+-            if !facts.never_matches && !facts.revalidates {
+-                let mut ids = Vec::new();
+-                collect_tested_ids(entry_selector.selector, &mut ids);
+-                tested_ids.extend(ids);
+-            }
+             entries.push(SegmentEntry { selector, ..held.entry });
+             if let Some(scope) = &held.scope {
+                 scopes.push((number, Arc::clone(scope)));
+             }
+         }
+         index.shrink_to_fit();
+-        tested_ids.shrink_to_fit();
+         selector_space.shrink_to_fit();
+         let mut invalidation = super::invalidation::InvalidationPart::default();
+         for buckets in [
+@@ -1491,7 +1482,6 @@ impl SheetSegment {
+             scopes: scopes.into(),
+             selector_space,
+             index,
+-            tested_ids,
+             invalidation,
+         }
+     }
+@@ -1552,7 +1542,6 @@ impl SheetSegment {
+ 
+     /// The bytes of the segment, which the documents binding it reach through it.
+     fn heap_size(&self) -> usize {
+-        use crate::heap_size::set_bytes;
+         let buckets = |buckets: &Buckets| buckets.heap_size();
+         size_of_val::<[SegmentEntry]>(&self.entries)
+             + size_of_val::<[(u32, Arc<super::super::bridge::BoundScopeChain>)]>(&self.scopes)
+@@ -1566,7 +1555,6 @@ impl SheetSegment {
+             .into_iter()
+             .map(buckets)
+             .sum::<usize>()
+-            + set_bytes(&self.tested_ids)
+             + self.selector_space.heap_size()
+             + self.invalidation.heap_size()
+             + self.invalidation.shared_heap_size()
+@@ -1973,7 +1961,7 @@ impl RuleIndex {
+                 .iter()
+                 .map(|(sheets, groups)| size_of_val::<[SheetID]>(sheets) + crate::heap_size::small_vec_bytes(groups))
+                 .sum::<usize>()
+-            + set_bytes(&self.tested_ids)
++            + set_bytes(&self.tested_names)
+             + vec_bytes(&self.gates)
+             + self
+                 .gates
+@@ -2261,19 +2249,21 @@ impl RuleIndex {
+         })
+     }
+ 
+-    /// Whether an entry that does not revalidate tests for the id `id`.
+-    pub(super) fn tests_id(&self, id: StyleAtomID) -> bool {
+-        self.tested_ids.contains(&id)
++    /// Whether an entry that does not revalidate might test an id or class.
++    pub(super) fn tests_name(&self, name: Trigger) -> bool {
++        let key = name_key_of(name).expect("an id or class has a dispatch key");
++        self.tested_names.contains(&key)
+             || self
+                 .entries
+                 .user_agent
+                 .as_ref()
+-                .is_some_and(|user_agent| user_agent.index.tested_ids.contains(&id))
+-            || self
+-                .entries
+-                .segments
+-                .iter()
+-                .any(|bound| bound.segment.tested_ids.contains(&id))
++                .is_some_and(|user_agent| user_agent.index.tested_names.contains(&key))
++            // The invalidation map already records every name that can affect a match.
++            // A segment leaves lone names to the buckets. Counting a name tested only
++            // by revalidating entries can only make us decline to share.
++            || self.entries.segments.iter().any(|bound| {
++                bound.segment.buckets_hold(key) || bound.segment.invalidation.by_trigger.contains_key(&name)
++            })
+     }
+ 
+     /// The buckets of the user agent's entries, which decide in every tree.
+@@ -2527,7 +2517,7 @@ impl RuleIndex {
+         self.groups.shrink_to_fit();
+         self.group_of_scope.shrink_to_fit();
+         self.groups_by_sheets.shrink_to_fit();
+-        self.tested_ids.shrink_to_fit();
++        self.tested_names.shrink_to_fit();
+         self.gates.shrink_to_fit();
+         self.selectors.shrink_to_fit();
+         self.entry_scopes.shrink_to_fit();
+@@ -2735,9 +2725,7 @@ impl RuleIndex {
+         let (keys, families) = placement_in_buckets(entry_selector.selector, facts);
+         insert_entry(self, group, origin, slot, &keys, families);
+         if !facts.never_matches && !facts.revalidates {
+-            let mut tested_ids = Vec::new();
+-            collect_tested_ids(entry_selector.selector, &mut tested_ids);
+-            self.tested_ids.extend(tested_ids);
++            collect_tested_names(entry_selector.selector, &mut self.tested_names);
+         }
+     }
+ 
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/sharing.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/sharing.rs
+index 1c7ab435deb..cc13b87546d 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/sharing.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/sharing.rs
+@@ -10,13 +10,14 @@
+ //!
+ //! Two elements agree when their parents are the same element or shared a style through this cache, which by
+ //! induction makes their ancestor chains indistinguishable to selectors, and they themselves have
+-//! the same tag, namespace, classes and states, no id a selector tests for, and no declarations of
+-//! their own. Rule entries that read anything beyond that, such as attributes or siblings,
++//! the same tag, namespace, relevant classes and states, no id a selector tests for, and no
++//! declarations of their own. Rule entries that read anything beyond that, such as attributes or siblings,
+ //! revalidate: they are evaluated for the element and must match exactly as they matched the
+ //! candidate.
+ 
+ use super::super::index::StateSet;
+ use super::super::*;
++use super::invalidation::Trigger;
+ use super::matching::ElementMatch;
+ use super::projection::ElementFacts;
+ use super::records::Record;
+@@ -27,7 +28,7 @@ use std::sync::Arc;
+ /// How many recently styled elements each thread keeps to share with.
+ const CAPACITY: usize = 16;
+ 
+-/// What two elements must agree on, besides their classes, custom states and parts, to share.
++/// What two elements must agree on, besides the class prefix, custom states and parts, to share.
+ #[derive(Clone, Copy, PartialEq, Eq)]
+ pub(super) struct SharingKey {
+     /// The sharing identity of the parent.
+@@ -37,6 +38,9 @@ pub(super) struct SharingKey {
+     /// composition.
+     inheritance_parent: StyleNodeID,
+     inheritance_parent_composes: bool,
++    /// The last class tested by a selector and the number of classes preceding it.
++    last_class: StyleAtomID,
++    class_prefix_len: usize,
+     tag: StyleAtomID,
+     namespace: StyleAtomID,
+     states: StateSet,
+@@ -77,7 +81,7 @@ pub(super) fn key_of(
+ ) -> Option<SharingKey> {
+     let id = facts.id();
+     if state.is_quirks_table(node)
+-        || (id != StyleAtomID::NONE && index.tests_id(id))
++        || (id != StyleAtomID::NONE && index.tests_name(Trigger::Id(id)))
+         || !state.element_declarations.custom_declarations(node).is_empty()
+         || [
+             ElementDeclarationKind::InlineStyle,
+@@ -102,6 +106,15 @@ pub(super) fn key_of(
+     let identity = |node: Option<StyleNodeID>| records.sharing_identity(node?);
+     let inheritance_parent = state.projection.inheritance_parent(node);
+     let inheritance_parent_composes = inheritance_parent.is_some_and(|parent| records.composition(parent).is_some());
++    // Ignore trailing classes no selector tests for. Selectors on the class attribute
++    // revalidate separately. Keep the last tested class in the key to rule out most
++    // mismatches without loading the other element's facts. Compare the preceding classes
++    // as is, even if some are untested, to avoid building a filtered class list.
++    let classes = facts.classes();
++    let (last_class, class_prefix_len) = classes
++        .iter()
++        .rposition(|&class| index.tests_name(Trigger::Class(class)))
++        .map_or((StyleAtomID::NONE, 0), |i| (classes[i], i));
+     Some(SharingKey {
+         parent: identity(state.projection.parent(node))?,
+         inheritance_parent: match inheritance_parent_composes {
+@@ -109,6 +122,8 @@ pub(super) fn key_of(
+             false => identity(inheritance_parent)?,
+         },
+         inheritance_parent_composes,
++        last_class,
++        class_prefix_len,
+         tag: facts.tag(),
+         namespace: facts.namespace(),
+         states: facts.states(),
+@@ -135,8 +150,8 @@ pub(super) fn key_of(
+ struct Candidate {
+     key: SharingKey,
+     record: Arc<Record>,
+-    /// The element whose record the candidate holds, whose classes, custom states and parts the
+-    /// key leaves out.
++    /// The element whose record the candidate holds. Check its class prefix, custom states and
++    /// parts when the key agrees.
+     identity: StyleNodeID,
+     revalidation: Revalidation,
+ }
+@@ -166,7 +181,7 @@ impl SharingCache {
+             let Some(held) = projection.facts(candidate.identity) else {
+                 return false;
+             };
+-            if held.classes() != facts.classes()
++            if held.classes()[..key.class_prefix_len] != facts.classes()[..key.class_prefix_len]
+                 || held.custom_states() != facts.custom_states()
+                 || held.parts() != facts.parts()
+             {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs b/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs
+index fa969673a0b..b1046c86102 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/selector_analysis.rs
+@@ -5,12 +5,12 @@
+  */
+ 
+ //! What the rule index reads of an entry's selector, from its components: which families of
+-//! buckets it is in, whether it revalidates, the ids it tests for, and the key a compound reached
++//! buckets it is in, whether it revalidates, the ids and classes it tests for, and the key a compound reached
+ //! by no name is bucketed by.
+ 
+-use super::StyleAtomID;
+ use super::component_matching::{CompoundTarget, EntrySelector, compound_target, mentions};
+ use super::index::DispatchKey;
++use super::{HashSet, StyleAtomID};
+ use crate::css::selector::{
+     Combinator, CompoundRef, PseudoClassType, PseudoElementType, PseudoElementValue, Selector, SelectorListView,
+     SimpleSelector,
+@@ -149,19 +149,15 @@ fn simple_revalidates(simple: &SimpleSelector<'_>) -> bool {
+     }
+ }
+ 
+-/// Collect the ids `selector`, which does not revalidate, tests for, in each form an element
+-/// carries them.
+-pub(super) fn collect_tested_ids(selector: Selector<'_>, ids: &mut Vec<StyleAtomID>) {
+-    let atoms = super::process_atoms();
++/// Collect the ids and classes tested by a selector that does not revalidate, including the
++/// lowercase forms elements carry in quirks mode.
++pub(super) fn collect_tested_names(selector: Selector<'_>, names: &mut HashSet<DispatchKey>) {
+     for current in subject_compound(selector).compounds() {
+         for simple in current.simple_selectors.iter() {
+             let simple = &simple;
+             match simple {
+-                SimpleSelector::Id(name) => {
+-                    ids.push(name.name);
+-                    if !name.is_ascii_lowercase {
+-                        ids.push(atoms.ascii_lowercase(name.name));
+-                    }
++                SimpleSelector::Id(_) | SimpleSelector::Class(_) => {
++                    names.extend(simple_dispatch_keys(simple).expect("ids and classes have dispatch keys"));
+                 }
+                 SimpleSelector::PseudoClass(pseudo_class)
+                     if matches!(
+@@ -170,12 +166,12 @@ pub(super) fn collect_tested_ids(selector: Selector<'_>, ids: &mut Vec<StyleAtom
+                     ) =>
+                 {
+                     for selector in pseudo_class.argument_selector_list {
+-                        collect_tested_ids(selector, ids);
++                        collect_tested_names(selector, names);
+                     }
+                 }
+                 SimpleSelector::Nesting(Nesting::Rule(parent)) => {
+                     for selector in *parent {
+-                        collect_tested_ids(selector, ids);
++                        collect_tested_names(selector, names);
+                     }
+                 }
+                 _ => {}
+diff --git a/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-quirks-classes.txt b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-quirks-classes.txt
+new file mode 100644
+index 00000000000..e6d01ba2c1f
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-quirks-classes.txt
+@@ -0,0 +1,10 @@
++One: 1px 0px
++Two: 1px 0px
++One: 2px 0px
++Two: 1px 0px
++One: 2px 0px
++Two: 1px 0px
++One: 1px 4px
++Two: 3px 0px
++One: 1px 0px
++Two: 1px 0px
+diff --git a/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-unused-classes.txt b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-unused-classes.txt
+new file mode 100644
+index 00000000000..1b2a9512107
+--- /dev/null
++++ b/Tests/LibWeb/Text/expected/css/style-engine/style-sharing-unused-classes.txt
+@@ -0,0 +1,13 @@
++Second row shared: true
++first: rgb(0, 0, 0) 1px 0px
++second: rgb(0, 0, 0) 1px 0px
++highlight: rgb(0, 128, 0) 1px 0px
++enabled: rgb(0, 0, 0) 0px 0px
++nested: rgb(0, 0, 0) 1px 2px
++special: rgb(0, 0, 255) 1px 0px
++first selected: rgb(0, 128, 0) 1px 0px
++second: rgb(0, 0, 0) 1px 0px
++highlight: rgb(0, 128, 0) 1px 0px
++enabled: rgb(0, 0, 0) 0px 0px
++nested: rgb(0, 0, 0) 1px 2px
++plain: rgb(0, 0, 0) 1px 0px
+diff --git a/Tests/LibWeb/Text/input/css/style-engine/style-sharing-quirks-classes.html b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-quirks-classes.html
+new file mode 100644
+index 00000000000..7bd685a1ae0
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-quirks-classes.html
+@@ -0,0 +1,36 @@
++<!DOCTYPE quirks>
++<script src="../../include.js"></script>
++<style>
++    .row span { padding-left: 1px; }
++</style>
++<main>
++    <div id="One" class="row FIRST"><span></span></div>
++    <div id="Two" class="row SECOND"><span></span></div>
++</main>
++<script>
++    test(() => {
++        const rows = document.querySelectorAll("main div");
++        function checkLabels() {
++            for (const row of rows) {
++                const style = getComputedStyle(row.firstElementChild);
++                println(`${row.id}: ${style.paddingLeft} ${style.paddingRight}`);
++            }
++        }
++
++        checkLabels();
++        const sheet = document.createElement("style");
++        sheet.textContent = ".First span { padding-left: 2px; }";
++        document.head.append(sheet);
++        checkLabels();
++
++        // Both rows now have the same last tested class, but different prefixes.
++        rows[0].className = "FIRST row unused";
++        rows[1].className = "SECOND row other";
++        checkLabels();
++
++        sheet.textContent = ".Second span { padding-left: 3px; } #oNe span { padding-right: 4px; }";
++        checkLabels();
++        sheet.remove();
++        checkLabels();
++    });
++</script>
+diff --git a/Tests/LibWeb/Text/input/css/style-engine/style-sharing-unused-classes.html b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-unused-classes.html
+new file mode 100644
+index 00000000000..289a0777e83
+--- /dev/null
++++ b/Tests/LibWeb/Text/input/css/style-engine/style-sharing-unused-classes.html
+@@ -0,0 +1,38 @@
++<!DOCTYPE html>
++<script src="../../include.js"></script>
++<script src="../../work-test.js"></script>
++<style>
++    main div { color: black; }
++    :is(.highlight, .selected) .label { color: green; }
++    main div:not(.enabled) .label { padding-left: 1px; }
++    .nested {
++        & .label { padding-right: 2px; }
++    }
++    [class~="special"] .label { color: blue; }
++</style>
++<main></main>
++<script>
++    test(() => {
++        const container = document.querySelector("main");
++        const work = styleWork(() => {
++            for (const name of ["first", "second", "highlight", "enabled", "nested", "special"]) {
++                const row = document.createElement("div");
++                row.className = name;
++                row.innerHTML = '<span class="label"></span>';
++                container.append(row);
++            }
++        });
++        println(`Second row shared: ${work.events.some(event => event.element === "div.second" && event.outcome === "shared")}`);
++
++        function checkLabels() {
++            for (const row of container.children) {
++                const style = getComputedStyle(row.firstChild);
++                println(`${row.className}: ${style.color} ${style.paddingLeft} ${style.paddingRight}`);
++            }
++        }
++        checkLabels();
++        container.firstChild.classList.add("selected");
++        container.lastChild.classList.replace("special", "plain");
++        checkLabels();
++    });
++</script>

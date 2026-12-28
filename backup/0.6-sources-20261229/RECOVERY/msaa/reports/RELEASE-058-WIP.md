@@ -1,0 +1,42 @@
+# RELEASE-058-WIP — 0.5.8: ПАУЗА / ЧЕРНОВИК (УСТАРЕЛО — см. `RELEASE-058-DRAFT.md`)
+
+> ⚠️ **УСТАРЕЛО (28.12 10:40+).** Финальные notes/VK — в `release-058/release-058-notes.{ru,en}.md`, `release-058/VK-POST-058.md`, сводка — `RELEASE-058-DRAFT.md`. Этот файл — история паузы (09:05–10:35); не использовать для публикации.
+
+**Статус на 28.12.2026 08:50 VLAT:** владелец поставил паузу: «0.5.7 только вышел, не гоним»; q4-jit (08:44): «0.5.8 не спешим; 0.5.7 только вышел; 1–2 дня копим улучшения». 0.5.7 — **опубликован** (live, GitHub, mirror, docs; VK https://vk.com/wall-242188499_64). **0.5.8 — не выпускается, notes/VK не финальные; APK-sha/commit — черновики (изменятся); не публиковать и не подставлять как финальные до go от lead/владельца.**
+
+**План 0.5.8 (со слов lead, 08:40–08:43):** 0.5.8 = 0.5.7 + **landscape-фикс** (auto-FIFO в landscape + recreate swapchain; подтверждён владельцем на Tecno vc55) + **третий стиль скроллбара «Минимал»** (канавка+блик внутри pill-thumb по макету; Classic остаётся как в 0.5.7). **«Минимал» сдан msaa (09:04):** коммит `49005c8fa69` (ветка `feat/058-scrollbar-minimal`, 21 файл, +178/−8), отчёт `SCROLLBAR-MINIMAL-RESULT.md`, тест-APK `Limes-058-scrollbar-minimal.apk` (95 638 099 Б, sha `f4cec3bf…`, vc55 / `0.5.8-candidate9`); **WIP notes уже обновлены под «0.5.8 = 0.5.7 + landscape + Минимал»** (19 H2). Финальный 0.5.8-APK ещё не пересобирался (код = `1c33ffd58a7` + `49005c8fa69`, versionName 0.5.8 / vc55; новые sha/commit — от q4-jit); izzy vc1046 — пересборка с этим кодом. **09:08 lead: 0.5.8 ещё копит улучшения** (q4-jit — Skia-оптимизации по одной; msaa — 6B-исследования/воблинг/120Гц; возможно Android-правки) — финальная пересборка std+izzy будет позже, не сразу; состав/цифры в notes могут расшириться; держать WIP; когда состав закрыт и пришли финальные APK/commit/sha — подставить 6 плейсхолдеров и заморозить.
+
+## Что лежит (WIP, НЕ для site-release)
+
+- `release-058/wip-058/release-058-notes.ru.md` — **78 493 Б**, 245 строк, 19 H2, 3 таблицы, sha256 `ac0b1e16311fe05ed1849af54af93e5164b0e301f37241fc7c786ca46d0cfd84` (обновлено 09:05: добавлен раздел/строка «Минимал»)
+- `release-058/wip-058/release-058-notes.en.md` — **60 709 Б**, 246 строк, 19 H2, 3 таблицы, sha256 `cc49acac22b81a25a28df7b99e6737076f91118999a6fea91fa3c32b419f830a`
+- `release-058/wip-058/VK-POST-058.WIP.md` — 4 абзаца, 1 ссылка (UTM `utm_campaign=limes_058`), 1 879 Б, sha256 `7eea6b70a2d5cd58c754590f99efcaa808dbf8f85850a1c330993cc7cd39fab1`, emoji 🧩; упоминает «Минимал» и цикл стилей (если стиль не войдёт — убрать фразу).
+- Фрагменты сборки: `_058hi_ru.md`, `_058hi_en.md`, `_058tail_ru.md`, `_058tail_en.md`, сборщик `_build058_wip.py` (carried-блок берётся из `release-057-notes.*`, заголовки → 0.5.8, исторические ссылки «0.5.7» сохранены где уместно).
+
+Структура notes (18 H2): H1 → `**Как мерили.**` → `## Что нового в 0.5.8` → `## 0.5.8: landscape починен — auto-FIFO в landscape + recreate swapchain` → 12 carried-разделов (`0.5.8: отрисовка на Tecno…`, inline-clip, скроллбар-канавка (Classic), shift-opt/dirty/multi-rect, 0.5.6-pre UX, 0.5.6-pre A3H/Q4V2/DNS-UX, upstream, present-auto/x500, DNS-шторка, close-all/new-tab, Q1, p4/int32) → `## Что не вошло в 0.5.8 (честно)` → `## Ограничения и известные пробелы` → `## Обновление` → `## Контрольные суммы` (EN `## Checksums`). 0.5.7-ссылки: release-0.5.8, v0.5.8, limes-0.5.8.
+
+## Плейсхолдеры (в обоих notes)
+
+`{{FINAL_COMMIT}}` (release-коммит 0.5.8), `{{FINAL_SIZE}}`, `{{FINAL_SHA}}` (std), `{{FINAL_IZZY_SIZE}}`, `{{FINAL_IZZY_SHA}}`, `{{FINAL_IZZY_SMOKE}}` (izzy).
+
+## Факты для подстановки (на 08:45)
+
+- **std-кандидат (ЧЕРНОВИК, q4-jit 08:34; sha изменится):** `Limes-058-release.apk` = `limes-0.5.8-arm64.apk` — **95 635 171 Б**, sha256 `b18bb475afb9a5891a81a34bc2637b2a69c24daa905959c3b01ccd5e5970e83e`, aapt2 **vc55 / versionName 0.5.8**, TenLux; коммит **`1c33ffd58a7`** (0.5.7 release `6b348ef91a9` + `f1b1c92e358` + `525760ba416`), лог `build-release-058-final.log` (08:34:51). **НЕ финальный:** q4-jit 08:44 — финальный 0.5.8 будет позже (landscape + «Минимал» + проверенные оптимизации) → новые sha/коммит; не подставлять в notes до go.
+- **izzy 0.5.8 (ЧЕРНОВИК, q4-jit 08:44; sha изменится):** `Limes-058-izzy-release.apk` → `limes-0.5.8-izzy-arm64.apk` — **95 634 659 Б**, sha256 `4d00eec0a99aad86dd2f1cd19de0aa23dd7b801ced6b64e4cdfeb6a7f02ed19f`, aapt2 **vc1046 / versionName `0.5.8-izzy`**, коммит **`56595e022b5`** (проверено release-writer 08:50: размер/sha совпали; TenLux — уточнить apksigner при финале; смоука ещё нет). **НЕ финальные** — q4-jit: финальный 0.5.8 будет позже (landscape + «Минимал» + проверенные оптимизации) → новые sha/коммит; эти значения не подставлять в notes до go.
+- **Landscape (facts, `LANDSCAPE-FIX-RESULT.md`):** причина — в портрете vendor shared-continuous `1000111001`, images=1; после поворота виден только первый кадр; фикс — FIFO в landscape (`VK_PRESENT_MODE_FIFO_KHR`, images=10) + recreate при mismatch/SUBOPTIMAL (коммиты `f1b1c92e358`, `525760ba416`); подтверждено владельцем на Tecno vc55 (без флагов, «да, работает», 2 полных цикла + 3-й; screencap меняется; свайпы двигают контент); портрет `1080x2328, images=1, presentMode=1000111001`, landscape `2328x1008, images=10, presentMode=2`; портрет fps 110–114 (ref 120) — не просел; landscape 20→8 после поворота — не оптимизировали; Moto — без регрессий.
+- **QA:** 0.5.7/candidate-6 — x500 **105.0** (4/5 ≥104), scroll **9/9 good** (8.34–8.42 мс), 0 FATAL/ANR (`QA-058-CAND6.md`); Q1 42.2, p4 75.3/74.8, 13 страниц PASS; на 0.5.8 x500/scroll/Q1/p4/13 страниц **не перемерялись** (Moto locked) — так и написано.
+- **«Минимал» (facts, `SCROLLBAR-MINIMAL-RESULT.md`):** третий стиль; «Стиль скроллбара» — цикл **Системный → Классический → Минимал → Системный**; pill-thumb 12 px; внутри по центру канавка 2 px + блик 1 px (inset 12 px от концов pill); длинной линии по gutter нет; палитра от сайта (тёмный `#7e8995`/`#46515c`/`#a6b1bd`, светлый `#c3ccd4`/`#8f9aa5`/`#e9edf1`); CSS scrollbar-color уважается; Classic не тронут. Пиксельно Moto+Tecno: wiki светлый thumb `#c3ccd4`/канавка `#8f9aa5`/блик `#e9edf1`; tenlux тёмный `#7e8995`/`#46515c`/`#a6b1bd`; строк линии вне thumb — 0; inset 12 px (канавка ~y=134..369 при pill 120..383); Classic-контроль — длинная линия y 780..2248, pill 120..779 (не сломан); UI-цикл 3 состояний (live, persist) ✓; 0 FATAL/ANR. Коммит `49005c8fa69` (ветка `feat/058-scrollbar-minimal`); тест-APK `Limes-058-scrollbar-minimal.apk` 95 638 099 Б / `f4cec3bf…` / vc55 `0.5.8-candidate9` (`build-scrollbar-minimal.log`); финальная пересборка — тот же код + versionName 0.5.8. Честно: горизонтальный отдельно не снимался; CSS scrollbar-color в «Минимал» на устройстве не проверялся; AMOLED/Sailor не проверялись.
+- **Known issues 0.5.8:** Moto 120 Гц — гонка при быстром скролле (обход 60 Гц; 120 Гц на G76); «воблинг» на Tecno — minor; landscape fps ниже (20→8, не оптимизировали); landscape-баг — **исправлен**; скроллбар — Classic как в 0.5.7 (+«Минимал», если успеют); шевроны/стрелки — отложены; DNS-AUTO-RETRY, Q2 sort, extras, `03fb`, `dbd`, ASurfaceControl — не в 0.5.8.
+
+## TODO, когда продолжим
+
+1. «Минимал» — **сдан msaa и уже вписан** в WIP notes (строка в «Что нового», раздел, обновлены title/intro/«Обновление»/«не вошло»/known issues/VK; 19 H2). Осталось: q4-jit пересобирает 0.5.8 std+izzy с `49005c8fa69` (versionName 0.5.8/vc55; izzy `0.5.8-izzy`/vc1046) → новые sha/commit; подставить 6 плейсхолдеров.
+2. Получить финальные APK: std (после пересборки, если была) + izzy vc1046; сверить `Get-FileHash`/aapt2/apksigner; подставить все 6 плейсхолдеров (в т.ч. izzy-смоук; если смоука нет — «запуск izzy на устройстве не проверялся»).
+3. Если q4-qa успеет x500/scroll на 0.5.8 — обновить цифры/оговорки «не перемерялись».
+4. Проверить `Select-String ... '\{\{'` → пусто; H2=18; sha/размеры; передать frozen notes site-release; staging/GitHub/mirror/docs — их зона.
+5. Публикация — только после «выпускай» владельца и live-check 0.5.8; затем VK (`vk_post_058.py` по образцу `vk_post_057.py`; UTM `limes_058`) + readback.
+6. Вернуть/учесть `LANDSCAPE-FIX-RESULT.md` (файл обновлён 08:27) и новый отчёт msaa по «Минимал» (имя уточнить).
+
+## Артефакты 0.5.7 (для истории)
+
+`release-058/release-057-notes.{ru,en}.md` (65 400 / 50 628 Б), `VK-POST-057.md` (1 584 Б), `RELEASE-057-DRAFT.md`, `vk_post_057_result.json`, `vk_post_057_readback.json` — **финальные, опубликованы 0.5.7**; не трогать. `Limes-058-release.apk` (95 635 171 / `b18bb475…`) — кандидат 0.5.8.

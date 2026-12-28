@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E3 DOM + inline video (mixed) damage test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #10151a; color: #e6e9ef; font: 20px/1.5 system-ui, sans-serif; padding: 16px 18px 400px; }
+  h1 { font-size: 30px; margin: 10px 0 16px; }
+  p { margin: 0 0 14px; }
+  .box { display: inline-block; padding: 10px 16px; border-radius: 10px; background: #1d2a36; color: #dfe7ef; }
+  #mut { background: #1a2531; border-left: 4px solid #3ba55d; padding: 8px 12px; }
+  #anim { margin-top: 10px; }
+  @keyframes pulse { 0% { transform: translateX(0) scale(1); background: #1d2a36; } 50% { transform: translateX(80px) scale(1.15); background: #4c3a8a; } 100% { transform: translateX(0) scale(1); background: #1d2a36; } }
+  #anim.go { animation: pulse 2.5s linear 1; }
+</style>
+</head>
+<body>
+<h1>E3: damage при DOM-изменении и анимации</h1>
+<p>Статический текст. Страница для замера damage rect'ов: скролл, затем точечное DOM-изменение, анимация, вставка блока и смена фона.</p>
+<div id="mut" class="box">MUT-BEFORE: исходный текст блока, который изменится через 3 секунды после загрузки.</div>
+<div id="anim" class="box">ANIM: блок, который начнёт двигаться через 6 секунд.</div>
+<video id="vid" src="e3-video-counter.mp4" autoplay muted loop playsinline style="display:block;width:180px;height:320px;margin:12px 0 0;border-radius:8px;background:#10151a"></video>
+<p>Межстрочный текст 1. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 2. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 3. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 4. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 5. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 6. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 7. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 8. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 9. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 10. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 11. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 12. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 13. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 14. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 15. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 16. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 17. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p>Межстрочный текст 18. Проверка того, что damage при скролле — это отдельный случай от damage при изменении DOM.</p>
+<p id="tail">Хвост страницы. Конец.</p>
+<script>
+  // Timeline (ms after load): 2500 — small text change in #mut + background of #anim; 5000 — CSS animation on #anim;
+  // 8000 — insert a new paragraph after #mut (layout shift in one block); 10500 — change whole-page background (full damage).
+  setTimeout(function () {
+    document.getElementById('mut').textContent = 'MUT-AFTER: текст блока изменён точечно (DOM-мутация, ~11% площади абзаца).';
+  }, 2500);
+  setTimeout(function () {
+    document.getElementById('anim').classList.add('go');
+  }, 5000);
+  setTimeout(function () {
+    var p = document.createElement('p');
+    p.id = 'inserted';
+    p.textContent = 'INSERTED: новый абзац вставлен после блока MUT — локальный layout shift.';
+    var m = document.getElementById('mut');
+    m.parentNode.insertBefore(p, m.nextSibling);
+  }, 8000);
+  setTimeout(function () {
+    document.body.style.background = '#1c2330';
+  }, 10500);
+</script>
+</body>
+</html>

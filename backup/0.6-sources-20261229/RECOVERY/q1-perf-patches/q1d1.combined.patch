@@ -1,0 +1,1041 @@
+diff --git a/Libraries/LibWeb/DOM/Node.cpp b/Libraries/LibWeb/DOM/Node.cpp
+index bcfe90f4bbf..e2c100788f3 100644
+--- a/Libraries/LibWeb/DOM/Node.cpp
++++ b/Libraries/LibWeb/DOM/Node.cpp
+@@ -693,6 +693,14 @@ static void detach_remaining_layout_nodes(Document& document, ForEachNode const&
+     Layout::RustFFI::render_state_detach_remaining_rows_for_removal(arena->host(), style_nodes.span());
+ }
+ 
++// The layout detach and style departure walks only use nodes with a style identity, elements whose
++// children are waiting to arrive, and shadow roots. Keep each subtree root as well since removing it
++// can change the parent's emptiness or the document's hovered element.
++static bool descendant_needs_removal_report(Node const& node)
++{
++    return node.style_node_id().value() || node.child_style_arrivals_wait() || node.is_shadow_root();
++}
++
+ void Node::report_removal_to_style_engine()
+ {
+     // OPTIMIZATION: Layout goes first, while the removed nodes still have the StyleNodeIDs the style engine retires,
+@@ -700,7 +708,8 @@ void Node::report_removal_to_style_engine()
+     //               hears of the last of them changes the subtree.
+     GC::RootVector<GC::Ref<Node>, 64> nodes;
+     for_each_shadow_including_inclusive_descendant([&](Node& node) {
+-        nodes.append(node);
++        if (&node == this || descendant_needs_removal_report(node))
++            nodes.append(node);
+         return TraversalDecision::Continue;
+     });
+     detach_remaining_layout_nodes(document(), [&](auto const& visit) {
+@@ -745,9 +754,9 @@ static bool removal_of_all_children_can_be_reported_at_once(Node& parent)
+ // OPTIMIZATION: The removal of all children of `parent` reports what each child's removal reports, see
+ //               Node::update_layout_tree_for_removal() and Node::report_removal_to_style_engine(), for a run of them
+ //               at once, from the first child on: the parent is marked for a layout tree update once, one walk gathers
+-//               the nodes of every child's subtree, layout detaches them in one go, and the style engine hears of the
+-//               children leaving one after another in tree order, while each is still linked to the parent and to its
+-//               siblings. Nothing the steps between the removals of two children do reads what is reported here, see
++//               the nodes to report in every child's subtree, layout detaches them in one go, and the style engine
++//               hears of the children leaving one after another in tree order, while each is still linked to the parent
++//               and its siblings. The steps between removals read none of this, see
+ //               removal_of_all_children_can_be_reported_at_once(). The removing steps of a navigable container can run
+ //               script, which could read the children after it, so the run ends with the first child whose subtree
+ //               holds one. Returns how many children the run has.
+@@ -762,7 +771,8 @@ static size_t report_removal_of_children(Node& parent)
+             a_child_contributes_to_layout_tree = node_contributes_to_layout_tree(*child);
+         bool holds_a_navigable_container = false;
+         child->for_each_shadow_including_inclusive_descendant([&](Node& node) {
+-            nodes.append(node);
++            if (&node == child || descendant_needs_removal_report(node))
++                nodes.append(node);
+             if (node.is_navigable_container())
+                 holds_a_navigable_container = true;
+             return TraversalDecision::Continue;
+diff --git a/Libraries/LibWeb/Rust/src/css/style/departure_walk.rs b/Libraries/LibWeb/Rust/src/css/style/departure_walk.rs
+index a8a5bd0f7ec..4ad2d496d44 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/departure_walk.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/departure_walk.rs
+@@ -125,8 +125,9 @@ fn record_shadow_root_disconnecting(main_thread: &MainThread<'_>, shadow_root: N
+     shadow_root.set_style_node_id(None);
+ }
+ 
+-/// The nodes of a departing subtree, in shadow-including tree order: those of a list, or those of the live tree below
+-/// its root.
++/// The nodes to report in a departing subtree, in shadow-including tree order. The list always includes the root,
++/// nodes with a style identity, elements whose children wait to arrive and shadow roots. See
++/// descendant_needs_removal_report() in Node.cpp.
+ enum Departing<'n> {
+     Listed(&'n [NodeRef]),
+     Walked,
+@@ -265,8 +266,8 @@ fn record_subtree_disconnecting(
+     });
+ }
+ 
+-/// Records the departure of `root`, which leaves the tree, and its shadow-including descendants: the `count` nodes at
+-/// `nodes`, in shadow-including tree order, or where `count` is zero, those of the live tree below `root`.
++/// Records the departure of `root` and its shadow-including descendants. The `count` nodes at `nodes` are the list
++/// described by `Departing`. Where `count` is zero, walk the live tree from `root` instead.
+ ///
+ /// # Safety
+ ///
+@@ -296,8 +297,8 @@ pub unsafe extern "C" fn style_engine_record_subtree_disconnecting(
+     record_subtree_disconnecting(&mut main_thread, root, PreviousSiblings::Arrived, departing);
+ }
+ 
+-/// Records the departure of the first children of `parent` that leave it, with their shadow-including descendants:
+-/// the `count` nodes at `nodes`, in shadow-including tree order.
++/// Records the departure of the first children of `parent` that leave it, with their shadow-including descendants.
++/// The `count` nodes at `nodes` hold a list as described by `Departing` for each child, in order.
+ ///
+ /// # Safety
+ ///
+diff --git a/Libraries/LibWeb/Rust/src/css/style/inputs.rs b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+index ee19b1f936f..d0e1b3ab84b 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/inputs.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+@@ -501,22 +501,6 @@ impl RetainedState {
+             })
+     }
+ 
+-    /// Of the elements whose links were written, those under which the deepest element may have deepened: those that
+-    /// arrived, and those standing under another parent than the last transaction committed.
+-    pub(super) fn depth_recompute_nodes(&self, nodes: &[StyleNodeID]) -> HashSet<StyleNodeID> {
+-        nodes
+-            .iter()
+-            .copied()
+-            .filter(|&node| {
+-                self.projection.written_relations(node).is_some_and(|relations| {
+-                    self.projection
+-                        .committed_relations(node)
+-                        .is_none_or(|committed| committed.parent != relations.parent)
+-                })
+-            })
+-            .collect()
+-    }
+-
+     /// The depth of `node` in the tree as its links were written, which walks its ancestors.
+     #[must_use]
+     pub(super) fn element_depth(&self, node: StyleNodeID) -> u32 {
+@@ -2248,48 +2232,29 @@ impl StyleEngine {
+         if !self.retained.projection.has_written_links() {
+             return;
+         }
+-        let mut nodes: Vec<StyleNodeID> = self.retained.projection.links_written().collect();
+-        nodes.sort_unstable();
+-        // Depth changes only for arrivals and for nodes whose parent differs from the one the last transaction
+-        // committed: a sibling-only write must not count as a moved parent. A moved parent's subtree walk covers its
+-        // moved descendants, so those are skipped below.
+-        let depth_recompute_nodes = self.depth_recompute_nodes(&nodes);
+-
+         self.retained.tree.note_element_links_moved();
+-        for &node in &nodes {
+-            if !depth_recompute_nodes.contains(&node) || !self.retained.tree.is_live(node) {
+-                continue;
+-            }
+-            let parent_is_recomputed = self
+-                .retained
+-                .projection
+-                .written_relations(node)
+-                .and_then(|relations| relations.parent)
+-                .is_some_and(|parent| depth_recompute_nodes.contains(&parent));
+-            if !parent_is_recomputed {
+-                let deepest = self.retained.tree.deepest_depth_under(&self.retained.projection, node);
+-                self.retained
+-                    .deepest_element
+-                    .fetch_max(deepest, std::sync::atomic::Ordering::Relaxed);
++        let projection = &self.retained.projection;
++        let mut deepest = 0;
++        for node in projection.depth_recompute_roots() {
++            if self.retained.tree.is_live(node) {
++                deepest = deepest.max(self.retained.tree.deepest_depth_under(projection, node));
+             }
+         }
+-        let live_animation_overlays_before = self.retained.computed_group_sets.live_animation_overlay_records();
+-        let mut retired_nodes: Vec<StyleNodeID> = Vec::new();
+-        let mut departed: Vec<StyleNodeID> = self
+-            .retained
+-            .projection
++        if deepest > self.retained.deepest_element_depth() {
++            self.retained
++                .deepest_element
++                .fetch_max(deepest, std::sync::atomic::Ordering::Relaxed);
++        }
++        let mut retired_nodes: Vec<_> = projection
+             .relations_written()
+-            .filter(|&node| self.retained.projection.written_relations(node).is_none())
++            .filter(|&node| projection.written_relations(node).is_none() && self.retained.tree.is_live(node))
+             .collect();
+-        departed.sort_unstable();
+-        for node in departed {
+-            if !self.retained.tree.is_live(node) {
+-                continue;
+-            }
+-            self.retained.retire_node_state(node);
+-            retired_nodes.push(node);
+-        }
+         if !retired_nodes.is_empty() {
++            let live_animation_overlays_before = self.retained.computed_group_sets.live_animation_overlay_records();
++            retired_nodes.sort_unstable();
++            for &node in &retired_nodes {
++                self.retained.retire_node_state(node);
++            }
+             // NB: The host retired the elements' rows as it published their departure.
+             self.retained.tree.retire_elements(&retired_nodes);
+             let live_animation_overlays_after = self.retained.computed_group_sets.live_animation_overlay_records();
+diff --git a/Libraries/LibWeb/Rust/src/css/style/ordering.rs b/Libraries/LibWeb/Rust/src/css/style/ordering.rs
+index 18a5a6cba6e..962621e0139 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/ordering.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/ordering.rs
+@@ -235,14 +235,10 @@ impl StyleEngine {
+     /// boundary keeps the row alive for exactly as long as routing needs it.
+     pub(super) fn forget_departed_elements(&mut self) {
+         let projection = &self.retained.projection;
+-        let departed: Vec<StyleNodeID> = projection
++        for node in projection
+             .relations_written()
+             .filter(|&node| projection.written_relations(node).is_none())
+-            .collect();
+-        if departed.is_empty() {
+-            return;
+-        }
+-        for node in departed {
++        {
+             // NB: The host forgot the element's row as it published its departure.
+             self.retained.element_declarations.forget(node);
+             if let Some(tree_scope) = self.retained.scope_by_root.remove(node) {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/install.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/install.rs
+index 1b3e94d087d..5f3331cee5d 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/install.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/install.rs
+@@ -240,17 +240,29 @@ impl RetainedState {
+     /// of the pool where many move. Installing an element reads only its own records, which none of this changes.
+     fn element_move_damages(&self, live: &Live, elements: &[StyleNodeID]) -> Vec<u32> {
+         const ELEMENTS_PER_TASK: usize = 64;
+-        let moves = |&(index, new): &(usize, &Arc<Record>)| {
+-            let node = elements[index];
+-            let old = self.computed_group_sets.assigned_style_record(node);
+-            old.map_or(0, |old| self.element_record_damage_to(node, old.raw(), new))
++        // Restyling a list often moves many elements between the same two records. Compare each pair
++        // once per task, keeping elements whose boxes react differently to the same change apart.
++        let moves = || {
++            #[expect(
++                clippy::mutable_key_type,
++                reason = "only the address of the new record enters the key"
++            )]
++            let mut damages = HashMap::default();
++            move |&(index, old, new): &(usize, computed::FinalStyleRecordID, &Arc<Record>)| {
++                let facts = self.element_damage_facts(elements[index], false);
++                *damages
++                    .entry(PointerKey::new(new, (old, facts)))
++                    .or_insert_with(|| self.element_record_damage_to(facts, old, new))
++            }
+         };
+         // NB: An element's first style moves from nothing, which is every element of a page arriving.
+-        let moving: Vec<(usize, &Arc<Record>)> = elements
++        let moving: Vec<_> = elements
+             .iter()
+             .enumerate()
+-            .filter(|&(_, &node)| self.computed_group_sets.assigned_style_record(node).is_some())
+-            .filter_map(|(index, &node)| Some((index, live.demanded_record(node)?)))
++            .filter_map(|(index, &node)| {
++                let old = self.computed_group_sets.assigned_style_record(node)?;
++                Some((index, old, live.demanded_record(node)?))
++            })
+             .collect();
+         let pool = self.style_layout_pool.as_ref().and_then(|pool| pool.started());
+         let answers: Vec<u32> = match pool.as_deref() {
+@@ -259,14 +271,17 @@ impl RetainedState {
+                 pool.install(|| {
+                     moving
+                         .par_chunks(ELEMENTS_PER_TASK)
+-                        .flat_map_iter(|chunk| chunk.iter().map(moves))
++                        .flat_map_iter(|chunk| chunk.iter().map(moves()))
+                         .collect()
+                 })
+             }
+-            _ => moving.iter().map(moves).collect(),
++            _ => moving
++                .chunks(ELEMENTS_PER_TASK)
++                .flat_map(|chunk| chunk.iter().map(moves()))
++                .collect(),
+         };
+         let mut damages = vec![0; elements.len()];
+-        for (&(index, _), answer) in moving.iter().zip(answers) {
++        for (&(index, ..), answer) in moving.iter().zip(answers) {
+             damages[index] = answer;
+         }
+         damages
+@@ -1041,6 +1056,45 @@ mod tests {
+     use super::super::test_support::*;
+     use std::collections::HashMap;
+ 
++    #[test]
++    fn only_a_fieldset_rebuilds_its_content_box_for_the_same_alignment_change() {
++        use super::super::super::bridge::{ElementBoxKind, MainEffects};
++        use super::super::super::style_invalidation::main_effects_of_damage;
++
++        let (mut engine, nodes) = linear_document();
++        let sheet = add_sheet(&mut engine, TreeScopeID::DOCUMENT);
++        add_rules(
++            &mut engine,
++            sheet,
++            "div { display: flex } .center { justify-content: center }",
++        );
++        add_class(&mut engine, nodes[1], "center");
++        add_class(&mut engine, nodes[2], "center");
++        start_live(&mut engine, nodes[0]);
++
++        // Both boxes move from the third child's style to the same centered style.
++        assert!(std::sync::Arc::ptr_eq(
++            &live_record(&engine, nodes[1]),
++            &live_record(&engine, nodes[2])
++        ));
++        engine.set_element_box_kind(nodes[2], ElementBoxKind::FieldSet);
++        let old = live_record(&engine, nodes[3]);
++        let state = &mut engine.retained;
++        let installed = state.install_record(&old, &mut Default::default());
++        let children = &nodes[1..=2];
++        for &node in children {
++            state.computed_group_sets.assign_installed_record(node, installed);
++        }
++        let damages = state.element_move_damages(state.live_style.as_ref().unwrap(), children);
++        let rebuilds = |damage| {
++            main_effects_of_damage(Some(damage), [])
++                .0
++                .intersects(MainEffects::REBUILD)
++        };
++        assert!(!rebuilds(damages[0]));
++        assert!(rebuilds(damages[1]));
++    }
++
+     #[test]
+     fn a_store_holding_what_the_record_of_an_element_holds_resolves_to_its_environment() {
+         let (mut engine, nodes) = nested_document();
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/live.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/live.rs
+index b7757e6edd0..149e92a2dde 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/live.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/live.rs
+@@ -2129,34 +2129,25 @@ impl Live {
+             if !projection.is_live(parent) || !projection.children_were_connected(parent) {
+                 continue;
+             }
+-            let children_before: Vec<StyleNodeID> =
+-                projection.children_on(TransactionFactSide::Before, parent).collect();
+-            let children: Vec<StyleNodeID> = projection.children(parent).collect();
+-            let staying: HashSet<StyleNodeID> = children.iter().copied().collect();
+-            let rank_before: HashMap<StyleNodeID, usize> = children_before
+-                .iter()
+-                .copied()
+-                .filter(|child| staying.contains(child))
++            let rank_before: HashMap<StyleNodeID, usize> = projection
++                .children_on(TransactionFactSide::Before, parent)
+                 .enumerate()
+                 .map(|(rank, child)| (child, rank))
+                 .collect();
+-            let staying: Vec<(StyleNodeID, usize)> = children
+-                .iter()
+-                .filter_map(|&child| Some((child, *rank_before.get(&child)?)))
++            let staying: Vec<(StyleNodeID, usize)> = projection
++                .children(parent)
++                .filter_map(|child| Some((child, *rank_before.get(&child)?)))
+                 .collect();
+-            let kept = longest_increasing_run(&staying);
+-            for &(node, _) in staying.iter().filter(|(node, _)| !kept.contains(node)) {
++            let kept = first_kept_at_or_after(&staying, rank_before.len());
++            for (node, rank) in staying {
++                let first_kept = kept[rank];
++                if first_kept == Some(node) {
++                    continue;
++                }
+                 hints.add(node, RESTYLE_SELF | RESTYLE_DESCENDANTS);
+                 moves.push((node, false, projection.next_element_sibling(node)));
+-                // The siblings that kept their order after where it stood all stand after the
+-                // first of them now.
+-                let first_kept_after = children_before
+-                    .iter()
+-                    .skip_while(|&&child| child != node)
+-                    .skip(1)
+-                    .copied()
+-                    .find(|child| kept.contains(child));
+-                moves.push((node, true, first_kept_after));
++                // All the later siblings that kept their order still follow the first of them.
++                moves.push((node, true, first_kept));
+             }
+         }
+     }
+@@ -2693,9 +2684,9 @@ fn rule_change_roots(state: &RetainedState, root: StyleNodeID, scopes: &[TreeSco
+         .collect()
+ }
+ 
+-/// The facts of the element at `row` that selectors test, each as a trigger.
+-/// The elements of the longest run of `sequence` whose ranks increase, which keep their order.
+-fn longest_increasing_run(sequence: &[(StyleNodeID, usize)]) -> HashSet<StyleNodeID> {
++/// For each old position, the first child at or after it that kept its order. These
++/// children form a longest increasing subsequence of the old ranks in the new order.
++fn first_kept_at_or_after(sequence: &[(StyleNodeID, usize)], old_length: usize) -> Vec<Option<StyleNodeID>> {
+     // The index of the element ending the shortest-ranked run of each length, and the element
+     // before each one in its run.
+     let mut ends: Vec<usize> = Vec::new();
+@@ -2708,11 +2699,21 @@ fn longest_increasing_run(sequence: &[(StyleNodeID, usize)]) -> HashSet<StyleNod
+             None => ends.push(index),
+         }
+     }
+-    std::iter::successors(ends.last().copied(), |&index| previous[index])
+-        .map(|index| sequence[index].0)
+-        .collect()
++    // Fill the gaps once, rather than searching the old children for each moved sibling.
++    let mut kept = vec![None; old_length];
++    for index in std::iter::successors(ends.last().copied(), |&index| previous[index]) {
++        let (node, rank) = sequence[index];
++        kept[rank] = Some(node);
++    }
++    let mut next = None;
++    for child in kept.iter_mut().rev() {
++        next = child.or(next);
++        *child = next;
++    }
++    kept
+ }
+ 
++/// The facts of the element at `row` that selectors test, each as a trigger.
+ fn triggers_of(facts: ProjectionRow<'_>) -> SmallVec<[Trigger; 16]> {
+     let mut triggers = unordered_triggers_of(facts);
+     triggers.sort_unstable_by_key(|trigger| trigger_order(*trigger));
+@@ -5054,6 +5055,17 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn old_ranks_find_the_next_kept_sibling_across_departures_and_moves() {
++        let [a, b, c, d, e] = [1, 2, 4, 6, 7].map(StyleNodeID::element);
++        // Two children left and the others now stand in the order c, a, e, b, d.
++        let staying = [(c, 3), (a, 0), (e, 6), (b, 1), (d, 5)];
++        assert_eq!(
++            first_kept_at_or_after(&staying, 7),
++            [Some(a), Some(b), Some(d), Some(d), Some(d), Some(d), None]
++        );
++    }
++
+     #[test]
+     fn a_run_of_arrived_siblings_is_walked_once() {
+         let arrived: HashSet<StyleNodeID> = (1..SIBLINGS).map(StyleNodeID::element).collect();
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
+index de048a32712..bc1dc2fb0c8 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
+@@ -811,8 +811,10 @@ pub(in crate::css::style) struct Projection {
+     /// Each write since the last barrier, which whether a written row changes the committed
+     /// generation is asked of at most once, as long as it is not written again.
+     pending_change_scan: PendingChangeScan,
+-    /// The elements whose rows were written since the last barrier or geometry read seal, whichever
+-    /// came last: those whose changes the pending transaction has not yet been asked about.
++    /// Until the first geometry read of a transaction, `written` already lists every element
++    /// to check. A read starts a separate list of later writes, even if it found no changes
++    /// to keep in `sealed`.
++    tracking_writes_since_seal: bool,
+     written_since_seal: WrittenRows,
+     /// The rows as the latest geometry read sealed them, where it sealed a change the next
+     /// transaction has yet to take: the style change event a geometry read established without
+@@ -971,7 +973,9 @@ impl Projection {
+     /// Note that the row of `node`, at `slot`, is written in the transaction to come.
+     fn note_written(&mut self, node: StyleNodeID, slot: usize) {
+         self.written.insert(node, slot);
+-        self.written_since_seal.insert(node, slot);
++        if self.tracking_writes_since_seal {
++            self.written_since_seal.insert(node, slot);
++        }
+     }
+ 
+     /// The links of `node` as the last transaction committed them.
+@@ -1053,8 +1057,9 @@ impl Projection {
+                 self.written.insert(node, node.element_slot());
+                 self.pending_change_scan.writes.push(node);
+             }
+-        } else {
++        } else if self.tracking_writes_since_seal {
+             self.forget_written_since_seal();
++            self.tracking_writes_since_seal = false;
+         }
+     }
+ 
+@@ -1135,6 +1140,7 @@ impl Projection {
+     pub(in crate::css::style) fn seal_for_geometry_read(&mut self) {
+         debug_assert!(!self.flushing_seal);
+         self.forget_written_since_seal();
++        self.tracking_writes_since_seal = true;
+         self.sealed = self.has_pending_changes().then(|| self.rows.clone());
+         self.hover.sealed = self.sealed.is_some().then(|| self.hover.placed.clone());
+     }
+@@ -1236,7 +1242,12 @@ impl Projection {
+         mut test: impl FnMut(StyleNodeID, ElementChange) -> bool,
+     ) -> bool {
+         let mut changes = Vec::new();
+-        self.written_since_seal.nodes.iter().any(|&node| {
++        let written = if self.tracking_writes_since_seal {
++            &self.written_since_seal
++        } else {
++            &self.written
++        };
++        written.nodes.iter().any(|&node| {
+             let slot = node.element_slot();
+             let (committed, now) = (self.committed.get(slot), self.rows.get(slot));
+             let hovered = (self.hover.committed.contains(node), self.hover.placed.contains(&node));
+@@ -1288,6 +1299,27 @@ impl Projection {
+         self.links_written.nodes.iter().copied()
+     }
+ 
++    /// The subtrees whose depths may have increased since the last transaction.
++    pub(in crate::css::style) fn depth_recompute_roots(&self) -> impl Iterator<Item = StyleNodeID> + '_ {
++        // Only arrivals and changes of parent can increase depth. A sibling change can write
++        // the parent's links without moving it.
++        let moved = |node| {
++            self.written_relations(node).filter(|relations| {
++                self.committed_relations(node)
++                    .is_none_or(|committed| committed.parent != relations.parent)
++            })
++        };
++        // A moved parent's walk covers its children, even if they were written before it.
++        self.links_written().filter(move |&node| {
++            let Some(relations) = moved(node) else {
++                return false;
++            };
++            relations
++                .parent
++                .is_none_or(|parent| !self.links_written.contains(parent.element_slot()) || moved(parent).is_none())
++        })
++    }
++
+     /// The elements whose relations were written since the last transaction was released, each
+     /// once, in the order they were first written.
+     pub(in crate::css::style) fn relations_written(&self) -> impl Iterator<Item = StyleNodeID> + '_ {
+@@ -2943,6 +2975,50 @@ mod tests {
+         assert!(atoms.is_empty());
+     }
+ 
++    #[test]
++    fn only_writes_after_the_last_geometry_read_survive_flushing_its_seal() {
++        let mut projection = document();
++        let changed = |projection: &Projection, element| projection.any_change_since_seal(|node, _| node == element);
++
++        projection.set_class(element(2), ITEM, false);
++        assert!(changed(&projection, element(2)));
++        projection.seal_for_geometry_read();
++        assert!(!changed(&projection, element(2)));
++
++        projection.set_class(element(3), ITEM, false);
++        assert!(changed(&projection, element(3)));
++        projection.seal_for_geometry_read();
++        assert!(!changed(&projection, element(3)));
++
++        // A write can restore a class the seal removed. It still belongs
++        // to the next transaction, even though it cancels an earlier write.
++        projection.set_class(element(2), ITEM, true);
++        projection.set_class(element(4), ITEM, true);
++        projection.begin_flushing_seal();
++        projection.commit();
++        // One style update can commit more than once while flushing the same seal.
++        projection.commit();
++        projection.end_flushing_seal();
++
++        assert!(changed(&projection, element(2)));
++        assert!(!changed(&projection, element(3)));
++        assert!(changed(&projection, element(4)));
++        assert_eq!(
++            projection.pending_change_nodes().collect::<Vec<_>>(),
++            [element(2), element(4)]
++        );
++        projection.commit();
++        assert!(!projection.has_pending_changes());
++
++        projection.set_class(element(4), ITEM, false);
++        assert!(changed(&projection, element(4)));
++        projection.set_class(element(4), ITEM, true);
++        projection.seal_for_geometry_read();
++        assert!(!projection.has_sealed_changes());
++        projection.set_class(element(2), ITEM, false);
++        assert!(changed(&projection, element(2)));
++    }
++
+     #[test]
+     fn the_tree_reads_links() {
+         let projection = document();
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs
+index cfdc270f56e..3e4b8361e25 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection/writer.rs
+@@ -21,6 +21,7 @@ use super::super::super::input_types::TreeRelations;
+ use super::super::super::instrumentation::Counter;
+ use super::super::super::instrumentation::Counters;
+ use super::super::super::tree::StyleNodeID;
++use super::super::super::tree::TreeScopeID;
+ 
+ use super::super::super::element_declarations::{
+     InlineDeclarationColumn, InlineDeclarationSnapshot, InlineDeclarations,
+@@ -384,17 +385,23 @@ impl ProjectionWriter {
+         drop(row);
+     }
+ 
+-    /// Edit the fact lists of an element as its links move, which `edit` says whether it changed, without publishing a
+-    /// fact of it: its tree scope and assigned slot live in its lists, but say nothing of the element itself.
+-    fn edit_lists_quietly(&mut self, node: StyleNodeID, edit: impl FnOnce(&mut FactListsEdit) -> bool) {
++    /// Update the relations held in the fact lists. A departing element keeps its tree scope.
++    fn set_scope_and_slot(&mut self, node: StyleNodeID, scope: Option<TreeScopeID>, slot: Option<StyleNodeID>) {
+         let empty = FactLists::default();
+-        let mut lists = self
++        let held = self
+             .rows
+             .get(node.element_slot())
+-            .map_or_else(|| empty.edit(), |row| row.facts.lists.edit());
+-        if !edit(&mut lists) {
++            .map_or(&empty, |row| &row.facts.lists);
++        // Most insertions and removals leave both relations alone. Avoid unpacking the
++        // classes, attributes and other facts just to put them back unchanged.
++        if held.assigned_slot() == slot && scope.is_none_or(|scope| held.tree_scope() == scope) {
+             return;
+         }
++        let mut lists = held.edit();
++        if let Some(scope) = scope {
++            lists.tree_scope = scope;
++        }
++        lists.assigned_slot = slot;
+         let lists = Self::make_lists(&mut self.recent_lists, &self.catalogs, lists);
+         self.edit(node, |row| row.facts.lists = lists);
+     }
+@@ -507,7 +514,7 @@ impl ProjectionWriter {
+             row.facts.lists.assigned_slot()
+         });
+         if slot.is_some() {
+-            self.edit_lists_quietly(node, |lists| std::mem::take(&mut lists.assigned_slot).is_some());
++            self.set_scope_and_slot(node, None, None);
+         }
+         let shadow = self.take_shadow(node);
+         if let Some(slot) = slot {
+@@ -522,7 +529,7 @@ impl ProjectionWriter {
+                     self.text_assigned_slots.remove(&assigned);
+                 }
+             } else if self.row(assigned).and_then(|row| row.facts.lists.assigned_slot()) == Some(node) {
+-                self.edit_lists_quietly(assigned, |lists| std::mem::take(&mut lists.assigned_slot).is_some());
++                self.set_scope_and_slot(assigned, None, None);
+             }
+         }
+         if let Some(root) = shadow.shadow_root {
+@@ -867,7 +874,6 @@ impl ProjectionWriter {
+         self.edit_any_links(node, |row| row.links.first_element_child = child);
+     }
+ 
+-    #[cfg(test)]
+     pub(in crate::css::style) fn set_previous_element_sibling(
+         &mut self,
+         node: StyleNodeID,
+@@ -876,7 +882,6 @@ impl ProjectionWriter {
+         self.edit_links(node, |row| row.links.previous_element_sibling = sibling);
+     }
+ 
+-    #[cfg(test)]
+     pub(in crate::css::style) fn set_next_element_sibling(&mut self, node: StyleNodeID, sibling: Option<StyleNodeID>) {
+         self.edit_links(node, |row| row.links.next_element_sibling = sibling);
+     }
+@@ -891,7 +896,7 @@ impl ProjectionWriter {
+     pub(in crate::css::style) fn set_assigned_slot(&mut self, node: StyleNodeID, slot: Option<StyleNodeID>) {
+         self.note_links_written(node);
+         self.relations_written.insert(node, node.element_slot());
+-        self.edit_lists_quietly(node, |lists| std::mem::replace(&mut lists.assigned_slot, slot) != slot);
++        self.set_scope_and_slot(node, None, slot);
+     }
+ 
+     /// Write how an element stands in the tree, or that it stands in none, leaving the links of
+@@ -900,7 +905,6 @@ impl ProjectionWriter {
+     /// The write is noted even where the row holds these relations already: the host moved them,
+     /// and an element it took out of a tree has to be settled as departed.
+     pub(in crate::css::style) fn write_relations(&mut self, node: StyleNodeID, relations: Option<TreeRelations>) {
+-        let mut departed = false;
+         self.edit_links(node, |row| {
+             let links = &mut row.links;
+             match relations {
+@@ -910,7 +914,6 @@ impl ProjectionWriter {
+                     links.next_element_sibling = relations.next_element_sibling;
+                 }
+                 None => {
+-                    departed = true;
+                     links.parent = None;
+                     links.previous_element_sibling = None;
+                     links.next_element_sibling = None;
+@@ -918,17 +921,10 @@ impl ProjectionWriter {
+             }
+             row.facts.set_flag(ElementFacts::CONNECTED, relations.is_some());
+         });
+-        // NB: An element leaving keeps its tree scope.
+-        let (tree_scope, assigned_slot) = match relations {
+-            Some(relations) => (Some(relations.tree_scope), relations.assigned_slot),
+-            None => (None, None),
+-        };
+-        self.edit_lists_quietly(node, |lists| {
+-            let scope_moved = tree_scope.is_some_and(|scope| std::mem::replace(&mut lists.tree_scope, scope) != scope);
+-            let slot_moved = std::mem::replace(&mut lists.assigned_slot, assigned_slot) != assigned_slot;
+-            scope_moved || slot_moved
+-        });
+-        if departed {
++        if let Some(relations) = relations {
++            self.set_scope_and_slot(node, Some(relations.tree_scope), relations.assigned_slot);
++        } else {
++            self.set_scope_and_slot(node, None, None);
+             self.departures.push(node);
+         }
+     }
+diff --git a/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs b/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs
+index 44640405ba0..0261b3f5a01 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/projection_writes.rs
+@@ -97,30 +97,22 @@ impl ProjectionWrites<'_> {
+     fn stage_tree_neighbors(&mut self, node: StyleNodeID, old: Option<TreeRelations>, new: Option<TreeRelations>) {
+         if let Some(old) = old {
+             if let Some(previous) = old.previous_element_sibling {
+-                self.stage_connected_tree_row(previous, |relations| {
+-                    relations.next_element_sibling = old.next_element_sibling;
+-                });
++                self.stage_next_sibling(previous, old.next_element_sibling);
+             } else if let Some(parent) = old.parent {
+                 self.stage_first_child(parent, old.next_element_sibling);
+             }
+             if let Some(next) = old.next_element_sibling {
+-                self.stage_connected_tree_row(next, |relations| {
+-                    relations.previous_element_sibling = old.previous_element_sibling;
+-                });
++                self.stage_previous_sibling(next, old.previous_element_sibling);
+             }
+         }
+         if let Some(new) = new {
+             if let Some(previous) = new.previous_element_sibling {
+-                self.stage_connected_tree_row(previous, |relations| {
+-                    relations.next_element_sibling = Some(node);
+-                });
++                self.stage_next_sibling(previous, Some(node));
+             } else if let Some(parent) = new.parent {
+                 self.stage_first_child(parent, Some(node));
+             }
+             if let Some(next) = new.next_element_sibling {
+-                self.stage_connected_tree_row(next, |relations| {
+-                    relations.previous_element_sibling = Some(node);
+-                });
++                self.stage_previous_sibling(next, Some(node));
+             }
+         }
+     }
+@@ -146,23 +138,38 @@ impl ProjectionWrites<'_> {
+         self.projection.write_relations(node, new);
+     }
+ 
+-    fn stage_connected_tree_row(&mut self, node: StyleNodeID, update: impl FnOnce(&mut TreeRelations)) {
++    // A neighbor stays connected. Only its link to the element on one side can change.
++    fn connected_neighbor(&self, node: StyleNodeID) -> Option<TreeRelations> {
+         let Some(old) = self.projection.written_relations(node) else {
+             debug_assert!(
+                 !self.projection.relations_were_written(node),
+                 "a pending neighbor must remain connected"
+             );
+-            return;
++            return None;
+         };
+         // A subtree can preallocate sibling identities before publishing their insertions. Such
+         // a neighbor has no parent yet; its own insertion will supply its links. Synthesizing a
+         // connected before-row here would hide that arrival from transaction normalization.
+-        if old.parent.is_none() {
+-            return;
++        old.parent?;
++        Some(old)
++    }
++
++    fn stage_previous_sibling(&mut self, node: StyleNodeID, sibling: Option<StyleNodeID>) {
++        if let Some(old) = self.connected_neighbor(node)
++            && old.previous_element_sibling != sibling
++        {
++            self.count(InputKey::TreeRelations(node));
++            self.projection.set_previous_element_sibling(node, sibling);
++        }
++    }
++
++    fn stage_next_sibling(&mut self, node: StyleNodeID, sibling: Option<StyleNodeID>) {
++        if let Some(old) = self.connected_neighbor(node)
++            && old.next_element_sibling != sibling
++        {
++            self.count(InputKey::TreeRelations(node));
++            self.projection.set_next_element_sibling(node, sibling);
+         }
+-        let mut new = old;
+-        update(&mut new);
+-        self.stage_tree_row(node, Some(old), Some(new));
+     }
+ 
+     pub(in crate::css::style) fn stage_first_child(&mut self, parent: StyleNodeID, child: Option<StyleNodeID>) {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs b/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
+index 2ba81e57caf..096039db350 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/style_invalidation.rs
+@@ -62,7 +62,7 @@ pub(crate) struct PseudoElementRecordMove<'a> {
+ 
+ /// The facts the engine holds of an element and its place in the tree that what moving it, or one
+ /// of its pseudo-elements, between records damages depends on.
+-#[derive(Clone, Copy)]
++#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+ pub(crate) struct ElementDamageFacts {
+     is_pseudo_element: bool,
+     is_svg_graphics_element: bool,
+@@ -1111,19 +1111,18 @@ impl RetainedState {
+         element_record_damage_of_views(facts, RecordMove { old, new })
+     }
+ 
+-    /// What moving `node` from the installed record `old_style_record` to `new`, which the record it comes to install
+-    /// holds the values of, damages.
++    /// What moving an element with `facts` from its installed record to `new` damages.
+     pub(super) fn element_record_damage_to(
+         &self,
+-        node: StyleNodeID,
+-        old_style_record: u64,
++        facts: ElementDamageFacts,
++        old_style_record: super::computed::FinalStyleRecordID,
+         new: &std::sync::Arc<super::pipeline::Record>,
+     ) -> u32 {
+-        let Some(old) = self.computed_group_sets.style_record_view(old_style_record) else {
++        let Some(old) = self.computed_group_sets.style_record_view(old_style_record.raw()) else {
+             return unreadable_record_damage();
+         };
+         let new = new.view();
+-        element_record_damage_of_views(self.element_damage_facts(node, false), RecordMove { old, new })
++        element_record_damage_of_views(facts, RecordMove { old, new })
+     }
+ 
+     /// What moving `node`'s pseudo-element of `pseudo_kind` from one installed record to another
+diff --git a/Libraries/LibWeb/Rust/src/css/style/tests.rs b/Libraries/LibWeb/Rust/src/css/style/tests.rs
+index 9406dd9a6e9..cb245da0a9c 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/tests.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/tests.rs
+@@ -174,6 +174,7 @@ fn wrapping_existing_children_recomputes_depth_from_the_arriving_parent() {
+     engine.record_tree_delta(nodes[2], None, Some(relations(Some(raw[0]), Some(raw[1]), None)));
+     engine.record_tree_delta(nodes[3], None, Some(relations(Some(raw[1]), None, None)));
+     discard_transaction(&mut engine);
++    engine.tree.take_depth_recompute_visits();
+ 
+     let mut wrapper_raw = [0_u32; 1];
+     engine.allocate_style_nodes(&mut wrapper_raw);
+@@ -191,6 +192,8 @@ fn wrapping_existing_children_recomputes_depth_from_the_arriving_parent() {
+     engine.record_tree_delta(wrapper, None, Some(relations(Some(raw[0]), None, None)));
+     engine.settle_tree_at_barrier();
+ 
++    assert_eq!(engine.tree.take_depth_recompute_visits(), 4);
++    assert_eq!(engine.retained.deepest_element_depth(), 3);
+     assert_eq!(engine.element_depth(wrapper), 1);
+     assert_eq!(engine.element_depth(nodes[1]), 2);
+     assert_eq!(engine.element_depth(nodes[2]), 2);
+diff --git a/Libraries/LibWeb/Rust/src/dom/remove.rs b/Libraries/LibWeb/Rust/src/dom/remove.rs
+index 6abb48cd266..7029f2ed5b6 100644
+--- a/Libraries/LibWeb/Rust/src/dom/remove.rs
++++ b/Libraries/LibWeb/Rust/src/dom/remove.rs
+@@ -66,17 +66,7 @@ pub(crate) fn remove(main_thread: &mut MainThread<'_>, node: NodeRef, suppress_o
+ 
+     let parent_root = parent.root();
+ 
+-    // 7. Remove node from its parent’s children.
+-    let roots = subtree_roots_for_removal(node, parent_root, facts);
+-    links::remove_child_with_subtree_roots(main_thread, parent, node, roots);
+-
+-    // 8. If node is assigned, then run assign slottables for node’s assigned slot.
+-    // 9. If parent’s root is a shadow root, and parent is a slot whose assigned nodes is the empty list, then run signal
+-    //    a slot change for parent.
+-    // 10. If node has an inclusive descendant that is a slot:
+-    //     1. Run assign slottables for a tree with parent’s root.
+-    //     2. Run assign slottables for a tree with node.
+-    assign_slots_and_finish_unlinking(main_thread, node, parent, parent_root, facts);
++    unlink_and_assign_slots(main_thread, node, parent, parent_root, facts);
+ 
+     run_removing_steps_for_subtree(
+         main_thread,
+@@ -162,17 +152,7 @@ pub(crate) fn remove_all_children(main_thread: &mut MainThread<'_>, parent: Node
+         // 6. Let oldNextSibling be node’s next sibling.
+         let old_next_sibling = node.next_sibling();
+ 
+-        // 7. Remove node from its parent’s children.
+-        let roots = subtree_roots_for_removal(node, parent_root, facts);
+-        links::remove_child_with_subtree_roots(main_thread, parent, node, roots);
+-
+-        // 8. If node is assigned, then run assign slottables for node’s assigned slot.
+-        // 9. If parent’s root is a shadow root, and parent is a slot whose assigned nodes is the empty list, then run
+-        //    signal a slot change for parent.
+-        // 10. If node has an inclusive descendant that is a slot:
+-        //     1. Run assign slottables for a tree with parent’s root.
+-        //     2. Run assign slottables for a tree with node.
+-        assign_slots_and_finish_unlinking(main_thread, node, parent, parent_root, facts);
++        unlink_and_assign_slots(main_thread, node, parent, parent_root, facts);
+ 
+         // 11. Let isParentConnected be parent’s connected.
+         // 12. If node is custom and isParentConnected is true, then enqueue a custom element callback reaction with
+@@ -222,31 +202,10 @@ pub(crate) fn remove_all_children(main_thread: &mut MainThread<'_>, parent: Node
+     bump_dom_tree_version(main_thread, parent);
+ }
+ 
+-/// Which nodes of the subtree of `node`, which is about to leave the children of a parent whose root is `parent_root`,
+-/// with `facts`, take `node` as their root as it is unlinked.
+-///
+-/// OPTIMIZATION: The walk that disconnects a subtree that leaves a connected tree visits every node of it, and gives
+-///               each its new root on the way, see run_removing_steps_for_subtree(), where nothing reads the root of a
+-///               node below `node` before the walk. Nothing runs between the two where the steps between them do
+-///               nothing: where parent's root is no shadow root, `node` is assigned to no slot, and the callback after
+-///               unlinking has nothing to do, see assign_slots_and_finish_unlinking().
+-#[inline(always)]
+-fn subtree_roots_for_removal(node: NodeRef, parent_root: NodeRef, facts: RemovalFacts) -> SubtreeRoots {
+-    if parent_root.is_connected()
+-        && !parent_root.is_shadow_root()
+-        && node.assigned_slot().is_none()
+-        && after_removal_unlink_does_nothing(node, facts)
+-    {
+-        return SubtreeRoots::RootOnly;
+-    }
+-    SubtreeRoots::All
+-}
+-
+-/// Steps 8 to 10 of removing `node`, which has just left the children of `parent`, whose root is `parent_root`. Then
+-/// the C++ steps that come after them, which the callback runs where `facts` and the cores say they do something.
++/// Steps 7 to 10 of removing `node` from `parent`, whose root is `parent_root`.
+ /// https://dom.spec.whatwg.org/#concept-node-remove
+ #[inline(always)]
+-fn assign_slots_and_finish_unlinking(
++fn unlink_and_assign_slots(
+     main_thread: &mut MainThread<'_>,
+     node: NodeRef,
+     parent: NodeRef,
+@@ -256,8 +215,27 @@ fn assign_slots_and_finish_unlinking(
+     // NB: The chain :focus-within leaves starts at the slot an element was assigned to, which nothing can tell once
+     //     the slottables are assigned.
+     let old_assigned_slot = node.assigned_slot();
+-    assign_slots_after_unlinking(main_thread, node, parent, parent_root);
+-    // OPTIMIZATION: The cores and the facts tell when the callback has nothing to do, see steps.rs.
++    let slots_may_change = old_assigned_slot.is_some() || parent_root.is_shadow_root();
++
++    // 7. Remove node from its parent’s children.
++    // OPTIMIZATION: The walk disconnecting a subtree gives each descendant its new root, see
++    //               run_removing_steps_for_subtree(). Leave that work to the walk when nothing
++    //               in between can read the descendants' roots.
++    if parent_root.is_connected() && !slots_may_change && after_removal_unlink_does_nothing(node, facts) {
++        links::remove_child_with_subtree_roots(main_thread, parent, node, SubtreeRoots::RootOnly);
++        return;
++    }
++    links::remove_child_with_subtree_roots(main_thread, parent, node, SubtreeRoots::All);
++
++    // 8. If node is assigned, then run assign slottables for node’s assigned slot.
++    // 9. If parent’s root is a shadow root, and parent is a slot whose assigned nodes is the empty list, then run
++    //    signal a slot change for parent.
++    // 10. If node has an inclusive descendant that is a slot:
++    //     1. Run assign slottables for a tree with parent’s root.
++    //     2. Run assign slottables for a tree with node.
++    if slots_may_change {
++        assign_slots_after_unlinking(main_thread, node, parent, parent_root);
++    }
+     if !after_removal_unlink_does_nothing(node, facts) {
+         hooks::after_removal_unlink(main_thread, node, parent, old_assigned_slot, facts);
+     }
+@@ -312,14 +290,15 @@ fn run_removing_steps_for_subtree(
+         let (old_root, root) = (parent_root.pointer(), node.pointer());
+         for_each_shadow_including_inclusive_descendant(node, &mut |inclusive_descendant| {
+             // NB: The nodes below node take node as their root here where unlinking left them their old one, see
+-            //     subtree_roots_for_removal().
++            //     unlink_and_assign_slots().
+             links::settle_root(inclusive_descendant, old_root, root);
+             inclusive_descendant.core().set_is_connected(false);
+             id_map::element_disconnected(main_thread, inclusive_descendant, parent_root);
+         });
+     }
+-    // OPTIMIZATION: What the tests read that is the same for every node of the subtree is read once, and again after
+-    //               each call into C++, which can change it.
++    // OPTIMIZATION: Read the parent's connectivity and document only for nodes that need them. Of the facts
++    //               about the parent, only its inertness takes a walk. Cache it between calls into C++, which
++    //               can change it.
+     let mut facts = RemovalSubtreeFacts::of(parent, parent_root);
+     if steps_may_do_something(node, &facts) {
+         hooks::run_removing_steps(
+@@ -332,7 +311,7 @@ fn run_removing_steps_for_subtree(
+         );
+         // NB: For node, isParentConnected is read after its removing steps.
+         enqueue_disconnected_callback_reaction(main_thread, node, parent.is_connected());
+-        facts = RemovalSubtreeFacts::of(parent, parent_root);
++        facts.forget_inertness();
+     }
+     let is_parent_connected = parent.is_connected();
+ 
+@@ -353,7 +332,7 @@ fn run_removing_steps_for_subtree(
+             was_tracked_by_style_engine,
+         );
+         enqueue_disconnected_callback_reaction(main_thread, descendant, is_parent_connected);
+-        facts = RemovalSubtreeFacts::of(parent, parent_root);
++        facts.forget_inertness();
+     });
+ }
+ 
+diff --git a/Libraries/LibWeb/Rust/src/dom/steps.rs b/Libraries/LibWeb/Rust/src/dom/steps.rs
+index 2245212ce9b..ffd8330a321 100644
+--- a/Libraries/LibWeb/Rust/src/dom/steps.rs
++++ b/Libraries/LibWeb/Rust/src/dom/steps.rs
+@@ -370,23 +370,16 @@ pub(super) fn connecting_element_insertion_steps_do_nothing(
+     facts.is_in_no_shadow_tree(node) && !nearest_html_element_is_inert(parent)
+ }
+ 
+-/// What the tests for the nodes of a subtree that has just left its parent read that is the same for every node of the
+-/// subtree: whether the tree it left is connected, the inertness of the nearest HTML element of the parent, and a fact
+-/// of the document of the parent, whose dir=auto elements the removal of a Text node in the subtree concerns. Script
+-/// that the removing steps run can adopt the subtree into another document, whose facts would not tell.
+-///
+-/// NB: Only C++ changes these, so the walk over the subtree works them out again after each call it makes into C++, see
+-///     run_removing_steps_for_subtree() in remove.rs.
++/// The parent and tree a subtree just left. A Text node's removal concerns the dir=auto elements of that parent's
++/// document. Script run by the removing steps can adopt the subtree into another document.
+ pub(super) struct RemovalSubtreeFacts {
+     /// The parent the subtree left.
+     parent: NodeRef,
+-    /// Whether the parent the subtree left, or the root of the parent, is connected.
+-    parent_or_parent_root_is_connected: bool,
++    /// The root of the tree the subtree left.
++    parent_root: NodeRef,
+     /// Whether the nearest HTML element of the parent is inert, which is only worked out the first time an element of
+     /// the subtree reads it, as character data and doctypes never do.
+     nearest_html_element_of_parent_is_inert: OnceCell<bool>,
+-    /// Whether an element with auto directionality has ever been connected in the document of the parent.
+-    document_has_element_with_auto_directionality: bool,
+ }
+ 
+ impl RemovalSubtreeFacts {
+@@ -394,14 +387,16 @@ impl RemovalSubtreeFacts {
+     pub(super) fn of(parent: NodeRef, parent_root: NodeRef) -> Self {
+         Self {
+             parent,
+-            parent_or_parent_root_is_connected: parent.is_connected() || parent_root.is_connected(),
++            parent_root,
+             nearest_html_element_of_parent_is_inert: OnceCell::new(),
+-            document_has_element_with_auto_directionality: parent
+-                .document_core()
+-                .has_element_with_auto_directionality(),
+         }
+     }
+ 
++    /// A call into C++ can change the inertness of the tree the subtree left.
++    pub(super) fn forget_inertness(&mut self) {
++        self.nearest_html_element_of_parent_is_inert.take();
++    }
++
+     /// Whether the nearest HTML element of the parent the subtree left is inert.
+     fn nearest_html_element_of_parent_is_inert(&self) -> bool {
+         *self
+@@ -416,7 +411,7 @@ impl RemovalSubtreeFacts {
+ /// documentation.
+ /// https://dom.spec.whatwg.org/#concept-node-remove-ext
+ pub(super) fn removing_steps_do_nothing(node: NodeRef, facts: &RemovalSubtreeFacts) -> bool {
+-    if node.is_connected() || facts.parent_or_parent_root_is_connected {
++    if node.is_connected() || facts.parent.is_connected() || facts.parent_root.is_connected() {
+         return false;
+     }
+     if node.core().style_node_id().is_some() {
+@@ -454,7 +449,7 @@ pub(super) fn character_data_removing_steps_do_nothing(node: NodeRef, facts: &Re
+         return false;
+     }
+     if matches!(node.node_type(), NodeType::TEXT_NODE | NodeType::CDATA_SECTION_NODE)
+-        && facts.document_has_element_with_auto_directionality
++        && facts.parent.document_core().has_element_with_auto_directionality()
+     {
+         return false;
+     }

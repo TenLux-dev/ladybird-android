@@ -1,0 +1,148 @@
+From 486e24e419a2a10b8c0e5c43f2f746293d6f56b3 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 27 Dec 2026 20:51:01 +1000
+Subject: [PATCH] H1-minimal: CPU raster of quad-plan glyph-run content-cache
+ quads (tiles-cpu-text.flag, default OFF) + HYBRID-CPU counters
+
+---
+ .../Compositor/Rust/src/presenting/layers.rs  | 10 +++
+ Services/Compositor/SkiaPainter.cpp           | 86 ++++++++++++++++++-
+ 2 files changed, 95 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/Rust/src/presenting/layers.rs b/Services/Compositor/Rust/src/presenting/layers.rs
+index b07ea0e6a6d..02638570153 100644
+--- a/Services/Compositor/Rust/src/presenting/layers.rs
++++ b/Services/Compositor/Rust/src/presenting/layers.rs
+@@ -2588,6 +2588,16 @@ impl ContextPresenting {
+                 draw_start.elapsed().as_micros()
+             ));
+         }
++        if crate::diag_enabled() && (plan_n < 6 || plan_n % 60 == 0) {
++            let text_quads = quads.iter().filter(|quad| quad.glyph_run.is_some()).count();
++            crate::diag_log(&format!(
++                "HYBRID-CPU: quads text={} gpu={} rejected={} total={}",
++                text_quads,
++                quads.len() - text_quads,
++                plan.rejected.len(),
++                quads.len()
++            ));
++        }
+         if crate::diag_enabled() && (plan_n < 3 || plan_n % 60 == 0) {
+             // Timers are summed in nanoseconds: per-call `as_micros()` truncated every sub-microsecond quad draw
+             // (600 rounded blits) to zero, which made the split look like tens of us while draw_us was 1.4-2.4 ms.
+diff --git a/Services/Compositor/SkiaPainter.cpp b/Services/Compositor/SkiaPainter.cpp
+index cefff1faf6d..38cff639862 100644
+--- a/Services/Compositor/SkiaPainter.cpp
++++ b/Services/Compositor/SkiaPainter.cpp
+@@ -71,6 +71,40 @@ static bool raster_perf_stats_enabled()
+     return enabled;
+ }
+ 
++// H1-minimal (tiles-cpu-text.flag): rasterize glyph-run content-cache quads on a CPU SkSurface, upload the raster
++// snapshot once with SkImages::TextureFromImage and cache the GPU texture. Default OFF: the GPU raster path is used
++// unchanged. Only the steady-state default path's text quads (quad-plan accepted glyph_run quads) are affected.
++static bool hybrid_cpu_text_enabled()
++{
++    static bool enabled = FileSystem::exists(ByteString("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/tiles-cpu-text.flag"));
++    return enabled;
++}
++
++struct HybridCpuGlyphRunStats {
++    u64 calls { 0 };
++    u64 hits { 0 };
++    u64 misses { 0 };
++    u64 cpu_ok { 0 };
++    u64 cpu_fail { 0 };
++    u64 upload_fail { 0 };
++    u64 cpu_raster_ns { 0 };
++    u64 upload_ns { 0 };
++    u64 bytes { 0 };
++    u64 size_px { 0 };
++};
++static HybridCpuGlyphRunStats s_hybrid_cpu_glyph_stats;
++
++static void log_hybrid_cpu_glyph_stats_if_due()
++{
++    auto& stats = s_hybrid_cpu_glyph_stats;
++    if (stats.calls == 0 || stats.calls % 60 != 0)
++        return;
++    auto cpu_ok = stats.cpu_ok ? stats.cpu_ok : 1;
++    warnln("HYBRID-CPU: glyph_run calls={} hits={} misses={} cpu_ok={} cpu_fail={} upload_fail={} cpu_raster_us_avg={} upload_us_avg={} avg_px={} bytes={}",
++        stats.calls, stats.hits, stats.misses, stats.cpu_ok, stats.cpu_fail, stats.upload_fail,
++        stats.cpu_raster_ns / cpu_ok / 1000, stats.upload_ns / cpu_ok / 1000, stats.size_px / cpu_ok, stats.bytes);
++}
++
+ static void log_raster_timing(char const* name, Vector<long long>& values)
+ {
+     if (values.size() < 60 || !raster_perf_stats_enabled())
+@@ -1358,9 +1392,58 @@ bool SkiaPainter::draw_cached_glyph_run(u64 key, u8 const* payload_bytes, size_t
+     if (size.is_empty() || size.width() > 2048 || size.height() > 2048)
+         return false;
+ 
++    auto& stats = s_hybrid_cpu_glyph_stats;
++    stats.calls++;
+     auto cached_image = raster_cache().cached_content_image(key, size, m_resources.skia_backend_context);
+-    if (cached_image)
++    if (cached_image) {
++        stats.hits++;
++        log_hybrid_cpu_glyph_stats_if_due();
+         return draw_cached_content_image(*cached_image, cached_rect, 1.0f);
++    }
++    stats.misses++;
++
++    if (hybrid_cpu_text_enabled() && m_resources.skia_backend_context) {
++        // H1: the same DrawGlyphRun replay, on a CPU raster surface instead of a GPU one, then one texture upload.
++        auto cpu_started = MonotonicTime::now();
++        auto cpu_surface_or_error = Gfx::PaintingSurface::try_create_with_size(size, Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied);
++        sk_sp<SkImage> cpu_image;
++        if (!cpu_surface_or_error.is_error()) {
++            auto cpu_surface = cpu_surface_or_error.release_value();
++            cpu_surface->canvas().clear(SK_ColorTRANSPARENT);
++            cpu_surface->canvas().translate(-cached_rect.x(), -cached_rect.y());
++            auto previous_surface = m_surface;
++            m_surface = cpu_surface;
++            play_command_bytes(DisplayListCommandType::DrawGlyphRun, ReadonlyBytes(payload_bytes, payload_len));
++            m_surface = previous_surface;
++            cpu_image = cpu_surface->sk_surface().makeImageSnapshot();
++        }
++        auto cpu_raster_ns = (MonotonicTime::now() - cpu_started).to_nanoseconds();
++        if (cpu_image) {
++            auto upload_started = MonotonicTime::now();
++            auto* gr_context = m_resources.skia_backend_context->sk_context();
++            auto texture_image = gr_context ? SkImages::TextureFromImage(gr_context, cpu_image.get(), skgpu::Mipmapped::kNo, skgpu::Budgeted::kYes) : sk_sp<SkImage> {};
++            auto upload_ns = (MonotonicTime::now() - upload_started).to_nanoseconds();
++            if (texture_image) {
++                raster_cache().add_cached_content(key, size, m_resources.skia_backend_context, texture_image);
++                auto blit_image = raster_cache().cached_content_image(key, size, m_resources.skia_backend_context);
++                if (!blit_image)
++                    blit_image = texture_image;
++                stats.cpu_ok++;
++                stats.cpu_raster_ns += cpu_raster_ns;
++                stats.upload_ns += upload_ns;
++                stats.bytes += u64(size.width()) * u64(size.height()) * 4;
++                stats.size_px += u64(size.width()) * u64(size.height());
++                if (stats.misses <= 12 || stats.misses % 20 == 0) {
++                    warnln("HYBRID-CPU: glyph_run miss n={} size={}x{} cpu_raster_us={} upload_us={}", stats.misses, size.width(), size.height(), cpu_raster_ns / 1000, upload_ns / 1000);
++                }
++                log_hybrid_cpu_glyph_stats_if_due();
++                return draw_cached_content_image(*blit_image, cached_rect, 1.0f);
++            }
++            stats.upload_fail++;
++        }
++        stats.cpu_fail++;
++        // CPU path did not produce a texture: fall through to the GPU raster path unchanged.
++    }
+ 
+     auto surface_or_error = Gfx::PaintingSurface::try_create_with_size(size, Gfx::BitmapFormat::BGRA8888, Gfx::AlphaType::Premultiplied, m_resources.skia_backend_context);
+     if (surface_or_error.is_error())
+@@ -1379,6 +1462,7 @@ bool SkiaPainter::draw_cached_glyph_run(u64 key, u8 const* payload_bytes, size_t
+     auto blit_image = raster_cache().cached_content_image(key, size, m_resources.skia_backend_context);
+     if (!blit_image)
+         blit_image = image;
++    log_hybrid_cpu_glyph_stats_if_due();
+     return draw_cached_content_image(*blit_image, cached_rect, 1.0f);
+ }
+ 
+-- 
+2.53.0
+

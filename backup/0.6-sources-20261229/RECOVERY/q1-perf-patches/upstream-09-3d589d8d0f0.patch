@@ -1,0 +1,127 @@
+commit 3d589d8d0f087fb4b8c4e71c93f5b719247599ba
+2026-12-15 22:42:00 +0100
+LibWeb: Find moved subtree roots in the written style rows
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/inputs.rs b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+index d9a8f5c64d1..0f905dd0ee6 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/inputs.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+@@ -501,22 +501,6 @@ impl RetainedState {
+             })
+     }
+ 
+-    /// Of the elements whose links were written, those under which the deepest element may have deepened: those that
+-    /// arrived, and those standing under another parent than the last transaction committed.
+-    pub(super) fn depth_recompute_nodes(&self, nodes: &[StyleNodeID]) -> HashSet<StyleNodeID> {
+-        nodes
+-            .iter()
+-            .copied()
+-            .filter(|&node| {
+-                self.projection.written_relations(node).is_some_and(|relations| {
+-                    self.projection
+-                        .committed_relations(node)
+-                        .is_none_or(|committed| committed.parent != relations.parent)
+-                })
+-            })
+-            .collect()
+-    }
+-
+     /// The depth of `node` in the tree as its links were written, which walks its ancestors.
+     #[must_use]
+     pub(super) fn element_depth(&self, node: StyleNodeID) -> u32 {
+@@ -2257,31 +2241,19 @@ impl StyleEngine {
+         if !self.retained.projection.has_written_links() {
+             return;
+         }
+-        let mut nodes: Vec<StyleNodeID> = self.retained.projection.links_written().collect();
+-        nodes.sort_unstable();
+-        // Depth changes only for arrivals and for nodes whose parent differs from the one the last transaction
+-        // committed: a sibling-only write must not count as a moved parent. A moved parent's subtree walk covers its
+-        // moved descendants, so those are skipped below.
+-        let depth_recompute_nodes = self.depth_recompute_nodes(&nodes);
+-
+         self.retained.tree.note_element_links_moved();
+-        for &node in &nodes {
+-            if !depth_recompute_nodes.contains(&node) || !self.retained.tree.is_live(node) {
+-                continue;
+-            }
+-            let parent_is_recomputed = self
+-                .retained
+-                .projection
+-                .written_relations(node)
+-                .and_then(|relations| relations.parent)
+-                .is_some_and(|parent| depth_recompute_nodes.contains(&parent));
+-            if !parent_is_recomputed {
+-                let deepest = self.retained.tree.deepest_depth_under(&self.retained.projection, node);
+-                self.retained
+-                    .deepest_element
+-                    .fetch_max(deepest, std::sync::atomic::Ordering::Relaxed);
++        let projection = &self.retained.projection;
++        let mut deepest = 0;
++        for node in projection.depth_recompute_roots() {
++            if self.retained.tree.is_live(node) {
++                deepest = deepest.max(self.retained.tree.deepest_depth_under(projection, node));
+             }
+         }
++        if deepest > self.retained.deepest_element_depth() {
++            self.retained
++                .deepest_element
++                .fetch_max(deepest, std::sync::atomic::Ordering::Relaxed);
++        }
+         let live_animation_overlays_before = self.retained.computed_group_sets.live_animation_overlay_records();
+         let mut retired_nodes: Vec<StyleNodeID> = Vec::new();
+         let mut departed: Vec<StyleNodeID> = self
+diff --git a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
+index b71ddf523c2..754245b950b 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/pipeline/projection.rs
+@@ -1314,6 +1314,27 @@ impl Projection {
+         self.links_written.nodes.iter().copied()
+     }
+ 
++    /// The subtrees whose depths may have increased since the last transaction.
++    pub(in crate::css::style) fn depth_recompute_roots(&self) -> impl Iterator<Item = StyleNodeID> + '_ {
++        // Only arrivals and changes of parent can increase depth. A sibling change can write
++        // the parent's links without moving it.
++        let moved = |node| {
++            self.written_relations(node).filter(|relations| {
++                self.committed_relations(node)
++                    .is_none_or(|committed| committed.parent != relations.parent)
++            })
++        };
++        // A moved parent's walk covers its children, even if they were written before it.
++        self.links_written().filter(move |&node| {
++            let Some(relations) = moved(node) else {
++                return false;
++            };
++            relations
++                .parent
++                .is_none_or(|parent| !self.links_written.contains(parent.element_slot()) || moved(parent).is_none())
++        })
++    }
++
+     /// The elements whose relations were written since the last transaction was released, each
+     /// once, in the order they were first written.
+     pub(in crate::css::style) fn relations_written(&self) -> impl Iterator<Item = StyleNodeID> + '_ {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/tests.rs b/Libraries/LibWeb/Rust/src/css/style/tests.rs
+index 9406dd9a6e9..cb245da0a9c 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/tests.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/tests.rs
+@@ -174,6 +174,7 @@ fn wrapping_existing_children_recomputes_depth_from_the_arriving_parent() {
+     engine.record_tree_delta(nodes[2], None, Some(relations(Some(raw[0]), Some(raw[1]), None)));
+     engine.record_tree_delta(nodes[3], None, Some(relations(Some(raw[1]), None, None)));
+     discard_transaction(&mut engine);
++    engine.tree.take_depth_recompute_visits();
+ 
+     let mut wrapper_raw = [0_u32; 1];
+     engine.allocate_style_nodes(&mut wrapper_raw);
+@@ -191,6 +192,8 @@ fn wrapping_existing_children_recomputes_depth_from_the_arriving_parent() {
+     engine.record_tree_delta(wrapper, None, Some(relations(Some(raw[0]), None, None)));
+     engine.settle_tree_at_barrier();
+ 
++    assert_eq!(engine.tree.take_depth_recompute_visits(), 4);
++    assert_eq!(engine.retained.deepest_element_depth(), 3);
+     assert_eq!(engine.element_depth(wrapper), 1);
+     assert_eq!(engine.element_depth(nodes[1]), 2);
+     assert_eq!(engine.element_depth(nodes[2]), 2);

@@ -1,0 +1,382 @@
+commit e2781addb31c171a127396e90339afac9c128489
+2026-12-17 02:59:13 +0100
+LibWeb: Publish new text nodes with their style identities
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs b/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
+index 0c699d594ad..24f39b16400 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
+@@ -15,12 +15,12 @@ use std::collections::{HashMap, HashSet};
+ use super::arrivals;
+ use super::boundary::{self, StyleChange};
+ use super::bridge::FfiElementArrival;
+-use super::dom_inputs::{self, ArrivingText, ElementArrivalRow};
++use super::dom_inputs::{self, ElementArrivalRow};
+ use super::element_facts;
+ use super::engine_calls::EngineWrite;
+ use super::host_atoms;
+ use super::index::StyleAtomID;
+-use super::tree::{StyleNodeID, TreeScopeID};
++use super::tree::{StyleNodeID, TextArrival, TreeScopeID};
+ use crate::css::css_tokenizer::TokenizerInput;
+ use crate::css::declaration_block::prefetch;
+ use crate::css::element_states;
+@@ -143,10 +143,10 @@ pub(super) fn identified_host(element: &NodeRef) -> Option<&DocumentHost> {
+     element.document_core().style_engine_host()
+ }
+ 
+-fn mint(host: &DocumentHost, text: bool, count: usize) -> Vec<u32> {
++fn mint_elements(host: &DocumentHost, count: usize) -> Vec<u32> {
+     let mut nodes = vec![0; count];
+     if count != 0 {
+-        super::engine_calls::mint_style_nodes(host, text, &mut nodes);
++        super::engine_calls::mint_style_nodes(host, false, &mut nodes);
+     }
+     nodes
+ }
+@@ -187,7 +187,7 @@ fn register(host: &DocumentHost, style_node: StyleNodeID, node: NodeRef) {
+ pub(crate) fn identity_of_shadow_root(host: &DocumentHost, shadow_root: NodeRef) -> u32 {
+     let tree_scope = || host.engine_memo().style_nodes.tree_scope_of(shadow_root);
+     if shadow_root.style_node_id().is_none() {
+-        let style_node = StyleNodeID::from_raw(mint(host, false, 1)[0]).expect("a minted identity");
++        let style_node = StyleNodeID::from_raw(mint_elements(host, 1)[0]).expect("a minted identity");
+         set_shadow_root_style_node_id(host, shadow_root, style_node);
+         register(host, style_node, shadow_root);
+         set_tree_scope_root(host, tree_scope(), style_node);
+@@ -979,28 +979,32 @@ fn record_subtree_arrivals_with(
+                     }
+ 
+                     if !texts.is_empty() {
+-                        let identities = mint(host, true, texts.len());
+-                        let mut text_arrivals = Vec::with_capacity(texts.len());
+-                        for (index, &raw) in identities.iter().enumerate() {
++                        // Text nodes have no selector projection. Their first write can carry
++                        // both the identity and everything the engine needs from the text.
++                        let mut identities = host.engine_memo().identities.borrow_mut();
++                        let mut arrivals = Vec::with_capacity(texts.len());
++                        for index in 0..texts.len() {
+                             let text = texts.get(index);
+-                            let style_node = StyleNodeID::from_raw(raw).expect("a minted identity");
+-                            set_text_style_node_id(host, text, style_node);
+-                            register(host, style_node, text);
++                            let node = identities.mint_text();
++                            set_text_style_node_id(host, text, node);
++                            register(host, node, text);
+                             let root = text.root();
+-                            text_arrivals.push(ArrivingText {
+-                                text,
+-                                node: style_node,
++                            arrivals.push(TextArrival {
++                                node,
++                                data: text.read(main_thread).data().to_utf16_string(),
+                                 is_in_user_agent_shadow_tree: root.is_shadow_root()
+                                     && root.is_user_agent_internal_shadow_root(),
+                                 is_password_input: text.is_password_input_text(),
+                             });
+                         }
+-                        // The text nodes of the subtrees take their places in the engine in one write.
+-                        dom_inputs::stage_text_arrivals(host, main_thread, &text_arrivals);
++                        drop(identities);
++                        host.queue_change(ArenaChange::Engine(EngineWrite::TextArrivals(
++                            arrivals.into_boxed_slice(),
++                        )));
+                     }
+ 
+                     if !arrival_list.is_empty() {
+-                        let identities = mint(host, false, arrival_list.len());
++                        let identities = mint_elements(host, arrival_list.len());
+                         let mut next_element_identity = 0;
+                         let mut next_shadow_root_identity = element_count;
+                         for (index, &tree_scope) in tree_scopes.iter().enumerate() {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/dom_inputs.rs b/Libraries/LibWeb/Rust/src/css/style/dom_inputs.rs
+index d24c1822f35..ec6bb5c7fd8 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/dom_inputs.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/dom_inputs.rs
+@@ -16,7 +16,7 @@ use super::dom_tree_relations::{
+     PreviousSiblings, arrived_element_at_or_after, arrived_element_at_or_before, dom_order_link_of, relations_of,
+     tree_scope_of,
+ };
+-use super::engine_calls::{EngineWrite, TextArrival};
++use super::engine_calls::EngineWrite;
+ use super::host_atoms;
+ use super::index::{AttributeFact, StyleAtomID};
+ use super::projection_writes::ElementArrivalFacts;
+@@ -33,30 +33,6 @@ use crate::html::directionality;
+ use crate::render_state::{ArenaChange, DocumentHost};
+ use crate::stage::MainThread;
+ 
+-/// A text node of an arriving subtree, and its identity and what it is beyond the characters it holds.
+-pub(crate) struct ArrivingText {
+-    pub(crate) text: NodeRef,
+-    pub(crate) node: StyleNodeID,
+-    pub(crate) is_in_user_agent_shadow_tree: bool,
+-    pub(crate) is_password_input: bool,
+-}
+-
+-/// Writes each text node of an arriving subtree, with the characters it holds, in one write.
+-pub(crate) fn stage_text_arrivals(host: &DocumentHost, main_thread: &MainThread<'_>, texts: &[ArrivingText]) {
+-    let texts: Box<[TextArrival]> = texts
+-        .iter()
+-        .map(|text| TextArrival {
+-            node: text.node,
+-            data: text.text.read(main_thread).data().to_utf16_string(),
+-            is_in_user_agent_shadow_tree: text.is_in_user_agent_shadow_tree,
+-            is_password_input: text.is_password_input,
+-        })
+-        .collect();
+-    if !texts.is_empty() {
+-        host.queue_change(ArenaChange::Engine(EngineWrite::TextArrivals(texts)));
+-    }
+-}
+-
+ /// The host of the style engine that tracks the tree `node` is connected in, and the identity the engine gave the node,
+ /// where it gave it one.
+ fn identified(node: Node<'_>) -> Option<(&DocumentHost, StyleNodeID)> {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/engine_calls.rs b/Libraries/LibWeb/Rust/src/css/style/engine_calls.rs
+index 8f9b2fc7cf6..09a6fedc101 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/engine_calls.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/engine_calls.rs
+@@ -22,7 +22,7 @@ use super::instrumentation::Counter;
+ use super::pipeline::projection::ProjectionPublication;
+ use super::publication::RecordDemand;
+ use super::random_bases::ParkedBaseValues;
+-use super::tree::{StyleNodeID, TreeScopeID};
++use super::tree::{StyleNodeID, TextArrival, TreeScopeID};
+ use super::{HashMap, StyleAtomID};
+ use crate::css::transition::{FfiTransitionAction, FfiTransitionInput, TransitionDecision};
+ use crate::render_state::{ArenaChange, BegunRead, DocumentHost};
+@@ -57,7 +57,7 @@ pub(crate) enum EngineWrite {
+     MintStyleNodes(Box<[u32]>),
+     /// The unique node ids the document names the elements of an arriving subtree by.
+     ElementUniqueNodeIds(Box<[(StyleNodeID, i64)]>),
+-    /// The text nodes of an arriving subtree, with what each holds.
++    /// Newly minted text identities of an arriving subtree, with what each holds.
+     TextArrivals(Box<[TextArrival]>),
+     /// Elements and text nodes take their places in their parents' child sequences, as (node, parent, previous
+     /// sibling) triples in tree order, each previous sibling taking its place first.
+@@ -229,9 +229,7 @@ impl EngineWrite {
+             Self::DomOrderLinks(links) => engine.link_style_nodes_in_dom_order(&links),
+             Self::TextArrivals(texts) => {
+                 for text in texts {
+-                    engine.set_text_is_in_user_agent_shadow_tree(text.node, text.is_in_user_agent_shadow_tree);
+-                    engine.set_text_is_password_input(text.node, text.is_password_input);
+-                    engine.set_text_data(text.node, text.data);
++                    engine.retained.tree.mint_arriving_text(text);
+                 }
+             }
+             Self::Publish(publication) => {
+@@ -448,14 +446,6 @@ pub(crate) fn mint_style_nodes(host: &DocumentHost, text: bool, nodes: &mut [u32
+     host.queue_change(ArenaChange::Engine(EngineWrite::MintStyleNodes((&*nodes).into())));
+ }
+ 
+-/// A text node of an arriving subtree, with what it holds.
+-pub(crate) struct TextArrival {
+-    pub(super) node: StyleNodeID,
+-    pub(super) data: ak::Utf16String,
+-    pub(super) is_in_user_agent_shadow_tree: bool,
+-    pub(super) is_password_input: bool,
+-}
+-
+ /// Whether the host's projection row of `node` holds the attribute `name`.
+ #[unsafe(no_mangle)]
+ pub extern "C" fn style_engine_row_holds_attribute(host: &DocumentHost, node: u32, name: u32) -> bool {
+@@ -728,7 +718,7 @@ pub(crate) struct EngineMemo {
+     /// The atoms the host interned for the engine.
+     pub(crate) atoms: std::cell::RefCell<super::host_atoms::HostAtoms>,
+     /// The identity space of the document's style nodes, which the host mints from.
+-    identities: std::cell::RefCell<super::identities::StyleNodeIdAllocator>,
++    pub(super) identities: std::cell::RefCell<super::identities::StyleNodeIdAllocator>,
+     /// The nodes of the document by their identities, and the tree scopes numbered for its shadow roots.
+     pub(crate) style_nodes: super::style_nodes::StyleNodes,
+     /// The nodes that wait to arrive in the document's style engine.
+diff --git a/Libraries/LibWeb/Rust/src/css/style/inputs.rs b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+index 6bb5ccff68e..e05f128661f 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/inputs.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/inputs.rs
+@@ -957,6 +957,7 @@ impl RetainedState {
+     }
+ 
+     /// Record whether the text node holds the value of a password input.
++    #[cfg(test)]
+     pub fn set_text_is_password_input(&mut self, node: StyleNodeID, value: bool) {
+         self.tree.set_text_is_password_input(node, value);
+     }
+@@ -967,6 +968,7 @@ impl RetainedState {
+     }
+ 
+     /// Record which kind of tree the text node arrived in.
++    #[cfg(test)]
+     pub fn set_text_is_in_user_agent_shadow_tree(&mut self, node: StyleNodeID, value: bool) {
+         self.tree.set_text_is_in_user_agent_shadow_tree(node, value);
+     }
+diff --git a/Libraries/LibWeb/Rust/src/css/style/tree.rs b/Libraries/LibWeb/Rust/src/css/style/tree.rs
+index 888ae917d87..63514415384 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/tree.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/tree.rs
+@@ -315,6 +315,14 @@ impl Default for TableSpans {
+     }
+ }
+ 
++/// A text node of an arriving subtree, with what it holds.
++pub(crate) struct TextArrival {
++    pub(super) node: StyleNodeID,
++    pub(super) data: ak::Utf16String,
++    pub(super) is_in_user_agent_shadow_tree: bool,
++    pub(super) is_password_input: bool,
++}
++
+ /// What the host publishes of its nodes beside the element links the projection holds: which
+ /// identities are live, each element's depth, the DOM child sequences text nodes included, the
+ /// text nodes' rows, the id index and the paint facts of a row built for a node.
+@@ -660,6 +668,27 @@ impl HostTree {
+     /// Make the text identity `node`, which the host minted, live. Like an element's, it is new or
+     /// one this tree released.
+     pub fn mint_text(&mut self, node: StyleNodeID) {
++        let index = self.open_text_slot(node);
++        self.text.set_flag(index, TextFlags::LIVE, true);
++    }
++
++    /// The host gives an arriving text its identity and initial contents at once. Set the
++    /// flags together, including liveness, before anything can observe the new identity.
++    pub(super) fn mint_arriving_text(&mut self, text: TextArrival) {
++        let index = self.open_text_slot(text.node) as usize;
++        let mut flags = TextFlags::LIVE | TextFlags::of_data(&text.data);
++        if text.is_password_input {
++            flags |= TextFlags::IS_PASSWORD_INPUT;
++        }
++        if text.is_in_user_agent_shadow_tree {
++            flags |= TextFlags::IS_IN_USER_AGENT_SHADOW_TREE;
++        }
++        self.text.flags.grow_to(index + 1);
++        self.text.flags.set(index, TextFlags(flags));
++        self.text.data.set(index, text.data);
++    }
++
++    fn open_text_slot(&mut self, node: StyleNodeID) -> u32 {
+         self.dom_order_version += 1;
+         let index = node.text_index().expect("mint_text requires a text identity");
+ 
+@@ -677,7 +706,7 @@ impl HostTree {
+             self.text.links.grow_to(index as usize + 1);
+             self.text.data.grow_to(index as usize + 1);
+         }
+-        self.text.set_flag(index, TextFlags::LIVE, true);
++        index
+     }
+ 
+     /// Mint a text identity from the tree's own space, for a test.
+@@ -741,6 +770,7 @@ impl HostTree {
+     }
+ 
+     /// Record which kind of tree the text node arrived in.
++    #[cfg(test)]
+     pub fn set_text_is_in_user_agent_shadow_tree(&mut self, node: StyleNodeID, value: bool) {
+         let Some(index) = node.text_index() else {
+             return;
+@@ -759,6 +789,7 @@ impl HostTree {
+     }
+ 
+     /// Record whether the text node holds the value of a password input.
++    #[cfg(test)]
+     pub fn set_text_is_password_input(&mut self, node: StyleNodeID, value: bool) {
+         let Some(index) = node.text_index() else {
+             return;
+@@ -871,29 +902,10 @@ impl HostTree {
+         if let Some(index) = node.text_index() {
+             // NB: White space is a space, tab, line feed, line tabulation, form feed or carriage return, as AK's
+             //     is_ascii_space() has it, which no data at all is nothing but.
+-            let (last_code_unit, is_ascii_whitespace) = match data.as_units() {
+-                ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => (
+-                    units.last().map(|&unit| unit.into()),
+-                    units.iter().all(|&unit| is_ascii_space(unit)),
+-                ),
+-                ak::Utf16StringUnits::Utf16(units) => {
+-                    (units.last().copied(), units.iter().all(|&unit| is_ascii_space(unit)))
+-                }
+-            };
+-            let mut flags = 0;
+-            if last_code_unit.is_some() {
+-                flags |= TextFlags::HOLDS_DATA;
+-            }
+-            if last_code_unit.is_some_and(is_ascii_space) {
+-                flags |= TextFlags::ENDS_IN_WHITE_SPACE;
+-            }
+-            if is_ascii_whitespace {
+-                flags |= TextFlags::IS_ASCII_WHITESPACE;
+-            }
+             self.text.set_flags(
+                 index,
+                 TextFlags::HOLDS_DATA | TextFlags::ENDS_IN_WHITE_SPACE | TextFlags::IS_ASCII_WHITESPACE,
+-                flags,
++                TextFlags::of_data(&data),
+             );
+             self.text.data.grow_to(index as usize + 1);
+             self.text.data.set(index as usize, data);
+@@ -1270,6 +1282,29 @@ impl TextFlags {
+     /// Whether the node's data ends in white space: a tab, a line feed, a line tabulation, a form feed, a carriage
+     /// return or a space.
+     const ENDS_IN_WHITE_SPACE: u8 = 1 << 5;
++
++    fn of_data(data: &ak::Utf16String) -> u8 {
++        let (last_code_unit, is_ascii_whitespace) = match data.as_units() {
++            ak::Utf16StringUnits::Ascii(units) | ak::Utf16StringUnits::Latin1(units) => (
++                units.last().map(|&unit| unit.into()),
++                units.iter().all(|&unit| is_ascii_space(unit)),
++            ),
++            ak::Utf16StringUnits::Utf16(units) => {
++                (units.last().copied(), units.iter().all(|&unit| is_ascii_space(unit)))
++            }
++        };
++        let mut flags = 0;
++        if last_code_unit.is_some() {
++            flags |= TextFlags::HOLDS_DATA;
++        }
++        if last_code_unit.is_some_and(is_ascii_space) {
++            flags |= TextFlags::ENDS_IN_WHITE_SPACE;
++        }
++        if is_ascii_whitespace {
++            flags |= TextFlags::IS_ASCII_WHITESPACE;
++        }
++        flags
++    }
+ }
+ 
+ impl TextRows {
+@@ -1557,6 +1592,36 @@ mod tests {
+         assert_eq!(fixture.tree.deepest_depth_under(&fixture.projection, root), 2);
+     }
+ 
++    #[test]
++    fn arriving_text_takes_its_data_and_flags_with_its_identity() {
++        let mut tree = HostTree::new();
++        let node = tree.mint_test_identity(true);
++        tree.mint_arriving_text(TextArrival {
++            node,
++            data: ak::Utf16String::from_utf16(&[u16::from(b'x'), u16::from(b' ')]),
++            is_in_user_agent_shadow_tree: true,
++            is_password_input: true,
++        });
++        let old = tree.clone();
++        tree.retire_texts([node]);
++        tree.release_retired_identities();
++        assert_eq!(tree.mint_test_identity(true), node);
++        tree.mint_arriving_text(TextArrival {
++            node,
++            data: ak::Utf16String::default(),
++            is_in_user_agent_shadow_tree: false,
++            is_password_input: false,
++        });
++        assert!(old.is_live(node) && tree.is_live(node));
++        assert!(old.text_is_in_user_agent_shadow_tree(node) && old.text_is_password_input(node));
++        assert!(!tree.text_is_in_user_agent_shadow_tree(node) && !tree.text_is_password_input(node));
++        assert!(!old.text_is_ascii_whitespace(node) && tree.text_is_ascii_whitespace(node));
++        assert_eq!(old.text_data_ends(node), (false, true));
++        assert_eq!(tree.text_data_ends(node), (true, false));
++        assert!(old.text_data(node).is_some_and(|data| *data == "x "));
++        assert!(tree.text_data(node).unwrap().is_empty());
++    }
++
+     #[test]
+     fn a_fork_shares_text_data_and_flags_until_one_side_writes() {
+         let mut tree = HostTree::new();

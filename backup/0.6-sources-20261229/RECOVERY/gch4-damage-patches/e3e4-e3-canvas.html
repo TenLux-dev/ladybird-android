@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>canvas live content test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #10151a; color: #e6e9ef; font: 20px/1.5 system-ui, sans-serif; padding: 16px 18px; }
+  h1 { font-size: 28px; margin: 10px 0 12px; }
+  p { margin: 0 0 12px; }
+  canvas { display: block; margin: 10px 0 14px; border: 2px solid #33475b; border-radius: 8px; }
+</style></head>
+<body>
+<h1>canvas: live content (rAF)</h1>
+<p>Canvas 400x150 рисует меняющийся цвет 2.5 с (rAF), затем фиксирует красный #ff0000 и останавливается.</p>
+<canvas id="c" width="400" height="150"></canvas>
+<p>Межстрочный текст 1. Проверка, что dirty-режим обновляет canvas-область, пока canvas живой.</p>
+<p>Межстрочный текст 2. Проверка, что dirty-режим обновляет canvas-область, пока canvas живой.</p>
+<p>Межстрочный текст 3. Проверка, что dirty-режим обновляет canvas-область, пока canvas живой.</p>
+<p>Межстрочный текст 4. Проверка, что dirty-режим обновляет canvas-область, пока canvas живой.</p>
+<p>Межстрочный текст 5. Проверка, что dirty-режим обновляет canvas-область, пока canvas живой.</p>
+<p>Межстрочный текст 6. Проверка, что dirty-режим обновляет canvas-область, пока canvas живой.</p>
+<script>
+  var c = document.getElementById('c'); var g = c.getContext('2d'); var start = performance.now();
+  function frame(now) {
+    var t = (now - start) / 1000;
+    if (t < 2.5) { g.fillStyle = 'hsl(' + Math.floor(t * 140) + ',80%,50%)'; g.fillRect(0, 0, 400, 150); requestAnimationFrame(frame); }
+    else { g.fillStyle = '#ff0000'; g.fillRect(0, 0, 400, 150); }
+  }
+  requestAnimationFrame(frame);
+</script>
+</body></html>

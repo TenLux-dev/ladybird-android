@@ -1,0 +1,367 @@
+From 2651887f0686429dbb1d55f0760d2cf95f535fb6 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 27 Dec 2026 21:05:20 +1000
+Subject: [PATCH 1/4] E2-opt: scroll-shift v2 - snapshot previous store (no
+ history copy/flush), blit only non-band rows, reverse shifts negative, drop
+ gap/dir fallbacks
+
+---
+ Services/Compositor/CompositorState.cpp | 109 +++++++++++++-----------
+ 1 file changed, 61 insertions(+), 48 deletions(-)
+
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index 281fac0357b..23f638b94cd 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -1221,10 +1221,16 @@ struct StoreShiftState {
+     bool flag_read { false };
+     bool enabled { false };
+     int max_delta_px { 420 };
+-    sk_sp<SkSurface> history;
+-    int history_w { 0 };
+-    int history_h { 0 };
+-    bool history_valid { false };
++    // E2-opt: the previous page store itself, kept alive by a reference, and its size. The previous frame's pixels
++    // are taken as an SkImage snapshot of that surface at the start of the next page paint (Skia's GPU snapshot
++    // shares the texture; it only copies if the surface is drawn into before the snapshot is released, which is the
++    // same-store case). No history surface, no store->history copy, no flush.
++    RefPtr<Gfx::PaintingSurface> prev_surface;
++    int prev_w { 0 };
++    int prev_h { 0 };
++    bool prev_valid { false };
++    u64 prev_context_value { 0 };
++    bool prev_has_context { false };
+     long long last_painted_um { -9223372036854775807LL };
+     long long residual_um { 0 };
+     long long last_delta_um { 0 };
+@@ -1232,7 +1238,7 @@ struct StoreShiftState {
+     bool has_time { false };
+     Gfx::PaintingSurface* clip_surface { nullptr };
+     int clip_save_count { 0 };
+-    Gfx::PaintingSurface* pending_history_surface { nullptr };
++    Gfx::PaintingSurface* pending_image_surface { nullptr };
+     int shifted_count { 0 };
+     int fallback_count { 0 };
+ };
+@@ -1300,35 +1306,55 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+             band_canvas.clipIRect(SkIRect::MakeXYWH(0, store_size.height() - band_state.band_px, store_size.width(), band_state.band_px));
+             band_state.clip_surface = &surface;
+         } else if (shift_state.enabled && !band_state.clip_surface && !shift_state.clip_surface) {
+-            shift_state.pending_history_surface = &surface;
++            // E2-opt: shift the previous frame's pixels into this store from an SkImage snapshot of the previous
++            // store instead of from a copied history surface. Android keeps six backing stores, so the store painted
++            // next is normally another one: the snapshot shares the previous store's texture, nothing is copied.
++            // If the same store is painted again (prev_surface == &surface), the snapshot is of this surface before
++            // drawing and Skia copies it on the first draw (the old, slower path; logged as src=1).
++            // Only the band the painter is about to draw is left out of the shift blit.
++            shift_state.pending_image_surface = &surface;
+             long long const rust_off = compositor_scroll_shift_actual_offset_um();
+             bool const sticky = compositor_scroll_shift_actual_sticky() != 0;
+             auto const now = MonotonicTime::now();
+-            bool const ok = shift_state.history_valid && shift_state.history && shift_state.history_w == store_size.width()
+-                && shift_state.history_h == store_size.height() && rust_off != INT64_MIN
+-                && shift_state.last_painted_um != -9223372036854775807LL && !sticky;
++            bool const same_surface = shift_state.prev_surface.ptr() == &surface;
++            bool const same_context = shift_state.prev_has_context && shift_state.prev_context_value == context_id.value();
++            sk_sp<SkImage> prev_source;
++            if (shift_state.prev_surface && shift_state.prev_valid && shift_state.prev_w == store_size.width()
++                && shift_state.prev_h == store_size.height()) {
++                prev_source = shift_state.prev_surface->sk_image_snapshot<sk_sp<SkImage>>();
++            }
++            bool const ok = prev_source && prev_source->width() == store_size.width() && prev_source->height() == store_size.height()
++                && same_context && rust_off != INT64_MIN && shift_state.last_painted_um != -9223372036854775807LL && !sticky;
+             long long const delta = ok ? rust_off - shift_state.last_painted_um : 0;
+-            bool const gap_ok = shift_state.has_time && (now - shift_state.last_time).to_microseconds() < 150000;
+-            bool const dir_ok = shift_state.last_delta_um == 0 || (delta > 0) == (shift_state.last_delta_um > 0);
+             long long const max_delta_um = static_cast<long long>(shift_state.max_delta_px) * 1000LL;
++            bool const small_enough = delta <= max_delta_um && delta >= -max_delta_um;
+             bool shifted = false;
+-            if (ok && delta != 0 && gap_ok && dir_ok && delta <= max_delta_um && delta >= -max_delta_um) {
++            // delta == 0 (stationary frame: scrollbar fade, caret, clamped scroll, page change), sticky content,
++            // missing/mismatched history and jumps over maxDelta are full paints. A direction change is not:
++            // a negative delta shifts the other way (band at the top).
++            if (ok && delta != 0 && small_enough) {
+                 long long const total = delta + shift_state.residual_um;
+                 int const shift_px = static_cast<int>(llround(static_cast<double>(total) / 1000.0));
+                 if (shift_px != 0) {
+                     auto& shift_canvas = surface.canvas();
+                     shift_state.clip_save_count = shift_canvas.getSaveCount();
+                     shift_canvas.save();
+-                    auto history_image = shift_state.history->makeImageSnapshot();
+                     float const H = static_cast<float>(store_size.height());
+                     float const W = static_cast<float>(store_size.width());
++                    float const abs_shift = static_cast<float>(shift_px > 0 ? shift_px : -shift_px);
++                    // Rows that receive shifted content: [0, H-shift) for a down-scroll, [|shift|, H) for a reverse.
+                     shift_canvas.save();
+                     shift_canvas.resetMatrix();
++                    if (shift_px > 0)
++                        shift_canvas.clipRect(SkRect::MakeXYWH(0.0f, 0.0f, W, H - abs_shift), SkClipOp::kIntersect, false);
++                    else
++                        shift_canvas.clipRect(SkRect::MakeXYWH(0.0f, abs_shift, W, H - abs_shift), SkClipOp::kIntersect, false);
+                     SkPaint shift_paint;
+                     shift_paint.setBlendMode(SkBlendMode::kSrc);
+-                    shift_canvas.drawImage(history_image, 0.0f, -static_cast<float>(shift_px), SkSamplingOptions(SkFilterMode::kNearest), &shift_paint);
++                    shift_canvas.drawImage(prev_source, 0.0f, -static_cast<float>(shift_px), SkSamplingOptions(SkFilterMode::kNearest), &shift_paint);
+                     shift_canvas.restore();
+-                    float const abs_shift = static_cast<float>(shift_px > 0 ? shift_px : -shift_px);
++                    // The band the painter draws over: the bottom |shift| rows for a down-scroll, the top |shift|
++                    // rows for a reverse. A couple of pixels of overlap hide the seam.
+                     float top = shift_px > 0 ? (H - abs_shift - 2.0f) : 0.0f;
+                     float hgt = abs_shift + 4.0f;
+                     if (top < 0.0f) {
+@@ -1343,8 +1369,8 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+                     shift_state.last_delta_um = delta;
+                     shift_state.residual_um = total - static_cast<long long>(shift_px) * 1000LL;
+                     if (shift_state.shifted_count <= 3 || shift_state.shifted_count % 30 == 0)
+-                        warnln("STORE-SHIFT: shifted={} shiftPx={} delta={}мкс band={}% rust=1", shift_state.shifted_count, shift_px, delta,
+-                            static_cast<int>(llround(100.0 * abs_shift / H)));
++                        warnln("STORE-SHIFT: shifted={} shiftPx={} delta={}мкс band={}% rust=1 src={}", shift_state.shifted_count, shift_px, delta,
++                            static_cast<int>(llround(100.0 * abs_shift / H)), same_surface ? 1 : 0);
+                     shifted = true;
+                 }
+             }
+@@ -1353,8 +1379,9 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+                 shift_state.last_delta_um = 0;
+                 shift_state.residual_um = 0;
+                 if (shift_state.fallback_count <= 5 || shift_state.fallback_count % 30 == 0)
+-                    warnln("STORE-SHIFT: fallback={} delta={}мкс ok={} gap={} dir={} sticky={} rust={} off={} last={}", shift_state.fallback_count, delta,
+-                        ok ? 1 : 0, gap_ok ? 1 : 0, dir_ok ? 1 : 0, sticky ? 1 : 0, rust_off != INT64_MIN ? 1 : 0, rust_off, shift_state.last_painted_um);
++                    warnln("STORE-SHIFT: fallback={} delta={}мкс ok={} small={} sticky={} rust={} off={} last={} src={}", shift_state.fallback_count, delta,
++                        ok ? 1 : 0, small_enough ? 1 : 0, sticky ? 1 : 0, rust_off != INT64_MIN ? 1 : 0, rust_off, shift_state.last_painted_um,
++                        same_surface ? 1 : 0);
+             }
+             if (rust_off != INT64_MIN)
+                 shift_state.last_painted_um = rust_off;
+@@ -1422,35 +1449,21 @@ void CompositorState::end_painting(void* painter)
+             shift_state.clip_surface->canvas().restoreToCount(shift_state.clip_save_count);
+             shift_state.clip_surface = nullptr;
+         }
+-        // Copy the page store into the history for the next scroll-shift frame (after the painter and the clip are gone).
+-        if (shift_state.pending_history_surface) {
+-            auto* store = shift_state.pending_history_surface;
+-            shift_state.pending_history_surface = nullptr;
+-            auto const store_size = store->size();
+-            auto* sk_context = m_skia_backend_context ? m_skia_backend_context->sk_context() : nullptr;
+-            if (shift_state.enabled && sk_context) {
+-                if (!shift_state.history || shift_state.history_w != store_size.width() || shift_state.history_h != store_size.height()) {
+-                    shift_state.history = nullptr;
+-                    SkImageInfo history_info = SkImageInfo::Make(store_size.width(), store_size.height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+-                    shift_state.history = SkSurfaces::RenderTarget(sk_context, skgpu::Budgeted::kYes, history_info, 1, kTopLeft_GrSurfaceOrigin, nullptr);
+-                    shift_state.history_w = store_size.width();
+-                    shift_state.history_h = store_size.height();
+-                    shift_state.history_valid = false;
+-                }
+-                if (shift_state.history) {
+-                    auto snapshot = store->sk_image_snapshot<sk_sp<SkImage>>();
+-                    if (snapshot) {
+-                        auto* history_canvas = shift_state.history->getCanvas();
+-                        history_canvas->save();
+-                        history_canvas->resetMatrix();
+-                        SkPaint copy_paint;
+-                        copy_paint.setBlendMode(SkBlendMode::kSrc);
+-                        history_canvas->drawImageRect(snapshot, SkRect::MakeWH(static_cast<float>(store_size.width()), static_cast<float>(store_size.height())), SkSamplingOptions(SkFilterMode::kNearest), &copy_paint);
+-                        history_canvas->restore();
+-                        sk_context->flush(shift_state.history.get());
+-                        shift_state.history_valid = true;
+-                    }
+-                }
++        // E2-opt: remember the store this frame was painted into (with a reference, so a resize that drops the old
++        // stores cannot leave a dangling pointer). The next page paint snapshots it as its shift source: no copy,
++        // no history surface, no flush here. Skia's snapshot of a GPU surface shares its texture; the store is not
++        // drawn into again before the next frame's snapshot is released unless it is the very same store (then src=1).
++        if (shift_state.pending_image_surface) {
++            auto* store = shift_state.pending_image_surface;
++            shift_state.pending_image_surface = nullptr;
++            if (shift_state.enabled) {
++                auto const store_size = store->size();
++                shift_state.prev_surface = adopt_ref(*store);
++                shift_state.prev_w = store_size.width();
++                shift_state.prev_h = store_size.height();
++                shift_state.prev_valid = true;
++                shift_state.prev_context_value = m_painting_context_ids.last().value();
++                shift_state.prev_has_context = true;
+             }
+         }
+     }
+-- 
+2.53.0
+
+
+From 3d6691fc3a7f90e7c7aea811322ded94f431fcc4 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 27 Dec 2026 21:12:50 +1000
+Subject: [PATCH 2/4] E2-opt fix: take a real reference on the previous store
+ (adopt_ref adopts instead of refs -> dangling store)
+
+---
+ Services/Compositor/CompositorState.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index 23f638b94cd..3eec262eaa5 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -1458,7 +1458,9 @@ void CompositorState::end_painting(void* painter)
+             shift_state.pending_image_surface = nullptr;
+             if (shift_state.enabled) {
+                 auto const store_size = store->size();
+-                shift_state.prev_surface = adopt_ref(*store);
++                // NOTE: RefPtr(T&) takes a reference; adopt_ref would adopt one we do not own and unref a store
++                // that Rust still holds.
++                shift_state.prev_surface = *store;
+                 shift_state.prev_w = store_size.width();
+                 shift_state.prev_h = store_size.height();
+                 shift_state.prev_valid = true;
+-- 
+2.53.0
+
+
+From b1447461bfa35f87052d2d41b2d50ff611d27087 Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 27 Dec 2026 21:20:17 +1000
+Subject: [PATCH 3/4] E2-opt v3: sub-pixel shift frames use a zero-shift fast
+ path (blit prev, empty clip) instead of a full repaint; fallback reasons in
+ log
+
+---
+ Services/Compositor/CompositorState.cpp | 41 +++++++++++++++++++------
+ 1 file changed, 31 insertions(+), 10 deletions(-)
+
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index 3eec262eaa5..5ff96671bc7 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -1296,7 +1296,7 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+                     shift_state.max_delta_px = value;
+                 fclose(shift_file);
+                 shift_state.enabled = true;
+-                warnln("STORE-SHIFT: enabled (store-level band shift; maxDelta={}px; gap<150ms; same direction; offset=rust)", shift_state.max_delta_px);
++                warnln("STORE-SHIFT: enabled (v2: snapshot previous store, no history copy; maxDelta={}px; reverse ok; fallback=sticky/delta0/oversize/resize)", shift_state.max_delta_px);
+             }
+         }
+         if (band_state.band_px > 0 && !band_state.clip_surface) {
+@@ -1318,13 +1318,13 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+             auto const now = MonotonicTime::now();
+             bool const same_surface = shift_state.prev_surface.ptr() == &surface;
+             bool const same_context = shift_state.prev_has_context && shift_state.prev_context_value == context_id.value();
++            bool const has_prev = shift_state.prev_surface && shift_state.prev_valid;
++            bool const size_ok = has_prev && shift_state.prev_w == store_size.width() && shift_state.prev_h == store_size.height();
+             sk_sp<SkImage> prev_source;
+-            if (shift_state.prev_surface && shift_state.prev_valid && shift_state.prev_w == store_size.width()
+-                && shift_state.prev_h == store_size.height()) {
++            if (has_prev && size_ok)
+                 prev_source = shift_state.prev_surface->sk_image_snapshot<sk_sp<SkImage>>();
+-            }
+-            bool const ok = prev_source && prev_source->width() == store_size.width() && prev_source->height() == store_size.height()
+-                && same_context && rust_off != INT64_MIN && shift_state.last_painted_um != -9223372036854775807LL && !sticky;
++            bool const source_ok = prev_source && prev_source->width() == store_size.width() && prev_source->height() == store_size.height();
++            bool const ok = source_ok && same_context && rust_off != INT64_MIN && shift_state.last_painted_um != -9223372036854775807LL && !sticky;
+             long long const delta = ok ? rust_off - shift_state.last_painted_um : 0;
+             long long const max_delta_um = static_cast<long long>(shift_state.max_delta_px) * 1000LL;
+             bool const small_enough = delta <= max_delta_um && delta >= -max_delta_um;
+@@ -1335,7 +1335,28 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+             if (ok && delta != 0 && small_enough) {
+                 long long const total = delta + shift_state.residual_um;
+                 int const shift_px = static_cast<int>(llround(static_cast<double>(total) / 1000.0));
+-                if (shift_px != 0) {
++                if (shift_px == 0) {
++                    // Sub-pixel scroll: the content moved by less than half a pixel. Keep the previous content as it
++                    // is (blit the previous store unchanged), carry the fraction in residual, and clip the painter to
++                    // nothing instead of paying for a full repaint. The next shift includes the carried fraction.
++                    auto& shift_canvas = surface.canvas();
++                    shift_state.clip_save_count = shift_canvas.getSaveCount();
++                    shift_canvas.save();
++                    shift_canvas.save();
++                    shift_canvas.resetMatrix();
++                    SkPaint shift_paint;
++                    shift_paint.setBlendMode(SkBlendMode::kSrc);
++                    shift_canvas.drawImage(prev_source, 0.0f, 0.0f, SkSamplingOptions(SkFilterMode::kNearest), &shift_paint);
++                    shift_canvas.restore();
++                    shift_canvas.clipRect(SkRect::MakeEmpty(), SkClipOp::kIntersect, false);
++                    shift_state.clip_surface = &surface;
++                    shift_state.shifted_count++;
++                    shift_state.last_delta_um = delta;
++                    shift_state.residual_um = total;
++                    if (shift_state.shifted_count <= 3 || shift_state.shifted_count % 30 == 0)
++                        warnln("STORE-SHIFT: shifted={} shiftPx=0 delta={}мкс band=0% rust=1 src={} zero=1", shift_state.shifted_count, delta, same_surface ? 1 : 0);
++                    shifted = true;
++                } else {
+                     auto& shift_canvas = surface.canvas();
+                     shift_state.clip_save_count = shift_canvas.getSaveCount();
+                     shift_canvas.save();
+@@ -1379,9 +1400,9 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+                 shift_state.last_delta_um = 0;
+                 shift_state.residual_um = 0;
+                 if (shift_state.fallback_count <= 5 || shift_state.fallback_count % 30 == 0)
+-                    warnln("STORE-SHIFT: fallback={} delta={}мкс ok={} small={} sticky={} rust={} off={} last={} src={}", shift_state.fallback_count, delta,
+-                        ok ? 1 : 0, small_enough ? 1 : 0, sticky ? 1 : 0, rust_off != INT64_MIN ? 1 : 0, rust_off, shift_state.last_painted_um,
+-                        same_surface ? 1 : 0);
++                    warnln("STORE-SHIFT: fallback={} delta={}мкс ok={} small={} sticky={} rust={} pv={} sz={} ctx={} ps={} off={} last={} src={}", shift_state.fallback_count, delta,
++                        ok ? 1 : 0, small_enough ? 1 : 0, sticky ? 1 : 0, rust_off != INT64_MIN ? 1 : 0, has_prev ? 1 : 0, size_ok ? 1 : 0, same_context ? 1 : 0,
++                        source_ok ? 1 : 0, rust_off, shift_state.last_painted_um, same_surface ? 1 : 0);
+             }
+             if (rust_off != INT64_MIN)
+                 shift_state.last_painted_um = rust_off;
+-- 
+2.53.0
+
+
+From 4a387364fb75ffc4cb3dc718a5ae69818521282a Mon Sep 17 00:00:00 2001
+From: TenLux Lead <lead@tenlux.local>
+Date: Sun, 27 Dec 2026 21:30:14 +1000
+Subject: [PATCH 4/4] E2-opt v3a: gate zero-shift fast path behind
+ shift-zero.flag (A/B); default stays v2 full repaint for sub-pixel frames
+
+---
+ Services/Compositor/CompositorState.cpp | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/Services/Compositor/CompositorState.cpp b/Services/Compositor/CompositorState.cpp
+index 5ff96671bc7..c56ee2fc716 100644
+--- a/Services/Compositor/CompositorState.cpp
++++ b/Services/Compositor/CompositorState.cpp
+@@ -1250,6 +1250,23 @@ StoreShiftState& store_shift()
+ 
+ char const* const kBandClipBenchFlag = "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/band-clip-bench.flag";
+ char const* const kScrollShiftFlag = "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/scroll-shift.flag";
++char const* const kShiftZeroFlag = "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/shift-zero.flag";
++
++// E2-opt v3 experiment: sub-pixel frames (shift_px == 0) use a zero-shift blit instead of a full repaint. Gated on its
++// own flag so it can be A/B tested against the v2 behaviour (full repaint for those frames).
++bool shift_zero_fast_enabled()
++{
++    static bool read = false;
++    static bool enabled = false;
++    if (!read) {
++        read = true;
++        if (FILE* f = fopen(kShiftZeroFlag, "r")) {
++            enabled = true;
++            fclose(f);
++        }
++    }
++    return enabled;
++}
+ 
+ }
+ #endif
+@@ -1335,7 +1352,7 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+             if (ok && delta != 0 && small_enough) {
+                 long long const total = delta + shift_state.residual_um;
+                 int const shift_px = static_cast<int>(llround(static_cast<double>(total) / 1000.0));
+-                if (shift_px == 0) {
++                if (shift_px == 0 && shift_zero_fast_enabled()) {
+                     // Sub-pixel scroll: the content moved by less than half a pixel. Keep the previous content as it
+                     // is (blit the previous store unchanged), carry the fraction in residual, and clip the painter to
+                     // nothing instead of paying for a full repaint. The next shift includes the carried fraction.
+@@ -1356,7 +1373,7 @@ Compositing::RustFFI::FfiRasterPainter CompositorState::begin_painting(Web::Comp
+                     if (shift_state.shifted_count <= 3 || shift_state.shifted_count % 30 == 0)
+                         warnln("STORE-SHIFT: shifted={} shiftPx=0 delta={}мкс band=0% rust=1 src={} zero=1", shift_state.shifted_count, delta, same_surface ? 1 : 0);
+                     shifted = true;
+-                } else {
++                } else if (shift_px != 0) {
+                     auto& shift_canvas = surface.canvas();
+                     shift_state.clip_save_count = shift_canvas.getSaveCount();
+                     shift_canvas.save();
+-- 
+2.53.0
+

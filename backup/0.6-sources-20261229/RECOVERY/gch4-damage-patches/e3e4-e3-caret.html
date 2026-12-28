@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>caret blink test</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #10151a; color: #e6e9ef; font: 20px/1.5 system-ui, sans-serif; padding: 16px 18px; }
+  h1 { font-size: 28px; margin: 10px 0 12px; }
+  p { margin: 0 0 12px; }
+  #inp { font: 24px/1.4 system-ui, sans-serif; color: #e6e9ef; background: #1a2530; border: 2px solid #3ba55d; border-radius: 8px; padding: 8px 12px; width: 620px; }
+</style></head>
+<body>
+<h1>caret: мигающий курсор в input</h1>
+<p>Input с автофокусом (JS focus через 300 мс). Курсор должен мигать (~2 Гц) — это frame-state (caret), его нет в content_key.</p>
+<input id="inp" value="Caret test: text in input" autofocus>
+<p>Межстрочный текст 1. Проверка, что blink-кадры курсора доходят до damage (иначе курсор замрёт).</p>
+<p>Межстрочный текст 2. Проверка, что blink-кадры курсора доходят до damage (иначе курсор замрёт).</p>
+<p>Межстрочный текст 3. Проверка, что blink-кадры курсора доходят до damage (иначе курсор замрёт).</p>
+<p>Межстрочный текст 4. Проверка, что blink-кадры курсора доходят до damage (иначе курсор замрёт).</p>
+<p>Межстрочный текст 5. Проверка, что blink-кадры курсора доходят до damage (иначе курсор замрёт).</p>
+<p>Межстрочный текст 6. Проверка, что blink-кадры курсора доходят до damage (иначе курсор замрёт).</p>
+<script>
+  setTimeout(function () { var i = document.getElementById('inp'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 300);
+</script>
+</body></html>

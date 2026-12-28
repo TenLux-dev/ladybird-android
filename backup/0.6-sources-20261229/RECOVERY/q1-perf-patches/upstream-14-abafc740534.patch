@@ -1,0 +1,57 @@
+commit abafc740534f308ee7d88b29e47100fa61ff893d
+2026-12-15 20:59:05 +0100
+LibWeb: Ask for an element's own direction once on arrival
+
+
+diff --git a/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs b/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
+index 9bbf4d54744..06bbd206e56 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/arrival_walk.rs
+@@ -548,11 +548,9 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
+         let kind = self.kind_of(main_thread, element);
+ 
+         let mut has_own_language = false;
+-        let mut has_dir_attribute = false;
+         for attribute in element.element_core().expect("the node is an element").attributes() {
+             let local_name = attribute.name().local_name();
+             has_own_language |= units_equal_ascii(local_name.units(), "lang");
+-            has_dir_attribute |= units_equal_ascii(local_name.units(), "dir");
+         }
+ 
+         let parent_or_host = element.parent_or_shadow_host().filter(|parent| parent.is_element());
+@@ -638,16 +636,11 @@ impl<'r, 'a, 'b, 'c> ElementPublication<'r, 'a, 'b, 'c> {
+                 own_language_atom.unwrap_or_default()
+             }
+         };
+-        let has_own_directionality = element_facts::has_own_directionality(main_thread, element) || has_dir_attribute;
+-        let own_directionality = if has_own_directionality {
+-            directionality::directionality_unless_from_parent(main_thread, element)
+-        } else {
+-            None
+-        };
+-        let directionality = own_directionality.unwrap_or_else(|| match inherited {
+-            Some(inherited) => inherited.directionality,
++        let directionality = match inherited {
++            Some(inherited) => directionality::directionality_unless_from_parent(main_thread, element)
++                .unwrap_or(inherited.directionality),
+             None => directionality::directionality(main_thread, element),
+-        });
++        };
+         self.published(
+             element,
+             Inherited {
+diff --git a/Libraries/LibWeb/Rust/src/css/style/element_facts.rs b/Libraries/LibWeb/Rust/src/css/style/element_facts.rs
+index 9844e1f3ec4..8f8b46a59ad 100644
+--- a/Libraries/LibWeb/Rust/src/css/style/element_facts.rs
++++ b/Libraries/LibWeb/Rust/src/css/style/element_facts.rs
+@@ -113,10 +113,6 @@ pub(crate) fn has_replaced_content(element: NodeRef) -> bool {
+ }
+ 
+ /// Whether `element` resolves its directionality on its own even without a dir attribute.
+-pub(crate) fn has_own_directionality(main_thread: &MainThread<'_>, element: NodeRef) -> bool {
+-    element.class_id().is_a(NodeClassId::HTMLInputElement) || has_local_name(main_thread, element, "bdi")
+-}
+-
+ fn is_svg_resource_element(element: NodeRef) -> bool {
+     let class = element.class_id();
+     class.is_a(NodeClassId::SVGGradientElement)

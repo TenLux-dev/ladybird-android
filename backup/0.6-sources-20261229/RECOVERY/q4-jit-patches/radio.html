@@ -1,0 +1,108 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Эфир</title>
+<style>
+html,body{margin:0;padding:0;background:#0B0B10;color:#F2F0FA;font:15px -apple-system,Roboto,sans-serif}
+body{padding:10px 12px 104px;box-sizing:border-box}
+h1{font-size:24px;margin:2px 0 0;font-weight:700}
+.sub{color:#9A98B0;font-size:12px;margin:2px 0 10px}
+.row{display:block;width:100%;height:44px;margin:3px 0;border-radius:10px;background:#1A1A24;border:1px solid #2A2A3A;color:#F2F0FA;text-align:left;padding:0 12px;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row.on{background:#241E3A;border-color:#C9B6FF;color:#C9B6FF;font-weight:bold}
+#bar{position:fixed;left:0;right:0;bottom:0;background:#12121A;border-top:1px solid #2A2A3A;padding:6px 10px 8px}
+#now{font-size:13px;color:#C9B6FF;height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#st{font-size:11px;color:#9A98B0;height:14px;margin-bottom:4px;white-space:nowrap;overflow:hidden}
+#ctl{display:flex;gap:6px}
+#ctl button{flex:1;height:44px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#F2F0FA;font-size:18px;padding:0}
+#play{background:#C9B6FF;color:#1B1530;font-weight:bold}
+</style></head><body>
+<h1>Эфир</h1>
+<div class="sub">Интернет-радио</div>
+<div id="rows"></div>
+<div id="bar">
+  <div id="now">—</div>
+  <div id="st">Готово — выберите станцию</div>
+  <div id="ctl">
+    <button id="prev" aria-label="Предыдущая">⏮</button>
+    <button id="play" aria-label="Играть">▶</button>
+    <button id="stop" aria-label="Стоп">⏹</button>
+    <button id="next" aria-label="Следующая">⏭</button>
+  </div>
+</div>
+<audio id="a" preload="auto"></audio>
+<script>
+var S = [];
+var a = document.getElementById('a');
+var m = /[?&]i=(\d+)/.exec(location.search);
+var cur = m ? parseInt(m[1], 10) : -1;
+var evs = [];
+function post(o){ try { fetch('/log',{method:'POST',body:JSON.stringify(o)}); } catch(e){} }
+function show(m){ evs.push(m); document.getElementById('st').textContent = evs.slice(-1)[0]; }
+function stateText(){
+  if (cur < 0) return 'Готово — выберите станцию';
+  if (a.error) return 'Ошибка потока — нажмите ▶';
+  if (!a.paused && a.readyState >= 3) return 'Играет';
+  if (!a.paused) return 'Подключение…';
+  if (a.currentSrc) return 'Пауза';
+  return 'Готово — выберите станцию';
+}
+function refresh(){
+  document.getElementById('now').textContent = cur >= 0 && S[cur] ? S[cur].name : '—';
+  document.getElementById('st').textContent = stateText();
+  document.getElementById('play').textContent = (!a.paused) ? '⏸' : '▶';
+  document.getElementById('play').setAttribute('aria-label', (!a.paused) ? 'Пауза' : 'Играть');
+  for (var i=0;i<S.length;i++){ var b=document.getElementById('b'+i); if (b) b.className = 'row' + (i===cur?' on':''); }
+}
+function meta(i){
+  try { if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({title: S[i].name, artist: 'Эфир', album: 'Интернет-радио'}); } catch(e){}
+}
+function play(i){
+  if (i < 0 || i >= S.length) return;
+  cur = i; refresh(); meta(i); post({ev:'select', i:i, name:S[i].name});
+  a.src = S[i].url; a.load();
+  var p = a.play();
+  if (p && p.then) p.then(function(){ post({ev:'play_ok', i:i}); }).catch(function(e){ show('play rej '+e); post({ev:'play_reject', i:i, err:''+e}); refresh(); });
+  refresh();
+  setTimeout(refresh, 400);
+}
+function toggle(){ if (cur < 0) { play(0); return; } if (a.paused) play(cur); else a.pause(); }
+function stop(){ a.pause(); try { a.removeAttribute('src'); a.load(); } catch(e){} cur = -1; refresh(); post({ev:'stop'}); }
+function next(){ if (!S.length) return; play((cur < 0 ? 0 : (cur + 1) % S.length)); }
+function prev(){ if (!S.length) return; play((cur <= 0 ? S.length - 1 : cur - 1)); }
+document.getElementById('play').addEventListener('click', function(e){ e.stopPropagation(); toggle(); });
+document.getElementById('stop').addEventListener('click', function(e){ e.stopPropagation(); stop(); });
+document.getElementById('next').addEventListener('click', function(e){ e.stopPropagation(); next(); });
+document.getElementById('prev').addEventListener('click', function(e){ e.stopPropagation(); prev(); });
+document.addEventListener('click', function(e){ var t=e.target||{}; if (t.tagName === 'BUTTON') return; if (cur < 0) { play(0); } else if (a.paused) { play(cur); } });
+a.addEventListener('playing', function(){ show('Играет'); post({ev:'playing', i:cur, t:Math.round(a.currentTime*10)/10}); refresh(); });
+a.addEventListener('pause', function(){ post({ev:'pause_ev', i:cur}); refresh(); });
+a.addEventListener('waiting', function(){ show('Подключение…'); post({ev:'waiting', i:cur}); refresh(); });
+a.addEventListener('stalled', function(){ post({ev:'stalled', i:cur}); });
+a.addEventListener('error', function(){ post({ev:'error', i:cur, code:a.error&&a.error.code, msg:a.error&&a.error.message}); refresh(); });
+try {
+  if (navigator.mediaSession) {
+    navigator.mediaSession.setActionHandler('play', function(){ if (cur >= 0) play(cur); });
+    navigator.mediaSession.setActionHandler('pause', function(){ a.pause(); });
+    navigator.mediaSession.setActionHandler('stop', function(){ stop(); });
+    navigator.mediaSession.setActionHandler('nexttrack', next);
+    navigator.mediaSession.setActionHandler('previoustrack', prev);
+  }
+} catch(e){}
+setInterval(function(){ post({ev:'tick', i:cur, t:Math.round(a.currentTime*10)/10, rs:a.readyState, paused:a.paused}); }, 2000);
+fetch('/radio_presets.json').then(function(r){ return r.json(); }).then(function(o){
+  S = o.stations || [];
+  var box = document.getElementById('rows');
+  for (var i=0;i<S.length;i++) {
+    (function(i){
+      var b = document.createElement('button');
+      b.id = 'b' + i; b.className = 'row'; b.textContent = S[i].name;
+      b.addEventListener('click', function(e){ e.stopPropagation(); play(i); });
+      box.appendChild(b);
+    })(i);
+  }
+  if (cur >= S.length) cur = -1;
+  refresh();
+  var rects = [];
+  for (var j=0;j<S.length;j++){ var q=document.getElementById('b'+j).getBoundingClientRect(); rects.push({i:j, x:Math.round(q.left+q.width/2), y:Math.round(q.top+q.height/2)}); }
+  post({ev:'loaded', n:S.length, i:cur, iw:window.innerWidth, ih:window.innerHeight, dpr:window.devicePixelRatio||1, rects:rects});
+}).catch(function(e){ show('stations load error'); post({ev:'load_error', err:''+e}); });
+</script>
+</body></html>
