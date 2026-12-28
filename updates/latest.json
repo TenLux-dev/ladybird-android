@@ -1,58 +1,40 @@
 {
-  "version": "0.5.8",
-  "versionCode": 55,
-  "izzyVersionCode": 1047,
-  "url": "https://tenlux.tech/limes/download/limes-0.5.8-arm64.apk",
-  "sha256": "5afe4496890ca7701e7b6350a62ee82ba83b67b9080939a761464810564f918f",
-  "size": 95648307,
+  "version": "0.5.8.1",
+  "versionCode": 56,
+  "izzyVersionCode": 1048,
+  "url": "https://tenlux.tech/limes/download/limes-0.5.8.1-arm64.apk",
+  "sha256": "54f515e2b0b50b39edfa95a59397ae845681325b25586e4d8639b3723e9f2766",
+  "size": 95648527,
   "apk": {
-    "url": "https://tenlux.tech/limes/download/limes-0.5.8-arm64.apk",
+    "url": "https://tenlux.tech/limes/download/limes-0.5.8.1-arm64.apk",
     "mirrors": [
-      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8/limes-0.5.8-arm64.apk"
+      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8.1/limes-0.5.8.1-arm64.apk"
     ],
-    "size": 95648307,
-    "sha256": "5afe4496890ca7701e7b6350a62ee82ba83b67b9080939a761464810564f918f"
+    "size": 95648527,
+    "sha256": "54f515e2b0b50b39edfa95a59397ae845681325b25586e4d8639b3723e9f2766"
   },
   "izzy": {
-    "url": "https://tenlux.tech/limes/download/limes-0.5.8-izzy-arm64.apk",
+    "url": "https://tenlux.tech/limes/download/limes-0.5.8.1-izzy-arm64.apk",
     "mirrors": [
-      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8/limes-0.5.8-izzy-arm64.apk"
+      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8.1/limes-0.5.8.1-izzy-arm64.apk"
     ],
-    "size": 95647807,
-    "sha256": "175d00bd397ee6eabe95f858bd17e753269989ecc122604be3fde8812b8631aa"
+    "size": 95648023,
+    "sha256": "9e73dd08401cd45fc3ba37bc219234a975ac849607ae995de20b2a588b13b927"
   },
   "mirrors": [
-    "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8/limes-0.5.8-arm64.apk"
+    "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8.1/limes-0.5.8.1-arm64.apk"
   ],
-  "notes": "Limes 0.5.8 — стабильный релиз (28.12.2026): 0.5.7 + фикс landscape (auto-FIFO в landscape + recreate swapchain; подтверждён владельцем на Tecno, vc55) + третий стиль скроллбара «Минимал» (pill-thumb 12 px, канавка 2 px + блик 1 px внутри thumb, без линии-трека; цикл Системный→Классический→Минимал) + W2b (wall-time затухание флинга 120) + DNS auto-retry (до 3 перезагрузок 1.5/4/8 с) + автоскрытие адресной панели (6 с) + B3.1 Mutex, B3.4a flush, B3.5 AHB stride/clear. База 0.5.7: rv2off G57-гейт (Mali-G57 → old replay; Moto/Adreno → rv2 ON); inline-clip-local (Tecno wiki fast-scroll: кадры 3–18 чистые, 0 FATAL); scroll-shift E2 и dirty-quad/multi-rect — только opt-in; upstream 2026.53 (6 пиков), present-auto, DNS-шторка (≈150 dp; проба 60/5/1.5 с), close-all, new-tab, Q1 getComputedStyle 47.0 → 42.2 мс (цель ≤35–40 не взята), int32 fast path — p4 75.3/74.8 мс; 0.5.6-пререлиз: UX-пакет, WebGPU A3 hardening, Q4 V2, DNS-UX, база 0.5.5. standard (vc55) + izzy (vc1047). QA: cand15 (Moto) — x500 median 105.1 (3/3 ≥104; 104.8–105.1), fence чист; scroll tenlux 6/9 good (8.34–8.38; 2 slow + 1 mid — би-модальность Moto), 0 FATAL/ANR; финальный смоук std/izzy ок (wiki 213→216.9, auto-hide→reveal, izzy tenlux 32.9, landscape ок), FATAL=0; Tecno: landscape vc55 и «Минимал» подтверждены. Known issues: Moto 120 Гц гонка (обход 60 Гц; 120 Гц на G76), лёгкий «воблинг» minor, landscape fps ниже, tiled/replay pre-existing. APK 0.5.8 (vc 55) + izzy (vc 1047). Неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.",
+  "notes": "Limes 0.5.8.1 — горячий фикс (28.12.2026): 0.5.8 + HYBRID_MAX_REJECTED_RUNS 24 → 0 (hybrid/quad-plan только для планов без rejected-ранов; rejected>0 → oldpath/tiled replay). A/B (Moto): wiki en Main_Page 30.6 → 50.8 fps, tenlux 32.2 → 58.0 fps; x500 (~102), habr, wiki ru «Россия» и Tecno 60 Гц — без изменений; смоук candidate2: tenlux 59.9 fps, локальная wiki-copy 107.6 fps, FATAL 0. Состав = 0.5.8: landscape-fix (auto-FIFO в landscape + recreate swapchain), «Минимал» (третий стиль скроллбара), rv2off G57-гейт, inline-clip-local, W2b (wall-time затухание флинга 120), scroll-shift/dirty opt-in, DNS auto-retry (1.5/4/8 с), автоскрытие адресной панели (6 с), B3.1/B3.4a/B3.5, upstream 2026.53, present-auto, DNS-шторка, close-all, new-tab, Q1 42.2 мс, int32 p4 75.3/74.8, 0.5.6-пререлиз, база 0.5.5. standard (vc56) + izzy (vc1048). QA: 0.5.8/cand15 — x500 median 105.1 (3/3 ≥104), scroll 6/9 good (8.34–8.38), 0 FATAL/ANR; финальный смоук 0.5.8 ок; 0.5.8.1 — A/B f0 vs f24 и смоук candidate2 (FATAL 0), финальный смоук — после сборки. Known issues: Moto 120 Гц гонка (обход 60 Гц; 120 Гц на G76), лёгкий «воблинг» minor, landscape fps ниже, tiled/replay pre-existing. APK 0.5.8.1 (vc 56) + izzy (vc 1048). Неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.",
   "notes_url": "https://tenlux.tech/limes/public-notes-ru.md",
   "changelog_url": "https://tenlux.tech/limes/changelog.json",
-  "release_page": "https://tenlux.tech/limes/release-0.5.8/",
-  "release_page_en": "https://tenlux.tech/limes/release-0.5.8/en/",
+  "release_page": "https://tenlux.tech/limes/release-0.5.8.1/",
+  "release_page_en": "https://tenlux.tech/limes/release-0.5.8.1/en/",
   "changelog": {
     "ru": [
-      "**0.5.8 — стабильный релиз: 0.5.7 + landscape, «Минимал», W2b, DNS-auto-retry, автоскрытие адресной панели (6 с) и B3-reliability.** Две сборки: **standard** (`limes-0.5.8-arm64.apk`, versionCode **55**, `0.5.8`, встроенный апдейтер) и **izzy** (`limes-0.5.8-izzy-arm64.apk`, versionCode **1047**, `0.5.8-izzy`, без встроенного апдейтера, обновления через F-Droid); тот же код, TenLux.",
-      "**Landscape починен: auto-FIFO в landscape + recreate swapchain.** Причина: на Tecno/Mali-G57 presentMode auto = vendor SHARED_CONTINUOUS_REFRESH (`1000111001`, images=1) — после поворота (2328×1008) экран показывал только первый кадр. Фикс: в landscape `presentMode = VK_PRESENT_MODE_FIFO_KHR` (presentMode=2, images=10), портрет — как раньше (vendor `1000111001`, images=1); плюс recreate swapchain при mismatch окна/extent и после `VK_SUBOPTIMAL_KHR`. Подтверждено владельцем на Tecno (vc55, без флагов); циклы поворотов стабильны; Moto — FIFO.",
-      "**Третий стиль скроллбара «Минимал».** pill-thumb 12 px, внутри по центру канавка 2 px + блик 1 px (inset 12 px от концов pill), длинной линии-трека по gutter нет; «Стиль скроллбара» — цикл Системный → Классический → Минимал → Системный (live, без перезапуска); Classic не тронут; палитра от фона сайта (тёмная/светлая), CSS `scrollbar-color` уважается; горизонтальный вариант — симметрично. Проверено пиксельно на Moto и Tecno; 0 FATAL.",
-      "**W2b: затухание флинга — wall-time 120.** Не зависит от скачущего `displayRefreshRate` (60↔120 на Tecno): на 120 Гц как раньше, на 60 Гц флинг длиннее. Диагностика `QUADPLAN-EXIT`/`RT-DIAG` — только под `gpu-diag.flag`.",
-      "**DNS auto-retry + автоскрытие адресной панели (6 с).** При `SECURE_DNS_DOWN` — до 3 авто-перезагрузок (1.5/4/8 с) до заглушки; шторка отложена; probe-ok на заглушке → авто-перезагрузка; `CONNECT_FAILED` тоже probe; сброс на page-loaded/pause/«Повторить». Адресная панель: 6 с бездействия → уезжает; возврат тапом по странице или скроллом вверх; не прячем при фокусе в URL/IME/трее/меню/попапе/стартовой/загрузке/fullscreen.",
-      "**B3 reliability.** B3.1 — `recursive_mutex` в `DisplayListRasterCache` (21 метод); B3.4a — `flush_batched_blits()` в `SkiaPainter::push_direct_alpha`; B3.5 — AHB stride через `AHardwareBuffer_lockAndGetInfo` в `copy_into_bitmap` (+fallback) и `c->clear(SK_ColorBLACK)` перед scale для переиспользуемой scaled-поверхности. Не вошло: B3.2 (откачен), B3.3, B3.4b, 6A.",
-      "**База 0.5.7 — без изменений:** rv2off G57-гейт, inline-clip-local, scroll-shift/dirty opt-in, upstream 2026.53 (6 пиков), present-auto, DNS-шторка (≈150 dp; проба 60/5/1.5 с), close-all, new-tab, Q1 47.0 → 42.2 мс, int32 p4 75.3/74.8 мс, 0.5.6-пререлиз (UX-пакет, WebGPU A3 hardening, Q4 V2, DNS-UX), база 0.5.5.",
-      "**QA 0.5.8.** cand15 (Moto, vc55): x500 median **105.1** (3/3 ≥104; 104.8–105.1), fence чист; scroll tenlux **6/9 good** (8.34–8.38; 2 slow + 1 mid — би-модальность Moto), 0 FATAL/ANR (`QA-058-CAND15.md`). Финальный смоук: std — wiki load 213 → 2 флинга 216.9, auto-hide idle → reveal on page tap; izzy — запуск ок, tenlux 32.9; landscape ок; **FATAL=0**. Tecno: landscape vc55 подтверждён владельцем; «Минимал» проверен пиксельно (cand9, 0 FATAL).",
-      "**Known issues 0.5.8.** Moto G60s — гонка/порча при быстром скролле на 120 Гц (обход — 60 Гц; 120 Гц на G76); лёгкий «воблинг» на Tecno (minor); в landscape fps ниже (не оптимизировали); tiled/replay pre-existing; цель Q1 ≤35–40 не взята; p4 2/5 — 85–86. Не вошло: фикс 120 Гц, Q2 sort, extras, 03fb, dbd, ASurface, полная JIT-волна; B3.2/B3.3/B3.4b/6A.",
-      "**Обновление.** Обе сборки ставятся поверх 0.5.7 (vc53/1045) и 0.5.6 (vc46) с сохранением данных; та же подпись TenLux (`340eca92…`) и пакет `tech.tenlux.ladybird`; arm64, Android 11+ (minSdk 30, targetSdk 35); JIT ON. standard — {APK_SIZE} Б `{APK_SHA}`; izzy — {IZZY_SIZE} Б `{IZZY_SHA}`. Неофициальная сборка на движке Ladybird; не связана с Ladybird Browser Initiative."
+      "**0.5.8.1 — hotfix: hybrid (quad-plan) только для планов без rejected-ранов (`HYBRID_MAX_REJECTED_RUNS 24 → 0`).** В `Services/Compositor/Rust/src/presenting/mod.rs` порог rejected-ранов снижен с 24 до 0: если в кадре есть rejected-раны — кадр идёт oldpath (tiled replay), как при threshold 0; для планов с rejected==0 поведение как в 0.5.8. **Эффект (Moto, A/B f0 vs f24):** wiki en Main_Page **30.6 → 50.8 fps**, tenlux **32.2 → 58.0 fps**; x500 (~102 fps), habr, wiki ru «Россия» — без изменений; Tecno 60 Гц — без разницы (rv2off, hybrid не используется; wiki 56.2 vs 57.7, tenlux 51.6 vs 52.5, FATAL 0). Смоук candidate2 (Moto): tenlux 59.9 fps, локальная wiki-copy 107.6 fps, FATAL 0. **Состав = 0.5.8** (landscape-fix, «Минимал», W2b, DNS auto-retry, автоскрытие адресной панели 6 с, B3.1/B3.4a/B3.5, rv2off, inline-clip-local, scroll-shift/dirty opt-in, upstream 2026.53, present-auto, DNS-шторка, close-all, new-tab, Q1, int32). standard vc**56** (`limes-0.5.8.1-arm64.apk`) + izzy vc**1048** (`limes-0.5.8.1-izzy-arm64.apk`, без апдейтера); ставится поверх 0.5.8 (vc55/1047), 0.5.7 и 0.5.6."
     ],
     "en": [
-      "**0.5.8 — stable release: 0.5.7 + landscape, “Минимал”, W2b, DNS auto-retry, address-bar auto-hide (6 s) and B3 reliability.** Two builds: **standard** (`limes-0.5.8-arm64.apk`, versionCode **55**, `0.5.8`, built-in updater) and **izzy** (`limes-0.5.8-izzy-arm64.apk`, versionCode **1047**, `0.5.8-izzy`, no built-in updater, updates via F-Droid); the same code, TenLux.",
-      "**Landscape fixed: auto-FIFO in landscape + swapchain recreate.** Cause: on the Tecno/Mali-G57 presentMode auto = vendor SHARED_CONTINUOUS_REFRESH (`1000111001`, images=1) — after rotation (2328×1008) the screen showed only the first frame. Fix: in landscape `presentMode = VK_PRESENT_MODE_FIFO_KHR` (presentMode=2, images=10), portrait as before (vendor `1000111001`, images=1); plus a swapchain recreate on window/extent mismatch and after `VK_SUBOPTIMAL_KHR`. Confirmed by the owner on the Tecno (vc55, no flags); rotation cycles are stable; the Moto is FIFO.",
-      "**A third scrollbar style “Минимал” (Minimal).** The 12 px pill-thumb carries a 2 px groove and a 1 px highlight inside it, centred (inset 12 px from the thumb ends); there is no long track line across the gutter; the “Scrollbar style” setting cycles System → Classic → Minimal → System (live, no restart); Classic untouched; the palette follows the site background (dark/light), CSS `scrollbar-color` is respected; the horizontal variant is symmetric. Pixel-checked on the Moto and the Tecno; 0 FATAL.",
-      "**W2b: fling decay — wall-time constant 120.** It does not depend on the bouncing `displayRefreshRate` (60↔120 on the Tecno): at 120 Hz as before, at 60 Hz the fling is longer. `QUADPLAN-EXIT`/`RT-DIAG` diagnostics — only under `gpu-diag.flag`.",
-      "**DNS auto-retry + address-bar auto-hide (6 s).** On `SECURE_DNS_DOWN` — up to 3 auto-reloads (1.5/4/8 s) before the stub; the curtain is deferred; probe-ok on the stub → auto-reload; `CONNECT_FAILED` also probes; reset on page-loaded/pause/“Retry”. Address bar: 6 s idle → slides away; returns on a page tap or scroll-up; never hides on focus in URL/IME/tray/menu/popup/start page/loading/fullscreen.",
-      "**B3 reliability.** B3.1 — `recursive_mutex` in `DisplayListRasterCache` (21 methods); B3.4a — `flush_batched_blits()` in `SkiaPainter::push_direct_alpha`; B3.5 — AHB stride via `AHardwareBuffer_lockAndGetInfo` in `copy_into_bitmap` (+fallback) and `c->clear(SK_ColorBLACK)` before scale for the reused scaled surface. Not in: B3.2 (reverted), B3.3, B3.4b, 6A.",
-      "**The 0.5.7 base — unchanged:** rv2off G57 gate, inline-clip-local, scroll-shift/dirty opt-in, upstream 2026.53 (6 picks), present-auto, DNS curtain (≈150 dp; probe 60/5/1.5 s), close-all, new-tab, Q1 47.0 → 42.2 ms, int32 p4 75.3/74.8 ms, the 0.5.6 pre-release (UX package, WebGPU A3 hardening, Q4 V2, DNS-UX), the 0.5.5 base.",
-      "**QA 0.5.8.** cand15 (Moto, vc55): x500 median **105.1** (3/3 ≥104; 104.8–105.1), fence clean; scroll tenlux **6/9 good** (8.34–8.38; 2 slow + 1 mid — the Moto bimodal state), 0 FATAL/ANR (`QA-058-CAND15.md`). Final smoke: std — wiki load 213 → 2 flings 216.9, auto-hide idle → reveal on page tap; izzy — launch OK, tenlux 32.9; landscape OK; **FATAL=0**. Tecno: landscape vc55 confirmed by the owner; “Минимал” pixel-checked (cand9, 0 FATAL).",
-      "**Known issues 0.5.8.** Moto G60s — a race/corruption on fast scroll at 120 Hz (60 Hz workaround; 120 Hz on G76); a slight “wobbling” on the Tecno (minor); landscape fps is lower (not optimised); tiled/replay pre-existing; the Q1 ≤35–40 target is not met; p4 2/5 — 85–86. Not included: the 120 Hz fix, Q2 sort, extras, 03fb, dbd, ASurface, the full JIT wave; B3.2/B3.3/B3.4b/6A.",
-      "**Upgrade.** Both builds install over 0.5.7 (vc53/1045) and 0.5.6 (vc46) with data kept; the same TenLux certificate (`340eca92…`) and package `tech.tenlux.ladybird`; arm64, Android 11+ (minSdk 30, targetSdk 35); JIT ON. standard — {APK_SIZE} bytes `{APK_SHA}`; izzy — {IZZY_SIZE} bytes `{IZZY_SHA}`. Unofficial build based on the Ladybird engine; not affiliated with the Ladybird Browser Initiative."
+      "**0.5.8.1 — hotfix: hybrid (quad-plan) only for plans without rejected runs (`HYBRID_MAX_REJECTED_RUNS 24 → 0`).** In `Services/Compositor/Rust/src/presenting/mod.rs` the rejected-runs threshold is lowered from 24 to 0: if a frame has rejected runs — the frame goes oldpath (tiled replay), as with threshold 0; plans with rejected==0 behave as in 0.5.8. **Effect (Moto, A/B f0 vs f24):** wiki en Main_Page **30.6 → 50.8 fps**, tenlux **32.2 → 58.0 fps**; x500 (~102 fps), habr, wiki ru “Россия” — unchanged; Tecno 60 Hz — no difference (rv2off, hybrid not used; wiki 56.2 vs 57.7, tenlux 51.6 vs 52.5, FATAL 0). candidate2 smoke (Moto): tenlux 59.9 fps, local wiki copy 107.6 fps, FATAL 0. **Scope = 0.5.8** (landscape fix, “Минимал”, W2b, DNS auto-retry, address-bar auto-hide 6 s, B3.1/B3.4a/B3.5, rv2off, inline-clip-local, scroll-shift/dirty opt-in, upstream 2026.53, present-auto, DNS curtain, close-all, new-tab, Q1, int32). standard vc**56** (`limes-0.5.8.1-arm64.apk`) + izzy vc**1048** (`limes-0.5.8.1-izzy-arm64.apk`, no updater); installs over 0.5.8 (vc55/1047), 0.5.7 and 0.5.6."
     ]
   }
 }
