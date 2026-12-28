@@ -414,12 +414,22 @@ object LucentDialogs {
                 View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST)
             )
             val desiredHeight = root.measuredHeight + dp(activity, 16)
+            // 0.5.10-порт вкладок: короткие шторки упирались нижним пунктом в системную полосу
+            // жестов (например «…» свитчера: «Закрыть все вкладки» / «Новая группа…» — второй
+            // пункт оказывался под навигацией и не нажимался). Поднимаем окно на высоту
+            // нижнего inset навигации: высота окна += inset, нижний отступ = inset + 8dp.
+            val navBottom = try {
+                activity.window.decorView.rootWindowInsets
+                    ?.getInsets(android.view.WindowInsets.Type.navigationBars())?.bottom ?: 0
+            } catch (_: Throwable) {
+                0
+            }
             // Если по каким-то причинам измерить не удалось, отдаём высоту окну как есть.
-            val layoutHeight = if (desiredHeight <= dp(activity, 32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit)
+            val layoutHeight = if (desiredHeight <= dp(activity, 32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit) + navBottom
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, layoutHeight)
             window.setGravity(Gravity.BOTTOM)
             window.setDimAmount(0.6f)
-            window.decorView.setPadding(dp(activity, 10), 0, dp(activity, 10), dp(activity, 10))
+            window.decorView.setPadding(dp(activity, 10), 0, dp(activity, 10), maxOf(dp(activity, 10), navBottom + dp(activity, 8)))
         }
         dialog.setOnDismissListener {
             if (currentDialog === dialog)

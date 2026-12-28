@@ -18,6 +18,8 @@ object BrowserPrefs {
     private const val KEY_LAST_SEEN_VERSION_CODE = "last_seen_version_code"
     const val START_PAGE_MINIMAL = "minimal"
     private const val KEY_DESKTOP_MODE = "desktop_mode"
+    // 0.5.10: метаданные групп вкладок (цвет 0..7 и свёрнутость) — JSON в browser_prefs.
+    private const val KEY_TAB_GROUP_META = "tab_group_meta"
 
     // 0.3.1: «Выгружать неактивные вкладки» — через сколько минут скрытости освобождать WebView.
     // 0 — никогда (выключено). Значение читается LadybirdActivity на каждом тике таймера и при
@@ -224,4 +226,43 @@ object BrowserPrefs {
 
     /** Четыре действия слотов по порядку (для ActionsTrayView.setSlots). */
     fun trayActions(context: Context): List<String> = (1..4).map { trayAction(context, it) }
+
+    // ------------------------------------------------------------------
+    // 0.5.10: метаданные групп вкладок. Хранятся по имени группы: цвет (индекс в
+    // TabSwitcherView.GROUP_COLORS, 0..7) и свёрнута ли группа в свитчере. Сами вкладки
+    // помнят только имя группы (TabState.group).
+    // ------------------------------------------------------------------
+    data class TabGroupMeta(val color: Int, val collapsed: Boolean)
+
+    fun tabGroupMeta(context: Context): MutableMap<String, TabGroupMeta> {
+        val result = LinkedHashMap<String, TabGroupMeta>()
+        val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_TAB_GROUP_META, null) ?: return result
+        try {
+            val json = org.json.JSONObject(raw)
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val name = keys.next()
+                val obj = json.optJSONObject(name) ?: continue
+                result[name] = TabGroupMeta(
+                    obj.optInt("c", 0).coerceIn(0, 7),
+                    obj.optBoolean("k", false),
+                )
+            }
+        } catch (_: Exception) {
+        }
+        return result
+    }
+
+    fun setTabGroupMeta(context: Context, meta: Map<String, TabGroupMeta>) {
+        val json = org.json.JSONObject()
+        for ((name, value) in meta) {
+            json.put(
+                name,
+                org.json.JSONObject().put("c", value.color.coerceIn(0, 7)).put("k", value.collapsed),
+            )
+        }
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_TAB_GROUP_META, json.toString()).apply()
+    }
 }

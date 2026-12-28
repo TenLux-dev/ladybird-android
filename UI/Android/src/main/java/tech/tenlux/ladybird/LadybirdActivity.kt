@@ -164,9 +164,14 @@ class LadybirdActivity : AppCompatActivity() {
     // v194: боковое меню браузера (вместо нижней шторки на 17 пунктов). Создаётся в onCreate
     // и живёт поверх корня разметки; null до onCreate и после onDestroy.
     private var browserDrawer: BrowserDrawer? = null
+    // 0.5.10: полноэкранный свитчер вкладок (три сегмента, превью, группы, поиск).
+    private var tabSwitcher: TabSwitcherView? = null
+    private var tabSwitcherShown = false
     private var timerService = TimerExecutorService()
 
     private val tabs = mutableListOf<TabState>()
+    // 0.5.10: миниатюры вкладок для превью в свитчере (не больше 12, LRU-вытеснение).
+    private val tabThumbs = HashMap<TabState, android.graphics.Bitmap>()
     // Надпись «2 из 7» в диалоге поиска по странице.
     private var findStatusView: TextView? = null
     private var activeIndex = 0
@@ -372,6 +377,7 @@ class LadybirdActivity : AppCompatActivity() {
     private fun hideChromeForPiP() {
         // v194: в PiP меню браузера не нужно — прячем вместе с нижней панелью.
         browserDrawer?.close(immediate = true)
+        closeTabSwitcher(true)
         val bar = binding.bottomBar
         bar.animate().cancel()
         bar.visibility = View.GONE
@@ -426,6 +432,11 @@ class LadybirdActivity : AppCompatActivity() {
     }
 
     private fun handleBack() {
+        // 0.5.10: открытый свитчер вкладок — первый потребитель Back.
+        if (tabSwitcher?.isOpenNow == true) {
+            closeTabSwitcher(false)
+            return
+        }
         // B1 (lb248): открытый попап расширения закрывается первым.
         if (extensionPopupOverlay != null) {
             dismissExtensionPopup()
@@ -664,6 +675,43 @@ class LadybirdActivity : AppCompatActivity() {
         browserDrawer = drawer
         // 0.5.10: пока меню открыто/закрывается — ручка трея скрыта; onDismissed вернёт её.
         drawer.onDismissed = { syncTrayHandleVisibility() }
+        // 0.5.10: свитчер вкладок — последним ребёнком корня (поверх меню), в покое GONE.
+        val switcher = TabSwitcherView(
+            this,
+            object : TabSwitcherView.Host {
+                override fun onSwitcherClose() { closeTabSwitcher(false) }
+                override fun onSwitcherNewTab(private: Boolean) {
+                    closeTabSwitcher(true)
+                    openNewTab(private = private)
+                }
+                override fun onSwitcherSwitchTab(index: Int) {
+                    closeTabSwitcher(true)
+                    switchToTab(index)
+                }
+                override fun onSwitcherCloseTab(index: Int) {
+                    closeTab(index)
+                    if (!isFinishing) refreshTabSwitcher()
+                }
+                override fun onSwitcherOverflow() { showSwitcherOverflowMenu() }
+                override fun onSwitcherTabLongPress(index: Int) { showSwitcherTabActions(index) }
+                override fun onSwitcherGroupMenu(name: String) { showSwitcherGroupMenu(name) }
+                override fun onSwitcherGroupToggle(name: String) {
+                    toggleGroupCollapsed(name)
+                    refreshTabSwitcher()
+                }
+                override fun onSwitcherNewGroup() { promptNewGroup(activeIndex) }
+            },
+        ) { buildTabSwitcherModel() }
+        binding.root.addView(
+            switcher,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        switcher.elevation = dp(24).toFloat()
+        switcher.visibility = View.GONE
+        tabSwitcher = switcher
         // Отчёт о сбое прошлого запуска показываем после первого кадра.
         binding.root.post { showPreviousCrashReport() }
         // 116: на Transsion (Tecno/Infinix/itel) один раз при первом запуске после первого
@@ -2606,6 +2654,7 @@ class LadybirdActivity : AppCompatActivity() {
             tab.webView = null
         }
         tabs.clear()
+        tabThumbs.clear()
         if (active != null)
             tabs.add(active)
         activeIndex = 0
@@ -2631,6 +2680,7 @@ class LadybirdActivity : AppCompatActivity() {
             return
         installWarningShown = false
         val closing = tabs[index]
+        tabThumbs.remove(closing)
         // P4: крестик/меню/шит/свайп → обычная вкладка попадает в «Недавно закрытые».
         recordRecentlyClosed(closing)
         // Флаг до dispose: закрывающаяся вкладка не должна присылать onClosed/onProcessDied.
@@ -2742,92 +2792,450 @@ class LadybirdActivity : AppCompatActivity() {
         activeIndex = activeTab?.let { tabs.indexOf(it) }?.takeIf { it >= 0 } ?: 0
     }
 
-    private fun showTabsDialog() {
-        // B9a: поиск по вкладкам. Ничего не загружаем и не поднимаем WebView: берём последние
-        // известные название и адрес из модели (у выгруженных/ленивых они сохранены вкладкой/сессией).
-        val entries = tabs.mapIndexed { index, tab ->
-            TabSearch.Entry(index, tabTitle(tab), tab.lastCommittedUrl, tab.isPrivate)
+    // ==================================================================
+    // 0.5.10: свитчер вкладок «как в Chrome» (TabSwitcherView + обвязка LBA).
+    // Модель (tabs/activeIndex/group/isPinned), TabGroups/TabSearch/SessionStore — уже были
+    // в vc68; здесь — порт UI-слоя и LBA-методов из APK 0.5.10 (строки 5567–6862).
+    // ==================================================================
+
+    private fun openTabSwitcher() {
+        val switcher = tabSwitcher ?: return
+        if (switcher.isOpenNow || tabSwitcherShown) return
+        tabSwitcherShown = true
+        if (trayPaletteOpen) closeTrayPalette()
+        val tab = tabs.getOrNull(activeIndex)
+        var shown = false
+        val showNow = {
+            if (!shown) {
+                shown = true
+                showTabSwitcherNow()
+            }
         }
-        // B9b: пустой запрос — секции «Закреплённые» → группы → «Остальные вкладки»; поиск — плоский
-        // список обычных вкладок в исходном порядке, как в B9a (без заголовков секций).
-        var targets: List<TabSheetTarget> = emptyList()
-        var labels: List<String?> = emptyList()
-        fun rowFor(entry: TabSearch.Entry): LucentDialogs.Item {
-            val title = entry.title
-            val url = entry.url
-            return LucentDialogs.Item(
-                title,
-                subtitle = if (url.isEmpty() || title == url) null else url,
-                bitmap = if (entry.isPrivate) null else faviconFor(url),
-                iconRes = if (entry.isPrivate) R.drawable.ic_incognito else R.drawable.ic_globe,
-                checked = entry.index == activeIndex,
-                accent = entry.isPrivate,
+        if (tab != null && tab.webView != null && !tab.atStartPage) {
+            // 0.5.10: сначала просим свежий кадр активной вкладки (PixelCopy с SurfaceView
+            // композитора), затем показываем свитчер; не дольше ~180 мс, если кадр не успел.
+            captureTabThumbnail(tab) { ok ->
+                if (ok) refreshTabSwitcher()
+                showNow()
+            }
+            binding.root.postDelayed({ showNow() }, 180L)
+            return
+        }
+        binding.root.post { showNow() }
+    }
+
+    private fun showTabSwitcherNow() {
+        val switcher = tabSwitcher ?: return
+        if (!::binding.isInitialized || isFinishing || isDestroyed) return
+        switcher.show()
+        syncTrayHandleVisibility()
+        switcher.animate().cancel()
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            switcher.alpha = 1f
+            switcher.translationY = 0f
+        } else {
+            val dy = resources.displayMetrics.density * 20f
+            switcher.alpha = 0f
+            switcher.translationY = dy
+            switcher.animate().alpha(1f).translationY(0f).setDuration(200L)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+        }
+        android.util.Log.i("LadybirdTabs", "switcher open: tabs=${tabs.size} active=$activeIndex")
+    }
+
+    private fun closeTabSwitcher(immediate: Boolean = false) {
+        val switcher = tabSwitcher ?: return
+        tabSwitcherShown = false
+        if (!switcher.isOpenNow) {
+            switcher.visibility = View.GONE
+            return
+        }
+        switcher.closeKeyboard()
+        if (immediate || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            switcher.animate().cancel()
+            switcher.alpha = 1f
+            switcher.translationY = 0f
+            switcher.hide()
+            syncTrayHandleVisibility()
+            android.util.Log.i("LadybirdTabs", "switcher close (immediate)")
+            return
+        }
+        switcher.animate().cancel()
+        switcher.animate().alpha(0f).translationY(resources.displayMetrics.density * 22f)
+            .setDuration(180L).setInterpolator(android.view.animation.AccelerateInterpolator())
+            .withEndAction {
+                switcher.alpha = 1f
+                switcher.translationY = 0f
+                switcher.hide()
+                syncTrayHandleVisibility()
+            }.start()
+        android.util.Log.i("LadybirdTabs", "switcher close")
+    }
+
+    private fun refreshTabSwitcher() {
+        val switcher = tabSwitcher ?: return
+        if (switcher.isOpenNow) switcher.refresh()
+    }
+
+    private fun buildTabSwitcherModel(): TabSwitcherView.Model {
+        val meta = BrowserPrefs.tabGroupMeta(this)
+        val groupNames = TabGroups.groupNames(tabs.mapIndexed { i, t -> TabGroups.Tab(i, t.group, t.isPinned, t.isPrivate) })
+        val colors = TabSwitcherView.GROUP_COLORS
+        var metaChanged = false
+        var k = 0
+        for (name in groupNames) {
+            k++
+            if (!meta.containsKey(name)) {
+                meta[name] = BrowserPrefs.TabGroupMeta(k % colors.size, false)
+                metaChanged = true
+            }
+        }
+        if (metaChanged) BrowserPrefs.setTabGroupMeta(this, meta)
+        val rows = tabRows()
+        fun item(index: Int): TabSwitcherView.TabItem? {
+            val tab = tabs.getOrNull(index) ?: return null
+            val url = tab.lastCommittedUrl
+            val group = if (tab.isPrivate) null else TabGroups.cleanName(tab.group)
+            val favicon = if (tab.isPrivate) null else faviconFor(url)
+            return TabSwitcherView.TabItem(
+                index = index,
+                title = tabTitle(tab),
+                url = url,
+                host = recentHostOf(url),
+                isPrivate = tab.isPrivate,
+                isPinned = tab.isPinned,
+                group = group,
+                groupColor = if (group != null) (meta[group]?.color ?: -1) else -1,
+                active = index == activeIndex,
+                favicon = favicon,
+                thumb = tabThumbs[tab],
             )
         }
-        LucentDialogs.searchSheet(
-            this,
-            getString(R.string.tabs_title),
-            searchHint = getString(R.string.tabs_search_hint),
-            emptyTitle = getString(R.string.tabs_search_empty),
-            emptyBody = getString(R.string.tabs_search_empty_body),
-            clearDescription = getString(R.string.tabs_search_clear),
-            rowsFor = { query ->
-                // Пустой запрос — вся шторка как раньше (включая приватные вкладки); непустой —
-                // только обычные вкладки, совпавшие по названию или адресу (TabSearch, без учёта регистра).
-                val matched = TabSearch.filter(entries, query)
-                val filtering = TabSearch.normalize(query).isNotEmpty()
-                val rows = ArrayList<LucentDialogs.Item>()
-                val rowTargets = ArrayList<TabSheetTarget>()
-                val rowLabels = ArrayList<String?>()
-                if (filtering) {
-                    for (entry in matched) {
-                        rows += rowFor(entry)
-                        rowTargets += TabSheetTarget.Tab(entry.index)
-                        rowLabels += null
-                    }
-                } else {
-                    val placed = tabRows()
-                    // «Остальные вкладки» подписываем, как только список разбит на секции (есть
-                    // закреплённые или группы): иначе строки без шапки выглядели бы частью «Закреплённых».
-                    val sectioned = placed.any { it.kind != TabGroups.Kind.UNGROUPED }
-                    for (row in placed) {
-                        val entry = entries.getOrNull(row.index) ?: continue
-                        rows += rowFor(entry)
-                        rowTargets += TabSheetTarget.Tab(entry.index)
-                        rowLabels += when (row.kind) {
-                            TabGroups.Kind.PINNED -> getString(R.string.tabs_section_pinned)
-                            TabGroups.Kind.GROUP -> row.group
-                            TabGroups.Kind.UNGROUPED -> if (sectioned) getString(R.string.tabs_section_other) else null
+        val regular = ArrayList<TabSwitcherView.TabItem>()
+        val privateTabs = ArrayList<TabSwitcherView.TabItem>()
+        val pinned = ArrayList<TabSwitcherView.TabItem>()
+        val ungrouped = ArrayList<TabSwitcherView.TabItem>()
+        val byIndex = HashMap<Int, TabSwitcherView.TabItem>()
+        for (row in rows) {
+            val it = item(row.index) ?: continue
+            byIndex[row.index] = it
+            if (it.isPrivate) {
+                privateTabs.add(it)
+            } else {
+                regular.add(it)
+                when (row.kind) {
+                    TabGroups.Kind.PINNED -> pinned.add(it)
+                    TabGroups.Kind.UNGROUPED -> ungrouped.add(it)
+                    TabGroups.Kind.GROUP -> {}
+                }
+            }
+        }
+        val groups = ArrayList<TabSwitcherView.GroupItem>()
+        for (name in groupNames) {
+            val groupTabs = ArrayList<TabSwitcherView.TabItem>()
+            for (row in rows) {
+                if (row.kind == TabGroups.Kind.GROUP && row.group == name) {
+                    byIndex[row.index]?.let { groupTabs.add(it) }
+                }
+            }
+            if (groupTabs.isNotEmpty()) {
+                val gm = meta[name]
+                groups.add(TabSwitcherView.GroupItem(name, gm?.color ?: 0, gm?.collapsed == true, groupTabs))
+            }
+        }
+        return TabSwitcherView.Model(regular, privateTabs, groups, ungrouped, pinned, recentlyClosedStore.all().size)
+    }
+
+    /**
+     * 0.5.10: снимок активной вкладки для превью. Источник — SurfaceView композитора (zero-copy
+     * презентация); PixelCopy даёт кадр, scaleThumb ужимает до 480×288 и отсеивает пустые кадры.
+     */
+    private fun captureTabThumbnail(tab: TabState, done: (Boolean) -> Unit) {
+        if (tab.webView == null || tab.atStartPage) {
+            done(false)
+            return
+        }
+        val surface = presentSurfaceView
+        if (surface == null || surface.width <= 0 || surface.height <= 0 || !surface.isAttachedToWindow) {
+            done(false)
+            return
+        }
+        try {
+            val bitmap = android.graphics.Bitmap.createBitmap(surface.width, surface.height, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                android.view.PixelCopy.request(
+                    surface,
+                    bitmap,
+                    android.view.PixelCopy.OnPixelCopyFinishedListener { result ->
+                        var ok = false
+                        if (result == android.view.PixelCopy.SUCCESS) {
+                            try {
+                                val scaled = scaleThumb(bitmap)
+                                if (scaled != null) {
+                                    if (tabThumbs.size > 12) {
+                                        tabThumbs.keys.firstOrNull()?.let { tabThumbs.remove(it) }
+                                    }
+                                    tabThumbs[tab] = scaled
+                                    ok = true
+                                }
+                            } catch (_: Throwable) {
+                            }
                         }
-                    }
-                    rows += LucentDialogs.Item(getString(R.string.menu_new_tab), iconRes = R.drawable.ic_plus, accent = true)
-                    rowTargets += TabSheetTarget.NewTab
-                    rowLabels += null
-                    rows += LucentDialogs.Item(getString(R.string.tabs_new_group), iconRes = R.drawable.ic_layers)
-                    rowTargets += TabSheetTarget.NewGroup
-                    rowLabels += null
-                    rows += LucentDialogs.Item(getString(R.string.tabs_close_all), iconRes = R.drawable.ic_close)
-                    rowTargets += TabSheetTarget.CloseAll
-                    rowLabels += null
+                        try {
+                            bitmap.recycle()
+                        } catch (_: Throwable) {
+                        }
+                        done(ok)
+                    },
+                    android.os.Handler(android.os.Looper.getMainLooper()),
+                )
+            } catch (_: Throwable) {
+                try {
+                    bitmap.recycle()
+                } catch (_: Throwable) {
                 }
-                targets = rowTargets
-                labels = rowLabels
-                rows
-            },
-            sectionFor = { index -> labels.getOrNull(index) },
-            onPick = { index ->
-                when (val target = targets.getOrNull(index)) {
-                    is TabSheetTarget.Tab -> switchToTab(target.index)
-                    TabSheetTarget.NewTab -> openNewTab()
-                    TabSheetTarget.NewGroup -> promptNewGroupForActiveTab()
-                    TabSheetTarget.CloseAll -> closeAllTabs()
-                    null -> Unit
+                done(false)
+            }
+        } catch (_: Throwable) {
+            done(false)
+        }
+    }
+
+    /** 0.5.10: 480×288 (0.6 высоты), отбрасывает однотонные/пустые кадры (выборка 5×5). */
+    private fun scaleThumb(src: android.graphics.Bitmap): android.graphics.Bitmap? {
+        try {
+            val w = src.width
+            val h = src.height
+            if (w <= 0 || h <= 0) return null
+            val samples = ArrayList<Int>()
+            for (i in 0 until 5) {
+                for (j in 0 until 5) {
+                    samples.add(src.getPixel((w - 1) * i / 4, (h - 1) * j / 4))
                 }
-            },
-            onLongPick = { index ->
-                (targets.getOrNull(index) as? TabSheetTarget.Tab)?.let { showTabActions(it.index) }
-            },
-        )
+            }
+            val distinct = samples.distinct().size
+            val lums = samples.map { TabSwitcherView.luminance(it) }
+            val mean = lums.sum() / lums.size
+            var sq = 0.0
+            for (l in lums) {
+                val d = l - mean
+                sq += (d * d).toDouble()
+            }
+            val std = Math.sqrt(sq / lums.size).toFloat()
+            if (distinct < 5 && std < 0.04f) return null
+            val scaled = android.graphics.Bitmap.createScaledBitmap(src, 480, maxOf(h * 480 / w, 1), true)
+            val cropped = android.graphics.Bitmap.createBitmap(scaled, 0, 0, 480, minOf((480 * 0.6f).toInt(), scaled.height))
+            scaled.recycle()
+            return cropped
+        } catch (_: Throwable) {
+            return null
+        }
+    }
+
+    private fun showSwitcherOverflowMenu() {
+        if (tabSwitcher?.isOpenNow != true) return
+        val items = ArrayList<LucentDialogs.Item>()
+        val actions = ArrayList<() -> Unit>()
+        items.add(LucentDialogs.Item(getString(R.string.tabs_close_all), iconRes = R.drawable.ic_close))
+        actions.add { confirmCloseAllTabs() }
+        val recent = recentlyClosedStore.all().size
+        if (recent > 0) {
+            items.add(LucentDialogs.Item(getString(R.string.menu_recently_closed), subtitle = recent.toString(), iconRes = R.drawable.ic_history))
+            actions.add {
+                closeTabSwitcher(true)
+                showRecentlyClosedDialog()
+            }
+        }
+        items.add(LucentDialogs.Item(getString(R.string.tabs_new_group), iconRes = R.drawable.ic_layers, accent = true))
+        actions.add { promptNewGroup(activeIndex) }
+        LucentDialogs.sheet(this, getString(R.string.tabs_title), items) { pick ->
+            actions.getOrNull(pick)?.invoke()
+        }
+    }
+
+    private fun showSwitcherTabActions(index: Int) {
+        val tab = tabs.getOrNull(index) ?: return
+        val items = ArrayList<LucentDialogs.Item>()
+        val actions = ArrayList<() -> Unit>()
+        fun addAction(label: String, icon: Int, action: () -> Unit) {
+            items.add(LucentDialogs.Item(label, iconRes = icon))
+            actions.add(action)
+        }
+        if (!tab.isPrivate) {
+            addAction(getString(if (tab.isPinned) R.string.tabs_unpin else R.string.tabs_pin), R.drawable.ic_pin) {
+                setTabPinned(index, !tab.isPinned)
+                refreshTabSwitcher()
+            }
+            addAction(getString(R.string.tabs_move_to_group), R.drawable.ic_layers) { showGroupPicker(index) }
+            val group = TabGroups.cleanName(tab.group)
+            if (group != null) {
+                addAction(getString(R.string.tabs_remove_from_group), R.drawable.ic_close) {
+                    assignTabGroup(index, null)
+                    refreshTabSwitcher()
+                }
+            }
+        }
+        val rows = tabRows()
+        val pos = rows.indexOfFirst { it.index == index }
+        val left = if (pos > 0 && TabGroups.sameSection(rows[pos - 1], rows[pos])) rows[pos - 1].index else null
+        val right = if (pos in 0 until rows.lastIndex && TabGroups.sameSection(rows[pos + 1], rows[pos])) rows[pos + 1].index else null
+        if (left != null) {
+            addAction(getString(R.string.tabs_move_left), R.drawable.ic_arrow_back) {
+                moveTab(index, left)
+                refreshTabSwitcher()
+            }
+        }
+        if (right != null) {
+            addAction(getString(R.string.tabs_move_right), R.drawable.ic_arrow_forward) {
+                moveTab(index, right)
+                refreshTabSwitcher()
+            }
+        }
+        addAction(getString(R.string.tabs_close), R.drawable.ic_close) {
+            closeTab(index)
+            if (!isFinishing) refreshTabSwitcher()
+        }
+        LucentDialogs.sheet(this, tabTitle(tab), items) { pick -> actions.getOrNull(pick)?.invoke() }
+    }
+
+    private fun showSwitcherGroupMenu(name: String) {
+        val meta = BrowserPrefs.tabGroupMeta(this)[name]
+        val collapsed = meta?.collapsed == true
+        val items = ArrayList<LucentDialogs.Item>()
+        val actions = ArrayList<() -> Unit>()
+        items.add(LucentDialogs.Item(getString(R.string.tabs_rename_group), iconRes = R.drawable.ic_edit))
+        actions.add { promptRenameGroup(name) }
+        items.add(LucentDialogs.Item(getString(R.string.tabs_group_change_color), iconRes = R.drawable.ic_palette))
+        actions.add { showGroupColorPicker(name) }
+        items.add(LucentDialogs.Item(getString(if (collapsed) R.string.tabs_group_expand else R.string.tabs_group_collapse), iconRes = R.drawable.ic_arrow_down))
+        actions.add {
+            toggleGroupCollapsed(name)
+            refreshTabSwitcher()
+        }
+        items.add(LucentDialogs.Item(getString(R.string.tabs_group_ungroup), iconRes = R.drawable.ic_layers))
+        actions.add {
+            ungroupGroup(name)
+            refreshTabSwitcher()
+        }
+        items.add(LucentDialogs.Item(getString(R.string.tabs_delete_group), iconRes = R.drawable.ic_delete))
+        actions.add { confirmDeleteGroupWithTabs(name) }
+        LucentDialogs.sheet(this, name, items) { pick -> actions.getOrNull(pick)?.invoke() }
+    }
+
+    private fun toggleGroupCollapsed(name: String) {
+        val meta = BrowserPrefs.tabGroupMeta(this)
+        val current = meta[name] ?: BrowserPrefs.TabGroupMeta(defaultGroupColor(name), false)
+        meta[name] = current.copy(collapsed = !current.collapsed)
+        BrowserPrefs.setTabGroupMeta(this, meta)
+    }
+
+    private fun defaultGroupColor(name: String): Int {
+        BrowserPrefs.tabGroupMeta(this)[name]?.let { return it.color }
+        val idx = TabGroups.groupNames(tabs.mapIndexed { i, t -> TabGroups.Tab(i, t.group, t.isPinned, t.isPrivate) }).indexOf(name)
+        return maxOf(idx, 0) % TabSwitcherView.GROUP_COLORS.size
+    }
+
+    private fun nextGroupColor(): Int {
+        val meta = BrowserPrefs.tabGroupMeta(this)
+        val names = TabGroups.groupNames(tabs.mapIndexed { i, t -> TabGroups.Tab(i, t.group, t.isPinned, t.isPrivate) })
+        val used = names.mapNotNull { meta[it]?.color }.toSet()
+        for (i in TabSwitcherView.GROUP_COLORS.indices) {
+            if (i !in used) return i
+        }
+        return names.size % TabSwitcherView.GROUP_COLORS.size
+    }
+
+    private val tabGroupColorNameRes = intArrayOf(
+        R.string.tabs_color_blue, R.string.tabs_color_red, R.string.tabs_color_green, R.string.tabs_color_pink,
+        R.string.tabs_color_purple, R.string.tabs_color_teal, R.string.tabs_color_orange, R.string.tabs_color_gray,
+    )
+
+    private fun showGroupColorPicker(name: String) {
+        val current = BrowserPrefs.tabGroupMeta(this)[name]?.color ?: defaultGroupColor(name)
+        val items = tabGroupColorNameRes.mapIndexed { i, res ->
+            LucentDialogs.Item(getString(res), checked = i == current, accent = i == current)
+        }
+        LucentDialogs.sheet(this, getString(R.string.tabs_group_change_color_title), items) { pick ->
+            if (pick !in tabGroupColorNameRes.indices) return@sheet
+            val meta = BrowserPrefs.tabGroupMeta(this)
+            val cur = meta[name] ?: BrowserPrefs.TabGroupMeta(pick, false)
+            meta[name] = cur.copy(color = pick)
+            BrowserPrefs.setTabGroupMeta(this, meta)
+            refreshTabSwitcher()
+        }
+    }
+
+    private fun showColorPickerForNewGroup(index: Int, name: String) {
+        val next = nextGroupColor()
+        val items = tabGroupColorNameRes.mapIndexed { i, res ->
+            LucentDialogs.Item(getString(res), checked = i == next, accent = i == next)
+        }
+        LucentDialogs.sheet(this, getString(R.string.tabs_group_change_color_title), items) { pick ->
+            if (pick !in tabGroupColorNameRes.indices) return@sheet
+            val meta = BrowserPrefs.tabGroupMeta(this)
+            if (!meta.containsKey(name)) {
+                meta[name] = BrowserPrefs.TabGroupMeta(pick, false)
+                BrowserPrefs.setTabGroupMeta(this, meta)
+            }
+            assignTabGroup(index, name)
+            refreshTabSwitcher()
+        }
+    }
+
+    private fun ungroupGroup(name: String) {
+        for (tab in tabs) {
+            if (!tab.isPrivate && TabGroups.cleanName(tab.group) == name)
+                tab.group = null
+        }
+        canonicalizeTabs()
+        updateTabsButton()
+        saveSession()
+        val meta = BrowserPrefs.tabGroupMeta(this)
+        meta.remove(name)
+        BrowserPrefs.setTabGroupMeta(this, meta)
+    }
+
+    /** 0.5.10: «Удалить группу» в меню группы — группа и все её вкладки закрываются (с подтверждением). */
+    private fun confirmDeleteGroupWithTabs(name: String) {
+        LucentDialogs.confirm(
+            this,
+            getString(R.string.tabs_group_delete_title2, name),
+            getString(R.string.tabs_group_delete_body2),
+            getString(R.string.tabs_group_delete_confirm2),
+        ) {
+            val meta = BrowserPrefs.tabGroupMeta(this)
+            meta.remove(name)
+            BrowserPrefs.setTabGroupMeta(this, meta)
+            val victims = tabs.filter { !it.isPrivate && TabGroups.cleanName(it.group) == name }
+            for (tab in victims) {
+                val i = tabs.indexOf(tab)
+                if (i >= 0) closeTab(i)
+            }
+            if (!isFinishing) refreshTabSwitcher()
+        }
+    }
+
+    /** 0.5.10: «Закрыть все вкладки» — подтверждение с плюралами (tabs_close_all_confirm_message). */
+    private fun confirmCloseAllTabs() {
+        if (tabs.size <= 1) {
+            closeAllTabs()
+            return
+        }
+        val count = tabs.size
+        LucentDialogs.confirm(
+            this,
+            getString(R.string.tabs_close_all_confirm_title),
+            resources.getQuantityString(R.plurals.tabs_close_all_confirm_message, count, count),
+            getString(R.string.tabs_close_all_confirm_ok),
+        ) {
+            closeAllTabs()
+            if (!isFinishing) refreshTabSwitcher()
+        }
+    }
+
+    /** 0.5.10: кнопка вкладок открывает полноэкранный свитчер (превью/сегменты/группы/поиск). */
+    private fun showTabsDialog() {
+        openTabSwitcher()
     }
 
     /**
@@ -2889,6 +3297,7 @@ class LadybirdActivity : AppCompatActivity() {
         updateTabVisibilityModel()
         updateTabsButton()
         saveSession()
+        refreshTabSwitcher()
     }
 
     /** B9b: назначить вкладке группу (null — убрать из группы). Имя чистится [TabGroups.cleanName]. */
@@ -2903,6 +3312,7 @@ class LadybirdActivity : AppCompatActivity() {
         canonicalizeTabs()
         updateTabsButton()
         saveSession()
+        refreshTabSwitcher()
     }
 
     /** B9b: выбор существующей группы или создание новой для вкладки. */
@@ -2946,6 +3356,12 @@ class LadybirdActivity : AppCompatActivity() {
      * Если такое имя уже есть — вкладка просто переезжает в существующую группу (слияние).
      */
     private fun promptNewGroup(index: Int) {
+        val tab = tabs.getOrNull(index) ?: return
+        if (tab.isPrivate) {
+            // Приватная вкладка остаётся приватной: в группы не попадает.
+            Toast.makeText(this, getString(R.string.tabs_group_private), Toast.LENGTH_SHORT).show()
+            return
+        }
         LucentDialogs.inputSheet(
             this,
             getString(R.string.tabs_new_group_title),
@@ -2960,7 +3376,13 @@ class LadybirdActivity : AppCompatActivity() {
                 Toast.makeText(this, getString(R.string.tabs_group_name_empty), Toast.LENGTH_SHORT).show()
                 return@inputSheet
             }
-            assignTabGroup(index, name)
+            // 0.5.10: имя уже существует — вкладка переезжает в существующую группу (слияние);
+            // затем спрашиваем цвет (для новой группы — первый свободный из палитры).
+            if (tabs.any { !it.isPrivate && TabGroups.cleanName(it.group) == name }) {
+                assignTabGroup(index, name)
+                refreshTabSwitcher()
+            }
+            showColorPickerForNewGroup(index, name)
         }
     }
 
@@ -3003,6 +3425,12 @@ class LadybirdActivity : AppCompatActivity() {
             canonicalizeTabs()
             updateTabsButton()
             saveSession()
+            // 0.5.10: цвет/свёрнутость группы переезжают на новое имя (если оно свободно).
+            val meta = BrowserPrefs.tabGroupMeta(this)
+            val moved = meta.remove(oldName)
+            if (moved != null && !meta.containsKey(name)) meta[name] = moved
+            BrowserPrefs.setTabGroupMeta(this, meta)
+            refreshTabSwitcher()
         }
     }
 
@@ -3021,6 +3449,10 @@ class LadybirdActivity : AppCompatActivity() {
             canonicalizeTabs()
             updateTabsButton()
             saveSession()
+            val meta = BrowserPrefs.tabGroupMeta(this)
+            meta.remove(name)
+            BrowserPrefs.setTabGroupMeta(this, meta)
+            refreshTabSwitcher()
         }
     }
 
@@ -3039,6 +3471,7 @@ class LadybirdActivity : AppCompatActivity() {
         updateTabsButton()
         // 0.3.1: порядок вкладок в сессии — тоже состояние.
         saveSession()
+        refreshTabSwitcher()
     }
 
     // ------------------------------------------------------------------
@@ -3287,6 +3720,7 @@ class LadybirdActivity : AppCompatActivity() {
         // v194: ушли в фон/в другое Activity — меню закрываем сразу, без анимации, чтобы оно
         // не осталось висеть поверх браузера при возврате (и с актуальными enabled-состояниями).
         browserDrawer?.close(immediate = true)
+        closeTabSwitcher(true)
         // PW-138: пилюлю «Пароль» прячем и останавливаем периодический DETECT (сессия паролей
         // при этом не блокируется — это делает onStop).
         if (::passwordBridge.isInitialized)
@@ -3327,6 +3761,7 @@ class LadybirdActivity : AppCompatActivity() {
             passwordBridge.onDestroy()
         }
         browserDrawer?.close(immediate = true)
+        closeTabSwitcher(true)
         LucentDialogs.dismissCurrent()
         dismissDownloadNotice()
         findDialog?.dismiss()
@@ -4671,7 +5106,7 @@ class LadybirdActivity : AppCompatActivity() {
 
     private fun onTrayHandleDown(event: android.view.MotionEvent): Boolean {
         if (!::binding.isInitialized) return false
-        if (browserDrawer?.isOpen == true || extensionPopupOverlay != null) return false
+        if (browserDrawer?.isOpen == true || extensionPopupOverlay != null || tabSwitcher?.isOpenNow == true) return false
         if (traySettling) finalizeTraySettle()
         val expanded = trayExpanded
         trayDragStartExpanded = expanded
@@ -4843,7 +5278,8 @@ class LadybirdActivity : AppCompatActivity() {
         if (!::binding.isInitialized) return
         val drawerShown = browserDrawer?.let { it.isOpen || it.visibility == View.VISIBLE } == true
         val popupShown = extensionPopupOverlay != null
-        val visible = !bottomBarHidden && binding.bottomBar.visibility == View.VISIBLE && !drawerShown && !popupShown
+        val switcherShown = tabSwitcher?.isOpenNow == true
+        val visible = !bottomBarHidden && binding.bottomBar.visibility == View.VISIBLE && !drawerShown && !popupShown && !switcherShown
         binding.trayHandle.visibility = if (visible) View.VISIBLE else View.GONE
     }
 
