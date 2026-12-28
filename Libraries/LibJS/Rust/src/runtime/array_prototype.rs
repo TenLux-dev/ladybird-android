@@ -2097,9 +2097,9 @@ const MIN_RUN: usize = 32;
 /// their order), a strictly descending run is reversed, and a short run is extended to `MIN_RUN` with binary insertion.
 /// The runs are then merged pairwise. A sorted or reverse-sorted array thus takes one pass of comparisons and no merge,
 /// and a nearly sorted one only a few merges.
-pub fn array_merge_sort<'vm>(
+pub fn array_merge_sort<'vm, F: Fn(Value, Value) -> ThrowCompletionOr<f64>>(
     vm: &'vm Vm,
-    compare_func: &dyn Fn(Value, Value) -> ThrowCompletionOr<f64>,
+    compare_func: F,
     arr_to_sort: &MarkedVec<'vm, Value>,
 ) -> ThrowCompletionOr<()> {
     let size = arr_to_sort.len();
@@ -2131,7 +2131,7 @@ pub fn array_merge_sort<'vm>(
         }
         if end - start < MIN_RUN && end < size {
             let extended_end = (start + MIN_RUN).min(size);
-            binary_insertion_sort_range(arr_to_sort, start, end, extended_end, compare_func)?;
+            binary_insertion_sort_range(arr_to_sort, start, end, extended_end, &compare_func)?;
             end = extended_end;
         }
         runs.push((start, end));
@@ -2157,7 +2157,7 @@ pub fn array_merge_sort<'vm>(
         while index < runs.len() {
             let (run_start, middle) = runs[index];
             let end = if index + 1 < runs.len() { runs[index + 1].1 } else { middle };
-            merge_runs(source, destination, run_start, middle, end, compare_func)?;
+            merge_runs(source, destination, run_start, middle, end, &compare_func)?;
             merged.push((run_start, end));
             index += 2;
         }
@@ -2172,12 +2172,12 @@ pub fn array_merge_sort<'vm>(
 }
 
 /// Extends the ascending run `[start, sorted_end)` to `end` with a stable binary insertion sort.
-fn binary_insertion_sort_range(
+fn binary_insertion_sort_range<F: Fn(Value, Value) -> ThrowCompletionOr<f64>>(
     arr: &MarkedVec<'_, Value>,
     start: usize,
     sorted_end: usize,
     end: usize,
-    compare: &dyn Fn(Value, Value) -> ThrowCompletionOr<f64>,
+    compare: &F,
 ) -> ThrowCompletionOr<()> {
     for index in sorted_end..end {
         // The item stays in the vector at `index` while the comparisons run, so it is rooted.
@@ -2201,13 +2201,13 @@ fn binary_insertion_sort_range(
 }
 
 /// Merges the runs [start, middle) and [middle, end) of `source`, into [start, end) of `destination`.
-fn merge_runs(
+fn merge_runs<F: Fn(Value, Value) -> ThrowCompletionOr<f64>>(
     source: &MarkedVec<'_, Value>,
     destination: &MarkedVec<'_, Value>,
     start: usize,
     middle: usize,
     end: usize,
-    compare: &dyn Fn(Value, Value) -> ThrowCompletionOr<f64>,
+    compare: &F,
 ) -> ThrowCompletionOr<()> {
     let values = source.values();
     let mut left = start;
