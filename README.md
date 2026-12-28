@@ -26,6 +26,23 @@ and the [brand book](docs/brandbook.en.md) ([Russian version](docs/brandbook.md)
 
 **Full source code:** the [`android` branch](https://github.com/TenLux-dev/ladybird-android/tree/android) is the complete Limes 0.5.4 source tree (Ladybird engine, Limes patches, Android UI) and is the repository's default branch. This `main` branch keeps the docs and the historical 0.4.5 patch series.
 
+## What Limes can do
+
+Limes is an independent Android browser from TenLux built on the Ladybird engine (LibWeb + LibJS) — no Chromium, WebView or WebKit. It is an unofficial build: not affiliated with the Ladybird Browser Initiative and not an official Ladybird release.
+
+- Tabs, groups and private — A tab switcher with an active-tab preview, groups, pinned tabs and tab search; recently closed (up to 25) and private (Incognito) tabs — private tabs are never written to the session or history and never offer to save passwords.
+- Bookmarks, history, downloads — Bookmarks with editing, reordering, live search and HTML/JSON import/export; History and Recently closed in the menu; downloads with pause, resume and cancel, 1/2/4/Auto threads and resume after a restart.
+- Built-in ad and tracker blocking — EasyList, filter lists and scriptlets work without extensions; plus Secure DNS with blocking presets AdGuard DNS and HaGeZi Root (DoH, kill-switch on by default).
+- Firefox extensions — Signed Mozilla .xpi add-ons — for example uBlock Origin from addons.mozilla.org: install from file, enable/disable, extension popup in the bottom bar, updates via AMO. Chrome Web Store and CRX are not supported.
+- Translation and Reader — On-device translation of selected text (ML Kit, ru↔en; Google Play Services required). Reader powered by Mozilla Readability: clean text, A−/A+, auto/light/sepia/dark themes, Share; survives a restart.
+- Scrollbar: System, Classic, Minimal — “Scrollbar style” is a three-state cycle: Classic draws the groove and highlight along the gutter; “Minimal” puts a 2 px groove and a 1 px highlight inside the 12 px pill thumb, centred, with no long track line; the palette comes from the site background, CSS scrollbar-color is respected.
+- Landscape and smoothness — honestly about 120 Hz — Tecno landscape is fixed: auto-FIFO + swapchain recreate; fling decay by wall time (W2b); portrait 110–114 fps (ref 120), landscape fps is lower (20→8 after rotation, not optimised). On the Moto G60s, 120 Hz fast scrolling can produce stripes/broken glyphs (workaround: 60 Hz); the Tecno KL7 is 60 Hz.
+- DNS auto-retry and auto-hiding bar — When DoH is down — up to 3 automatic reloads (1.5/4/8 s) before the stub; once the network is back, the page reloads by itself. The address bar slides away after 6 s of inactivity and returns on a page tap or an upward scroll; it is not hidden while typing or with the keyboard open.
+- Ladybird engine and WebGPU — Our own engine (LibWeb + LibJS, JIT), no Chromium, WebView or WebKit. WebGPU on Android: MSAA 4×, depth24plus, compute — a simplified implementation, not the full spec (tested on the Moto G60s).
+- RU/EN, themes and zoom — English and Russian UI (in-app switch), AMOLED / Sailor Dark / Sailor Paper themes with an accent colour, per-site zoom 50–300%, desktop-site mode and the optional TenVault password bridge.
+
+Site: [tenlux.tech/limes](https://tenlux.tech/limes/) (EN: [tenlux.tech/limes/en](https://tenlux.tech/limes/en/)) · Download: [limes-0.5.8.1-arm64.apk](https://tenlux.tech/limes/download/limes-0.5.8.1-arm64.apk) · Release notes: [release-0.5.8.1](https://tenlux.tech/limes/release-0.5.8.1/) · Source: [TenLux-dev/ladybird-android](https://github.com/TenLux-dev/ladybird-android) · [GitHub release v0.5.8.1](https://github.com/TenLux-dev/ladybird-site/releases/tag/v0.5.8.1)
+
 ## Why Limes is different
 
 - **A real engine, not a WebView shell.** Limes runs the Ladybird engine (LibWeb for HTML/CSS, LibJS for JavaScript) in its own Android services behind bound-service IPC. It is not Chromium, not Android WebView and not WebKit.
