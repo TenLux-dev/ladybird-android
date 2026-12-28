@@ -497,7 +497,16 @@ class LadybirdActivity : AppCompatActivity() {
         // Маркер GPU-презентации от прошлого запуска убираем ДО старта сервисов: композитор
         // заново отметит его, только если GPU-бэкенд поднялся. Если удалять позже (когда
         // композитор уже пишет маркер), UI не увидит его и уйдёт в CPU-отрисовку.
-        java.io.File(getExternalFilesDir(null), "gpu-compositor-active.flag").delete()
+        // ВАЖНО: только один раз на процесс! При recreate() (смена темы/языка) CompositorService
+        // в этом же процессе уже жив и маркер заново не пишет (он пишется только при старте
+        // процесса CompositorService.cpp::service_main). Удалив маркер на recreate, UI через
+        // 1.2 с уходил в CPU-fallback и снимал SurfaceView → чёрный экран/полосы при скролле.
+        // Смерть композитора обрабатывает handleServiceDied: он сам удаляет маркер и
+        // перезапускает браузер в CPU-режиме.
+        if (!gpuMarkerClearedInProcess) {
+            gpuMarkerClearedInProcess = true
+            java.io.File(getExternalFilesDir(null), "gpu-compositor-active.flag").delete()
+        }
         ThemeHelper.applySystemBars(this)
         window.statusBarColor = palette.bg
         window.navigationBarColor = palette.bg
@@ -6615,22 +6624,38 @@ class LadybirdActivity : AppCompatActivity() {
         // Страницу рисует композитор — но только если GPU-бэкенд действительно поднялся.
         // Композитор отмечает это файлом-маркером; без него кадры идут через CPU-битмап,
         // и UI обязан рисовать его сам, иначе экран останется чёрным.
-        binding.root.postDelayed({
-            val marker = java.io.File(getExternalFilesDir(null), "gpu-compositor-active.flag")
-            if (marker.exists()) {
-                runCatching { view.externalPresentationActive = true }
-                android.util.Log.i("Ladybird", "SWAPCHAIN: GPU-композитор активен, включаем zero-copy презентацию")
-            } else {
-                android.util.Log.w("Ladybird", "SWAPCHAIN: GPU-композитор не поднялся, остаёмся на CPU-отрисовке")
-                runCatching { view.externalPresentationActive = false }
-                // Убираем SurfaceView: он бесполезен без GPU-кадров и закрывает CPU-битмап.
-                runCatching {
-                    (surfaceView.parent as? android.view.ViewGroup)?.removeView(surfaceView)
+        // Опрос маркера до ~4 с (40 × 100 мс): холодный старт CompositorService может занять
+        // больше 1.2 с, а при recreate() (смена темы) маркер уже на месте — включаемся сразу.
+        val gpuMarker = java.io.File(getExternalFilesDir(null), "gpu-compositor-active.flag")
+        var gpuPollAttempts = 0
+        val gpuPoll = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) return
+                if (gpuMarker.exists()) {
+                    runCatching { view.externalPresentationActive = true }
+                    android.util.Log.i(
+                        "Ladybird",
+                        "SWAPCHAIN: GPU-композитор активен, включаем zero-copy презентацию" +
+                            " (poll=$gpuPollAttempts)",
+                    )
+                    return
                 }
-                if (presentSurfaceView === surfaceView)
-                    presentSurfaceView = null
+                if (gpuPollAttempts >= 40) {
+                    android.util.Log.w("Ladybird", "SWAPCHAIN: GPU-композитор не поднялся, остаёмся на CPU-отрисовке")
+                    runCatching { view.externalPresentationActive = false }
+                    // Убираем SurfaceView: он бесполезен без GPU-кадров и закрывает CPU-битмап.
+                    runCatching {
+                        (surfaceView.parent as? android.view.ViewGroup)?.removeView(surfaceView)
+                    }
+                    if (presentSurfaceView === surfaceView)
+                        presentSurfaceView = null
+                    return
+                }
+                gpuPollAttempts++
+                binding.root.postDelayed(this, 100L)
             }
-        }, 1200)
+        }
+        binding.root.postDelayed(gpuPoll, 100L)
     }
 
     /**
@@ -6674,6 +6699,14 @@ class LadybirdActivity : AppCompatActivity() {
     companion object {
         /** lb225: ACTION_VIEW-интент с этим extra открывает URL в новой вкладке (а не в активной). */
         const val EXTRA_OPEN_URL_NEW_TAB = "tech.tenlux.ladybird.extra.OPEN_URL_NEW_TAB"
+
+        /**
+         * Маркер gpu-compositor-active.flag удаляется только один раз на процесс (при первом
+         * onCreate). При recreate() в том же процессе CompositorService уже жив и маркер не
+         * переписывает — удалять его там нельзя, иначе UI уходит в CPU-fallback (чёрный экран).
+         */
+        @Volatile
+        private var gpuMarkerClearedInProcess = false
 
         /** 187: когда из «Песочницы на виду» убили WebContent (демо); 0 — не было. */
         @Volatile
