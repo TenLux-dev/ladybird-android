@@ -376,7 +376,9 @@ class LadybirdActivity : AppCompatActivity() {
         bar.animate().cancel()
         bar.visibility = View.GONE
         binding.urlPill.visibility = View.GONE
+        if (trayExpanded) setTrayExpanded(false)
         bottomBarHidden = true
+        syncTrayHandleVisibility()
     }
 
     private fun showChromeAfterPiP() {
@@ -385,6 +387,8 @@ class LadybirdActivity : AppCompatActivity() {
         bar.translationY = 0f
         bottomBarHidden = false
         binding.urlPill.visibility = View.VISIBLE
+        syncTrayHandleVisibility()
+        updateTrayLayout()
     }
 
     // ------------------------------------------------------------------
@@ -431,6 +435,15 @@ class LadybirdActivity : AppCompatActivity() {
         // историю страницы; сюда приходят и onBackPressed, и OnBackInvokedDispatcher (API 33+).
         if (browserDrawer?.isOpen == true) {
             browserDrawer?.close()
+            return
+        }
+        // 0.5.10: открытая палитра трея / раскрытый трей — следующие потребители Back.
+        if (trayPaletteOpen) {
+            closeTrayPalette()
+            return
+        }
+        if (trayExpanded) {
+            setTrayExpanded(false)
             return
         }
         // В PiP Back закрывает PiP-окно (возвращаемся в приложение), а не листает историю.
@@ -636,6 +649,8 @@ class LadybirdActivity : AppCompatActivity() {
         CrashLog.install(this)
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
+        // 0.5.10: нижний трей с шевроном — до бокового меню, чтобы меню оставалось поверх.
+        setupTray()
         // v194: боковое меню кладём последним ребёнком корня — оно рисуется поверх контента,
         // нижней панели и панели читалки. В состоянии покоя GONE и касаний не забирает.
         val drawer = BrowserDrawer(this)
@@ -647,6 +662,8 @@ class LadybirdActivity : AppCompatActivity() {
             )
         )
         browserDrawer = drawer
+        // 0.5.10: пока меню открыто/закрывается — ручка трея скрыта; onDismissed вернёт её.
+        drawer.onDismissed = { syncTrayHandleVisibility() }
         // Отчёт о сбое прошлого запуска показываем после первого кадра.
         binding.root.post { showPreviousCrashReport() }
         // 116: на Transsion (Tecno/Infinix/itel) один раз при первом запуске после первого
@@ -1064,6 +1081,7 @@ class LadybirdActivity : AppCompatActivity() {
         binding.root.addView(scrim)
         extensionPopupOverlay = scrim
         extensionPopupWebView = web
+        syncTrayHandleVisibility()
         web.onClosed = {
             binding.root.post { if (extensionPopupWebView === web) dismissExtensionPopup() }
         }
@@ -1130,6 +1148,7 @@ class LadybirdActivity : AppCompatActivity() {
         val web = extensionPopupWebView
         extensionPopupOverlay = null
         extensionPopupWebView = null
+        syncTrayHandleVisibility()
         if (web != null) {
             web.onClosed = { }
             // B1c: the popup WebView may hold focus/IME (taps were forwarded to it); drop focus before disposing so
@@ -3035,6 +3054,12 @@ class LadybirdActivity : AppCompatActivity() {
                 NotificationBridge.handleClick(id)
             }
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_TRAY_PALETTE, false)) {
+            intent.removeExtra(EXTRA_OPEN_TRAY_PALETTE)
+            pendingOpenTrayPalette = true
+            setIntent(intent)
+            return
+        }
         setIntent(intent)
         // Ссылка из другого приложения открывается в активной вкладке;
         // lb225: с EXTRA_OPEN_URL_NEW_TAB (каталог AMO из экрана расширений) — в новой вкладке.
@@ -3050,6 +3075,12 @@ class LadybirdActivity : AppCompatActivity() {
         super.onResume()
         registerBackCallbackIfNeeded()
         scheduleBottomBarIdleHide()
+        // 0.5.10: трей и палитра перечитываются при каждом возврате (настройки/тема/слоты).
+        refreshTraySlots()
+        if (pendingOpenTrayPalette) {
+            pendingOpenTrayPalette = false
+            binding.root.post { openTrayPalette() }
+        }
         // B6b: движок мог быть перепривязан к PwaActivity (тот же процесс) — возвращаем s_java_instance
         // себе. При s_initialized initNativeCode только перевязывает global ref и перечитывает jmethodID.
         if (::resourceDir.isInitialized && ::userDir.isInitialized) {
@@ -3735,9 +3766,12 @@ class LadybirdActivity : AppCompatActivity() {
         val bar = binding.bottomBar
         if (bar.height == 0)
             return
+        // 0.5.10: скрывая панель, сворачиваем и трей; ручку-шеврон syncTrayHandleVisibility прячет.
+        if (hidden && trayExpanded) setTrayExpanded(false)
         bottomBarHidden = hidden
         bar.animate().cancel()
         bar.animate().translationY(if (hidden) bar.height.toFloat() else 0f).setDuration(180).start()
+        syncTrayHandleVisibility()
     }
 
     /** Показать панель без анимации спора: например, при загрузке новой страницы или смене вкладки. */
@@ -3775,6 +3809,9 @@ class LadybirdActivity : AppCompatActivity() {
             return "bar-zero"
         if (isBrowserFullscreen)
             return "fullscreen"
+        // 0.5.10: раскрытый трей, его drag/анимация и палитра — автоскрытие панели ждёт.
+        if (trayExpanded || trayDragging || traySettling || trayPaletteOpen || trayPaletteAction != null)
+            return "tray"
         if (binding.urlEditText.hasFocus())
             return "url-focus"
         if (isImeVisible())
@@ -4077,6 +4114,7 @@ class LadybirdActivity : AppCompatActivity() {
         val bar = binding.bottomBar
         if (bar.translationY != 0f)
             bar.animate().translationY(0f).setDuration(150).start()
+        syncTrayHandleVisibility()
         scheduleBottomBarIdleHide()
     }
 
@@ -4555,6 +4593,428 @@ class LadybirdActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 0.5.10: нижний трей действий (ActionsTrayView + TrayPaletteView + шеврон).
+    // Порт LBA-хуков 0.5.10: refreshTraySlots, drag/expand, settle, палитра,
+    // назначение слотов, выполнение действий, автоскрытие нижней панели.
+    // ------------------------------------------------------------------
+
+    private var trayExpanded = false
+    private var trayPaletteOpen = false
+    private var trayPaletteAction: String? = null
+    private var pendingOpenTrayPalette = false
+    private var trayPalette: TrayPaletteView? = null
+    private var trayDragging = false
+    private var traySettling = false
+    private var traySettleToOpen = false
+    private var trayDragStartExpanded = false
+    private var trayDragProgress = 0f
+    private var trayDragDownY = 0f
+    private var trayDragLastY = 0f
+    private var trayDragLastT = 0L
+    private var trayDragSpeedY = 0f
+    private var trayDragSamples = 0
+    private var trayDragVelocity: android.view.VelocityTracker? = null
+    private val trayDragTouchSlop: Int by lazy { android.view.ViewConfiguration.get(this).scaledTouchSlop }
+    private val trayHeightPx: Int get() = dp(57)
+
+    private fun setupTray() {
+        val tray = binding.actionsTray
+        tray.onSlotTap = { index, action -> onTraySlotTap(index, action) }
+        tray.onAssign = { index, action -> assignTraySlot(index, action) }
+        tray.onSettingsTap = { if (trayPaletteOpen) closeTrayPalette() else openTrayPalette() }
+        binding.trayHandle.setOnClickListener { setTrayExpanded(!trayExpanded) }
+        TrayStyleE.applyHandle(binding.trayHandle)
+        setupTrayHandleDrag()
+        val palette = TrayPaletteView(this)
+        trayPalette = palette
+        palette.onTileTap = { action ->
+            trayPaletteAction = action
+            trayPalette?.setSelected(action)
+            android.util.Log.i("LadybirdTray", "palette select=$action")
+        }
+        palette.onDismiss = { closeTrayPalette() }
+        palette.visibility = View.GONE
+        // Палитра — перед ручкой трея, но ПОД боковым меню (оно добавляется последним).
+        binding.root.addView(palette, binding.root.indexOfChild(binding.trayHandle))
+        binding.bottomBar.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateTrayLayout() }
+        binding.bottomBar.post { refreshTraySlots() }
+        if (intent?.getBooleanExtra(EXTRA_OPEN_TRAY_PALETTE, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_TRAY_PALETTE)
+            pendingOpenTrayPalette = true
+        }
+    }
+
+    private fun refreshTraySlots() {
+        if (!::binding.isInitialized) return
+        val actions = BrowserPrefs.trayActions(this)
+        binding.actionsTray.setSlots(actions)
+        binding.actionsTray.visibility = if (trayExpanded) View.VISIBLE else View.GONE
+        syncTrayHandleVisibility()
+        refreshTraySlotStates()
+        updateTrayLayout()
+        binding.bottomBar.post { updateTrayLayout() }
+        android.util.Log.i("LadybirdTray", "refreshTraySlots: actions=$actions expanded=$trayExpanded palette=$trayPaletteOpen")
+    }
+
+    private fun setupTrayHandleDrag() {
+        binding.trayHandle.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> onTrayHandleDown(event)
+                android.view.MotionEvent.ACTION_UP -> onTrayHandleUp(event)
+                android.view.MotionEvent.ACTION_MOVE -> onTrayHandleMove(event)
+                android.view.MotionEvent.ACTION_CANCEL -> onTrayHandleCancel()
+                else -> false
+            }
+        }
+    }
+
+    private fun onTrayHandleDown(event: android.view.MotionEvent): Boolean {
+        if (!::binding.isInitialized) return false
+        if (browserDrawer?.isOpen == true || extensionPopupOverlay != null) return false
+        if (traySettling) finalizeTraySettle()
+        val expanded = trayExpanded
+        trayDragStartExpanded = expanded
+        trayDragProgress = if (expanded) 1f else 0f
+        trayDragDownY = event.rawY
+        trayDragLastY = event.rawY
+        trayDragLastT = event.eventTime
+        trayDragSpeedY = 0f
+        trayDragSamples = 0
+        trayDragging = false
+        val vt = trayDragVelocity ?: android.view.VelocityTracker.obtain().also { trayDragVelocity = it }
+        vt.clear()
+        vt.addMovement(event)
+        return true
+    }
+
+    private fun onTrayHandleMove(event: android.view.MotionEvent): Boolean {
+        trayDragVelocity?.addMovement(event)
+        sampleTrayDragSpeed(event)
+        val rawDy = event.rawY - trayDragDownY
+        if (!trayDragging) {
+            if (kotlin.math.abs(rawDy) <= trayDragTouchSlop) return true
+            beginTrayDrag()
+        }
+        if (trayDragging) {
+            val p = ((if (trayDragStartExpanded) 1f else 0f) + (-rawDy / trayHeightPx)).coerceIn(0f, 1f)
+            trayDragProgress = p
+            applyTrayDragProgress(p)
+        }
+        return true
+    }
+
+    private fun sampleTrayDragSpeed(event: android.view.MotionEvent) {
+        val time = event.eventTime
+        val dt = time - trayDragLastT
+        if (dt < 8) return
+        var v = ((event.rawY - trayDragLastY) / dt) * 1000f
+        if (trayDragSamples > 0) v = v * 0.6f + trayDragSpeedY * 0.4f
+        trayDragSpeedY = v
+        trayDragSamples++
+        trayDragLastY = event.rawY
+        trayDragLastT = time
+    }
+
+    private fun onTrayHandleUp(event: android.view.MotionEvent): Boolean {
+        val vt = trayDragVelocity
+        vt?.addMovement(event)
+        vt?.computeCurrentVelocity(1000)
+        var yVelocity = vt?.yVelocity ?: 0f
+        vt?.recycle()
+        trayDragVelocity = null
+        sampleTrayDragSpeed(event)
+        if (trayDragSamples > 0) yVelocity = trayDragSpeedY
+        if (!trayDragging) {
+            binding.trayHandle.performClick()
+            return true
+        }
+        val limit = dp(350)
+        val open = yVelocity < -limit || (yVelocity <= limit && trayDragProgress >= 0.45f)
+        android.util.Log.i(
+            "LadybirdTray",
+            "drag end p=${String.format(java.util.Locale.US, "%.2f", trayDragProgress)} vy=${yVelocity.toInt()} -> ${if (open) "open" else "close"}",
+        )
+        settleTrayDrag(open)
+        return true
+    }
+
+    private fun onTrayHandleCancel(): Boolean {
+        trayDragVelocity?.recycle()
+        trayDragVelocity = null
+        if (!trayDragging) return true
+        settleTrayDrag(trayDragStartExpanded)
+        android.util.Log.i("LadybirdTray", "drag cancel -> return to ${if (trayDragStartExpanded) "expanded" else "collapsed"}")
+        return true
+    }
+
+    private fun beginTrayDrag() {
+        if (!::binding.isInitialized) return
+        if (trayPaletteOpen) closeTrayPalette()
+        trayDragging = true
+        traySettling = false
+        val tray = binding.actionsTray
+        (tray.parent as? android.view.ViewGroup)?.removeView(tray)
+        val lp = android.widget.FrameLayout.LayoutParams(
+            android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+            trayHeightPx,
+            android.view.Gravity.BOTTOM,
+        )
+        lp.bottomMargin = dp(60)
+        tray.layoutParams = lp
+        binding.root.addView(tray, 1)
+        tray.visibility = View.VISIBLE
+        tray.alpha = 1f
+        binding.trayHandle.animate().cancel()
+        tray.animate().cancel()
+        applyTrayDragProgress(trayDragProgress)
+        android.util.Log.i("LadybirdTray", "drag begin from=${if (trayDragStartExpanded) "expanded" else "collapsed"}")
+    }
+
+    private fun applyTrayDragProgress(p: Float) {
+        val h = trayHeightPx.toFloat()
+        binding.actionsTray.translationY = (1f - p) * h
+        binding.trayHandle.translationY = if (!trayDragStartExpanded) -p * h else (1f - p) * h
+    }
+
+    private fun settleTrayDrag(open: Boolean) {
+        if (!::binding.isInitialized) return
+        trayDragging = false
+        traySettling = true
+        traySettleToOpen = open
+        val tray = binding.actionsTray
+        val h = trayHeightPx.toFloat()
+        val rlp = binding.readerBar.layoutParams
+        if (rlp is android.widget.FrameLayout.LayoutParams) {
+            val target = dp(60) + (if (open) trayHeightPx else 0) + dp(16)
+            if (rlp.bottomMargin != target) {
+                rlp.bottomMargin = target
+                binding.readerBar.layoutParams = rlp
+            }
+        }
+        var handleTo = 0f
+        val trayTo = if (open) 0f else h
+        if (trayDragStartExpanded) {
+            if (!open) handleTo = h
+        } else if (open) {
+            handleTo = -h
+        }
+        tray.animate().cancel()
+        binding.trayHandle.animate().cancel()
+        if (!android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            tray.translationY = trayTo
+            binding.trayHandle.translationY = handleTo
+            finalizeTraySettle()
+            return
+        }
+        val decel = android.view.animation.DecelerateInterpolator()
+        tray.animate().translationY(trayTo).setDuration(170L).setInterpolator(decel).start()
+        binding.trayHandle.animate().translationY(handleTo).setDuration(170L).setInterpolator(decel)
+            .withEndAction { runOnUiThread { finalizeTraySettle() } }.start()
+    }
+
+    private fun finalizeTraySettle() {
+        if (!::binding.isInitialized || !traySettling) return
+        traySettling = false
+        val open = traySettleToOpen
+        val tray = binding.actionsTray
+        tray.animate().cancel()
+        binding.trayHandle.animate().cancel()
+        tray.translationY = 0f
+        binding.trayHandle.translationY = 0f
+        (tray.parent as? android.view.ViewGroup)?.removeView(tray)
+        binding.bottomBar.addView(
+            tray, 0,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, trayHeightPx),
+        )
+        tray.visibility = if (open) View.VISIBLE else View.GONE
+        tray.alpha = 1f
+        trayExpanded = open
+        binding.trayHandle.rotation = if (open) 180f else 0f
+        binding.trayHandle.contentDescription =
+            getString(if (open) R.string.tray_handle_expanded else R.string.tray_handle_collapsed)
+        if (open) refreshTraySlotStates()
+        binding.bottomBar.post { updateTrayLayout() }
+        android.util.Log.i("LadybirdTray", "drag settle finalized open=$open")
+    }
+
+    /** 0.5.10: ручка-шеврон видна, только когда панель на месте и её не перекрывают меню/попап. */
+    private fun syncTrayHandleVisibility() {
+        if (!::binding.isInitialized) return
+        val drawerShown = browserDrawer?.let { it.isOpen || it.visibility == View.VISIBLE } == true
+        val popupShown = extensionPopupOverlay != null
+        val visible = !bottomBarHidden && binding.bottomBar.visibility == View.VISIBLE && !drawerShown && !popupShown
+        binding.trayHandle.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    private fun setTrayExpanded(expanded: Boolean) {
+        if (!::binding.isInitialized || trayDragging || traySettling || trayExpanded == expanded) return
+        if (!expanded) closeTrayPalette()
+        trayExpanded = expanded
+        binding.actionsTray.visibility = if (expanded) View.VISIBLE else View.GONE
+        binding.trayHandle.rotation = if (expanded) 180f else 0f
+        binding.trayHandle.contentDescription =
+            getString(if (expanded) R.string.tray_handle_expanded else R.string.tray_handle_collapsed)
+        if (expanded) {
+            showBottomBar()
+            refreshTraySlotStates()
+            binding.actionsTray.alpha = 0f
+            binding.actionsTray.animate().alpha(1f).setDuration(150L).start()
+        } else {
+            binding.actionsTray.animate().cancel()
+            binding.actionsTray.alpha = 1f
+        }
+        updateTrayLayout()
+        binding.bottomBar.post { updateTrayLayout() }
+        android.util.Log.i("LadybirdTray", "tray expanded=$expanded")
+    }
+
+    private fun refreshTraySlotStates() {
+        if (!::binding.isInitialized) return
+        val actions = BrowserPrefs.trayActions(this)
+        val tab = tabs.getOrNull(activeIndex)
+        val web = tab?.webView
+        val canBack = web != null && (web.canGoBack() || (tab != null && !tab.atStartPage))
+        val canForward = web != null && web.canGoForward()
+        for (i in 0 until 4) {
+            val action = actions.getOrNull(i)
+            val enabled = when (action) {
+                BrowserPrefs.TRAY_ACTION_BACK -> canBack
+                BrowserPrefs.TRAY_ACTION_FORWARD -> canForward
+                else -> true
+            }
+            binding.actionsTray.setSlotEnabled(i, enabled)
+        }
+    }
+
+    private fun updateTrayLayout() {
+        if (!::binding.isInitialized || trayDragging || traySettling) return
+        val height = binding.bottomBar.height
+        if (height <= 0) return
+        val handle = binding.trayHandle
+        val handleHeight = if (handle.height > 0) handle.height else dp(48)
+        val hlp = handle.layoutParams
+        if (hlp is android.widget.FrameLayout.LayoutParams) {
+            val target = height - handleHeight / 2
+            if (hlp.bottomMargin != target) {
+                hlp.bottomMargin = target
+                handle.layoutParams = hlp
+            }
+        }
+        val wlp = binding.webViewContainer.layoutParams
+        if (wlp is android.widget.FrameLayout.LayoutParams && wlp.bottomMargin != 0) {
+            wlp.bottomMargin = 0
+            binding.webViewContainer.layoutParams = wlp
+        }
+        val palette = trayPalette
+        if (palette != null) {
+            val plp = palette.layoutParams
+            if (plp is android.widget.FrameLayout.LayoutParams) {
+                val target = if (trayPaletteOpen) height else 0
+                if (plp.bottomMargin != target) {
+                    plp.bottomMargin = target
+                    palette.layoutParams = plp
+                }
+            }
+        }
+        val readerTarget = (if (trayExpanded) height else dp(60)) + dp(16)
+        val rlp = binding.readerBar.layoutParams
+        if (rlp is android.widget.FrameLayout.LayoutParams && rlp.bottomMargin != readerTarget) {
+            rlp.bottomMargin = readerTarget
+            binding.readerBar.layoutParams = rlp
+        }
+    }
+
+    private fun openTrayPalette() {
+        if (!::binding.isInitialized) return
+        val palette = trayPalette ?: return
+        if (!trayExpanded) setTrayExpanded(true)
+        trayPaletteOpen = true
+        trayPaletteAction = null
+        palette.setSelected(null)
+        binding.actionsTray.setEditing(true)
+        palette.visibility = View.VISIBLE
+        palette.bringToFront()
+        binding.trayHandle.bringToFront()
+        updateTrayLayout()
+        binding.bottomBar.post { updateTrayLayout() }
+        android.util.Log.i("LadybirdTray", "palette open")
+    }
+
+    private fun closeTrayPalette() {
+        val palette = trayPalette ?: return
+        if (!::binding.isInitialized || !trayPaletteOpen) return
+        trayPaletteOpen = false
+        trayPaletteAction = null
+        palette.visibility = View.GONE
+        binding.actionsTray.setEditing(false)
+        updateTrayLayout()
+        binding.bottomBar.post { updateTrayLayout() }
+        android.util.Log.i("LadybirdTray", "palette close")
+    }
+
+    private fun onTraySlotTap(slotIndex: Int, action: String) {
+        if (trayPaletteOpen) {
+            val selected = trayPaletteAction
+            if (selected != null) {
+                assignTraySlot(slotIndex, selected)
+                return
+            }
+            Toast.makeText(this, getString(R.string.tray_palette_pick_hint), Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (action == BrowserPrefs.TRAY_ACTION_NONE) {
+            openTrayPalette()
+        } else {
+            performTrayAction(action)
+        }
+    }
+
+    private fun assignTraySlot(slotIndex: Int, action: String) {
+        if (slotIndex !in 0 until 4) return
+        val slot = slotIndex + 1
+        BrowserPrefs.setTrayAction(this, slot, action)
+        android.util.Log.i("LadybirdTray", "assign slot=$slot action=$action")
+        refreshTraySlots()
+        closeTrayPalette()
+        refreshTraySlotStates()
+        updateTrayLayout()
+        binding.bottomBar.post { updateTrayLayout() }
+    }
+
+    private fun performTrayAction(action: String) {
+        android.util.Log.i("LadybirdTray", "tray action=$action")
+        setTrayExpanded(false)
+        val tab = tabs.getOrNull(activeIndex)
+        when (action) {
+            BrowserPrefs.TRAY_ACTION_READER -> if (tab != null) {
+                if (!tab.readerActive) startReaderMode() else exitReaderMode()
+            }
+            BrowserPrefs.TRAY_ACTION_RELOAD -> reloadCurrentTabFromUi()
+            BrowserPrefs.TRAY_ACTION_FORWARD -> tab?.webView?.let { if (it.canGoForward()) it.goForward() }
+            BrowserPrefs.TRAY_ACTION_NEW_PRIVATE_TAB -> openNewTab(private = true)
+            BrowserPrefs.TRAY_ACTION_BACK -> {
+                val web = tab?.webView
+                if (tab != null && web != null) {
+                    if (tab.readerActive) {
+                        exitReaderMode()
+                    } else if (web.canGoBack()) {
+                        clearSecureDnsError(tab)
+                        web.goBack()
+                    } else if (!tab.atStartPage) {
+                        showStartPage(tab)
+                    }
+                }
+            }
+            BrowserPrefs.TRAY_ACTION_FIND_IN_PAGE -> showFindDialog()
+            BrowserPrefs.TRAY_ACTION_SHARE -> shareCurrentPage()
+            BrowserPrefs.TRAY_ACTION_HISTORY -> showHistoryDialog()
+            BrowserPrefs.TRAY_ACTION_DOWNLOADS -> showDownloads()
+            BrowserPrefs.TRAY_ACTION_NEW_TAB -> openNewTab()
+            BrowserPrefs.TRAY_ACTION_BOOKMARKS -> showBookmarksDialog()
+        }
+    }
+
     /**
      * UX 0.5.6: «старое меню» 4×5 — нижняя шторка с сеткой плиток (порт openBrowserDrawer из 0.5.10).
      *
@@ -4681,6 +5141,8 @@ class LadybirdActivity : AppCompatActivity() {
         if (row5.isNotEmpty())
             rows.add(row5)
         drawer.openGrid(rows)
+        // 0.5.10: пока открыт меню-оверлей, ручка трея скрыта (вернёт onDismissed).
+        syncTrayHandleVisibility()
     }
 
     /**
@@ -6699,6 +7161,9 @@ class LadybirdActivity : AppCompatActivity() {
     companion object {
         /** lb225: ACTION_VIEW-интент с этим extra открывает URL в новой вкладке (а не в активной). */
         const val EXTRA_OPEN_URL_NEW_TAB = "tech.tenlux.ladybird.extra.OPEN_URL_NEW_TAB"
+
+        /** 0.5.10: интент с этим extra открывает палитру настройки трея (как из настроек). */
+        const val EXTRA_OPEN_TRAY_PALETTE = "tech.tenlux.ladybird.extra.OPEN_TRAY_PALETTE"
 
         /**
          * Маркер gpu-compositor-active.flag удаляется только один раз на процесс (при первом

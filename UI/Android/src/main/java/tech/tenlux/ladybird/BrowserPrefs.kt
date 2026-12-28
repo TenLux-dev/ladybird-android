@@ -178,4 +178,50 @@ object BrowserPrefs {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_READER_THEME, value).apply()
     }
+
+    // ------------------------------------------------------------------
+    // 0.5.10: нижний трей действий (4 слота + «настроить»). Слоты хранятся
+    // в SharedPreferences как tray_button_<1..4>; по умолчанию
+    // Новая вкладка / Назад / Вперёд / Закладки (как в APK 0.5.10).
+    // ------------------------------------------------------------------
+    private const val KEY_TRAY_BUTTON_PREFIX = "tray_button_"
+    const val TRAY_ACTION_NONE = "none"
+    const val TRAY_ACTION_NEW_TAB = "new_tab"
+    const val TRAY_ACTION_NEW_PRIVATE_TAB = "new_private_tab"
+    const val TRAY_ACTION_BACK = "back"
+    const val TRAY_ACTION_FORWARD = "forward"
+    const val TRAY_ACTION_RELOAD = "reload"
+    const val TRAY_ACTION_SHARE = "share"
+    const val TRAY_ACTION_FIND_IN_PAGE = "find_in_page"
+    const val TRAY_ACTION_READER = "reader"
+    const val TRAY_ACTION_BOOKMARKS = "bookmarks"
+    const val TRAY_ACTION_HISTORY = "history"
+    const val TRAY_ACTION_DOWNLOADS = "downloads"
+
+    val TRAY_ACTIONS: List<String> = listOf(
+        TRAY_ACTION_NONE, TRAY_ACTION_NEW_TAB, TRAY_ACTION_NEW_PRIVATE_TAB, TRAY_ACTION_BACK,
+        TRAY_ACTION_FORWARD, TRAY_ACTION_RELOAD, TRAY_ACTION_SHARE, TRAY_ACTION_FIND_IN_PAGE,
+        TRAY_ACTION_READER, TRAY_ACTION_BOOKMARKS, TRAY_ACTION_HISTORY, TRAY_ACTION_DOWNLOADS,
+    )
+    val TRAY_DEFAULT_ACTIONS: List<String> = listOf(
+        TRAY_ACTION_NEW_TAB, TRAY_ACTION_BACK, TRAY_ACTION_FORWARD, TRAY_ACTION_BOOKMARKS,
+    )
+
+    /** Действие слота 1..4; неизвестное/пустое значение — дефолт слота. */
+    fun trayAction(context: Context, slot: Int): String {
+        val default = TRAY_DEFAULT_ACTIONS[(slot - 1).coerceIn(0, TRAY_DEFAULT_ACTIONS.lastIndex)]
+        val stored = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_TRAY_BUTTON_PREFIX + slot, null)
+        return if (stored == null || stored !in TRAY_ACTIONS) default else stored
+    }
+
+    fun setTrayAction(context: Context, slot: Int, action: String) {
+        if (slot !in 1..4) return
+        val value = if (action in TRAY_ACTIONS) action else TRAY_ACTION_NONE
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putString(KEY_TRAY_BUTTON_PREFIX + slot, value).apply()
+    }
+
+    /** Четыре действия слотов по порядку (для ActionsTrayView.setSlots). */
+    fun trayActions(context: Context): List<String> = (1..4).map { trayAction(context, it) }
 }

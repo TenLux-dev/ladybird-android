@@ -1181,120 +1181,64 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
         ptrScrollEstimatePx = maxOf(0f, ptrScrollEstimatePx + wheelDeltaPx)
     }
 
-    /** Индикатор-пилюля поверх контейнера вкладки (не в самом WebView: не режется его границами). */
-    private fun ptrEnsureIndicator(): FrameLayout {
+    /**
+     * 0.5.10: верхняя шторка-«язык» (TopPtrDrawer + TopFlareBackgroundView) поверх контейнера
+     * вкладки (не в самом WebView: не режется его границами). Заменяет прежнюю пилюлю vc67.
+     */
+    private fun ptrEnsureIndicator(): TopPtrDrawer {
         val existing = ptrIndicator
-        if (existing != null && existing.parent != null)
+        if (existing != null && existing.parent != null) {
+            existing.applyTheme()
             return existing
-        val density = resources.displayMetrics.density
-        val pill = existing ?: FrameLayout(context).apply {
-            tag = "ptr_pill"
-            isClickable = false
-            isFocusable = false
-            isEnabled = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            val bg = GradientDrawable()
-            bg.shape = GradientDrawable.RECTANGLE
-            bg.cornerRadius = 18f * density
-            bg.setColor(Color.argb(205, 38, 40, 46))
-            bg.setStroke((1f * density).toInt(), Color.argb(70, 255, 255, 255))
-            background = bg
-            val pad = (11 * density).toInt()
-            setPadding(pad, pad / 2, pad, pad / 2)
-
-            val spinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
-                tag = "ptr_spinner"
-                isIndeterminate = true
-                indeterminateTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
-                visibility = View.GONE
-            }
-            val label = TextView(context).apply {
-                tag = "ptr_label"
-                text = "Обновление…"
-                setTextColor(Color.WHITE)
-                textSize = 13f
-                visibility = View.GONE
-            }
-            addView(spinner, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                marginStart = (11 * density).toInt()
-            })
-            addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER
-            })
         }
+        val drawer = existing ?: TopPtrDrawer(context)
+        drawer.applyTheme()
         (parent as? ViewGroup)?.let { container ->
-            container.findViewWithTag<View>("ptr_pill")?.let { if (it !== pill) container.removeView(it) }
-            if (pill.parent == null) {
+            container.findViewWithTag<View>("ptr_pill")?.let { container.removeView(it) }
+            container.findViewWithTag<View>("ptr_top_drawer")?.let { if (it !== drawer) container.removeView(it) }
+            if (drawer.parent == null) {
                 val lp: ViewGroup.LayoutParams = if (container is FrameLayout) {
-                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, drawer.fullHeightPx).apply {
                         gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-                        topMargin = (14 * density).toInt()
+                        topMargin = 0
                     }
                 } else {
-                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, drawer.fullHeightPx)
                 }
-                container.addView(pill, lp)
+                container.addView(drawer, lp)
             }
         }
-        ptrIndicator = pill
-        return pill
+        ptrIndicator = drawer
+        return drawer
     }
 
     private fun ptrShowPull(pullPx: Float) {
-        val pill = ptrEnsureIndicator()
-        pill.visibility = View.VISIBLE
-        pill.animate().cancel()
-        pill.translationY = pullPx
-        pill.alpha = maxOf(0.15f, pullPx / ptrThresholdPx)
-        ptrSetBusy(false)
+        ptrEnsureIndicator().showPull(pullPx, ptrThresholdPx)
     }
 
     private fun ptrShowRefreshing() {
-        val pill = ptrEnsureIndicator()
-        pill.visibility = View.VISIBLE
-        pill.animate().cancel()
-        pill.translationY = 0f
-        pill.alpha = 1f
-        ptrSetBusy(true)
-    }
-
-    private fun ptrSetBusy(refreshing: Boolean) {
-        val pill = ptrIndicator ?: return
-        pill.findViewWithTag<ProgressBar>("ptr_spinner")?.visibility = if (refreshing) View.VISIBLE else View.GONE
-        pill.findViewWithTag<TextView>("ptr_label")?.visibility = View.VISIBLE
+        ptrEnsureIndicator().showRefreshing()
     }
 
     private fun ptrHideIndicator(animate: Boolean, delayMs: Long = 0L) {
-        val pill = ptrIndicator
-        if (pill == null) {
+        val drawer = ptrIndicator
+        if (drawer == null) {
             ptrEngaged = false
             ptrStartedAtTop = false
             ptrPullPx = 0f
             return
         }
-        ptrHideRunnable?.let { pill.removeCallbacks(it) }
+        ptrHideRunnable?.let { drawer.removeCallbacks(it) }
         ptrHideRunnable = null
         if (delayMs > 0L) {
             ptrHideRunnable = Runnable { ptrHideIndicator(animate = true, delayMs = 0L) }
-            pill.postDelayed(ptrHideRunnable!!, delayMs)
+            drawer.postDelayed(ptrHideRunnable!!, delayMs)
             return
         }
         ptrEngaged = false
         ptrStartedAtTop = false
         ptrPullPx = 0f
-        if (animate && pill.visibility == View.VISIBLE) {
-            pill.animate().cancel()
-            pill.animate().translationY(0f).alpha(0f).setDuration(180L).withEndAction {
-                pill.visibility = View.GONE
-                pill.alpha = 1f
-            }.start()
-        } else {
-            pill.animate().cancel()
-            pill.visibility = View.GONE
-            pill.translationY = 0f
-            pill.alpha = 1f
-        }
+        drawer.hide(animate)
     }
 
     /** Скорость в пикселях в секунду; знак — как у колеса (вниз положительно). */
@@ -1430,7 +1374,7 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
     private var ptrStartedAtTop: Boolean = false
     private var ptrEngaged: Boolean = false
     private var ptrPullPx: Float = 0f
-    private var ptrIndicator: FrameLayout? = null
+    private var ptrIndicator: TopPtrDrawer? = null
     private var ptrHideRunnable: Runnable? = null
 
     // Жест «назад» от края экрана, как в других мобильных браузерах.
