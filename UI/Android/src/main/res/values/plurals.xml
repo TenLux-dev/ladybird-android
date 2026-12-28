@@ -1,0 +1,6 @@
+<resources>
+<plurals name="tabs_close_all_confirm_message">
+        <item quantity="one">%1$d tab will be closed</item>
+        <item quantity="other">%1$d tabs will be closed</item>
+    </plurals>
+</resources>

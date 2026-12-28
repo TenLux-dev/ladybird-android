@@ -1,0 +1,8 @@
+<resources>
+    <plurals name="tabs_close_all_confirm_message">
+        <item quantity="one">Будет закрыта %1$d вкладка</item>
+        <item quantity="few">Будет закрыто %1$d вкладки</item>
+        <item quantity="many">Будет закрыто %1$d вкладок</item>
+        <item quantity="other">Будет закрыто %1$d вкладки</item>
+    </plurals>
+</resources>

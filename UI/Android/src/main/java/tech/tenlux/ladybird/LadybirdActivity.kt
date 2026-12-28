@@ -4547,156 +4547,162 @@ class LadybirdActivity : AppCompatActivity() {
     }
 
     /**
-     * v194: открыть боковое меню браузера (замена нижней шторки showBrowserMenu()).
+     * UX 0.5.6: «старое меню» 4×5 — нижняя шторка с сеткой плиток (порт openBrowserDrawer из 0.5.10).
      *
-     * Состав, условия доступности и действия — прежние, один в один: «Вперёд» доступен при
-     * canGoForward, «Закрыть вкладку» — когда вкладок больше одной, «Режим чтения» показывается
-     * только на применимой http(s)-странице (не стартовая, не идёт извлечение, читалка не открыта).
-     * Пункты сгруппированы по смыслу и собираются заново при каждом открытии — как раньше
-     * items/actions в showBrowserMenu(), поэтому подписи «В закладки/Убрать», «Приватная/Выйти»,
-     * «Версия для ПК/для телефона» всегда актуальны.
+     * 4 ряда по 5 плиток в базовом наборе:
+     *   1) New, Private, History, Bookmarks, Downloads
+     *   2) Reload, Find, Share, Bookmark/Remove, Copy
+     *   3) Paste, Home, [Reader], Mobile/Desktop, Translate
+     *   4) [Install], Permissions, [Dark theme], Tests, Settings
+     *  5-й ряд — только когда есть: Forward (если canGoForward), Zoom (если масштаб ≠ 100%).
+     * Reader — на http(s)-странице; Install — не в приватной вкладке; Dark theme — если есть хост.
+     * Состав, подписи и акценты считаются заново при каждом открытии. Тап: закрыть шторку → действие.
      */
     private fun openBrowserDrawer() {
         val drawer = browserDrawer ?: return
         if (drawer.isOpen)
             return
         val tab = tabs.getOrNull(activeIndex)
+        val isPrivate = tab?.isPrivate == true
+        val lastCommittedUrl = tab?.lastCommittedUrl.orEmpty()
+        // «Режим чтения» — только на применимой http(s)-странице (не стартовая, не идёт
+        // извлечение, читалка не открыта) — условие 0.5.10 один в один.
+        val readerApplicable = tab != null && tab.webView != null && !tab.atStartPage && !tab.readerBusy &&
+            !tab.readerActive && (lastCommittedUrl.startsWith("https://") || lastCommittedUrl.startsWith("http://"))
+        val webView = tab?.webView
+        val zoomPercent = webView?.zoomPercent ?: 100
+        val siteHost = currentSiteHost()
 
-        fun item(title: String, iconRes: Int, enabled: Boolean = true, action: () -> Unit) =
-            BrowserDrawer.Item(title = title, iconRes = iconRes, enabled = enabled, action = action)
+        fun tile(
+            title: String,
+            iconRes: Int,
+            description: String? = null,
+            enabled: Boolean = true,
+            accent: Boolean = false,
+            action: () -> Unit,
+        ) = BrowserDrawer.Tile(title, iconRes, description, enabled, accent, action)
 
-        // Вкладки: те же действия, что были в шторке (openNewTab/togglePrivateMode/closeTab).
-        val tabsSection = BrowserDrawer.Section(
-            getString(R.string.drawer_section_tabs),
-            listOf(
-                item(getString(R.string.menu_new_tab), R.drawable.ic_plus) { openNewTab() },
-                item(
-                    if (tab?.isPrivate == true) getString(R.string.private_mode_exit) else getString(R.string.private_mode_enter),
-                    R.drawable.ic_incognito,
-                ) { togglePrivateMode() },
-                item(
-                    getString(R.string.menu_close_tab),
-                    R.drawable.ic_close,
-                    enabled = tabs.size > 1,
-                ) { closeTab(activeIndex) },
-            ),
+        // Ряд 1: вкладки и данные.
+        val row1 = listOf(
+            tile(getString(R.string.grid_new), R.drawable.ic_plus, getString(R.string.menu_new_tab)) { openNewTab() },
+            tile(
+                getString(R.string.grid_private),
+                R.drawable.ic_incognito,
+                getString(if (isPrivate) R.string.private_mode_exit else R.string.private_mode_enter),
+            ) { togglePrivateMode() },
+            tile(getString(R.string.grid_history), R.drawable.ic_history, getString(R.string.menu_history)) { showHistoryDialog() },
+            tile(getString(R.string.grid_bookmarks), R.drawable.ic_bookmarks, getString(R.string.menu_bookmarks)) { showBookmarksDialog() },
+            tile(getString(R.string.grid_downloads), R.drawable.ic_download, getString(R.string.menu_downloads)) { showDownloads() },
         )
 
-        // Навигация по странице. «Режим чтения» — только когда применим: http(s)-страница,
-        // не стартовая, не идёт извлечение и читалка ещё не открыта.
-        val readerUrl = tab?.lastCommittedUrl.orEmpty()
-        val readerApplicable = tab != null && tab.webView != null && !tab.atStartPage && !tab.readerBusy &&
-            !tab.readerActive && (readerUrl.startsWith("https://") || readerUrl.startsWith("http://"))
-        val navItems = mutableListOf(
-            item(getString(R.string.action_reload), R.drawable.ic_reload) { reloadCurrentTabFromUi() },
-            item(
-                getString(R.string.action_forward),
-                R.drawable.ic_forward,
-                enabled = tab?.canGoForward == true,
-            ) {
-                clearSecureDnsError(tabs.getOrNull(activeIndex))
-                view.goForward()
+        // Ряд 2: действия со страницей. «Убрать»/«В закладки» — акцентная плитка, как в 0.5.10.
+        val bookmarked = bookmarksStore.isBookmarked(currentPageUrl())
+        val row2 = listOf(
+            tile(getString(R.string.grid_reload), R.drawable.ic_reload, getString(R.string.action_reload)) { reloadCurrentTabFromUi() },
+            tile(getString(R.string.grid_find), R.drawable.ic_find_in_page, getString(R.string.menu_find)) { showFindDialog() },
+            tile(getString(R.string.grid_share), R.drawable.ic_share, getString(R.string.action_share)) { shareCurrentPage() },
+            tile(
+                getString(if (bookmarked) R.string.grid_bookmark_remove else R.string.grid_bookmark_add),
+                R.drawable.ic_bookmark,
+                getString(if (bookmarked) R.string.menu_bookmark_remove else R.string.menu_bookmark_add),
+                accent = bookmarked,
+            ) { toggleBookmark() },
+            tile(getString(R.string.grid_copy), R.drawable.ic_copy, getString(R.string.ctx_copy_page_url)) {
+                copyToClipboard(shareablePageUrl())
             },
-            item(getString(R.string.menu_home), R.drawable.ic_home) { goToStartPageInCurrentTab() },
-            item(getString(R.string.menu_find), R.drawable.ic_find_in_page) { showFindDialog() },
-            item(getString(R.string.translate_menu), R.drawable.ic_translate) { translateSelectionFromDrawer() },
+        )
+
+        // Ряд 3: навигация и режимы. Reader — условно.
+        val row3 = mutableListOf(
+            tile(getString(R.string.grid_paste), R.drawable.ic_paste, getString(R.string.ctx_paste)) {
+                tabs.getOrNull(activeIndex)?.webView?.pasteFromClipboard()
+            },
+            tile(getString(R.string.grid_home), R.drawable.ic_home, getString(R.string.menu_home)) { goToStartPageInCurrentTab() },
         )
         if (readerApplicable) {
-            navItems.add(item(getString(R.string.menu_reader_mode), R.drawable.ic_article) { startReaderMode() })
+            row3.add(tile(getString(R.string.grid_reader), R.drawable.ic_article, getString(R.string.menu_reader_mode)) { startReaderMode() })
         }
-        navItems.add(
-            item(
-                if (BrowserPrefs.isDesktopMode(this)) getString(R.string.menu_mobile_site) else getString(R.string.menu_desktop_site),
-                if (BrowserPrefs.isDesktopMode(this)) R.drawable.ic_smartphone else R.drawable.ic_desktop,
+        val desktop = BrowserPrefs.isDesktopMode(this)
+        row3.add(
+            tile(
+                getString(if (desktop) R.string.grid_mobile else R.string.grid_desktop),
+                if (desktop) R.drawable.ic_smartphone else R.drawable.ic_desktop,
+                getString(if (desktop) R.string.menu_mobile_site else R.string.menu_desktop_site),
             ) { toggleDesktopMode() },
         )
-        val navigationSection = BrowserDrawer.Section(
-            getString(R.string.drawer_section_navigation),
-            navItems,
-        )
+        row3.add(tile(getString(R.string.grid_translate), R.drawable.ic_translate, getString(R.string.translate_menu)) { translateSelectionFromDrawer() })
 
-        // Масштаб страницы активной вкладки: «Увеличить» (+10%), «Уменьшить» (−10%) и
-        // «Сбросить масштаб (100%)». Процент в заголовке читается из WebView при каждом
-        // открытии меню — поэтому pinch-жест сразу виден (currentZoom общий). Пункты не
-        // показываем, когда активной страницы нет (стартовая/вкладки без WebView).
-        val activeWebView = tab?.webView
-        val zoomSection = activeWebView?.let { webView ->
-            val percent = webView.zoomPercent
-            BrowserDrawer.Section(
-                getString(R.string.drawer_section_zoom, percent),
-                listOf(
-                    item(
-                        getString(R.string.menu_zoom_in),
-                        R.drawable.ic_plus,
-                        enabled = webView.canZoomIn,
-                    ) { webView.zoomIn() },
-                    item(
-                        getString(R.string.menu_zoom_out),
-                        R.drawable.ic_minus,
-                        enabled = webView.canZoomOut,
-                    ) { webView.zoomOut() },
-                    item(
-                        getString(R.string.menu_zoom_reset),
-                        R.drawable.ic_refresh,
-                        enabled = percent != 100,
-                    ) { webView.resetPageZoom() },
-                ),
+        // Ряд 4: установка (условно), сайт, тесты, настройки.
+        val row4 = mutableListOf<BrowserDrawer.Tile>()
+        if (tab != null && !tab.isPrivate && tab.webView != null) {
+            row4.add(
+                tile(
+                    getString(R.string.grid_install),
+                    pwaInstallMenuIcon(tab),
+                    pwaInstallMenuTitle(tab),
+                ) { onPwaInstallAction() },
             )
         }
-
-        // Данные и обмен: журнал, закладки, загрузки, текущая страница.
-        val dataSection = BrowserDrawer.Section(
-            getString(R.string.drawer_section_data),
-            listOf(
-                item(getString(R.string.menu_history), R.drawable.ic_history) { showHistoryDialog() },
-                item(getString(R.string.menu_recently_closed), R.drawable.ic_history) { showRecentlyClosedDialog() },
-                item(getString(R.string.menu_bookmarks), R.drawable.ic_bookmarks) { showBookmarksDialog() },
-                item(getString(R.string.menu_downloads), R.drawable.ic_download) { showDownloads() },
-                item(
-                    if (bookmarksStore.isBookmarked(currentPageUrl())) getString(R.string.menu_bookmark_remove) else getString(R.string.menu_bookmark_add),
-                    R.drawable.ic_bookmark,
-                ) { toggleBookmark() },
-                item(getString(R.string.ctx_paste), R.drawable.ic_paste) { tabs.getOrNull(activeIndex)?.webView?.pasteFromClipboard() },
-                // B4: «Поделиться» — системный шер-лист; «Копировать адрес страницы» — тот же URL без шер-листа.
-                item(getString(R.string.ctx_copy_page_url), R.drawable.ic_copy) { copyToClipboard(shareablePageUrl()) },
-                item(getString(R.string.action_share), R.drawable.ic_share) { shareCurrentPage() },
-            ).let { items ->
-                // B6b: установка приложения/ярлык. В приватной вкладке пункт не показываем вовсе
-                // (приватное не закрепляется); подпись — по манифесту и записи в PinnedSitesStore.
-                if (tab != null && !tab.isPrivate && tab.webView != null)
-                    items + item(pwaInstallMenuTitle(tab), pwaInstallMenuIcon(tab)) { onPwaInstallAction() }
-                else
-                    items
-            },
-        )
-
-        // B9c: для http(s)-страницы в разделе «Сайт» есть и тёмная тема этого сайта (per-site force-dark).
-        val siteHost = currentSiteHost()
-        val siteItems = mutableListOf(
-            item(getString(R.string.menu_site_permissions), R.drawable.ic_permissions) { showSitePermissions() },
-        )
+        row4.add(tile(getString(R.string.grid_permissions), R.drawable.ic_permissions, getString(R.string.menu_site_permissions)) { showSitePermissions() })
         if (siteHost != null) {
-            siteItems.add(item(getString(R.string.menu_site_force_dark), R.drawable.ic_dark_mode) { showSiteForceDarkSheet(siteHost) })
+            row4.add(tile(getString(R.string.grid_dark_theme), R.drawable.ic_dark_mode, getString(R.string.menu_site_force_dark)) { showSiteForceDarkSheet(siteHost) })
         }
-        val siteSection = BrowserDrawer.Section(
-            getString(R.string.drawer_section_site),
-            siteItems,
-        )
+        row4.add(tile(getString(R.string.grid_tests), R.drawable.ic_article, getString(R.string.menu_benchmarks)) {
+            openNewTab("https://tenlux.tech/limes/lab/")
+        })
+        row4.add(tile(getString(R.string.grid_settings), R.drawable.ic_settings, getString(R.string.menu_settings)) {
+            startActivity(android.content.Intent(this, SettingsActivity::class.java))
+        })
 
-        // Подвал без заголовка (отделяется линией в BrowserDrawer): тесты/замеры и «Настройки».
-        val footerSection = BrowserDrawer.Section(
-            null,
-            listOf(
-                item(getString(R.string.menu_benchmarks), R.drawable.ic_article) {
-                    openNewTab("https://tenlux.tech/limes/lab/")
-                },
-                item(getString(R.string.menu_settings), R.drawable.ic_settings) {
-                    startActivity(android.content.Intent(this, SettingsActivity::class.java))
-                },
+        // 5-й ряд: только условные плитки — «Вперёд» и текущий масштаб (если ≠ 100%).
+        val row5 = mutableListOf<BrowserDrawer.Tile>()
+        if (tab != null && tab.canGoForward) {
+            row5.add(tile(getString(R.string.grid_forward), R.drawable.ic_forward, getString(R.string.action_forward)) {
+                clearSecureDnsError(tabs.getOrNull(activeIndex))
+                view.goForward()
+            })
+        }
+        if (webView != null && zoomPercent != 100) {
+            row5.add(tile(getString(R.string.grid_zoom), R.drawable.ic_search, getString(R.string.drawer_section_zoom, zoomPercent)) {
+                showZoomTileSheet(webView, zoomPercent)
+            })
+        }
+
+        val rows = mutableListOf(row1, row2, row3, row4)
+        if (row5.isNotEmpty())
+            rows.add(row5)
+        drawer.openGrid(rows)
+    }
+
+    /**
+     * UX 0.5.6: шторка масштаба из плитки «Zoom» (порт showZoomTileSheet 0.5.10).
+     * Три пункта: +10%, −10% и сброс к 100%; доступность — по canZoomIn/canZoomOut и текущему проценту.
+     */
+    private fun showZoomTileSheet(webView: WebView, percent: Int) {
+        val items = listOf(
+            LucentDialogs.Item(
+                title = getString(R.string.menu_zoom_in),
+                iconRes = R.drawable.ic_plus,
+                enabled = webView.canZoomIn,
+            ),
+            LucentDialogs.Item(
+                title = getString(R.string.menu_zoom_out),
+                iconRes = R.drawable.ic_minus,
+                enabled = webView.canZoomOut,
+            ),
+            LucentDialogs.Item(
+                title = getString(R.string.menu_zoom_reset),
+                iconRes = R.drawable.ic_refresh,
+                enabled = percent != 100,
             ),
         )
-
-        drawer.open(listOfNotNull(tabsSection, navigationSection, zoomSection, dataSection, siteSection, footerSection))
+        LucentDialogs.sheet(this, getString(R.string.drawer_section_zoom, percent), items) { index ->
+            when (index) {
+                0 -> webView.zoomIn()
+                1 -> webView.zoomOut()
+                else -> webView.resetPageZoom()
+            }
+        }
     }
 
     // ------------------------------------------------------------------

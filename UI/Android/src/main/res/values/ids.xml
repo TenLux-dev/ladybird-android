@@ -1,0 +1,5 @@
+<resources>
+    <item type="id" name="actions_tray" />
+    <item type="id" name="bottom_bar_base" />
+    <item type="id" name="tray_handle" />
+</resources>

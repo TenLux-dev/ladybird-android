@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="placeholder_egg_pool">
+        <item>Help, I am trapped…</item>
+        <item>"Don't panic"</item>
+        <item>"This text wasn't typed by hands"</item>
+        <item>Now?</item>
+        <item>Nothing behind the door</item>
+        <item>Checking the line</item>
+    </string-array>
+</resources>

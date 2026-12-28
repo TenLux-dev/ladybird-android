@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string-array name="placeholder_egg_pool">
+        <item>Помогите, я запер…</item>
+        <item>Без паники</item>
+        <item>Этот текст набран не руками</item>
+        <item>Сейчас?</item>
+        <item>За дверью ничего нет</item>
+        <item>Проверка связи</item>
+    </string-array>
+</resources>

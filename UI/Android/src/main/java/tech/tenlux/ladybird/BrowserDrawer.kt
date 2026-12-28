@@ -6,6 +6,7 @@
 
 package tech.tenlux.ladybird
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -27,49 +28,33 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * v194: боковое выдвижное меню браузера (drawer).
+ * UX 0.5.6: «старое меню» — нижняя шторка с сеткой плиток 4×5 (5 колонок).
  *
- * Раньше кнопка «Меню» открывала нижнюю шторку LucentDialogs.sheet с полутора десятками
- * пунктов: она занимала почти весь экран и не давала бегло окинуть взгляд действия.
- * Drawer — обычный View поверх корня разметки: затемняющая подложка на весь экран и панель
- * у правого края, которая выезжает translationX. androidx.drawerlayout в зависимостях нет,
- * и он здесь не нужен: оверлей живёт в том же окне Activity и не рискует WindowLeaked.
- *
- * Почему справа: кнопка меню — в правом нижнем углу нижней панели, панель выезжает
- * из-под большого пальца (как в Chrome), а слева остаётся широкая затемнённая полоса
- * контента, тап по которой закрывает меню.
+ * Портировано из APK 0.5.10 (BrowserDrawer.java, jadx): Tile(title, iconRes, description,
+ * enabled, accent, action), openGrid(rows), buildGridRow/bindGrid/buildTile. Шторка выезжает
+ * снизу (translationY), скругляет только верхние углы и подгоняет высоту под содержимое
+ * (не выше экрана − 24dp). Тап по плитке сначала закрывает шторку, затем выполняет действие.
  *
  * Взаимодействие с Activity:
- *  - LadybirdActivity.handleBack() при открытом меню вызывает close() и не трогает историю
- *    страницы (works и для onBackPressed, и для OnBackInvokedDispatcher на Android 13+);
- *  - Activity объявляет configChanges, поэтому при повороте меню не пересоздаётся:
- *    onSizeChanged() пересчитывает ширину панели, открытое меню остаётся на месте;
- *  - при пересоздании Activity (recreate) оверлей создаётся заново в закрытом состоянии;
- *  - onPause/PiP/onDestroy вызывают close(immediate = true) — меню не застревает.
- *
- * Содержимое (пункты, enabled, действия) Activity собирает заново при каждом открытии —
- * как раньше для LucentDialogs.sheet, поэтому доступность «Режима чтения», «Вперёд»
- * и «Закрыть вкладку» считается на момент открытия.
+ *  - LadybirdActivity.handleBack() при открытом меню вызывает close() и не трогает историю;
+ *  - onPause/PiP/onDestroy вызывают close(immediate = true);
+ *  - onSizeChanged() пересчитывает ширину/высоту при повороте (Activity объявляет configChanges);
+ *  - при пересоздании Activity оверлей создаётся заново в закрытом состоянии.
  */
 class BrowserDrawer(context: Context) : FrameLayout(context) {
 
-    /** Один пункт меню: подпись, иконка, доступность и действие (вызывается после закрытия). */
-    data class Item(
+    /** Одна плитка меню: подпись, иконка, необязательное описание для TalkBack, доступность, акцент и действие. */
+    data class Tile(
         val title: String,
         val iconRes: Int,
+        val description: String? = null,
         val enabled: Boolean = true,
+        val accent: Boolean = false,
         val action: () -> Unit,
     )
 
-    /** Группа пунктов с необязательным заголовком (null — подвал без заголовка, после разделителя). */
-    data class Section(
-        val title: String?,
-        val items: List<Item>,
-    )
-
     private val palette = ThemeHelper.palette(context)
-    // Затемнение как у прежней шторки (setDimAmount(0.6f)), чуть мягче: контент за меню
-    // остаётся угадываемым, но не мешает читать пункты.
+    // Затемнение как у прежней шторки (setDimAmount(0.6f)), чуть мягче.
     private val scrimMaxAlpha = 0.55f
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
@@ -84,16 +69,16 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
     var isOpen: Boolean = false
         private set
 
+    /** Колбэк после полного закрытия (0.5.10: трей/палитра ждали его; у нас пока не используется). */
+    var onDismissed: (() -> Unit)? = null
+
     init {
         visibility = View.GONE
-        // Касания за пределами панели забирает scrim (он лежит на весь экран), а пустые
-        // места самой панели — clickable-панель ниже: до контента браузера тапы не доходят.
-
+        // Касания за пределами шторки забирает scrim (лежит на весь экран), пустые места
+        // самой панели — clickable-панель: до контента браузера тапы не доходят.
         scrim.setBackgroundColor(Color.BLACK)
         scrim.alpha = 0f
         scrim.isClickable = true
-        // Подложка декоративная: TalkBack не фокусируется на ней; закрыть можно кнопкой
-        // «Закрыть меню», системным Back или тапом мимо панели.
         scrim.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         scrim.setOnClickListener { close() }
         addView(
@@ -102,22 +87,23 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
         )
 
         panel.orientation = LinearLayout.VERTICAL
-        // Панель забирает тапы на своих пустых местах (шапка, отступы между секциями):
-        // иначе они проваливались бы в scrim и закрывали меню. Для TalkBack сам контейнер
-        // декоративный, а строки/кнопка закрытия внутри остаются доступны.
         panel.isClickable = true
         panel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        val corner = dp(18).toFloat()
+        val corner = dp(22).toFloat()
         panel.background = GradientDrawable().apply {
             setColor(palette.sheet)
-            // Панель прижата к правому краю: скругляем только левые углы.
-            cornerRadii = floatArrayOf(corner, corner, 0f, 0f, 0f, 0f, corner, corner)
+            // Шторка снизу: скругляем только верхние углы (0.5.10: dp(22)).
+            cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
         }
         panel.elevation = dp(16).toFloat()
         panel.clipToOutline = true
         addView(
             panel,
-            FrameLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END),
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM,
+            ),
         )
 
         // Шапка: название меню и кнопка закрытия (дублирует тап по фону и Back — нужно TalkBack).
@@ -151,14 +137,11 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
             header,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
-        // Без явных LayoutParams: иначе потерялись бы горизонтальные отступы линии.
         panel.addView(divider(top = 0, bottom = 2, horizontal = 12))
 
-        // Прокрутка обязательна: пунктов много, а при крупном системном шрифте или
-        // в альбомной ориентации панель выше экрана.
         content.orientation = LinearLayout.VERTICAL
         content.setPadding(0, dp(2), 0, dp(14))
-        scroll.isFillViewport = true
+        scroll.isFillViewport = false
         scroll.overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         scroll.addView(
             content,
@@ -166,17 +149,29 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
         )
         panel.addView(
             scroll,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
     }
 
-    /** Круглый ripple для кнопки закрытия в цветах текущей темы (палитра Lucent). */
+    /** Круглый ripple для кнопки закрытия в цветах текущей темы. */
     private fun circleRipple(): RippleDrawable =
         RippleDrawable(
             ColorStateList.valueOf(palette.ripple),
             null,
             GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            },
+        )
+
+    /** Ripple плитки: прямоугольник со скруглением 14dp (0.5.10). */
+    private fun tileRipple(): RippleDrawable =
+        RippleDrawable(
+            ColorStateList.valueOf(palette.ripple),
+            null,
+            GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
                 setColor(Color.WHITE)
             },
         )
@@ -195,113 +190,122 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** Пересобрать содержимое: заголовки секций + строки пунктов. */
-    private fun bind(sections: List<Section>) {
-        content.removeAllViews()
-        for (section in sections) {
-            if (section.items.isEmpty())
-                continue
-            // Секция без заголовка — подвал после остальных групп: отделяем тонкой линией.
-            if (section.title == null && content.childCount > 0)
-                content.addView(divider(top = 8, bottom = 2, horizontal = 16))
-            section.title?.let { title ->
-                content.addView(
-                    TextView(context).apply {
-                        text = title
-                        setTextColor(palette.dim)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                        letterSpacing = 0.06f
-                        isAllCaps = true
-                        setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD))
-                        setPadding(dp(20), dp(12), dp(20), dp(4))
-                    },
-                    LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ),
-                )
+    /**
+     * Плитка: иконка 24dp + подпись 9.5sp в одну строку, по центру. Минимальная высота 64dp,
+     * ripple 14dp; недоступная — alpha 0.38. Подпись/описание целиком уходит в contentDescription.
+     */
+    private fun buildTile(tile: Tile): View {
+        val density = resources.displayMetrics.density
+        val cell = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            isEnabled = tile.enabled
+            contentDescription = tile.description ?: tile.title
+            background = tileRipple()
+            minimumHeight = (64 * density).toInt()
+            setPadding((1 * density).toInt(), (8 * density).toInt(), (1 * density).toInt(), (6 * density).toInt())
+            alpha = if (tile.enabled) 1f else 0.38f
+            setOnClickListener {
+                // Сначала закрываем меню (анимация доигрывает под новой шторкой), затем действие.
+                if (isOpen)
+                    close()
+                tile.action()
             }
-            for (item in section.items)
-                content.addView(buildRow(item))
         }
-    }
-
-    /** Строка меню: иконка + подпись, как в LucentDialogs.sheet (тот же ripple и цвета). */
-    private fun buildRow(item: Item): View {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(46)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = context.getDrawable(R.drawable.sheet_row_bg)
-            isEnabled = item.enabled
-            isClickable = item.enabled
-            isFocusable = item.enabled
-            alpha = if (item.enabled) 1f else 0.4f
-            // Подпись целиком: при крупном шрифте TextView может обрезать текст, а TalkBack
-            // всё равно должен прочитать пункт полностью. Иконка и TextView — декоративные.
-            contentDescription = item.title
-            layoutParams = LinearLayout.LayoutParams(
+        val tint = if (tile.accent) palette.accent else palette.text
+        cell.addView(
+            ImageView(context).apply {
+                setImageResource(tile.iconRes)
+                setColorFilter(tint)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams((24 * density).toInt(), (24 * density).toInt()),
+        )
+        cell.addView(
+            TextView(context).apply {
+                text = tile.title
+                setTextColor(tint)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                marginStart = dp(8)
-                marginEnd = dp(8)
-            }
-            setOnClickListener {
-                if (!item.enabled || !isOpen)
-                    return@setOnClickListener
-                // Сначала закрываем меню, затем сразу выполняем действие — как раньше
-                // dismiss() + onPick() у LucentDialogs.sheet: новая шторка открывается поверх,
-                // а анимация закрытия меню доигрывает под ней.
-                close()
-                item.action()
-            }
-        }
-        val icon = ImageView(context).apply {
-            setImageResource(item.iconRes)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            setColorFilter(palette.text)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        row.addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
-        val label = TextView(context).apply {
-            text = item.title
-            setTextColor(palette.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            maxLines = 2
-            ellipsize = TextUtils.TruncateAt.END
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        row.addView(
-            label,
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(14) },
+            ).apply { topMargin = (4 * density).toInt() },
         )
-        return row
+        return cell
+    }
+
+    /** Ряд сетки: ровно [columns] ячеек равной ширины; пустые позиции — невидимые распорки. */
+    private fun buildGridRow(row: List<Tile>, columns: Int = 5): View {
+        val line = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), 0, dp(2), 0)
+        }
+        for (i in 0 until columns) {
+            if (i < row.size) {
+                line.addView(
+                    buildTile(row[i]),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+            } else {
+                // Пустая ячейка: height=1, чтобы строка не схлопывала высоту (0.5.10).
+                line.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+            }
+        }
+        return line
+    }
+
+    private fun bindGrid(rows: List<List<Tile>>) {
+        content.removeAllViews()
+        var index = 0
+        for (row in rows) {
+            if (row.isEmpty())
+                continue
+            if (index > 0)
+                content.addView(divider(top = 2, bottom = 2, horizontal = 14))
+            content.addView(buildGridRow(row))
+            index++
+        }
     }
 
     /**
-     * Показать меню с новым набором пунктов. Повторный вызов, пока меню открыто, просто
-     * перестраивает содержимое (актуальные enabled/подписи) без повторной анимации.
+     * Показать меню с сеткой плиток. Повторный вызов, пока меню открыто, перестраивает
+     * содержимое без повторной анимации.
      */
-    fun open(sections: List<Section>) {
+    fun openGrid(rows: List<List<Tile>>) {
         panel.animate().cancel()
         scrim.animate().cancel()
-        bind(sections)
+        bindGrid(rows)
         updatePanelWidth()
+        fitSheetHeight()
         visibility = View.VISIBLE
         setAccessibilityPaneTitle(context.getString(R.string.drawer_title))
+        val sheetHeight = measuredSheetHeight()
         if (isOpen) {
-            panel.translationX = 0f
+            panel.translationY = 0f
             scrim.alpha = scrimMaxAlpha
             return
         }
         isOpen = true
-        // Старт за правым краем: панель выезжает справа налево, подложка проявляется.
-        panel.translationX = panelWidth.toFloat()
+        scroll.scrollTo(0, 0)
+        if (!ValueAnimator.areAnimatorsEnabled()) {
+            panel.translationY = 0f
+            scrim.alpha = scrimMaxAlpha
+            return
+        }
+        // Старт за нижним краем: шторка выезжает снизу вверх, подложка проявляется.
+        panel.translationY = sheetHeight.toFloat()
         scrim.alpha = 0f
         panel.animate()
-            .translationX(0f)
+            .translationY(0f)
             .setDuration(OPEN_DURATION_MS)
             .setInterpolator(DecelerateInterpolator(1.6f))
             .withLayer()
@@ -313,8 +317,8 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
     }
 
     /**
-     * Закрыть меню. immediate = true — без анимации и даже если меню уже доигрывает
-     * закрытие (onPause/onStop/PiP/onDestroy): так оверлей не застревает в фоне.
+     * Закрыть меню. immediate = true — без анимации и даже если меню уже доигрывает закрытие
+     * (onPause/onStop/PiP/onDestroy): так оверлей не застревает в фоне.
      */
     fun close(immediate: Boolean = false) {
         if (!isOpen) {
@@ -328,12 +332,12 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
         isOpen = false
         panel.animate().cancel()
         scrim.animate().cancel()
-        if (immediate) {
+        if (immediate || !ValueAnimator.areAnimatorsEnabled()) {
             finishClose()
             return
         }
         panel.animate()
-            .translationX(panelWidth.toFloat())
+            .translationY(measuredSheetHeight().toFloat())
             .setDuration(CLOSE_DURATION_MS)
             .setInterpolator(AccelerateInterpolator())
             .withEndAction { if (!isOpen) finishClose() }
@@ -346,29 +350,74 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
 
     private fun finishClose() {
         visibility = View.GONE
-        panel.translationX = panelWidth.toFloat()
+        panel.translationX = 0f
+        panel.translationY = 0f
         scrim.alpha = 0f
+        onDismissed?.invoke()
     }
 
-    /**
-     * Ширина панели: 86% доступной ширины, но не больше 360dp (на планшетах и в альбомной
-     * ориентации меню не растягивается на пол-экрана). Пересчитывается при каждом открытии
-     * и при изменении размера окна — Activity объявляет configChanges и не пересоздаётся
-     * при повороте.
-     */
+    /** Ширина шторки = вся доступная ширина (0.5.10: MATCH_PARENT + Gravity.BOTTOM). */
     private fun updatePanelWidth() {
         val available = availableWidth()
         if (available <= 0)
             return
-        val target = minOf((available * 0.86f).toInt(), dp(360)).coerceAtLeast(1)
-        if (target == panelWidth)
+        panelWidth = available
+        val lp = panel.layoutParams as? FrameLayout.LayoutParams ?: return
+        if (lp.width == ViewGroup.LayoutParams.MATCH_PARENT && lp.gravity == Gravity.BOTTOM)
             return
-        panelWidth = target
-        val lp = panel.layoutParams as FrameLayout.LayoutParams
-        if (lp.width != target) {
-            lp.width = target
-            panel.layoutParams = lp
+        lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+        lp.gravity = Gravity.BOTTOM
+        panel.layoutParams = lp
+    }
+
+    /** Доступная высота: высота родителя минус 24dp, но не меньше 200dp. */
+    private fun availableHeight(): Int {
+        val parent = parent as? ViewGroup
+        var height = parent?.height ?: 0
+        if (height <= 0)
+            height = resources.displayMetrics.heightPixels
+        return (height - dp(24)).coerceAtLeast(dp(200))
+    }
+
+    /**
+     * Подогнать высоту прокрутки под содержимое (не выше доступной высоты): сетка 4×5
+     * занимает по высоте ровно столько, сколько нужно, и не оставляет пустого низа.
+     */
+    private fun fitSheetHeight() {
+        val availableW = availableWidth()
+        val availableH = availableHeight()
+        if (availableW <= 0 || availableH <= 0)
+            return
+        content.measure(
+            View.MeasureSpec.makeMeasureSpec(availableW, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val measured = content.measuredHeight
+        if (measured <= 0)
+            return
+        val lp = scroll.layoutParams as? LinearLayout.LayoutParams ?: return
+        val target = minOf(measured, availableH)
+        if (lp.height == target)
+            return
+        lp.height = target
+        scroll.layoutParams = lp
+    }
+
+    /** Высота панели для анимации выезда/закрытия (0.5.10: measuredSheetHeight). */
+    private fun measuredSheetHeight(): Int {
+        val width = availableWidth().coerceAtLeast(1)
+        val availableH = availableHeight()
+        try {
+            panel.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(availableH, View.MeasureSpec.AT_MOST),
+            )
+            val measured = panel.measuredHeight
+            if (measured > 0)
+                return measured
+        } catch (_: Exception) {
         }
+        return availableH
     }
 
     private fun availableWidth(): Int {
@@ -385,14 +434,15 @@ class BrowserDrawer(context: Context) : FrameLayout(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        val previousWidth = panelWidth
         updatePanelWidth()
         if (isOpen) {
-            // Поворот/ресайз при открытом меню: панель уже у правого края (Gravity.END).
+            // Поворот/ресайз при открытом меню: шторка уже у нижнего края.
+            fitSheetHeight()
             panel.translationX = 0f
-        } else if (visibility == View.VISIBLE && previousWidth != panelWidth) {
-            // Ресайз во время анимации закрытия — держим панель за краем по новой ширине.
-            panel.translationX = panelWidth.toFloat()
+            panel.translationY = 0f
+        } else if (visibility == View.VISIBLE) {
+            // Ресайз во время анимации закрытия — держим шторку за нижним краем по новой высоте.
+            panel.translationY = measuredSheetHeight().toFloat()
         }
     }
 
