@@ -75,13 +75,17 @@ pub fn renderer_v2_enabled() -> bool {
                 .any(|dir| std::fs::exists(format!("{dir}/renderer-v2.flag")).unwrap_or(false))
                 && !explicitly_off);
         let gpu = gpu_renderer_name();
-        let is_mali_g57 = gpu.contains("G57");
+        // Strict whitelist (rebuild 0.6): renderer v2 is enabled by default only on
+        // GPUs verified on this rebuild (Mali-G76 / Moto G60s). Every other GPU,
+        // including Adreno and unknown ones, uses the universal old replay path.
+        // renderer-v2-on.flag overrides this for testing; renderer-v2-off.flag wins.
+        let verified_v2 = gpu.contains("G76");
         let on = if explicitly_off {
             false
         } else if forced_on {
             true
         } else {
-            !is_mali_g57
+            verified_v2
         };
         let _ = std::fs::write(
             "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/rv2-gate.txt",
