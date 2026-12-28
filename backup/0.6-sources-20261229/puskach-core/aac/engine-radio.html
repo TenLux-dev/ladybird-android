@@ -1,0 +1,62 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Эфир — engine radio PoC</title>
+<style>
+html,body{background:#0B0B10;color:#F2F0FA;font:16px sans-serif;padding:0;margin:0;height:100%}
+#wrap{padding:16px;min-height:100%;box-sizing:border-box}
+h3{font-size:22px;margin:6px 0 8px}
+#st{min-height:48px;color:#C9B6FF;font-size:14px;word-break:break-word;margin-bottom:8px}
+#cur{font-size:20px;font-weight:bold;margin:10px 0;color:#F2F0FA}
+#hint{font-size:14px;color:#9A98B0;margin:8px 0 12px}
+#list{font-size:13px;color:#9A98B0;line-height:1.6}
+.on{color:#C9B6FF;font-weight:bold}
+</style></head><body><div id="wrap">
+<h3>Эфир — engine radio PoC</h3>
+<div id="st">ready</div>
+<div id="cur"></div>
+<div id="hint">Коснитесь экрана — выбранная станция заиграет (trusted gesture → audio.play())</div>
+<div id="list"></div>
+</div><audio id="a" preload="auto"></audio>
+<script>
+var S = [
+ {name:'Radio Paradise — Main Mix', url:'https://stream.radioparadise.com/mp3-192'},
+ {name:'Radio Paradise — Main Mix (AAC)', url:'https://stream.radioparadise.com/aac-128'},
+ {name:'BBC World Service', url:'https://stream.live.vc.bbcmedia.co.uk/bbc_world_service'},
+ {name:'Classic FM UK', url:'https://media-ice.musicradio.com/ClassicFMMP3'},
+ {name:'Radio Record — Main', url:'https://radiorecord.hostingradio.ru/rr_main96.aacp'},
+ {name:'Radio Record — Big Hits', url:'https://radiorecord.hostingradio.ru/bighits96.aacp'},
+ {name:'Radio Record — Deep', url:'https://radiorecord.hostingradio.ru/deep96.aacp'},
+ {name:'Европа Плюс', url:'https://ep128.hostingradio.ru:8030/ep128'},
+ {name:'Русское Радио', url:'https://rusradio.hostingradio.ru/rusradio128.mp3'},
+ {name:'Русское Радио (AAC)', url:'https://rusradio.hostingradio.ru/rusradio96.aacp'}
+];
+var a = document.getElementById('a');
+var m = /[?&]i=(\d+)/.exec(location.search);
+var cur = m ? parseInt(m[1], 10) : 0;
+if (cur < 0 || cur >= S.length) cur = 0;
+var evs = [];
+function post(o){ try { fetch('/log',{method:'POST',body:JSON.stringify(o)}); } catch(e){} }
+function show(m){ evs.push(m); document.getElementById('st').textContent = evs.slice(-3).join(' | '); }
+function mark(){
+  document.getElementById('cur').textContent = 'Станция: ' + S[cur].name;
+  var h = ''; for (var i=0;i<S.length;i++){ h += '<div class="' + (i===cur?'on':'') + '">' + (i+1) + '. ' + S[i].name + '</div>'; }
+  document.getElementById('list').innerHTML = h;
+}
+mark();
+function play(i){
+  cur = i; mark(); show('connect '+i); post({ev:'select', i:i, name:S[i].name});
+  a.src = S[i].url; a.load();
+  var p = a.play();
+  if (p && p.then) p.then(function(){ show('play() ok '+i); post({ev:'play_ok', i:i}); }).catch(function(e){ show('play() rej '+i+' '+e); post({ev:'play_reject', i:i, err:''+e}); });
+}
+a.addEventListener('playing', function(){ show('PLAYING '+cur); post({ev:'playing', i:cur, t:Math.round(a.currentTime*10)/10}); });
+a.addEventListener('waiting', function(){ show('waiting '+cur); post({ev:'waiting', i:cur}); });
+a.addEventListener('stalled', function(){ show('stalled '+cur); post({ev:'stalled', i:cur}); });
+a.addEventListener('error', function(){ show('ERROR '+cur+' '+(a.error&&a.error.code)); post({ev:'error', i:cur, code:a.error&&a.error.code, msg:a.error&&a.error.message}); });
+document.addEventListener('click', function(e){ show('tap -> play '+cur); post({ev:'tap', i:cur}); play(cur); });
+setInterval(function(){ post({ev:'tick', i:cur, t:Math.round(a.currentTime*10)/10, rs:a.readyState, paused:a.paused, src:a.currentSrc?1:0}); }, 2000);
+window.addEventListener('load', function(){
+  var q = document.getElementById('cur').getBoundingClientRect();
+  post({ev:'loaded', i:cur, iw:window.innerWidth, ih:window.innerHeight, dpr:window.devicePixelRatio||1, curRect:{x:Math.round(q.left+q.width/2), y:Math.round(q.top+q.height/2)}});
+});
+</script>
+</body></html>

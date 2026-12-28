@@ -1,0 +1,33 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AAC engine test</title></head>
+<body style="background:#111;color:#eee;font:16px sans-serif;padding:16px">
+<h3>AAC stream test (LibWeb audio)</h3>
+<p id="p">loading…</p>
+<audio id="a1" controls autoplay preload="auto" src="https://radiorecord.hostingradio.ru/rr_main96.aacp"></audio>
+<p>Record Main AAC — rr_main96.aacp</p>
+<audio id="a2" controls autoplay preload="auto" src="https://stream.radioparadise.com/aac-128"></audio>
+<p>Radio Paradise AAC — aac-128</p>
+<script>
+var out = [];
+function log(m) { out.push(m); document.getElementById('p').textContent = out.join(' | '); }
+for (var i = 0; i < 2; i++) {
+  (function (a) {
+    var id = a.id;
+    a.addEventListener('playing', function () { log(id + ' PLAYING'); });
+    a.addEventListener('waiting', function () { log(id + ' waiting'); });
+    a.addEventListener('stalled', function () { log(id + ' stalled'); });
+    a.addEventListener('error', function () { log(id + ' ERROR code=' + (a.error && a.error.code) + ' msg=' + (a.error && a.error.message)); });
+    a.addEventListener('loadedmetadata', function () { log(id + ' meta dur=' + a.duration); });
+    a.addEventListener('canplay', function () { log(id + ' canplay'); });
+  })(document.getElementById(i === 0 ? 'a1' : 'a2'));
+}
+setTimeout(function () {
+  var a = document.getElementById('a1'), b = document.getElementById('a2');
+  log('t6: a1 rs=' + a.readyState + ' paused=' + a.paused + ' t=' + a.currentTime.toFixed(1) + '; a2 rs=' + b.readyState + ' paused=' + b.paused + ' t=' + b.currentTime.toFixed(1));
+}, 6000);
+setTimeout(function () {
+  var a = document.getElementById('a1'), b = document.getElementById('a2');
+  log('t12: a1 rs=' + a.readyState + ' paused=' + a.paused + ' t=' + a.currentTime.toFixed(1) + '; a2 rs=' + b.readyState + ' paused=' + b.paused + ' t=' + b.currentTime.toFixed(1));
+}, 12000);
+</script>
+</body></html>
