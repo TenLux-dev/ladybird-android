@@ -1017,6 +1017,11 @@ impl ResolvedValueBox<'_> {
             }
             property_id::ANIMATION_DURATION => self.resolved_animation_duration(),
 
+            // OPTIMIZATION: The resolved value of opacity is its computed value, a plain number. Read it
+            //               from the style view directly instead of asking C++ for the computed style value
+            //               and resolving it back through the callback (the Q1 read path).
+            property_id::OPACITY => number(f64::from(self.style.effects().opacity)).into_arc(),
+
             // If the border-style corresponding to a given border-width is none or hidden, then the used width is 0.
             // https://drafts.csswg.org/css-backgrounds/#border-width
             // NB: We do this adjustment when assigning to ComputedValues, so read from there.
@@ -1344,6 +1349,10 @@ pub unsafe extern "C" fn rust_resolved_value_of_style(
             }
         }
         property_id::MAX_HEIGHT | property_id::MAX_WIDTH => resolve_unresolvable_anchor_functions(property, computed()),
+        // OPTIMIZATION: opacity's resolved value is its computed value, a plain number. Read it from the
+        //               group directly instead of asking C++ for the computed style value and resolving it
+        //               back through the callback (the Q1 read path: getComputedStyle().opacity).
+        property_id::OPACITY => number(f64::from(effects.opacity)).into_arc(),
         _ => computed(),
     };
     StyleValueArc::into_raw(resolved)

@@ -689,6 +689,27 @@ impl ElementDeclarationStore {
         self.inline.get(node.element_slot())?.0.as_ref()
     }
 
+    /// Whether the inline declarations of two elements are the same: the same properties, in the same order,
+    /// with the same important flags and the same written values. The inline blocks of two elements can be
+    /// distinct even when the same declarations were set through the CSSOM, so compare what they hold, without
+    /// building either block's cascade data. Adapted from upstream 21eaffbe679 + 6f371c5872e.
+    pub(super) fn same_inline_declarations(&self, left: StyleNodeID, right: StyleNodeID) -> bool {
+        match (self.inline_block(left), self.inline_block(right)) {
+            (None, None) => true,
+            (Some(left), Some(right)) => {
+                if left.as_ptr() == right.as_ptr() {
+                    return true;
+                }
+                let left = left.properties();
+                let right = right.properties();
+                left.entries() == right.entries()
+                    && RetainedStyleValueData::slice_from_shared(left.values())
+                        == RetainedStyleValueData::slice_from_shared(right.values())
+            }
+            _ => false,
+        }
+    }
+
     fn inline_declarations(&self, node: StyleNodeID) -> Option<ElementDeclarations<'_>> {
         let block = self.inline_block(node)?;
         let properties = block.properties();
