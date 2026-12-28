@@ -44,13 +44,49 @@ fn renderer_v2_is_explicitly_off(dir: &str) -> bool {
 /// `false`) disables it; the old opt-in `renderer-v2.flag` still works and means on. Every part of
 /// the path is gated on this and falls through to the old replay when off (and when the run is not
 /// exactly one rect fill).
+/// rv2off G57-gate (0.5.8 replay on 0.6 rebuild): UI/compositor writes the Vulkan renderer name into
+/// `gpu-renderer.txt`; on Mali-G57 (Tecno) the renderer v2 fast path stays OFF (frozen/black landscape on G57),
+/// on Moto Mali-G76 / Adreno / unknown it stays ON. Overrides: `renderer-v2-off.flag` → OFF (priority over gate),
+/// `renderer-v2-on.flag` (or legacy `renderer-v2.flag` without an explicit off value) → ON even on G57.
+fn gpu_renderer_name() -> String {
+    for dir in RENDERER_V2_FLAG_DIRS {
+        if let Ok(name) = std::fs::read_to_string(format!("{dir}/gpu-renderer.txt")) {
+            let name = name.trim().to_string();
+            if !name.is_empty() {
+                return name;
+            }
+        }
+    }
+    String::new()
+}
+
 pub fn renderer_v2_enabled() -> bool {
     static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     static CHECKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !CHECKED.swap(true, std::sync::atomic::Ordering::Acquire) {
-        let on = !RENDERER_V2_FLAG_DIRS
+        let explicitly_off = RENDERER_V2_FLAG_DIRS
             .iter()
             .any(|dir| renderer_v2_is_explicitly_off(dir));
+        let forced_on = RENDERER_V2_FLAG_DIRS
+            .iter()
+            .any(|dir| std::fs::exists(format!("{dir}/renderer-v2-on.flag")).unwrap_or(false))
+            || (RENDERER_V2_FLAG_DIRS
+                .iter()
+                .any(|dir| std::fs::exists(format!("{dir}/renderer-v2.flag")).unwrap_or(false))
+                && !explicitly_off);
+        let gpu = gpu_renderer_name();
+        let is_mali_g57 = gpu.contains("G57");
+        let on = if explicitly_off {
+            false
+        } else if forced_on {
+            true
+        } else {
+            !is_mali_g57
+        };
+        let _ = std::fs::write(
+            "/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/rv2-gate.txt",
+            format!("renderer_v2={} gpu={}\n", if on { "ON" } else { "OFF" }, gpu),
+        );
         ENABLED.store(on, std::sync::atomic::Ordering::Release);
     }
     ENABLED.load(std::sync::atomic::Ordering::Acquire)

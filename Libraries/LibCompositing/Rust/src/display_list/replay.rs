@@ -978,6 +978,38 @@ fn play_record_resolving_frame_state<'t, Painter: ReplayPainter + ?Sized>(
     }
 }
 
+fn replay_clip_experiment(which: u8) -> bool {
+    use std::sync::OnceLock;
+    static FLAGS: OnceLock<(bool, bool)> = OnceLock::new();
+    let flags = FLAGS.get_or_init(|| {
+        let no_inline = std::fs::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/no-inline-clip.flag").unwrap_or(false);
+        let local = std::fs::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/inline-clip-local.flag").unwrap_or(false);
+        (no_inline, local)
+    });
+    if which == 0 { flags.0 } else { flags.1 }
+}
+
+/// Experiment `inline-clip-local.flag`: recorded inline clip bounds are device-space; the painter expects local-space
+/// clip rectangles (Skia applies the current matrix to them). Map the device rect back through the inverse matrix.
+fn inline_clip_local_bounds<Painter: ReplayPainter + ?Sized>(canvas: &ReplayCanvas<'_, Painter>, device_bounds: FloatRect) -> FloatRect {
+    // 0.5.8 final: fix is permanent (always map recorded device-space inline clip bounds to painter local space).
+    if device_bounds.x.is_nan()
+        || device_bounds.y.is_nan()
+    {
+        return device_bounds;
+    }
+    let matrix = canvas.matrix();
+    let Some(inverse) = matrix.extract_2d_affine().inverse() else {
+        return device_bounds;
+    };
+    let local = inverse.map_rect(device_bounds);
+    if local.x.is_finite() && local.y.is_finite() && local.width.is_finite() && local.height.is_finite() {
+        local
+    } else {
+        device_bounds
+    }
+}
+
 /// Plays the drawing commands of a run or nested stream inside their inline clips and transforms.
 pub fn replay_records<'t, Painter: ReplayPainter + ?Sized>(
     records: &'t [u8],
@@ -997,22 +1029,24 @@ pub fn replay_records<'t, Painter: ReplayPainter + ?Sized>(
                 return;
             }
         }
-        for clip in inline_clips_of(header, payload) {
-            match clip.kind {
-                InlineClipKind::Path => {
-                    canvas.push_clip_path_bytes(
-                        span_bytes(payload, clip.path_data),
-                        clip.path_winding_rule,
-                        clip.mode,
-                        clip.clip_rect_or_path_device_bounds,
-                    );
+        if !replay_clip_experiment(0) {
+            for clip in inline_clips_of(header, payload) {
+                match clip.kind {
+                    InlineClipKind::Path => {
+                        canvas.push_clip_path_bytes(
+                            span_bytes(payload, clip.path_data),
+                            clip.path_winding_rule,
+                            clip.mode,
+                            inline_clip_local_bounds(canvas, clip.clip_rect_or_path_device_bounds),
+                        );
+                    }
+                    InlineClipKind::Rect | InlineClipKind::RoundedRect => canvas.push_clip(&ReplayClip {
+                        rect: inline_clip_local_bounds(canvas, clip.clip_rect_or_path_device_bounds),
+                        corner_radii: clip.corner_radii,
+                        mode: clip.mode,
+                        anti_aliased: true,
+                    }),
                 }
-                InlineClipKind::Rect | InlineClipKind::RoundedRect => canvas.push_clip(&ReplayClip {
-                    rect: clip.clip_rect_or_path_device_bounds,
-                    corner_radii: clip.corner_radii,
-                    mode: clip.mode,
-                    anti_aliased: true,
-                }),
             }
         }
         let inline_transform = inline_transform_of(header, payload);
@@ -1023,8 +1057,10 @@ pub fn replay_records<'t, Painter: ReplayPainter + ?Sized>(
         if inline_transform.is_some() {
             canvas.pop();
         }
-        for _ in 0..header.inline_clip_count {
-            canvas.pop();
+        if !replay_clip_experiment(0) {
+            for _ in 0..header.inline_clip_count {
+                canvas.pop();
+            }
         }
     });
 }

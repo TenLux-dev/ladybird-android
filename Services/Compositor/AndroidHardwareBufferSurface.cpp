@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <mutex>
 #include "../../UI/Android/src/main/cpp/DvfsTuning.h"
 /*
@@ -611,6 +612,19 @@ ErrorOr<NonnullOwnPtr<Swapchain>> Swapchain::create(Device& device, ANativeWindo
     auto get_surface_capabilities = get_instance_proc ? reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(get_instance_proc(swapchain->m_instance, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR")) : nullptr;
     auto get_surface_formats = get_instance_proc ? reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceFormatsKHR>(get_instance_proc(swapchain->m_instance, "vkGetPhysicalDeviceSurfaceFormatsKHR")) : nullptr;
     auto get_surface_present_modes = get_instance_proc ? reinterpret_cast<PFN_vkGetPhysicalDeviceSurfacePresentModesKHR>(get_instance_proc(swapchain->m_instance, "vkGetPhysicalDeviceSurfacePresentModesKHR")) : nullptr;
+    // 0.6 rebuild (rv2off G57-gate): записываем Vulkan renderer в files/gpu-renderer.txt — Rust renderer_v2_enabled()
+    // читает его и на Mali-G57 (Tecno) держит renderer v2 OFF (иначе на G57 frozen/black landscape), на Moto G76/Adreno — ON.
+    if (get_instance_proc) {
+        auto get_props = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(get_instance_proc(swapchain->m_instance, "vkGetPhysicalDeviceProperties"));
+        if (get_props) {
+            VkPhysicalDeviceProperties props {};
+            get_props(device.physical_device(), &props);
+            if (FILE* f = fopen("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/gpu-renderer.txt", "w")) {
+                fputs(props.deviceName, f);
+                fclose(f);
+            }
+        }
+    }
     swapchain->m_destroy_surface = get_instance_proc ? reinterpret_cast<PFN_vkDestroySurfaceKHR>(get_instance_proc(swapchain->m_instance, "vkDestroySurfaceKHR")) : nullptr;
     auto create_swapchain_fn = load_device<PFN_vkCreateSwapchainKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkCreateSwapchainKHR");
     auto get_swapchain_images = load_device<PFN_vkGetSwapchainImagesKHR>(swapchain->m_device, swapchain->m_get_device_proc, "vkGetSwapchainImagesKHR");
@@ -754,11 +768,17 @@ void Swapchain::register_image_surface(size_t index, sk_sp<SkSurface> surface)
         m_image_surfaces[index] = move(surface);
 }
 
+// Set when acquire/present reports VK_SUBOPTIMAL_KHR (e.g. surface extent changed after rotation); the frame thread
+// then recreates the swapchain on the next frame (see with_shared_swapchain_surface()).
+static bool s_swapchain_suboptimal_seen { false };
+
 ErrorOr<VkImage> Swapchain::acquire_next_image()
 {
     if (!m_acquire_next_image || m_images.is_empty())
         return Error::from_string_literal("SWAPCHAIN: нет изображений");
     auto result = m_acquire_next_image(m_device, m_swapchain, UINT64_MAX, VK_NULL_HANDLE, VK_NULL_HANDLE, &m_current_image_index);
+    if (result == VK_SUBOPTIMAL_KHR)
+        s_swapchain_suboptimal_seen = true;
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
         warnln("VK-ACQUIRE: vkAcquireNextImageKHR вернул {}", static_cast<int>(result));
         return Error::from_string_literal("SWAPCHAIN: acquire не удался");
@@ -783,6 +803,8 @@ ErrorOr<void> Swapchain::present(bool wait_for_frame_semaphore)
         present_info.pWaitSemaphores = nullptr;
     }
     auto result = m_queue_present(m_queue, &present_info);
+    if (result == VK_SUBOPTIMAL_KHR)
+        s_swapchain_suboptimal_seen = true;
     if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
         static Atomic<u64> s_present_fails{0};
         if (s_present_fails.fetch_add(1) + 1 <= 5)
@@ -1258,12 +1280,52 @@ void shutdown_shared_swapchain_surface()
     release_swapchain_window(s_active_swapchain_window);
 }
 
+// Landscape: SurfaceView rotation usually keeps the same ANativeWindow but changes its size; the swapchain keeps the
+// old extent and acquire/present then report VK_SUBOPTIMAL_KHR, so the compositor keeps drawing into the old-size
+// surface and SurfaceFlinger never shows the frame. On the frame thread compare the current ANativeWindow size with
+// the swapchain extent and recreate the swapchain on the same window when they differ (or once after SUBOPTIMAL).
+static int s_rotation_retry_width { 0 };
+static int s_rotation_retry_height { 0 };
+
+static void recreate_swapchain_for_rotation_if_needed_locked()
+{
+    static bool const rotation_recreate_disabled = FileSystem::exists("/storage/emulated/0/Android/data/tech.tenlux.ladybird/files/rotate-recreate-off.flag"sv);
+    if (rotation_recreate_disabled || !s_shared_swapchain_surface || !s_active_swapchain_window)
+        return;
+    int const width = ANativeWindow_getWidth(s_active_swapchain_window);
+    int const height = ANativeWindow_getHeight(s_active_swapchain_window);
+    if (width <= 0 || height <= 0)
+        return;
+    auto const extent = s_shared_swapchain_surface->size();
+    bool const size_mismatch = width != extent.width() || height != extent.height();
+    if (!size_mismatch && !s_swapchain_suboptimal_seen)
+        return;
+    bool const already_tried_this_size = width == s_rotation_retry_width && height == s_rotation_retry_height;
+    s_swapchain_suboptimal_seen = false;
+    if (already_tried_this_size) {
+        // Recreating at this exact window size did not change the extent: do not spin.
+        return;
+    }
+    s_rotation_retry_width = width;
+    s_rotation_retry_height = height;
+    warnln("SWAPCHAIN: rotate → пересоздаём swapchain (окно {}x{}, extent {}x{})", width, height, extent.width(), extent.height());
+    // Reuse the pending-request path with the same window: keep a reference to it, because applying the request
+    // releases the active window reference before installing the pending one as the new active window.
+    ANativeWindow_acquire(s_active_swapchain_window);
+    if (s_pending_swapchain_window)
+        ANativeWindow_release(s_pending_swapchain_window);
+    s_pending_swapchain_window = s_active_swapchain_window;
+    s_has_pending_swapchain_request = true;
+    apply_pending_swapchain_request_locked();
+}
+
 bool with_shared_swapchain_surface(Function<bool(SwapchainSurface&)> const& job)
 {
     std::lock_guard lock { s_shared_swapchain_surface_mutex };
     // LB213: это кадровый поток. Здесь безопасно разрушить старые SkSurface/GrRenderTarget
     // и сразу создать новый swapchain на том же окне (после уничтожения старого соединения).
     apply_pending_swapchain_request_locked();
+    recreate_swapchain_for_rotation_if_needed_locked();
     if (!s_shared_swapchain_surface)
         return false;
     return job(*s_shared_swapchain_surface);
