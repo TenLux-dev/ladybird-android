@@ -397,7 +397,7 @@ pub struct ContextPresenting {
 }
 
 /// Максимум rejected-ранов в кадре, при котором ещё используем hybrid (иначе old path).
-const HYBRID_MAX_REJECTED_RUNS: usize = 24;
+const HYBRID_MAX_REJECTED_RUNS: usize = 0;
 
 impl ContextPresenting {
     pub fn quantized_high_dynamic_range_headroom(&self) -> Option<f32> {
