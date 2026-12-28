@@ -1,40 +1,40 @@
 {
-  "version": "0.5.8.1",
-  "versionCode": 56,
-  "izzyVersionCode": 1048,
-  "url": "https://tenlux.tech/limes/download/limes-0.5.8.1-arm64.apk",
-  "sha256": "54f515e2b0b50b39edfa95a59397ae845681325b25586e4d8639b3723e9f2766",
-  "size": 95648527,
+  "version": "0.5.9",
+  "versionCode": 57,
+  "izzyVersionCode": 1049,
+  "url": "https://tenlux.tech/limes/download/limes-0.5.9-arm64.apk",
+  "sha256": "1e5e42b4623e5e605b5edcee0e1582029d4fb70ec2619f3844d42511c5829f20",
+  "size": 95651027,
   "apk": {
-    "url": "https://tenlux.tech/limes/download/limes-0.5.8.1-arm64.apk",
+    "url": "https://tenlux.tech/limes/download/limes-0.5.9-arm64.apk",
     "mirrors": [
-      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8.1/limes-0.5.8.1-arm64.apk"
+      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.9/limes-0.5.9-arm64.apk"
     ],
-    "size": 95648527,
-    "sha256": "54f515e2b0b50b39edfa95a59397ae845681325b25586e4d8639b3723e9f2766"
+    "size": 95651027,
+    "sha256": "1e5e42b4623e5e605b5edcee0e1582029d4fb70ec2619f3844d42511c5829f20"
   },
   "izzy": {
-    "url": "https://tenlux.tech/limes/download/limes-0.5.8.1-izzy-arm64.apk",
+    "url": "https://tenlux.tech/limes/download/limes-0.5.9-izzy-arm64.apk",
     "mirrors": [
-      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8.1/limes-0.5.8.1-izzy-arm64.apk"
+      "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.9/limes-0.5.9-izzy-arm64.apk"
     ],
-    "size": 95648023,
-    "sha256": "9e73dd08401cd45fc3ba37bc219234a975ac849607ae995de20b2a588b13b927"
+    "size": 95650523,
+    "sha256": "453f83b11d099073bb8672a68b935d466d9696a357e05b95b75a37f2529cdf33"
   },
   "mirrors": [
-    "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.8.1/limes-0.5.8.1-arm64.apk"
+    "https://github.com/TenLux-dev/ladybird-site/releases/download/v0.5.9/limes-0.5.9-arm64.apk"
   ],
-  "notes": "Limes 0.5.8.1 — горячий фикс (28.12.2026): 0.5.8 + HYBRID_MAX_REJECTED_RUNS 24 → 0 (hybrid/quad-plan только для планов без rejected-ранов; rejected>0 → oldpath/tiled replay). A/B (Moto): wiki en Main_Page 30.6 → 50.8 fps, tenlux 32.2 → 58.0 fps; x500 (~102), habr, wiki ru «Россия» и Tecno 60 Гц — без изменений; смоук candidate2: tenlux 59.9 fps, локальная wiki-copy 107.6 fps, FATAL 0. Состав = 0.5.8: landscape-fix (auto-FIFO в landscape + recreate swapchain), «Минимал» (третий стиль скроллбара), rv2off G57-гейт, inline-clip-local, W2b (wall-time затухание флинга 120), scroll-shift/dirty opt-in, DNS auto-retry (1.5/4/8 с), автоскрытие адресной панели (6 с), B3.1/B3.4a/B3.5, upstream 2026.53, present-auto, DNS-шторка, close-all, new-tab, Q1 42.2 мс, int32 p4 75.3/74.8, 0.5.6-пререлиз, база 0.5.5. standard (vc56) + izzy (vc1048). QA: 0.5.8/cand15 — x500 median 105.1 (3/3 ≥104), scroll 6/9 good (8.34–8.38), 0 FATAL/ANR; финальный смоук 0.5.8 ок; 0.5.8.1 — A/B f0 vs f24 и смоук candidate2 (FATAL 0), финальный смоук — после сборки. Known issues: Moto 120 Гц гонка (обход 60 Гц; 120 Гц на G76), лёгкий «воблинг» minor, landscape fps ниже, tiled/replay pre-existing. APK 0.5.8.1 (vc 56) + izzy (vc 1048). Неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.",
+  "notes": "Limes 0.5.9 — обновление безопасности (28.12.2026): 0.5.8.1 + 2 cherry-pick из upstream Ladybird (#19920 Referer: URL расширения больше не уходит как Referer; #20378 HSTS: применяется к именам с точкой в конце, example.com.); перф/UI не менялись, CVE не заявляем. Состав = 0.5.8.1 (landscape-fix, «Минимал», W2b, DNS auto-retry, автоскрытие панели 6 с, B3.1/B3.4a/B3.5, rv2off, inline-clip, upstream 2026.53, present-auto, close-all, new-tab, Q1, int32, UX-пакет 0.5.6/0.5.7). standard (vc57) + izzy (vc1049). QA 0.5.9 (q4-qa, Moto/Tecno): 13 стр 744 pass / 0 fail (Moto и Tecno), x500 105.0 fps на Moto / 59.6 fps на Tecno, tenlux scroll 9/9 good (8.33–8.35 мс, p95 16.7), wiki fast-scroll 6/6 (8.33–8.34, p95 8.47–8.55), izzy install/launch ✓, FATAL/ANR 0; 0.5.8.1-смоук в силе (tenlux ~60 fps, wiki ~50–103, x500 ~102–103, FATAL/ANR 0). Known issues: Moto 120 Гц гонка (обход 60 Гц), лёгкий «воблинг» Tecno, landscape fps ниже. APK 0.5.9 (vc 57) + izzy (vc 1049). Неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.",
   "notes_url": "https://tenlux.tech/limes/public-notes-ru.md",
   "changelog_url": "https://tenlux.tech/limes/changelog.json",
-  "release_page": "https://tenlux.tech/limes/release-0.5.8.1/",
-  "release_page_en": "https://tenlux.tech/limes/release-0.5.8.1/en/",
+  "release_page": "https://tenlux.tech/limes/release-0.5.9/",
+  "release_page_en": "https://tenlux.tech/limes/release-0.5.9/en/",
   "changelog": {
     "ru": [
-      "**0.5.8.1 — hotfix: hybrid (quad-plan) только для планов без rejected-ранов (`HYBRID_MAX_REJECTED_RUNS 24 → 0`).** В `Services/Compositor/Rust/src/presenting/mod.rs` порог rejected-ранов снижен с 24 до 0: если в кадре есть rejected-раны — кадр идёт oldpath (tiled replay), как при threshold 0; для планов с rejected==0 поведение как в 0.5.8. **Эффект (Moto, A/B f0 vs f24):** wiki en Main_Page **30.6 → 50.8 fps**, tenlux **32.2 → 58.0 fps**; x500 (~102 fps), habr, wiki ru «Россия» — без изменений; Tecno 60 Гц — без разницы (rv2off, hybrid не используется; wiki 56.2 vs 57.7, tenlux 51.6 vs 52.5, FATAL 0). Смоук candidate2 (Moto): tenlux 59.9 fps, локальная wiki-copy 107.6 fps, FATAL 0. **Состав = 0.5.8** (landscape-fix, «Минимал», W2b, DNS auto-retry, автоскрытие адресной панели 6 с, B3.1/B3.4a/B3.5, rv2off, inline-clip-local, scroll-shift/dirty opt-in, upstream 2026.53, present-auto, DNS-шторка, close-all, new-tab, Q1, int32). standard vc**56** (`limes-0.5.8.1-arm64.apk`) + izzy vc**1048** (`limes-0.5.8.1-izzy-arm64.apk`, без апдейтера); ставится поверх 0.5.8 (vc55/1047), 0.5.7 и 0.5.6."
+      "**0.5.9 — обновление безопасности: 2 cherry-pick из upstream Ladybird (#19920, #20378); перф/UI не менялись.** #19920 «LibFetch: Never use the URL of an extension as a referrer» — URL расширения больше не уходит сайтам как Referer (и в document.referrer): раньше сайт получал адрес расширения с уникальным ID профиля, по которому мог отличать пользователя и отклонять запросы с незнакомым Referer; локальные схемы (blob:, data:) не были referrer'ом и раньше, теперь добавлена схема расширения; расширение может само задать Referer через webRequest. #20378 «LibHTTP+LibWeb+LibWebView: Apply HSTS to names with a trailing dot» — HSTS (Strict-Transport-Security и preload-список) применяется и к именам с точкой в конце (example.com.): раньше http://example.com./ обходил HSTS-апгрейд и шёл plain HTTP; теперь точка отбрасывается до lookup/store, сохранённые политики переносятся на каноническое имя; cookie не затронуты. CVE не заявляем (в upstream-PR их нет). **Состав = 0.5.8.1**; standard vc**57** (`limes-0.5.9-arm64.apk`) + izzy vc**1049** (`limes-0.5.9-izzy-arm64.apk`, без апдейтера); ставится поверх 0.5.8.1 (vc56/1048), 0.5.8 (vc55/1047), 0.5.7 и 0.5.6. QA 0.5.9 (q4-qa, Moto/Tecno): 13 стр 744 pass / 0 fail (Moto и Tecno), x500 105.0 fps на Moto / 59.6 fps на Tecno, tenlux scroll 9/9 good (8.33–8.35 мс, p95 16.7), wiki fast-scroll 6/6 (8.33–8.34, p95 8.47–8.55), izzy install/launch ✓, FATAL/ANR 0; 0.5.8.1-смоук в силе."
     ],
     "en": [
-      "**0.5.8.1 — hotfix: hybrid (quad-plan) only for plans without rejected runs (`HYBRID_MAX_REJECTED_RUNS 24 → 0`).** In `Services/Compositor/Rust/src/presenting/mod.rs` the rejected-runs threshold is lowered from 24 to 0: if a frame has rejected runs — the frame goes oldpath (tiled replay), as with threshold 0; plans with rejected==0 behave as in 0.5.8. **Effect (Moto, A/B f0 vs f24):** wiki en Main_Page **30.6 → 50.8 fps**, tenlux **32.2 → 58.0 fps**; x500 (~102 fps), habr, wiki ru “Россия” — unchanged; Tecno 60 Hz — no difference (rv2off, hybrid not used; wiki 56.2 vs 57.7, tenlux 51.6 vs 52.5, FATAL 0). candidate2 smoke (Moto): tenlux 59.9 fps, local wiki copy 107.6 fps, FATAL 0. **Scope = 0.5.8** (landscape fix, “Минимал”, W2b, DNS auto-retry, address-bar auto-hide 6 s, B3.1/B3.4a/B3.5, rv2off, inline-clip-local, scroll-shift/dirty opt-in, upstream 2026.53, present-auto, DNS curtain, close-all, new-tab, Q1, int32). standard vc**56** (`limes-0.5.8.1-arm64.apk`) + izzy vc**1048** (`limes-0.5.8.1-izzy-arm64.apk`, no updater); installs over 0.5.8 (vc55/1047), 0.5.7 and 0.5.6."
+      "**0.5.9 — security update: 2 cherry-picks from upstream Ladybird (#19920, #20378); performance/UI unchanged.** #19920 \"LibFetch: Never use the URL of an extension as a referrer\" — an extension's URL is no longer sent to sites as the Referer (nor to document.referrer): before, a site got the extension's address with a unique per-profile ID that could tell the user apart and reject requests with an unknown Referer; local schemes (blob:, data:) were never a referrer, now the extension scheme joins them; an extension can still set the Referer through webRequest. #20378 \"LibHTTP+LibWeb+LibWebView: Apply HSTS to names with a trailing dot\" — HSTS (Strict-Transport-Security and the preload list) now applies to names with a trailing dot (example.com.): before, http://example.com./ bypassed the HSTS upgrade and went over plain HTTP; now the dot is dropped before lookup/storage and saved policies are migrated to the canonical name; cookies are not affected. No CVE claimed (the upstream PRs carry none). **Scope = 0.5.8.1**; standard vc**57** (`limes-0.5.9-arm64.apk`) + izzy vc**1049** (`limes-0.5.9-izzy-arm64.apk`, no updater); installs over 0.5.8.1 (vc56/1048), 0.5.8 (vc55/1047), 0.5.7 and 0.5.6. QA 0.5.9 (q4-qa, Moto/Tecno): 13 pages 744 pass / 0 fail (Moto and Tecno), x500 105.0 fps on the Moto / 59.6 fps on the Tecno, tenlux scroll 9/9 good (8.33–8.35 ms, p95 16.7), wiki fast-scroll 6/6 (8.33–8.34, p95 8.47–8.55), izzy install/launch ✓, FATAL/ANR 0; the 0.5.8.1 smoke stays valid."
     ]
   }
 }
