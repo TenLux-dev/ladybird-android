@@ -28,6 +28,7 @@ use crate::runtime::typed_array::{
 };
 
 /// The @@species getter that the typed array constructors inherit from %TypedArray%.
+#[allow(dead_code)]
 pub(crate) static TYPED_ARRAY_SPECIES_GETTER: RawNativeFunctionPointer =
     raw_native!(TypedArrayConstructor::symbol_species_getter);
 

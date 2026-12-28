@@ -35,7 +35,7 @@ if (DEFINED LADYBIRD_VCPKG_TYPE)
     set(VCPKG_OVERLAY_TRIPLETS "$ENV{LADYBIRD_SOURCE_DIR}/Meta/CMake/vcpkg/${LADYBIRD_VCPKG_TYPE}-triplets" CACHE STRING "" FORCE)
 
     set(ENV{VCPKG_BINARY_SOURCES} "clear;files,${LADYBIRD_CACHE_DIR}/vcpkg-binary-cache,readwrite;$ENV{VCPKG_BINARY_SOURCES}")
-    set(asset_sources "clear;x-azurl,https://vcpkg-assets.ladybird.org/source-assets/,,read")
+    set(asset_sources "clear;x-script,/root/vcpkg-dl.sh {url} {sha512} {dst}")
     if ("$ENV{D1_DIRECT_ASSETS}" STREQUAL "1")
         set(asset_sources "clear")
     endif()
