@@ -13,6 +13,17 @@ h1{font-size:24px;margin:2px 0 0;font-weight:700}
 #ctl{display:flex;gap:6px}
 #ctl button{flex:1;height:44px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#F2F0FA;font-size:18px;padding:0}
 #play{background:#C9B6FF;color:#1B1530;font-weight:bold}
+
+/* PiP-окно «Эфира»: компактный мини-плеер (ширина/высота окна маленькие) — прячем список и шапку, оставляем статус+кнопки. */
+@media (max-height: 280px) {
+  body { padding: 4px 6px 6px; }
+  h1, .sub, #rows { display: none !important; }
+  #bar { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; padding: 4px 6px; border-top: none; background: #0B0B10; }
+  #now { font-size: 13px; height: 18px; text-align: center; }
+  #st { display: none; }
+  #ctl { gap: 4px; }
+  #ctl button { height: 36px; font-size: 16px; }
+}
 </style></head><body>
 <h1>Эфир</h1>
 <div class="sub">Интернет-радио</div>
@@ -86,6 +97,18 @@ try {
     navigator.mediaSession.setActionHandler('previoustrack', prev);
   }
 } catch(e){}
+// PiP-действия из нативных кнопок окна (broadcast -> evaluateJavascript): play / pause / stop / next / prev.
+window.__radioPip = function(a){
+  a = String(a || '');
+  if (a === 'play') { if (a === 'play' && cur >= 0 && audioEl().paused) play(cur); else if (cur < 0) play(0); }
+  else if (a === 'pause') { audioEl().pause(); }
+  else if (a === 'toggle') { toggle(); }
+  else if (a === 'stop') { stop(); }
+  else if (a === 'next') { next(); }
+  else if (a === 'prev') { prev(); }
+  post({ev:'pip_action', action:a});
+};
+function audioEl(){ return document.getElementById('a'); }
 setInterval(function(){ post({ev:'tick', i:cur, t:Math.round(a.currentTime*10)/10, rs:a.readyState, paused:a.paused}); }, 2000);
 fetch('/radio_presets.json').then(function(r){ return r.json(); }).then(function(o){
   S = o.stations || [];

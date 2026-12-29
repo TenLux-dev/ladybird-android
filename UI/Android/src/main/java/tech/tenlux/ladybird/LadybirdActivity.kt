@@ -6,6 +6,11 @@
 
 package tech.tenlux.ladybird
 
+import android.graphics.drawable.Icon
+import android.content.IntentFilter
+import android.content.BroadcastReceiver
+import android.app.RemoteAction
+import android.app.PendingIntent
 import android.app.Dialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -267,6 +272,14 @@ class LadybirdActivity : AppCompatActivity() {
     // Полноэкранный режим видео: Back должен выходить из него, а не уходить со страницы.
     private var isBrowserFullscreen = false
     private var isInPiP = false
+    // PiP «Эфир»: приём действий из PiP-окна (PendingIntent broadcast -> JS window.__radioPip в radio.html).
+    private val radioPipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val a = intent?.getStringExtra(RADIO_PIP_EXTRA) ?: return
+            handleRadioPipAction(a)
+        }
+    }
+    private var radioPipReceiverRegistered = false
     // Выход из PiP инициирован страницей: системный колбэк не должен повторно
     // сообщать движку о закрытии (иначе двойное close_all_windows = краш WebContent).
     private var pipExitRequestedByEngine = false
@@ -292,6 +305,23 @@ class LadybirdActivity : AppCompatActivity() {
         val audio = getSystemService(AUDIO_SERVICE) as? AudioManager
         if (audio?.isMusicActive != true)
             return
+        // «Эфир» (radio.html на loopback 8141): PiP 16:9 с кнопками play/pause/stop; страница в PiP
+        // переключается в компактный мини-плеер (CSS @media max-height), звук/4101 остаются движковыми.
+        val radioTab = tabs.getOrNull(activeIndex)
+        if (radioTab != null && radioTab.lastCommittedUrl.startsWith(RADIO_PAGE_URL_PREFIX)) {
+            try {
+                radioTab.webView?.freezeForPiP()
+                val params = PictureInPictureParams.Builder()
+                    .setAspectRatio(android.util.Rational(16, 9))
+                    .setActions(radioPipActions())
+                    .build()
+                enterPictureInPictureMode(params)
+                android.util.Log.i("LadybirdPiP", "onUserLeaveHint: radio PiP 16:9 + actions (url=${radioTab.lastCommittedUrl})")
+            } catch (e: Throwable) {
+                android.util.Log.w("LadybirdPiP", "onUserLeaveHint: radio PiP не удался: ${e.message}")
+            }
+            return
+        }
         try {
             val w = lastPiPVideoWidth.coerceAtLeast(1)
             val h = lastPiPVideoHeight.coerceAtLeast(1)
@@ -408,6 +438,31 @@ class LadybirdActivity : AppCompatActivity() {
         }
     }
 
+
+    // Кнопки PiP-окна «Эфира»: play / pause / stop (broadcast -> JS window.__radioPip в radio.html).
+    private fun radioPipActions(): List<RemoteAction> {
+        fun act(iconRes: Int, label: String, key: String, code: Int): RemoteAction {
+            val i = Intent(RADIO_PIP_ACTION).setPackage(packageName).putExtra(RADIO_PIP_EXTRA, key)
+            val pi = PendingIntent.getBroadcast(this, code, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            return RemoteAction(Icon.createWithResource(this, iconRes), label, label, pi)
+        }
+        return listOf(
+            act(R.drawable.ic_play, "Играть", "play", 101),
+            act(R.drawable.ic_pause, "Пауза", "pause", 102),
+            act(R.drawable.ic_stop_radio, "Стоп", "stop", 103),
+        )
+    }
+
+    private fun handleRadioPipAction(action: String) {
+        val wv = tabs.getOrNull(activeIndex)?.webView ?: return
+        val safe = action.filter { it.isLetterOrDigit() }
+        android.util.Log.i("LadybirdPiP", "radioPiP action=$safe")
+        try {
+            wv.evaluateJavascript("window.__radioPip && window.__radioPip('$safe'); true", 800L) { }
+        } catch (t: Throwable) {
+            android.util.Log.w("LadybirdPiP", "radioPiP js: ${t.message}")
+        }
+    }
 
     private fun hideChromeForPiP() {
         // v194: в PiP меню браузера не нужно — прячем вместе с нижней панелью.
@@ -551,6 +606,17 @@ class LadybirdActivity : AppCompatActivity() {
         appliedThemeRevision = ThemeHelper.revision(this)
         super.onCreate(savedInstanceState)
         s_lastInstance = java.lang.ref.WeakReference(this)
+        // PiP «Эфир»: приём действий play/pause/stop из PiP-окна.
+        if (!radioPipReceiverRegistered) {
+            try {
+                val f = IntentFilter(RADIO_PIP_ACTION)
+                if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(radioPipReceiver, f, Context.RECEIVER_NOT_EXPORTED)
+                else registerReceiver(radioPipReceiver, f)
+                radioPipReceiverRegistered = true
+            } catch (e: Throwable) {
+                android.util.Log.w("LadybirdPiP", "radioPip receiver: ${e.message}")
+            }
+        }
         // Адблок: миграция настроек content blocking (старый id RU-списка не загружался + встроенные списки).
         ContentBlocker.migrateIfNeeded(this)
         // Маркер GPU-презентации от прошлого запуска убираем ДО старта сервисов: композитор
@@ -3860,6 +3926,10 @@ class LadybirdActivity : AppCompatActivity() {
         if (!isFinishing)
             suppressServiceDeathUntil = System.currentTimeMillis() + 10_000L
         watchdogHandler.removeCallbacks(watchdogRunnable)
+        if (radioPipReceiverRegistered) {
+            try { unregisterReceiver(radioPipReceiver) } catch (_: Throwable) {}
+            radioPipReceiverRegistered = false
+        }
         tabDiscardHandler.removeCallbacks(tabDiscardRunnable)
         stopDnsNotifyLoop()
         resetDnsAutoRetry("destroy")
@@ -8230,6 +8300,10 @@ class LadybirdActivity : AppCompatActivity() {
     private external fun execMainEventLoop()
 
     companion object {
+    // PiP «Эфир»: действия play/pause/stop из PiP-окна (broadcast -> JS window.__radioPip), только для радио-страницы.
+    private const val RADIO_PIP_ACTION = "tech.tenlux.ladybird.RADIO_PIP"
+    private const val RADIO_PIP_EXTRA = "radio_pip_action"
+    private const val RADIO_PAGE_URL_PREFIX = "http://127.0.0.1:8141/"
         /** lb225: ACTION_VIEW-интент с этим extra открывает URL в новой вкладке (а не в активной). */
         const val EXTRA_OPEN_URL_NEW_TAB = "tech.tenlux.ladybird.extra.OPEN_URL_NEW_TAB"
 
