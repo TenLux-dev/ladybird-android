@@ -28,11 +28,12 @@ h1{font-size:24px;margin:2px 0 0;font-weight:700}
 /* Режим PiP (включает нативный слой через window.__radioPipMode): компактный мини-плеер — прячем шапку и список, оставляем "сейчас играет" + кнопки. */
 body.pip { padding: 0 !important; overflow: hidden !important; }
 body.pip h1, body.pip .sub, body.pip #rows { display: none !important; }
-body.pip #bar { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; padding: 2px 4px; border-top: none; background: #0B0B10; }
-body.pip #now { font-size: 12px; height: 16px; line-height: 16px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body.pip #st { font-size: 9px; height: 11px; line-height: 11px; text-align: center; margin-bottom: 2px; }
-body.pip #ctl { gap: 3px; }
-body.pip #ctl button { height: 30px; font-size: 14px; padding: 0; }
+/* В PiP окно 16:9 показывает центральную полосу портретного layout (WebView не пересчитывается): мини-плеер в центре, крупно. */
+body.pip #bar { position: fixed; left: 0; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; justify-content: center; padding: 6px 10px; border-top: none; background: #0B0B10; height: 210px; }
+body.pip #now { font-size: 27px; height: 36px; line-height: 36px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.pip #st { font-size: 15px; height: 20px; line-height: 20px; text-align: center; margin-bottom: 6px; }
+body.pip #ctl { gap: 8px; }
+body.pip #ctl button { height: 66px; font-size: 30px; padding: 0; }
 </style></head><body>
 <h1>Эфир</h1>
 <div class="sub">Интернет-радио</div>
@@ -120,7 +121,7 @@ window.__radioPip = function(a){
   post({ev:'pip_action', action:a});
 };
 function audioEl(){ return document.getElementById('a'); }
-setInterval(function(){ post({ev:'tick', i:cur, t:Math.round(a.currentTime*10)/10, rs:a.readyState, paused:a.paused}); }, 2000);
+setInterval(function(){ post({ev:'tick', i:cur, t:Math.round(a.currentTime*10)/10, rs:a.readyState, paused:a.paused, iw:innerWidth, ih:innerHeight, dpr:devicePixelRatio}); }, 2000);
 fetch('/radio_presets.json').then(function(r){ return r.json(); }).then(function(o){
   S = o.stations || [];
   var box = document.getElementById('rows');
