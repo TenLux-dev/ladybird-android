@@ -31,6 +31,7 @@ object RadioWidgetState {
     @Volatile private var status = ""
     @Volatile private var loaded = false
     private var cachedNames: List<String>? = null
+    private var cachedMeta: List<String>? = null
 
     data class Snapshot(val cur: Int, val name: String, val playing: Boolean, val status: String, val live: Boolean)
 
@@ -66,13 +67,33 @@ object RadioWidgetState {
             val text = ctx.assets.open("radio_presets.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val arr = JSONObject(text).optJSONArray("stations") ?: JSONArray()
             val list = ArrayList<String>(arr.length())
-            for (k in 0 until arr.length()) list.add(arr.optJSONObject(k)?.optString("name", "") ?: "")
+            val metas = ArrayList<String>(arr.length())
+            for (k in 0 until arr.length()) {
+                val o = arr.optJSONObject(k)
+                list.add(o?.optString("name", "") ?: "")
+                val genre = o?.optString("genre", "") ?: ""
+                val br = o?.optInt("bitrate_kbps", 0) ?: 0
+                val codec = o?.optString("codec", "") ?: ""
+                val parts = ArrayList<String>(3)
+                if (genre.isNotBlank()) parts.add(genre)
+                if (br > 0 || codec.isNotBlank()) parts.add((if (br > 0) "$br kbps" else "") + (if (codec.isNotBlank()) " $codec" else ""))
+                metas.add(parts.joinToString(" · "))
+            }
             cachedNames = list
+            cachedMeta = metas
             return list.getOrElse(i) { "" }
         } catch (t: Throwable) {
             Log.w(TAG, "presets: ${t.message}")
             return ""
         }
+    }
+
+    /** Подпись станции для виджета стартовой: «жанр · битрейт кодек» (напр. «dance · 96 kbps AAC»). */
+    fun stationMeta(ctx: Context, i: Int): String {
+        if (i < 0) return ""
+        cachedMeta?.let { return it.getOrElse(i) { "" } }
+        stationName(ctx, i)
+        return cachedMeta?.getOrElse(i) { "" } ?: ""
     }
 
     /** Событие страницы radio.html (JSON-строка из POST /log). */

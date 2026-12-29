@@ -1179,4 +1179,8 @@
     <string name="radio_widget_loading">Connecting…</string>
     <string name="radio_widget_tap">Tap to open Ether</string>
     <string name="radio_widget_blocked">Open Ether and tap ▶</string>
+    <!-- 0.6: Ether as a start page widget -->
+    <string name="start_radio_live">On air</string>
+    <string name="start_radio_tap">Tap to listen</string>
+    <string name="start_radio_hint">Internet radio</string>
 </resources>

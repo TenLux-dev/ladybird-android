@@ -30,8 +30,10 @@ object StartWidgets {
     const val TOP_SITES = "top_sites"
     const val CLOCK = "clock"
     const val NOTE = "note"
+    /** 0.6: «Эфир» — мини-плеер интернет-радио (2×1 основной, 2×2, 1×1). */
+    const val RADIO = "radio"
 
-    val KNOWN = setOf(SEARCH, TOP_SITES, CLOCK, NOTE)
+    val KNOWN = setOf(SEARCH, TOP_SITES, CLOCK, NOTE, RADIO)
 
     /** «Личные» виджеты: в приватном режиме не показываем (данные — из локального журнала/заметок). */
     val PERSONAL = setOf(TOP_SITES, NOTE)
@@ -47,6 +49,7 @@ object StartWidgets {
     fun defaultSpan(type: String): String = when (type) {
         CLOCK -> SPAN_1X1
         NOTE -> SPAN_2X1
+        RADIO -> SPAN_2X1
         else -> SPAN_2X1
     }
 
@@ -56,6 +59,7 @@ object StartWidgets {
         TOP_SITES -> listOf(SPAN_2X1)
         CLOCK -> listOf(SPAN_1X1, SPAN_2X1)
         NOTE -> listOf(SPAN_2X1, SPAN_2X2, SPAN_1X1)
+        RADIO -> listOf(SPAN_2X1, SPAN_2X2, SPAN_1X1)
         else -> emptyList()
     }
 
@@ -64,6 +68,7 @@ object StartWidgets {
         TOP_SITES -> R.string.start_widget_top_sites
         CLOCK -> R.string.start_widget_clock
         NOTE -> R.string.start_widget_note
+        RADIO -> R.string.radio_app_name
         else -> R.string.start_widget_unknown
     }
 }
