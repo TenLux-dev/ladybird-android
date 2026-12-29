@@ -1157,4 +1157,6 @@
     <string name="settings_theme_velvet_sub">Neumorphism · тёмная: вино и золото</string>
     <string name="settings_theme_neu_paper">Бумага (Neumorphism)</string>
     <string name="settings_theme_neu_paper_sub">Светлый неоморфизм: бумага и мягкие тени</string>
+    <!-- 0.6 (tabs2): индикатор «на вкладке играет звук» (свитчер вкладок) -->
+    <string name="tabs_playing_audio">играет звук</string>
 </resources>

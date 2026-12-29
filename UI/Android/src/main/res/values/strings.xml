@@ -1168,4 +1168,6 @@
     <string name="settings_theme_velvet_sub">Neumorphism · dark: wine and gold</string>
     <string name="settings_theme_neu_paper">Paper (Neumorphism)</string>
     <string name="settings_theme_neu_paper_sub">Light neumorphism: paper and soft shadows</string>
+    <!-- 0.6 (tabs2): индикатор «на вкладке играет звук» (свитчер вкладок) -->
+    <string name="tabs_playing_audio">playing audio</string>
 </resources>

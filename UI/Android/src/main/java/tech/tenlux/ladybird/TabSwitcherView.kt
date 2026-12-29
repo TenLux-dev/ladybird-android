@@ -67,6 +67,8 @@ class TabSwitcherView(
         val active: Boolean,
         val favicon: Bitmap?,
         val thumb: Bitmap?,
+        /** 0.6 (tabs2): в этой вкладке сейчас играет звук (<audio>/<video>). */
+        val playing: Boolean = false,
     )
 
     data class GroupItem(
@@ -369,12 +371,12 @@ class TabSwitcherView(
             return
         }
         if (m.pinned.isNotEmpty()) {
-            addSectionHeader(content, context.getString(R.string.tabs_section_pinned))
+            addSectionHeader(content, context.getString(R.string.tabs_section_pinned), m.pinned.any { it.playing })
             addGrid(content, m.pinned, cardW, addNewTile = false, newTilePrivate = false)
         }
         val rest = m.regular.filter { !it.isPinned }
         if (m.pinned.isNotEmpty() && rest.isNotEmpty()) {
-            addSectionHeader(content, context.getString(R.string.tabs_switcher_all_tabs))
+            addSectionHeader(content, context.getString(R.string.tabs_switcher_all_tabs), rest.any { it.playing })
         }
         addGrid(content, rest, cardW, addNewTile = true, newTilePrivate = false)
     }
@@ -408,7 +410,7 @@ class TabSwitcherView(
         val ungrouped = if (q.isEmpty()) m.ungrouped else m.ungrouped.filter { matches(it, q) }
         if (ungrouped.isNotEmpty()) {
             shown += ungrouped.size
-            addSectionHeader(content, context.getString(R.string.tabs_group_ungrouped))
+            addSectionHeader(content, context.getString(R.string.tabs_group_ungrouped), ungrouped.any { it.playing })
             addGrid(content, ungrouped, (resources.displayMetrics.widthPixels - inset - dp(12)) / 2, addNewTile = false, newTilePrivate = false)
         }
         if (q.isNotEmpty() && shown == 0) {
@@ -442,15 +444,34 @@ class TabSwitcherView(
         addGrid(content, tabs, cardW, addNewTile = true, newTilePrivate = true)
     }
 
-    private fun addSectionHeader(parent: LinearLayout, text: String) {
-        val tv = TextView(context)
-        tv.text = text
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-        tv.typeface = Typeface.DEFAULT_BOLD
-        tv.setTextColor(palette.dim)
-        tv.setPadding(dp(4), dp(10), dp(4), dp(8))
-        tv.letterSpacing = 0.06f
-        parent.addView(tv, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+    private fun addSectionHeader(parent: LinearLayout, label: String, playing: Boolean = false) {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(10), dp(4), dp(8))
+        }
+        row.addView(
+            TextView(context).apply {
+                text = label
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(palette.dim)
+                letterSpacing = 0.06f
+            },
+            LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT),
+        )
+        if (playing) {
+            // 0.6 (tabs2): в секции есть вкладка, которая играет звук.
+            row.addView(
+                ImageView(context).apply {
+                    setImageResource(R.drawable.ic_volume_up)
+                    imageTintList = ColorStateList.valueOf(palette.dim)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(6) },
+            )
+        }
+        parent.addView(row, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
     }
 
     private fun addGrid(parent: LinearLayout, items: List<TabItem>, cardW: Int, addNewTile: Boolean, newTilePrivate: Boolean) {
@@ -511,6 +532,7 @@ class TabSwitcherView(
         if (item.isPinned) {
             desc.append(", ").append(context.getString(R.string.tabs_section_pinned).lowercase(Locale.ROOT))
         }
+        if (item.playing) desc.append(", ").append(context.getString(R.string.tabs_playing_audio))
         card.contentDescription = desc.toString()
         card.setOnClickListener { host.onSwitcherSwitchTab(item.index) }
         card.setOnLongClickListener {
@@ -576,6 +598,23 @@ class TabSwitcherView(
             lp.leftMargin = dp(6)
             lp.topMargin = dp(6)
             preview.addView(pin, lp)
+        }
+        if (item.playing) {
+            // 0.6 (tabs2): значок динамика — в этой вкладке играет звук (радио/видео).
+            val sound = ImageView(context)
+            sound.setImageResource(R.drawable.ic_volume_up)
+            sound.imageTintList = ColorStateList.valueOf(accentAdjusted)
+            sound.setPadding(dp(5), dp(5), dp(5), dp(5))
+            sound.background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = density * 9f
+                setColor(palette.surface)
+            }
+            sound.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            val lp = FrameLayout.LayoutParams(dp(26), dp(26), android.view.Gravity.TOP or android.view.Gravity.END)
+            lp.rightMargin = dp(6)
+            lp.topMargin = dp(6)
+            preview.addView(sound, lp)
         }
         card.addView(preview, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, previewH))
 
@@ -683,7 +722,9 @@ class TabSwitcherView(
         header.gravity = android.view.Gravity.CENTER_VERTICAL
         header.setPadding(dp(2), 0, 0, 0)
         header.isClickable = true
-        header.contentDescription = context.getString(R.string.tabs_group_desc, g.name, g.tabs.size) + ", " +
+        val groupPlaying = tabs.any { it.playing }
+        header.contentDescription = context.getString(R.string.tabs_group_desc, g.name, g.tabs.size) +
+            (if (groupPlaying) ", " + context.getString(R.string.tabs_playing_audio) else "") + ", " +
             context.getString(if (expanded) R.string.tabs_group_expand_state else R.string.tabs_group_collapse_state)
         header.setOnClickListener {
             if (!forceOpen) host.onSwitcherGroupToggle(g.name)
@@ -722,6 +763,15 @@ class TabSwitcherView(
             chevron.setPadding(dp(8), dp(8), dp(8), dp(8))
             chevron.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             header.addView(chevron, LinearLayout.LayoutParams(dp(36), dp(36)))
+        }
+        if (groupPlaying) {
+            // 0.6 (tabs2): внутри группы (в т.ч. свёрнутой) играет звук.
+            val snd = ImageView(context)
+            snd.setImageResource(R.drawable.ic_volume_up)
+            snd.imageTintList = ColorStateList.valueOf(accentColor)
+            snd.setPadding(dp(6), dp(6), dp(6), dp(6))
+            snd.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            header.addView(snd, LinearLayout.LayoutParams(dp(30), dp(30)))
         }
         val menuBtn = ImageButton(context)
         menuBtn.setImageResource(R.drawable.ic_dots)

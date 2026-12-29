@@ -180,6 +180,19 @@ class LadybirdActivity : AppCompatActivity() {
     private val tabs = mutableListOf<TabState>()
     // 0.5.10: миниатюры вкладок для превью в свитчере (не больше 12, LRU-вытеснение).
     private val tabThumbs = HashMap<TabState, android.graphics.Bitmap>()
+    // 0.6 (tabs2): вкладки, в которых сейчас играет звук — заполняется JS-пробой <audio>/<video>
+    // при открытом свитчере («Эфир»/radio.html — обычный <audio id="a">, ловится так же).
+    private val playingTabs = HashSet<TabState>()
+    private val mediaProbeHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var mediaProbeRunning = false
+    private var mediaProbeGeneration = 0
+    private val mediaProbeRunnable = object : Runnable {
+        override fun run() {
+            if (tabSwitcher?.isOpenNow != true) return
+            probePlayingTabs()
+            mediaProbeHandler.postDelayed(this, MEDIA_PROBE_INTERVAL_MS)
+        }
+    }
     // Надпись «2 из 7» в диалоге поиска по странице.
     private var findStatusView: TextView? = null
     private var activeIndex = 0
@@ -2798,22 +2811,22 @@ class LadybirdActivity : AppCompatActivity() {
         saveSession()
     }
 
-    /** Закрывает все вкладки и оставляет одну стартовую. */
+    /**
+     * 0.6 (tabs2): «Закрыть все» закрывает ВСЕ вкладки — включая активную (её страница и звук тоже
+     * останавливаются, как в Chrome) — и открывает одну новую вкладку со стартовой. Раньше активная
+     * переиспользовалась (её страница оставалась в памяти), а при одной вкладке показывался тост
+     * «нельзя закрыть последнюю». Приватная активная → новая приватная стартовая.
+     */
     private fun closeAllTabs() {
         suppressServiceDeathUntil = System.currentTimeMillis() + 5000
-        if (tabs.size <= 1) {
-            Toast.makeText(this, getString(R.string.tabs_cannot_close_last), Toast.LENGTH_SHORT).show()
-            return
-        }
-        val active = tabs.getOrNull(activeIndex)
+        val wasPrivate = tabs.getOrNull(activeIndex)?.isPrivate == true
         for (tab in tabs.toList()) {
-            if (tab === active)
-                continue
-            // P4: «Закрыть все» — неактивные обычные вкладки тоже в «Недавно закрытые».
+            // P4: «Закрыть все» — все обычные вкладки уходят в «Недавно закрытые».
             recordRecentlyClosed(tab)
             // Флаг до dispose: закрываемые вкладки не должны присылать onClosed/onProcessDied.
             tab.discarded = true
-            tab.webView?.let { web ->
+            val web = tab.webView
+            if (web != null) {
                 if (::passwordBridge.isInitialized)
                     passwordBridge.onTabDisposed(web)
                 web.visibility = View.GONE
@@ -2824,32 +2837,21 @@ class LadybirdActivity : AppCompatActivity() {
         }
         tabs.clear()
         tabThumbs.clear()
-        if (active != null)
-            tabs.add(active)
+        playingTabs.clear()
         activeIndex = 0
         updateTabVisibilityModel()
-        if (active != null) {
-            // P4: «Закрыть все» закрывает и активную страницу (вкладка остаётся стартовой) —
-            // её тоже запоминаем, чтобы после «Закрыть все» можно было открыть всё закрытое.
-            recordRecentlyClosed(active)
-            active.atStartPage = true
-            active.lastCommittedUrl = ""
-            active.pageTitle = ""
-            // B9b: «Закрыть все вкладки» оставляет одну чистую стартовую — без группы и закрепления.
-            active.group = null
-            active.isPinned = false
-            goToStartPageInCurrentTab()
-        }
         updateTabsButton()
+        openNewTab(private = wasPrivate)
         saveSession()
     }
 
-    private fun closeTab(index: Int) {
+    private fun closeTab(index: Int, openReplacement: Boolean = true) {
         if (index !in tabs.indices)
             return
         installWarningShown = false
         val closing = tabs[index]
         tabThumbs.remove(closing)
+        playingTabs.remove(closing)
         // P4: крестик/меню/шит/свайп → обычная вкладка попадает в «Недавно закрытые».
         recordRecentlyClosed(closing)
         // Флаг до dispose: закрывающаяся вкладка не должна присылать onClosed/onProcessDied.
@@ -2866,9 +2868,20 @@ class LadybirdActivity : AppCompatActivity() {
         tabs.removeAt(index)
 
         if (tabs.isEmpty()) {
-            // 0.3.1: закрыли последнюю вкладку — сессия должна стать пустой, а не воскресать старую.
-            saveSession()
-            finish()
+            // 0.6 (tabs2, фикс владельца): закрытие последней вкладки НЕ выходит из браузера —
+            // как в Chrome, открываем новую вкладку со стартовой. Последняя приватная → новая
+            // приватная (режим инкогнито не выходится сам собой); togglePrivateMode зовёт
+            // closeTab(..., openReplacement = false) и сам открывает обычную стартовую.
+            activeIndex = 0
+            if (openReplacement) {
+                updateTabVisibilityModel()
+                updateTabsButton()
+                openNewTab(private = closing.isPrivate)
+            } else {
+                updateTabVisibilityModel()
+                updateTabsButton()
+                saveSession()
+            }
             return
         }
 
@@ -3010,11 +3023,16 @@ class LadybirdActivity : AppCompatActivity() {
                 .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
         }
         android.util.Log.i("LadybirdTabs", "switcher open: tabs=${tabs.size} active=$activeIndex")
+        // 0.6 (tabs2): сразу спрашиваем вкладки о звуке и продолжаем опрос, пока свитчер открыт.
+        mediaProbeHandler.removeCallbacks(mediaProbeRunnable)
+        probePlayingTabs()
+        mediaProbeHandler.postDelayed(mediaProbeRunnable, MEDIA_PROBE_INTERVAL_MS)
     }
 
     private fun closeTabSwitcher(immediate: Boolean = false) {
         val switcher = tabSwitcher ?: return
         tabSwitcherShown = false
+        mediaProbeHandler.removeCallbacks(mediaProbeRunnable)
         if (!switcher.isOpenNow) {
             switcher.visibility = View.GONE
             return
@@ -3044,6 +3062,82 @@ class LadybirdActivity : AppCompatActivity() {
     private fun refreshTabSwitcher() {
         val switcher = tabSwitcher ?: return
         if (switcher.isOpenNow) switcher.refresh()
+    }
+
+    /**
+     * 0.6 (tabs2): «на какой вкладке играет звук». Спрашиваем каждый живой WebView, есть ли у него
+     * <audio>/<video> в состоянии «играет» (не paused, не ended, readyState>=2). Один путь и для
+     * обычных сайтов/видео, и для «Эфира» (radio.html — обычный <audio id="a">).
+     * Опрос идёт раз в MEDIA_PROBE_INTERVAL_MS, пока открыт свитчер (и сразу при открытии),
+     * поэтому старт/пауза/стоп/закрытие вкладки отражаются на индикаторе с задержкой ≤ ~1.2 с.
+     */
+    private fun probePlayingTabs() {
+        if (mediaProbeRunning) return
+        val live = tabs.filter { it.webView != null && !it.discarded && !it.atStartPage }
+        if (live.isEmpty()) {
+            if (playingTabs.isNotEmpty()) {
+                playingTabs.clear()
+                refreshTabSwitcher()
+            }
+            return
+        }
+        mediaProbeRunning = true
+        val generation = ++mediaProbeGeneration
+        val results = HashMap<TabState, Boolean>()
+        var pending = live.size
+        fun complete() {
+            if (generation != mediaProbeGeneration) return
+            mediaProbeRunning = false
+            var changed = playingTabs.any { old -> live.none { it === old } || results[old] != true }
+            if (!changed) {
+                for ((tab, playing) in results) {
+                    if (playing && tab !in playingTabs) {
+                        changed = true
+                        break
+                    }
+                }
+            }
+            if (!changed) return
+            playingTabs.retainAll(live)
+            for ((tab, playing) in results) {
+                if (playing) playingTabs.add(tab) else playingTabs.remove(tab)
+            }
+            android.util.Log.i("LadybirdTabs", "media probe: playing=${playingTabs.map { tabTitle(it) }}")
+            refreshTabSwitcher()
+        }
+        for (tab in live) {
+            val web = tab.webView
+            if (web == null) {
+                pending -= 1
+                if (pending == 0) complete()
+                continue
+            }
+            try {
+                web.evaluateJavascript(MEDIA_PROBE_JS, MEDIA_PROBE_TIMEOUT_MS) { r ->
+                    runOnUiThread {
+                        if (generation == mediaProbeGeneration) {
+                            val v = r.value.trim().trim('"')
+                            results[tab] = r.ok && (v == "1" || v == "true")
+                            pending -= 1
+                            if (pending <= 0) complete()
+                        }
+                    }
+                }
+            } catch (_: Throwable) {
+                pending -= 1
+                if (pending == 0) complete()
+            }
+        }
+        // Страховка: колбэк не пришёл (native busy/умер) — не залипаем в «running».
+        mediaProbeHandler.postDelayed({
+            if (generation == mediaProbeGeneration && mediaProbeRunning) {
+                mediaProbeRunning = false
+                for ((tab, playing) in results) {
+                    if (playing) playingTabs.add(tab) else playingTabs.remove(tab)
+                }
+                refreshTabSwitcher()
+            }
+        }, MEDIA_PROBE_TIMEOUT_MS + 350L)
     }
 
     private fun buildTabSwitcherModel(): TabSwitcherView.Model {
@@ -3078,6 +3172,7 @@ class LadybirdActivity : AppCompatActivity() {
                 active = index == activeIndex,
                 favicon = favicon,
                 thumb = tabThumbs[tab],
+                playing = tab in playingTabs,
             )
         }
         val regular = ArrayList<TabSwitcherView.TabItem>()
@@ -5548,7 +5643,7 @@ class LadybirdActivity : AppCompatActivity() {
         val index = tabs.indexOf(tab)
         if (index < 0)
             return
-        closeTab(index)
+        closeTab(index, openReplacement = false)
         if (tabs.isEmpty())
             openNewTab(url)
         else if (url.isNotEmpty())
@@ -5559,7 +5654,9 @@ class LadybirdActivity : AppCompatActivity() {
     private fun togglePrivateMode() {
         val tab = tabs.getOrNull(activeIndex)
         if (tab?.isPrivate == true) {
-            closeTab(activeIndex)
+            // «Выйти из инкогнито»: если приватная вкладка последняя — открываем обычную стартовую
+            // (а не приватную, как при простом закрытии последней вкладки).
+            closeTab(activeIndex, openReplacement = false)
             if (tabs.isEmpty())
                 openNewTab()
             return
@@ -8331,6 +8428,12 @@ class LadybirdActivity : AppCompatActivity() {
     private const val RADIO_PIP_ACTION = "tech.tenlux.ladybird.RADIO_PIP"
     private const val RADIO_PIP_EXTRA = "radio_pip_action"
     private const val RADIO_PAGE_URL_PREFIX = "http://127.0.0.1:8141/"
+    // 0.6 (tabs2): как часто опрашиваем вкладки об играющем звуке, пока открыт свитчер.
+    private const val MEDIA_PROBE_INTERVAL_MS = 1200L
+    private const val MEDIA_PROBE_TIMEOUT_MS = 700L
+    // JS-проба: есть ли <audio>/<video> в состоянии «играет» (не paused, не ended, readyState>=2).
+    private const val MEDIA_PROBE_JS =
+        "(function(){try{var e=document.querySelectorAll('audio,video');for(var i=0;i<e.length;i++){var m=e[i];if(!m.paused&&!m.ended&&m.readyState>=2)return '1';}return '0';}catch(x){return '0';}})()"
         /** lb225: ACTION_VIEW-интент с этим extra открывает URL в новой вкладке (а не в активной). */
         const val EXTRA_OPEN_URL_NEW_TAB = "tech.tenlux.ladybird.extra.OPEN_URL_NEW_TAB"
 
