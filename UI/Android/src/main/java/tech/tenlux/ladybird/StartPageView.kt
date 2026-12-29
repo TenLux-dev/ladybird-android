@@ -1126,6 +1126,12 @@ class StartPageView(context: Context) : LinearLayout(context) {
                     root.addView(row)
                 }
 
+                // Make the whole inner content clickable too: some launchers/gesture layers do not deliver
+                // plain taps to the ancestor root, while the play button receives them fine.
+                (root.getChildAt(root.childCount - 1))?.apply {
+                    isClickable = true
+                    setOnClickListener { radioOpen() }
+                }
                 root.isClickable = true
                 root.isFocusable = true
                 root.setOnClickListener { radioOpen() }
