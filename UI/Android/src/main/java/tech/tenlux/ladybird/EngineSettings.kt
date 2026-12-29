@@ -38,6 +38,9 @@ object EngineSettings {
     const val DNS_DOH_CLOUDFLARE = "cloudflare-dns.com"
     const val DNS_DOH_GOOGLE = "dns.google"
     const val DNS_DOH_QUAD9 = "dns.quad9.net"
+    // 0.5.10: блокирующие DoH-пресеты (иконки ic_dns_adguard / ic_dns_hagezi).
+    const val DNS_DOH_ADGUARD = "dns.adguard-dns.com"
+    const val DNS_DOH_HAGEZI = "root.hagezi.org"
     private const val KEY_DNS_SETTINGS = "dnsSettings"
     // Top-level, а не внутри dnsSettings: движок перезаписывает объект dnsSettings из DNSSettings при каждом
     // persist_settings() и потерял бы незнакомое поле.

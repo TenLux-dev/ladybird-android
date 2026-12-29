@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import android.net.Uri
+import android.net.ConnectivityManager
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.activity.result.ActivityResultLauncher
@@ -129,6 +130,8 @@ class LadybirdActivity : AppCompatActivity() {
         /** Сервер и порт из Settings.json в момент ошибки: их показываем в тексте заглушки. */
         var secureDnsErrorServer: String = ""
         var secureDnsErrorPort: Int = EngineSettings.DNS_DEFAULT_PORT
+        /** 0.5.10: класс сбоя (SECURE_DNS_DOWN / DOMAIN_BLOCKED / RESOLVE_BLOCKED / AMBIGUOUS). */
+        var secureDnsErrorMode: DnsFailureSupport.StubMode = DnsFailureSupport.StubMode.SECURE_DNS_DOWN
 
         /** B6e (W3): главный фрейм не загрузился из-за сетевого сбоя — показываем офлайн-заглушку. */
         var offlineFallback: Boolean = false
@@ -201,6 +204,25 @@ class LadybirdActivity : AppCompatActivity() {
     private var placeholderEggRunnable: Runnable? = null
     // 0.3.1: заглушка «Secure DNS недоступен» (kill-switch); лежит в webViewContainer поверх страницы.
     private lateinit var secureDnsErrorView: SecureDnsErrorView
+    // 0.5.10: компактная верхняя DNS-шторка, адаптивная проба сервера и авто-повтор загрузки.
+    private lateinit var dnsNotifyDrawer: DnsNotifyDrawer
+    private val dnsNotifyHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var dnsNotifyEnabled = true
+    private var dnsNotifyIntervalMs = 60000L
+    private var dnsNotifyFastIntervalMs = 5000L
+    private val dnsNotifyFailThreshold = 2
+    private val dnsNotifyTickRunnable = Runnable { dnsNotifyTick() }
+    private val dnsAutoRetryDelaysMs = longArrayOf(1500L, 4000L, 8000L)
+    private val dnsAutoRetryRunnable = Runnable { dnsAutoRetryTick() }
+    private var dnsAutoRetryActive = false
+    private var dnsAutoRetryAttempt = 0
+    private var dnsAutoRetryWeb: WebView? = null
+    private var dnsNotifyDisplayed = false
+    private var dnsNotifyNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var dnsNotifyProbeInFlight = false
+    private var dnsNotifyShown = false
+    private var dnsNotifyStreak = 0
+    private var dnsUxProbeGeneration = 0
     // B6e (W3): офлайн-заглушка обычных вкладок (сетевой сбой главного фрейма, SW не отдал страницу).
     private lateinit var offlineFallbackView: OfflineFallbackView
     /** Поколение JS-зонда error page: новый URL/загрузка отменяет устаревший ответ. */
@@ -804,6 +826,23 @@ class LadybirdActivity : AppCompatActivity() {
             )
         )
         secureDnsErrorView.visibility = View.GONE
+
+        // 0.5.10: компактная DNS-шторка «Secure DNS недоступен» (верхняя, не блокирует страницу).
+        // Кнопки: «Повторить» (перепроба + reload) и «Настройки» (SettingsActivity), высота 44dp.
+        dnsNotifyDrawer = DnsNotifyDrawer(this)
+        dnsNotifyDrawer.onRetry = { dnsNotifyRetry() }
+        dnsNotifyDrawer.onSettings = {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }
+        binding.webViewContainer.addView(
+            dnsNotifyDrawer,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.TOP
+            )
+        )
+        dnsNotifyReadConfig()
 
         // B6e (W3): офлайн-заглушка для обычных вкладок. Живёт в контейнере контента (нижняя
         // панель остаётся доступной), показывается только при сетевом сбое главного фрейма,
@@ -1596,6 +1635,10 @@ class LadybirdActivity : AppCompatActivity() {
         // и в каждом колбэке проверяют, что он всё ещё принадлежит вкладке и она не выгружена.
         val wv = tab.webView ?: return
         wv.applyDesktopMode()
+        // 0.5.10: PTR в приоритете над DNS-шторкой — при изменении состояния пересинхронизируем.
+        wv.onPtrStateChanged = {
+            runOnUiThread { syncDnsNotifyOverlay() }
+        }
         // PW-138: фокус на password-поле (is_sensitive) и события PasswordBridge из служебного prompt.
         wv.onSensitiveFocusChanged = { focused ->
             if (::passwordBridge.isInitialized)
@@ -1714,20 +1757,16 @@ class LadybirdActivity : AppCompatActivity() {
                         refreshSecurityIndicator()
                     }
                 }
-                tab.secureDnsError = true
                 tab.secureDnsErrorServer = dns.server
                 tab.secureDnsErrorPort = dns.port
                 tab.lastActivityAt = System.currentTimeMillis()
                 android.util.Log.i(
                     "LadybirdDns",
-                    "Secure DNS kill-switch: главный фрейм не загрузился (url='${failedUrl.take(160)}', server=${dns.server}:${dns.port}) — показываю заглушку",
+                    "Secure DNS kill-switch: главный фрейм не загрузился (url='${failedUrl.take(160)}', server=${dns.server}:${dns.port}) — классифицирую сбой",
                 )
-                if (tab === tabs.getOrNull(activeIndex)) {
-                    binding.progressBar.finishLoading()
-                    revealBottomBar()
-                    showBottomBar()
-                    syncSecureDnsErrorOverlay()
-                }
+                // 0.5.10: сначала читаем класс error page движка и пробуем сам DNS-сервер —
+                // SECURE_DNS_DOWN / DOMAIN_BLOCKED / RESOLVE_BLOCKED / AMBIGUOUS.
+                handleKillSwitchLoadFailed(tab, wv, failedUrl, dns)
             }
         }
         // Загрузка главного фрейма завершилась без сетевого сбоя (сбой приходит в
@@ -1745,6 +1784,8 @@ class LadybirdActivity : AppCompatActivity() {
                     if (tab === tabs.getOrNull(activeIndex))
                         syncSecureDnsErrorOverlay()
                 }
+                // 0.5.10: страница загрузилась — сбрасываем цепочку авто-повторов DNS.
+                resetDnsAutoRetry("page-loaded")
                 // B6e: страница успешно загрузилась (в т.ч. после «Повторить» или из SW-кэша) —
                 // офлайн-заглушку и её зонд убираем.
                 if (tab.offlineFallback || tab.offlineFallbackUrl.isNotEmpty()) {
@@ -3578,6 +3619,10 @@ class LadybirdActivity : AppCompatActivity() {
         // Движок должен знать, что окно в фокусе (без этого getUserMedia ждёт focus-события).
         resumedView.setSystemFocus(true)
         isAppInForeground = true
+        // 0.5.10: перечитываем флаги dns-notify, запускаем адаптивную пробу и синхронизируем шторку.
+        dnsNotifyReadConfig()
+        startDnsNotifyLoop()
+        syncDnsNotifyOverlay()
         lastResumedAtMs = System.currentTimeMillis()
         // 114: пока открыты вкладки — держим foreground-сервис, чтобы Tecno Hiber не заморозил процесс в фоне.
         KeepAlive.update(this, true, tabs.isNotEmpty())
@@ -3716,6 +3761,15 @@ class LadybirdActivity : AppCompatActivity() {
         ExtensionsBridge.setListener(null)
         isAppInForeground = false
         cancelBottomBarIdleHide()
+        // 0.5.10: в фоне пробу не гоняем; DNS-шторку и авто-повтор сбрасываем.
+        stopDnsNotifyLoop()
+        resetDnsAutoRetry("pause")
+        if (dnsNotifyDisplayed) {
+            dnsNotifyDisplayed = false
+            if (::dnsNotifyDrawer.isInitialized) dnsNotifyDrawer.hide(false)
+        }
+        dnsNotifyShown = false
+        dnsNotifyStreak = 0
         lastBackgroundedAtMs = System.currentTimeMillis()
         // v194: ушли в фон/в другое Activity — меню закрываем сразу, без анимации, чтобы оно
         // не осталось висеть поверх браузера при возврате (и с актуальными enabled-состояниями).
@@ -3755,6 +3809,8 @@ class LadybirdActivity : AppCompatActivity() {
             suppressServiceDeathUntil = System.currentTimeMillis() + 10_000L
         watchdogHandler.removeCallbacks(watchdogRunnable)
         tabDiscardHandler.removeCallbacks(tabDiscardRunnable)
+        stopDnsNotifyLoop()
+        resetDnsAutoRetry("destroy")
         // PW-138: забываем pending-пароли/состояние вкладок и отписываемся от сессии.
         if (::passwordBridge.isInitialized) {
             PasswordSession.removeListener(passwordSessionListener)
@@ -3995,6 +4051,408 @@ class LadybirdActivity : AppCompatActivity() {
             syncSecureDnsErrorOverlay()
     }
 
+    // ------------------------------------------------------------------
+    // 0.5.10: DNS-шторка, адаптивная проба сервера и авто-повтор загрузки
+    // ------------------------------------------------------------------
+
+    /**
+     * Флаги из externalFilesDir: dns-notify.flag (on/off), dns-notify-interval.flag (секунды,
+     * по умолчанию 60, допустимо 2..300). Здоровый интервал — 60 с, при streak>0 или
+     * показанной шторке — 5 с; первая проба после возврата на экран — 1.2 с (или 5 с).
+     */
+    private fun dnsNotifyReadConfig() {
+        val dir = getExternalFilesDir(null) ?: filesDir
+        try {
+            val enabledFlag = File(dir, "dns-notify.flag")
+            var enabled = true
+            if (enabledFlag.exists()) {
+                val v = enabledFlag.readText().trim().lowercase()
+                enabled = v != "0" && v != "false" && v != "off" && v != "no"
+            }
+            val intervalFlag = File(dir, "dns-notify-interval.flag")
+            val seconds = if (intervalFlag.exists()) intervalFlag.readText().trim().toIntOrNull() ?: 60 else 60
+            val intervalMs = seconds.coerceIn(2, 300) * 1000L
+            dnsNotifyEnabled = enabled
+            dnsNotifyIntervalMs = intervalMs
+            dnsNotifyFastIntervalMs = minOf(5000L, intervalMs)
+            android.util.Log.i(
+                "LadybirdDns",
+                "DNS-NOTIFY: config enabled=$dnsNotifyEnabled interval=${dnsNotifyIntervalMs}ms fast=${dnsNotifyFastIntervalMs}ms failThreshold=$dnsNotifyFailThreshold",
+            )
+        } catch (_: Exception) {
+            dnsNotifyEnabled = true
+            dnsNotifyIntervalMs = 60000L
+            dnsNotifyFastIntervalMs = 5000L
+        }
+    }
+
+    private fun startDnsNotifyLoop() {
+        dnsNotifyHandler.removeCallbacks(dnsNotifyTickRunnable)
+        if (!dnsNotifyEnabled) {
+            unregisterDnsNotifyNetworkCallback()
+            return
+        }
+        val first = if (dnsNotifyIntervalMs <= 5000L) 1200L else 5000L
+        dnsNotifyHandler.postDelayed(dnsNotifyTickRunnable, first)
+        registerDnsNotifyNetworkCallback()
+        android.util.Log.i(
+            "LadybirdDns",
+            "DNS-NOTIFY: loop start interval=${dnsNotifyIntervalMs}ms fast=${dnsNotifyFastIntervalMs}ms first=${first}ms",
+        )
+    }
+
+    private fun stopDnsNotifyLoop() {
+        dnsNotifyHandler.removeCallbacks(dnsNotifyTickRunnable)
+        dnsNotifyProbeInFlight = false
+        unregisterDnsNotifyNetworkCallback()
+        android.util.Log.i("LadybirdDns", "DNS-NOTIFY: loop stop")
+    }
+
+    private fun dnsNotifyNextDelayMs(): Long =
+        if (dnsNotifyShown || dnsNotifyStreak > 0) dnsNotifyFastIntervalMs else dnsNotifyIntervalMs
+
+    private fun registerDnsNotifyNetworkCallback() {
+        if (dnsNotifyNetworkCallback != null) return
+        try {
+            val cm = getSystemService(ConnectivityManager::class.java) ?: return
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    dnsNotifyKick("network-available")
+                }
+                override fun onLost(network: android.net.Network) {
+                    dnsNotifyKick("network-lost")
+                }
+            }
+            cm.registerDefaultNetworkCallback(cb)
+            dnsNotifyNetworkCallback = cb
+        } catch (_: Throwable) {
+            dnsNotifyNetworkCallback = null
+        }
+    }
+
+    private fun unregisterDnsNotifyNetworkCallback() {
+        val cb = dnsNotifyNetworkCallback ?: return
+        dnsNotifyNetworkCallback = null
+        try {
+            (getSystemService(ConnectivityManager::class.java))?.unregisterNetworkCallback(cb)
+        } catch (_: Throwable) {
+        }
+    }
+
+    /** Внеочередная проба по network callback: через 1.5 с после смены сети. */
+    private fun dnsNotifyKick(reason: String) {
+        runOnUiThread {
+            if (dnsNotifyEnabled && isAppInForeground) {
+                dnsNotifyHandler.removeCallbacks(dnsNotifyTickRunnable)
+                dnsNotifyHandler.postDelayed(dnsNotifyTickRunnable, 1500L)
+                android.util.Log.i("LadybirdDns", "DNS-NOTIFY: kick reason=$reason next=1500ms")
+            }
+        }
+    }
+
+    private fun dnsNotifyTick() {
+        if (!(dnsNotifyEnabled && isAppInForeground)) return
+        dnsNotifyHandler.removeCallbacks(dnsNotifyTickRunnable)
+        val killSwitch = isSecureDnsKillSwitchActive()
+        val tab = tabs.getOrNull(activeIndex)
+        if (!killSwitch || tab == null || tab.atStartPage || tab.discarded || tab.webView == null) {
+            if (dnsNotifyStreak != 0 || dnsNotifyShown) {
+                dnsNotifyStreak = 0
+                if (dnsNotifyShown) {
+                    dnsNotifyShown = false
+                    android.util.Log.i("LadybirdDns", "DNS-NOTIFY: reset+hide reason=no-killswitch-or-no-page")
+                    syncDnsNotifyOverlay()
+                }
+            }
+            dnsNotifyHandler.postDelayed(dnsNotifyTickRunnable, dnsNotifyNextDelayMs())
+            return
+        }
+        if (dnsNotifyProbeInFlight) {
+            dnsNotifyHandler.postDelayed(dnsNotifyTickRunnable, dnsNotifyNextDelayMs())
+            return
+        }
+        val dns = EngineSettings.dnsSettings(this)
+        dnsNotifyProbeInFlight = true
+        Thread {
+            android.os.Process.setThreadPriority(10)
+            val raw = DnsFailureSupport.probeServerReachable(dns, 2500)
+            runOnUiThread {
+                dnsNotifyProbeInFlight = false
+                if (dnsNotifyEnabled) {
+                    dnsNotifyOnProbeResult(raw == true, raw, dns, false)
+                    dnsNotifyHandler.removeCallbacks(dnsNotifyTickRunnable)
+                    if (isAppInForeground)
+                        dnsNotifyHandler.postDelayed(dnsNotifyTickRunnable, dnsNotifyNextDelayMs())
+                }
+            }
+        }.start()
+    }
+
+    private fun dnsNotifyOnProbeResult(ok: Boolean, raw: Boolean?, dns: EngineSettings.DnsConfig, fromRetry: Boolean) {
+        val server = dns.server.trim()
+        val port = dns.port
+        if (ok) {
+            dnsNotifyStreak = 0
+            android.util.Log.i("LadybirdDns", "DNS-NOTIFY: probe server=$server:$port ok=true${if (fromRetry) " (retry)" else ""}")
+            if (dnsNotifyShown) {
+                dnsNotifyShown = false
+                android.util.Log.i("LadybirdDns", "DNS-NOTIFY: auto-hide reason=probe-ok")
+            }
+            if (!fromRetry) {
+                val tab = tabs.getOrNull(activeIndex)
+                if (tab != null && tab.secureDnsError && !tab.discarded && tab.webView != null &&
+                    isAppInForeground && tab.secureDnsErrorMode == DnsFailureSupport.StubMode.SECURE_DNS_DOWN
+                ) {
+                    android.util.Log.i(
+                        "LadybirdDns",
+                        "DNS-AUTO-RETRY: probe ok while stub shown — auto reload url='${tab.lastCommittedUrl.take(120)}'",
+                    )
+                    resetDnsAutoRetry("probe-ok-stub")
+                    tab.secureDnsError = false
+                    tab.secureDnsErrorServer = ""
+                    syncSecureDnsErrorOverlay()
+                    tab.webView?.reload()
+                }
+            }
+        } else {
+            dnsNotifyStreak += 1
+            android.util.Log.i(
+                "LadybirdDns",
+                "DNS-NOTIFY: probe server=$server:$port ok=$raw streak=$dnsNotifyStreak shown=$dnsNotifyShown",
+            )
+            if (!dnsNotifyShown && dnsNotifyStreak >= dnsNotifyFailThreshold) {
+                if (dnsAutoRetryActive) {
+                    android.util.Log.i(
+                        "LadybirdDns",
+                        "DNS-AUTO-RETRY: curtain postponed (attempt $dnsAutoRetryAttempt/${dnsAutoRetryDelaysMs.size}, DoH ещё недоступен)",
+                    )
+                } else {
+                    dnsNotifyShown = true
+                    android.util.Log.i(
+                        "LadybirdDns",
+                        "DNS-NOTIFY: show reason=probe-fail server=$server:$port streak=$dnsNotifyStreak",
+                    )
+                }
+            }
+        }
+        syncDnsNotifyOverlay()
+    }
+
+    /** Приводит компактную DNS-шторку в соответствие с состоянием пробы/вкладки/PTR. */
+    private fun syncDnsNotifyOverlay() {
+        if (!::dnsNotifyDrawer.isInitialized) return
+        val tab = tabs.getOrNull(activeIndex)
+        val web = tab?.webView
+        val eligible = isSecureDnsKillSwitchActive() && tab != null && !tab.atStartPage && !tab.discarded &&
+            web != null && !tab.secureDnsError
+        val ptrActive = web?.isPtrActive() == true
+        val want = dnsNotifyEnabled && isAppInForeground && dnsNotifyShown && eligible && !ptrActive
+        if (want && !dnsNotifyDisplayed) {
+            val dns = EngineSettings.dnsSettings(this)
+            dnsNotifyDrawer.bringToFront()
+            dnsNotifyDrawer.show(dns.server.trim(), dns.port)
+            dnsNotifyDisplayed = true
+            android.util.Log.i(
+                "LadybirdDns",
+                "DNS-NOTIFY: curtain show server=${dns.server}:${dns.port} streak=$dnsNotifyStreak",
+            )
+            return
+        }
+        if (want && dnsNotifyDisplayed) {
+            val parent = dnsNotifyDrawer.parent as? android.view.ViewGroup
+            if (parent == null || parent.indexOfChild(dnsNotifyDrawer) == parent.childCount - 1) return
+            dnsNotifyDrawer.bringToFront()
+            return
+        }
+        if (want || !dnsNotifyDisplayed) return
+        dnsNotifyDrawer.hide(!isAppInForeground || android.animation.ValueAnimator.areAnimatorsEnabled())
+        dnsNotifyDisplayed = false
+        val reason = when {
+            !dnsNotifyEnabled -> "disabled"
+            !isAppInForeground -> "background"
+            !dnsNotifyShown -> "probe-ok-or-reset"
+            ptrActive -> "ptr-priority"
+            tab != null && tab.secureDnsError -> "stub-shown"
+            tab == null || tab.atStartPage -> "no-page"
+            else -> "state"
+        }
+        android.util.Log.i("LadybirdDns", "DNS-NOTIFY: curtain hide reason=$reason")
+    }
+
+    /** «Повторить» на DNS-шторке: перепроба сервера; при успехе — reload текущей вкладки. */
+    private fun dnsNotifyRetry() {
+        if (dnsNotifyProbeInFlight) return
+        val dns = EngineSettings.dnsSettings(this)
+        android.util.Log.i("LadybirdDns", "DNS-NOTIFY: tap retry server=${dns.server}:${dns.port}")
+        dnsNotifyProbeInFlight = true
+        Thread {
+            android.os.Process.setThreadPriority(10)
+            val raw = DnsFailureSupport.probeServerReachable(dns, 2500)
+            runOnUiThread {
+                dnsNotifyProbeInFlight = false
+                if (raw == true) {
+                    dnsNotifyStreak = 0
+                    dnsNotifyShown = false
+                    resetDnsAutoRetry("user-retry-ok")
+                    android.util.Log.i("LadybirdDns", "DNS-NOTIFY: retry ok — hide + reload current tab")
+                    syncDnsNotifyOverlay()
+                    val tab = tabs.getOrNull(activeIndex)
+                    if (tab == null || tab.atStartPage || tab.discarded || tab.webView == null || tab.secureDnsError)
+                        return@runOnUiThread
+                    reloadCurrentTabFromUi()
+                } else {
+                    dnsNotifyStreak += 1
+                    android.util.Log.i(
+                        "LadybirdDns",
+                        "DNS-NOTIFY: retry fail server=${dns.server}:${dns.port} — stay shown",
+                    )
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * SECURE_DNS_DOWN: вместо мгновенной заглушки пробуем перезагрузить страницу до 3 раз
+     * (1.5 с / 4 с / 8 с) — вдруг DoH поднялся. После исчерпания показываем заглушку.
+     */
+    private fun scheduleDnsAutoRetry(tab: TabState, web: WebView, failedUrl: String): Boolean {
+        val attempt = dnsAutoRetryAttempt
+        if (attempt >= dnsAutoRetryDelaysMs.size) {
+            dnsAutoRetryActive = false
+            return false
+        }
+        val delay = dnsAutoRetryDelaysMs[attempt]
+        dnsAutoRetryAttempt = attempt + 1
+        dnsAutoRetryActive = true
+        dnsAutoRetryWeb = web
+        android.util.Log.i(
+            "LadybirdDns",
+            "DNS-AUTO-RETRY: attempt $dnsAutoRetryAttempt/${dnsAutoRetryDelaysMs.size} in ${delay}ms url='${failedUrl.take(120)}' (SECURE_DNS_DOWN; заглушка/шторка отложены)",
+        )
+        dnsNotifyHandler.removeCallbacks(dnsAutoRetryRunnable)
+        dnsNotifyHandler.postDelayed(dnsAutoRetryRunnable, delay)
+        return true
+    }
+
+    private fun dnsAutoRetryTick() {
+        if (!isAppInForeground || !isSecureDnsKillSwitchActive()) {
+            resetDnsAutoRetry("precondition")
+            return
+        }
+        val web = dnsAutoRetryWeb
+        if (web == null) {
+            resetDnsAutoRetry("no-web")
+            return
+        }
+        val tab = tabs.firstOrNull { it.webView === web }
+        if (tab == null || tab.discarded || tab !== tabs.getOrNull(activeIndex)) {
+            resetDnsAutoRetry("inactive")
+            return
+        }
+        android.util.Log.i(
+            "LadybirdDns",
+            "DNS-AUTO-RETRY: reload attempt $dnsAutoRetryAttempt/${dnsAutoRetryDelaysMs.size} url='${tab.lastCommittedUrl.take(160)}'",
+        )
+        web.reload()
+    }
+
+    private fun resetDnsAutoRetry(reason: String) {
+        val wasActive = dnsAutoRetryActive || dnsAutoRetryAttempt != 0
+        dnsAutoRetryAttempt = 0
+        dnsAutoRetryActive = false
+        dnsAutoRetryWeb = null
+        dnsNotifyHandler.removeCallbacks(dnsAutoRetryRunnable)
+        if (wasActive) android.util.Log.i("LadybirdDns", "DNS-AUTO-RETRY: reset reason=$reason")
+    }
+
+    /**
+     * 0.5.10: классификация сбоя главного фрейма при kill-switch.
+     * Читаем error page движка (класс + текст), для CONNECT_FAILED/RESOLVE_FAILED с фонового
+     * потока проверяем доступность DNS-сервера, затем решаем:
+     *  - SECURE_DNS_DOWN -> авто-повторы, потом заглушка «Secure DNS недоступен»;
+     *  - DOMAIN_BLOCKED / RESOLVE_BLOCKED / AMBIGUOUS -> заглушка с честным текстом
+     *    («домен заблокирован», а не «DNS недоступен»).
+     */
+    private fun handleKillSwitchLoadFailed(tab: TabState, web: WebView, failedUrl: String, dns: EngineSettings.DnsConfig) {
+        val generation = ++dnsUxProbeGeneration
+        web.evaluateJavascript(OfflineSupport.ERROR_PAGE_PROBE_JS, 900L) { result ->
+            runOnUiThread {
+                if (generation != dnsUxProbeGeneration || tab.webView !== web || tab.discarded ||
+                    tab.isLoading || tab !== tabs.getOrNull(activeIndex)
+                ) return@runOnUiThread
+                val killSwitch = isSecureDnsKillSwitchActive()
+                val kind = if (result.ok) DnsFailureSupport.classifyErrorPage(result.value)
+                else DnsFailureSupport.ProbeKind.UNKNOWN
+                android.util.Log.i(
+                    "LadybirdDns",
+                    "DNS-UX probe: kind=$kind probe_ok=${result.ok} probe='${result.value.take(220)}' url='${failedUrl.take(160)}'",
+                )
+                if (!killSwitch) {
+                    if (tab === tabs.getOrNull(activeIndex) && isAppInForeground)
+                        showPageLoadFailedToast(failedUrl)
+                    maybeShowOfflineFallback(tab, web, failedUrl)
+                    return@runOnUiThread
+                }
+                if (kind == DnsFailureSupport.ProbeKind.CERTIFICATE) {
+                    tab.secureDnsError = false
+                    tab.secureDnsErrorServer = ""
+                    syncSecureDnsErrorOverlay()
+                    if (tab === tabs.getOrNull(activeIndex) && isAppInForeground)
+                        showPageLoadFailedToast(failedUrl)
+                    maybeShowOfflineFallback(tab, web, failedUrl)
+                    return@runOnUiThread
+                }
+                if (kind != DnsFailureSupport.ProbeKind.RESOLVE_FAILED && kind != DnsFailureSupport.ProbeKind.CONNECT_FAILED) {
+                    showSecureDnsStub(tab, DnsFailureSupport.decide(kind, null))
+                } else {
+                    Thread {
+                        android.os.Process.setThreadPriority(10)
+                        val raw = DnsFailureSupport.probeServerReachable(dns)
+                        runOnUiThread {
+                            if (generation != dnsUxProbeGeneration || tab.webView !== web || tab.discarded ||
+                                tab.isLoading || tab !== tabs.getOrNull(activeIndex)
+                            ) return@runOnUiThread
+                            val mode = DnsFailureSupport.decide(kind, raw)
+                            android.util.Log.i(
+                                "LadybirdDns",
+                                "DNS-UX decide: kind=$kind server=${dns.type}://${dns.server}:${dns.port} reachable=$raw mode=$mode",
+                            )
+                            if (mode == DnsFailureSupport.StubMode.SECURE_DNS_DOWN) {
+                                if (scheduleDnsAutoRetry(tab, web, failedUrl)) return@runOnUiThread
+                                android.util.Log.i(
+                                    "LadybirdDns",
+                                    "DNS-AUTO-RETRY: exhausted ($dnsAutoRetryAttempt/${dnsAutoRetryDelaysMs.size}) — показываем заглушку",
+                                )
+                            } else {
+                                resetDnsAutoRetry("mode-$mode")
+                            }
+                            dnsAutoRetryActive = false
+                            showSecureDnsStub(tab, mode)
+                        }
+                    }.start()
+                }
+            }
+        }
+    }
+
+    private fun showSecureDnsStub(tab: TabState, mode: DnsFailureSupport.StubMode) {
+        dnsAutoRetryActive = false
+        dnsAutoRetryWeb = null
+        dnsNotifyHandler.removeCallbacks(dnsAutoRetryRunnable)
+        tab.secureDnsError = true
+        tab.secureDnsErrorMode = mode
+        android.util.Log.i(
+            "LadybirdDns",
+            "DNS-UX stub: mode=$mode url='${tab.lastCommittedUrl.take(160)}' server=${tab.secureDnsErrorServer}:${tab.secureDnsErrorPort}",
+        )
+        if (tab === tabs.getOrNull(activeIndex)) {
+            binding.progressBar.finishLoading()
+            revealBottomBar()
+            showBottomBar()
+            syncSecureDnsErrorOverlay()
+        }
+    }
+
     /**
      * Приводит заглушку в соответствие с активной вкладкой и текущим Settings.json.
      * Показываем только при ошибке главного фрейма и включённом kill-switch; на стартовой,
@@ -4015,7 +4473,7 @@ class LadybirdActivity : AppCompatActivity() {
         if (tab != null && killSwitch && tab.secureDnsError && !tab.atStartPage && !tab.discarded &&
             tab.webView != null && tab.secureDnsErrorServer.isNotEmpty()
         ) {
-            secureDnsErrorView.showError(tab.secureDnsErrorServer, tab.secureDnsErrorPort)
+            secureDnsErrorView.show(tab.secureDnsErrorMode, tab.secureDnsErrorServer, tab.secureDnsErrorPort)
             secureDnsErrorView.visibility = View.VISIBLE
             secureDnsErrorView.bringToFront()
             revealBottomBar()
@@ -4025,6 +4483,8 @@ class LadybirdActivity : AppCompatActivity() {
         // B6e: офлайн-заглушка синхронизируется вместе с Secure DNS — на всех переходах
         // (смена вкладки, onResume, стартовая, начало/конец загрузки).
         syncOfflineFallbackOverlay()
+        // 0.5.10: DNS-шторка зависит от тех же переходов (плюс PTR) — синхронизируем вместе.
+        syncDnsNotifyOverlay()
     }
 
     // ------------------------------------------------------------------
@@ -4116,6 +4576,9 @@ class LadybirdActivity : AppCompatActivity() {
     private fun retrySecureDnsLoad() {
         val tab = tabs.getOrNull(activeIndex) ?: return
         val web = tab.webView ?: return
+        // 0.5.10: ручной повтор отключает оставшиеся авто-повторы до следующей ошибки.
+        resetDnsAutoRetry("user-retry")
+        dnsAutoRetryAttempt = dnsAutoRetryDelaysMs.size
         tab.secureDnsError = false
         tab.secureDnsErrorServer = ""
         syncSecureDnsErrorOverlay()

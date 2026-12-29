@@ -466,6 +466,7 @@ object LucentDialogs {
         onPick: (Int) -> Unit,
         onLongPick: ((Int) -> Unit)? = null,
         sectionFor: ((Int) -> String?)? = null,
+        footer: String? = null,
     ) {
         // Activity уже уходит — показывать окно нельзя (BadTokenException).
         if (activity.isFinishing || activity.isDestroyed)
@@ -583,6 +584,21 @@ object LucentDialogs {
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
         ))
+
+        // 0.5.10: необязательное предупреждение под списком (например, о блокирующих DNS-пресетах).
+        // Живёт вне прокручиваемого списка, поэтому видно и при поиске.
+        if (!footer.isNullOrEmpty()) {
+            root.addView(TextView(activity).apply {
+                text = footer
+                setTextColor(activity.palette.dim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setLineSpacing(dp(activity, 2).toFloat(), 1f)
+                setPadding(dp(activity, 16), dp(activity, 8), dp(activity, 16), dp(activity, 12))
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ))
+        }
 
         // Та же прокрутка и тот же расчёт высоты, что у sheet(): длинный список не вылезает за экран.
         val scroll = ScrollView(activity).apply {

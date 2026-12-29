@@ -1214,10 +1214,12 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
 
     private fun ptrShowPull(pullPx: Float) {
         ptrEnsureIndicator().showPull(pullPx, ptrThresholdPx)
+        onPtrStateChanged?.invoke()
     }
 
     private fun ptrShowRefreshing() {
         ptrEnsureIndicator().showRefreshing()
+        onPtrStateChanged?.invoke()
     }
 
     private fun ptrHideIndicator(animate: Boolean, delayMs: Long = 0L) {
@@ -1239,7 +1241,18 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
         ptrStartedAtTop = false
         ptrPullPx = 0f
         drawer.hide(animate)
+        onPtrStateChanged?.invoke()
+        if (animate) {
+            postDelayed({ onPtrStateChanged?.invoke() }, 260L)
+        }
     }
+
+    /**
+     * 0.5.10: активен ли PTR (тянем/крутится/шторка ещё видна) — верхняя DNS-шторка
+     * уступает место индикатору обновления, как в оригинале.
+     */
+    fun isPtrActive(): Boolean =
+        ptrEngaged || ptrPullPx > 0f || ptrIndicator?.visibility == View.VISIBLE
 
     /** Скорость в пикселях в секунду; знак — как у колеса (вниз положительно). */
     private fun startFling(velocityX: Float, velocityY: Float) {
@@ -1376,6 +1389,8 @@ class WebView(context: Context, attributeSet: AttributeSet) : View(context, attr
     private var ptrPullPx: Float = 0f
     private var ptrIndicator: TopPtrDrawer? = null
     private var ptrHideRunnable: Runnable? = null
+    /** 0.5.10: уведомление об изменении состояния PTR (LBA пересинхронизирует DNS-шторку). */
+    var onPtrStateChanged: (() -> Unit)? = null
 
     // Жест «назад» от края экрана, как в других мобильных браузерах.
     var onEdgeSwipeBack: () -> Unit = {}

@@ -1006,13 +1006,22 @@ class SettingsActivity : Activity() {
     // ------------------------------------------------------------------
     // 0.3.1: Secure DNS — выбор сервера (system / Cloudflare / Google / Quad9 / свой) и fallback
     // 0.3.2 (doh-136): добавлены DoH-пресеты; у каждого пункта (DoH или DoT) своя галочка.
+    // 0.5.10: поисковая шторка с секциями, AdGuard DNS / HaGeZi Root DoH и предупреждением.
     // ------------------------------------------------------------------
 
     /** Пресеты шторки Secure DNS: транспорт + сервер. «Выкл» и «Свой сервер» сюда не входят. */
     private enum class DnsPreset {
         CLOUDFLARE_DOH, GOOGLE_DOH, QUAD9_DOH,
+        ADGUARD_DOH, HAGEZI_DOH,
         CLOUDFLARE_DOT, GOOGLE_DOT, QUAD9_DOT,
     }
+
+    /** 0.5.10: строка поисковой шторки Secure DNS — пункт + заголовок секции + действие. */
+    private data class DnsSheetRow(
+        val item: LucentDialogs.Item,
+        val section: String?,
+        val action: (() -> Unit)?,
+    )
 
     /**
      * Какой пресет сейчас выбран. DoH узнаём по type=https + port=443 + path=/dns-query (ровно то,
@@ -1029,6 +1038,8 @@ class SettingsActivity : Activity() {
                 EngineSettings.DNS_DOH_CLOUDFLARE -> DnsPreset.CLOUDFLARE_DOH
                 EngineSettings.DNS_DOH_GOOGLE -> DnsPreset.GOOGLE_DOH
                 EngineSettings.DNS_DOH_QUAD9 -> DnsPreset.QUAD9_DOH
+                EngineSettings.DNS_DOH_ADGUARD -> DnsPreset.ADGUARD_DOH
+                EngineSettings.DNS_DOH_HAGEZI -> DnsPreset.HAGEZI_DOH
                 else -> null
             }
         }
@@ -1065,6 +1076,8 @@ class SettingsActivity : Activity() {
             DnsPreset.CLOUDFLARE_DOH -> getString(R.string.settings_secure_dns_cloudflare_doh)
             DnsPreset.GOOGLE_DOH -> getString(R.string.settings_secure_dns_google_doh)
             DnsPreset.QUAD9_DOH -> getString(R.string.settings_secure_dns_quad9_doh)
+            DnsPreset.ADGUARD_DOH -> getString(R.string.settings_secure_dns_adguard_doh)
+            DnsPreset.HAGEZI_DOH -> getString(R.string.settings_secure_dns_hagezi_doh)
             DnsPreset.CLOUDFLARE_DOT -> getString(R.string.settings_secure_dns_cloudflare)
             DnsPreset.GOOGLE_DOT -> getString(R.string.settings_secure_dns_google)
             DnsPreset.QUAD9_DOT -> getString(R.string.settings_secure_dns_quad9)
@@ -1076,72 +1089,107 @@ class SettingsActivity : Activity() {
         val dns = EngineSettings.dnsSettings(this)
         val preset = if (dns.isCustom) dnsPreset(dns) else null
         val custom = dns.isCustom && preset == null
-        LucentDialogs.sheet(
-            this,
-            getString(R.string.settings_secure_dns),
-            listOf(
-                LucentDialogs.Item(getString(R.string.settings_secure_dns_off), iconRes = R.drawable.ic_block, checked = !dns.isCustom),
+        val sectionPlain = getString(R.string.settings_secure_dns_section_plain)
+        val sectionBlock = getString(R.string.settings_secure_dns_section_block)
+        val sectionDot = getString(R.string.settings_secure_dns_section_dot)
+        val sectionCustom = getString(R.string.settings_secure_dns_section_custom)
+
+        fun pickDoh(host: String): () -> Unit = {
+            EngineSettings.setCustomDoh(this, host)
+            showDnsRestartPrompt()
+        }
+
+        fun pickDot(host: String): () -> Unit = {
+            EngineSettings.setCustomDns(this, host)
+            showDnsRestartPrompt()
+        }
+
+        fun dohRow(
+            labelRes: Int,
+            host: String,
+            iconRes: Int,
+            presetValue: DnsPreset,
+            section: String,
+        ): DnsSheetRow = DnsSheetRow(
+            LucentDialogs.Item(
+                getString(labelRes),
+                subtitle = dohAddress(host),
+                iconRes = iconRes,
+                checked = preset == presetValue,
+            ),
+            section,
+            pickDoh(host),
+        )
+
+        fun dotRow(
+            labelRes: Int,
+            host: String,
+            iconRes: Int,
+            presetValue: DnsPreset,
+            section: String,
+        ): DnsSheetRow = DnsSheetRow(
+            LucentDialogs.Item(
+                getString(labelRes),
+                iconRes = iconRes,
+                checked = preset == presetValue,
+            ),
+            section,
+            pickDot(host),
+        )
+
+        val rows: List<DnsSheetRow> = listOf(
+            DnsSheetRow(
                 LucentDialogs.Item(
-                    getString(R.string.settings_secure_dns_cloudflare_doh),
-                    subtitle = dohAddress(EngineSettings.DNS_DOH_CLOUDFLARE),
-                    iconRes = R.drawable.ic_dns_cloudflare,
-                    checked = preset == DnsPreset.CLOUDFLARE_DOH,
+                    getString(R.string.settings_secure_dns_off),
+                    iconRes = R.drawable.ic_block,
+                    checked = !dns.isCustom,
                 ),
-                LucentDialogs.Item(
-                    getString(R.string.settings_secure_dns_google_doh),
-                    subtitle = dohAddress(EngineSettings.DNS_DOH_GOOGLE),
-                    iconRes = R.drawable.ic_dns_google,
-                    checked = preset == DnsPreset.GOOGLE_DOH,
-                ),
-                LucentDialogs.Item(
-                    getString(R.string.settings_secure_dns_quad9_doh),
-                    subtitle = dohAddress(EngineSettings.DNS_DOH_QUAD9),
-                    iconRes = R.drawable.ic_dns_quad9,
-                    checked = preset == DnsPreset.QUAD9_DOH,
-                ),
-                LucentDialogs.Item(getString(R.string.settings_secure_dns_cloudflare_dot), iconRes = R.drawable.ic_dns_cloudflare, checked = preset == DnsPreset.CLOUDFLARE_DOT),
-                LucentDialogs.Item(getString(R.string.settings_secure_dns_google_dot), iconRes = R.drawable.ic_dns_google, checked = preset == DnsPreset.GOOGLE_DOT),
-                LucentDialogs.Item(getString(R.string.settings_secure_dns_quad9_dot), iconRes = R.drawable.ic_dns_quad9, checked = preset == DnsPreset.QUAD9_DOT),
+                null,
+            ) {
+                EngineSettings.setSystemDns(this)
+                showDnsRestartPrompt()
+            },
+            dohRow(R.string.settings_secure_dns_cloudflare_doh, EngineSettings.DNS_DOH_CLOUDFLARE, R.drawable.ic_dns_cloudflare, DnsPreset.CLOUDFLARE_DOH, sectionPlain),
+            dohRow(R.string.settings_secure_dns_google_doh, EngineSettings.DNS_DOH_GOOGLE, R.drawable.ic_dns_google, DnsPreset.GOOGLE_DOH, sectionPlain),
+            dohRow(R.string.settings_secure_dns_quad9_doh, EngineSettings.DNS_DOH_QUAD9, R.drawable.ic_dns_quad9, DnsPreset.QUAD9_DOH, sectionPlain),
+            dohRow(R.string.settings_secure_dns_adguard_doh, EngineSettings.DNS_DOH_ADGUARD, R.drawable.ic_dns_adguard, DnsPreset.ADGUARD_DOH, sectionBlock),
+            dohRow(R.string.settings_secure_dns_hagezi_doh, EngineSettings.DNS_DOH_HAGEZI, R.drawable.ic_dns_hagezi, DnsPreset.HAGEZI_DOH, sectionBlock),
+            dotRow(R.string.settings_secure_dns_cloudflare_dot, EngineSettings.DNS_CLOUDFLARE, R.drawable.ic_dns_cloudflare, DnsPreset.CLOUDFLARE_DOT, sectionDot),
+            dotRow(R.string.settings_secure_dns_google_dot, EngineSettings.DNS_GOOGLE, R.drawable.ic_dns_google, DnsPreset.GOOGLE_DOT, sectionDot),
+            dotRow(R.string.settings_secure_dns_quad9_dot, EngineSettings.DNS_QUAD9, R.drawable.ic_dns_quad9, DnsPreset.QUAD9_DOT, sectionDot),
+            DnsSheetRow(
                 LucentDialogs.Item(
                     getString(R.string.settings_secure_dns_custom),
                     subtitle = if (custom) formatDnsAddress(dns) else null,
                     iconRes = R.drawable.ic_dns,
                     checked = custom,
                 ),
-            ),
-        ) { index ->
-            when (index) {
-                0 -> {
-                    EngineSettings.setSystemDns(this)
-                    showDnsRestartPrompt()
+                sectionCustom,
+            ) { promptCustomDnsServer() },
+        )
+        // Фильтр по названию/адресу/секции; sectionFor читает уже отфильтрованный список,
+        // как в 0.5.10 (заголовок секции перед первой строкой своей секции).
+        var filtered: List<DnsSheetRow> = rows
+        LucentDialogs.searchSheet(
+            this,
+            getString(R.string.settings_secure_dns),
+            getString(R.string.settings_secure_dns_search_hint),
+            getString(R.string.settings_secure_dns_search_empty),
+            getString(R.string.settings_secure_dns_search_empty_body),
+            getString(R.string.settings_secure_dns_search_clear),
+            rowsFor = { query ->
+                val q = query.trim().lowercase()
+                filtered = if (q.isEmpty()) rows else rows.filter { row ->
+                    row.item.title.lowercase().contains(q) ||
+                        row.item.subtitle?.lowercase()?.contains(q) == true ||
+                        row.section?.lowercase()?.contains(q) == true
                 }
-                1 -> {
-                    EngineSettings.setCustomDoh(this, EngineSettings.DNS_DOH_CLOUDFLARE)
-                    showDnsRestartPrompt()
-                }
-                2 -> {
-                    EngineSettings.setCustomDoh(this, EngineSettings.DNS_DOH_GOOGLE)
-                    showDnsRestartPrompt()
-                }
-                3 -> {
-                    EngineSettings.setCustomDoh(this, EngineSettings.DNS_DOH_QUAD9)
-                    showDnsRestartPrompt()
-                }
-                4 -> {
-                    EngineSettings.setCustomDns(this, EngineSettings.DNS_CLOUDFLARE)
-                    showDnsRestartPrompt()
-                }
-                5 -> {
-                    EngineSettings.setCustomDns(this, EngineSettings.DNS_GOOGLE)
-                    showDnsRestartPrompt()
-                }
-                6 -> {
-                    EngineSettings.setCustomDns(this, EngineSettings.DNS_QUAD9)
-                    showDnsRestartPrompt()
-                }
-                7 -> promptCustomDnsServer()
-            }
-        }
+                filtered.map { it.item }
+            },
+            onPick = { index -> filtered.getOrNull(index)?.action?.invoke() },
+            sectionFor = { index -> filtered.getOrNull(index)?.section },
+            footer = getString(R.string.settings_secure_dns_block_warning),
+        )
     }
 
     private fun promptCustomDnsServer() {

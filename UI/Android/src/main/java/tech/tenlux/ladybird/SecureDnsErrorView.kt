@@ -20,11 +20,15 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * 0.3.1: заглушка недоступного Secure DNS (kill-switch).
+ * 0.3.1 / 0.5.10: полноэкранная заглушка сбоя главного фрейма при активном Secure DNS kill-switch.
  *
- * Показывается поверх контента вкладки, когда главный фрейм не загрузился (движок показал
- * error page about:error), а в Settings.json выбраны custom DNS (DNS over TLS или DNS over HTTPS) и выключен fallback
- * (dnsFallbackToSystem=false). Скрывается при успешной загрузке/новом URL и на стартовой.
+ * 0.5.10 добавил [show] с режимом [DnsFailureSupport.StubMode]:
+ *  - SECURE_DNS_DOWN — «Secure DNS недоступен» + «Разрешить системный DNS»;
+ *  - DOMAIN_BLOCKED  — «Сайт не открылся»: DNS-сервер ответил, но сайт недоступен
+ *                      (заблокирован пресетом AdGuard/HaGeZi или лежит сам сайт);
+ *  - RESOLVE_BLOCKED — «Домен заблокирован или не существует»: сервер жив, домен не разрешён;
+ *  - AMBIGUOUS       — «Страница не загрузилась»: сервер мог быть недоступен ИЛИ домен заблокирован.
+ * Кнопка «Разрешить системный DNS» показывается только в SECURE_DNS_DOWN и AMBIGUOUS.
  * Стиль Lucent: цвета берём из ThemeHelper, поэтому заглушка следует теме и акценту.
  */
 class SecureDnsErrorView(context: Context) : ScrollView(context) {
@@ -36,7 +40,10 @@ class SecureDnsErrorView(context: Context) : ScrollView(context) {
     var onOpenDnsSettings: (() -> Unit)? = null
 
     private val palette = ThemeHelper.palette(context)
+    private lateinit var iconView: ImageView
+    private lateinit var titleView: TextView
     private lateinit var messageView: TextView
+    private lateinit var allowSystemButton: TextView
 
     init {
         isFillViewport = true
@@ -56,7 +63,7 @@ class SecureDnsErrorView(context: Context) : ScrollView(context) {
         }
         addView(column)
 
-        val icon = ImageView(context).apply {
+        iconView = ImageView(context).apply {
             setImageResource(R.drawable.ic_warning)
             imageTintList = ColorStateList.valueOf(palette.accent)
             background = GradientDrawable().apply {
@@ -64,12 +71,11 @@ class SecureDnsErrorView(context: Context) : ScrollView(context) {
                 setColor(palette.accentSoft)
             }
             setPadding(dp(20), dp(20), dp(20), dp(20))
-            contentDescription = context.getString(R.string.secure_dns_error_title)
             layoutParams = LinearLayout.LayoutParams(dp(72), dp(72))
         }
-        column.addView(icon)
+        column.addView(iconView)
 
-        val title = TextView(context).apply {
+        titleView = TextView(context).apply {
             text = context.getString(R.string.secure_dns_error_title)
             setTextColor(palette.text)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
@@ -80,7 +86,7 @@ class SecureDnsErrorView(context: Context) : ScrollView(context) {
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(24) }
         }
-        column.addView(title)
+        column.addView(titleView)
 
         messageView = TextView(context).apply {
             setTextColor(palette.dim)
@@ -112,12 +118,13 @@ class SecureDnsErrorView(context: Context) : ScrollView(context) {
             bold = true,
         ) { onRetry?.invoke() })
 
-        buttons.addView(makeButton(
+        allowSystemButton = makeButton(
             R.string.secure_dns_error_allow_system,
             topMarginDp = 10,
             background = pill(palette.surface, palette.line),
             textColor = palette.text,
-        ) { onAllowSystemDns?.invoke() })
+        ) { onAllowSystemDns?.invoke() }
+        buttons.addView(allowSystemButton)
 
         buttons.addView(makeButton(
             R.string.secure_dns_error_settings,
@@ -127,16 +134,39 @@ class SecureDnsErrorView(context: Context) : ScrollView(context) {
         ) { onOpenDnsSettings?.invoke() })
     }
 
-    /**
-     * Обновляет текст с адресом сервера и показывает заглушку поверх вкладки.
-     * server:port подходит обоим транспортам: DoT — host:853, DoH — host:443 (path движок
-     * берёт из Settings.json, в тексте ошибки он не нужен).
-     */
+    /** Старый вызов (0.3.1): режим SECURE_DNS_DOWN. */
     fun showError(server: String, port: Int) {
-        messageView.text = context.getString(
-            R.string.secure_dns_error_message,
-            formatHostPort(server, port),
-        )
+        show(DnsFailureSupport.StubMode.SECURE_DNS_DOWN, server, port)
+    }
+
+    /** 0.5.10: показывает заглушку с текстом под конкретный класс сбоя. */
+    fun show(mode: DnsFailureSupport.StubMode, server: String, port: Int) {
+        val hostPort = formatHostPort(server, port)
+        val titleRes: Int
+        when (mode) {
+            DnsFailureSupport.StubMode.SECURE_DNS_DOWN -> {
+                titleRes = R.string.secure_dns_error_title
+                messageView.text = context.getString(R.string.secure_dns_error_message, hostPort)
+                allowSystemButton.visibility = View.VISIBLE
+            }
+            DnsFailureSupport.StubMode.DOMAIN_BLOCKED -> {
+                titleRes = R.string.secure_dns_blocked_title
+                messageView.text = context.getString(R.string.secure_dns_blocked_message, hostPort)
+                allowSystemButton.visibility = View.GONE
+            }
+            DnsFailureSupport.StubMode.RESOLVE_BLOCKED -> {
+                titleRes = R.string.secure_dns_domain_title
+                messageView.text = context.getString(R.string.secure_dns_domain_message, hostPort)
+                allowSystemButton.visibility = View.GONE
+            }
+            DnsFailureSupport.StubMode.AMBIGUOUS -> {
+                titleRes = R.string.secure_dns_ambiguous_title
+                messageView.text = context.getString(R.string.secure_dns_ambiguous_message, hostPort)
+                allowSystemButton.visibility = View.VISIBLE
+            }
+        }
+        titleView.setText(titleRes)
+        iconView.contentDescription = context.getString(titleRes)
         visibility = View.VISIBLE
     }
 
