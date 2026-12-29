@@ -267,10 +267,16 @@ class StartPageView(context: Context) : LinearLayout(context) {
         }
     }
 
-    /** Тап по карточке/заголовку — открыть «Эфир» (как тап по телу домашнего виджета). */
+    /** Тап по карточке/заголовку — открыть «Эфир» в текущем окне браузера: переключиться на вкладку радио
+     *  (если она уже есть) или открыть её; если контекст не LadybirdActivity — через RadioActivity. */
     private fun radioOpen() {
         try {
-            context.startActivity(Intent(context, RadioActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            val ctx = context
+            if (ctx is LadybirdActivity) {
+                ctx.openRadioFromStartPage()
+            } else {
+                ctx.startActivity(Intent(ctx, RadioActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+            }
         } catch (t: Throwable) {
             android.util.Log.w("StartRadio", "open: ${t.message}")
         }

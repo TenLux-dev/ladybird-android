@@ -2837,6 +2837,27 @@ class LadybirdActivity : AppCompatActivity() {
         return webView
     }
 
+    /** 0.6: «Эфир» со стартовой — переключиться на вкладку радио или открыть её в текущем окне. */
+    fun openRadioFromStartPage() {
+        runOnUiThread {
+            try {
+                val idx = tabs.indexOfFirst { it.lastCommittedUrl.startsWith(RADIO_PAGE_URL_PREFIX) }
+                if (idx >= 0) {
+                    switchToTab(idx)
+                } else {
+                    val theme = when (ThemeHelper.mode(this)) {
+                        ThemeHelper.MODE_VELVET -> "velvet"
+                        ThemeHelper.MODE_NEU_PAPER -> "paper"
+                        else -> "default"
+                    }
+                    openNewTab(RadioAssetServer.url() + "?theme=" + theme)
+                }
+            } catch (t: Throwable) {
+                android.util.Log.w("StartRadio", "open from start: ${t.message}")
+            }
+        }
+    }
+
     private fun openNewTab(url: String = "", private: Boolean = false) {
         installWarningShown = false
         val webView = newTabWebView()
