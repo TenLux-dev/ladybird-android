@@ -64,4 +64,26 @@
     <color name="lucent_sailor_paper_text">#FF241F1B</color>
     <color name="lucent_sailor_paper_dim">#FF7A6F63</color>
     <color name="lucent_sailor_paper_accent">#FFD9483C</color>
+
+    <!-- 0.6 «Бархат» (Neumorphism Dark, Bordeaux/Velvet): вино + золото. -->
+    <color name="lucent_velvet_bg">#FF1B0D11</color>
+    <color name="lucent_velvet_surface">#FF2C151C</color>
+    <color name="lucent_velvet_sheet">#FF2C151C</color>
+    <color name="lucent_velvet_field">#FF190B10</color>
+    <color name="lucent_velvet_line">#FF9A757C</color>
+    <color name="lucent_velvet_text">#FFFFF1EA</color>
+    <color name="lucent_velvet_dim">#FFD0B3AE</color>
+    <color name="lucent_velvet_accent">#FFFFC66D</color>
+    <color name="lucent_velvet_on_accent">#FF1A0D10</color>
+
+    <!-- 0.6 Neumorphism Light (Paper): бумага + зелёный акцент. -->
+    <color name="lucent_neupaper_bg">#FFECEBE1</color>
+    <color name="lucent_neupaper_surface">#FFF3F2EA</color>
+    <color name="lucent_neupaper_sheet">#FFF3F2EA</color>
+    <color name="lucent_neupaper_field">#FFE4E2D5</color>
+    <color name="lucent_neupaper_line">#FF6F8272</color>
+    <color name="lucent_neupaper_text">#FF132016</color>
+    <color name="lucent_neupaper_dim">#FF4A5E50</color>
+    <color name="lucent_neupaper_accent">#FF2F5A14</color>
+    <color name="lucent_neupaper_on_accent">#FFFFFFFF</color>
 </resources>

@@ -29,6 +29,10 @@ object ThemeHelper {
     const val MODE_AMOLED = "amoled"
     const val MODE_SAILOR_DARK = "sailor_dark"
     const val MODE_SAILOR_PAPER = "sailor_paper"
+    /** 0.6 «Бархат» — Neumorphism Dark, Bordeaux (вино + золото). */
+    const val MODE_VELVET = "velvet"
+    /** 0.6 Neumorphism Light (Paper) — светлая бумага с мягкими тенями. */
+    const val MODE_NEU_PAPER = "neu_paper"
 
     const val ACCENT_AUTO = 0
     const val ACCENT_CYAN = 0xFF35C2E8.toInt()
@@ -71,9 +75,8 @@ object ThemeHelper {
 
     /** Тёмная ли тема сейчас: выбор пользователя важнее системной настройки. */
     fun isDark(context: Context): Boolean = when (mode(context)) {
-        MODE_LIGHT -> false
-        MODE_DARK, MODE_AMOLED, MODE_SAILOR_DARK -> true
-        MODE_SAILOR_PAPER -> false
+        MODE_LIGHT, MODE_SAILOR_PAPER, MODE_NEU_PAPER -> false
+        MODE_DARK, MODE_AMOLED, MODE_SAILOR_DARK, MODE_VELVET -> true
         else -> {
             val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
             night == Configuration.UI_MODE_NIGHT_YES
@@ -93,7 +96,7 @@ object ThemeHelper {
             return base
         val configuration = Configuration(base.resources.configuration)
         val nightMode = when (mode) {
-            MODE_LIGHT, MODE_SAILOR_PAPER -> Configuration.UI_MODE_NIGHT_NO
+            MODE_LIGHT, MODE_SAILOR_PAPER, MODE_NEU_PAPER -> Configuration.UI_MODE_NIGHT_NO
             else -> Configuration.UI_MODE_NIGHT_YES
         }
         if (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == nightMode)
@@ -119,6 +122,8 @@ object ThemeHelper {
         MODE_AMOLED -> 0xFF35C2E8.toInt()
         MODE_SAILOR_DARK -> 0xFFE8564B.toInt()
         MODE_SAILOR_PAPER -> 0xFFD9483C.toInt()
+        MODE_VELVET -> 0xFFFFC66D.toInt()
+        MODE_NEU_PAPER -> 0xFF2F5A14.toInt()
         else -> if (isDark(context)) 0xFF3F88E4.toInt() else 0xFF2C6CB8.toInt()
     }
 
@@ -148,6 +153,8 @@ object ThemeHelper {
         MODE_DARK -> DARK_PALETTE
         MODE_SAILOR_DARK -> SAILOR_DARK_PALETTE
         MODE_SAILOR_PAPER -> SAILOR_PAPER_PALETTE
+        MODE_VELVET -> VELVET_PALETTE
+        MODE_NEU_PAPER -> NEU_PAPER_PALETTE
         else -> LIGHT_PALETTE
     }
 
@@ -166,8 +173,11 @@ object ThemeHelper {
             accent = accent,
             accentSoft = argbWithAlpha(accent, 0.16f),
             onAccent = if (luminance(accent) > 0.55f) 0xFF0B0B0B.toInt() else Color.WHITE,
-            accentDim = if (effectiveMode(context) == MODE_LIGHT) darken(accent, 0.22f) else accent,
+            accentDim = if (effectiveMode(context) == MODE_LIGHT || effectiveMode(context) == MODE_NEU_PAPER) darken(accent, 0.22f) else accent,
             ripple = base.ripple,
+            bgHi = base.bgHi, bgLo = base.bgLo, cardHi = base.cardHi, cardLo = base.cardLo,
+            shadowHi = base.shadowHi, shadowLo = base.shadowLo, edge = base.edge, hairline = base.hairline,
+            live = base.live, isNeumorph = base.isNeumorph, dark = base.dark,
         )
     }
 
@@ -188,6 +198,8 @@ object ThemeHelper {
         MODE_AMOLED -> R.style.Theme_Ladybird_Amoled
         MODE_SAILOR_DARK -> R.style.Theme_Ladybird_SailorDark
         MODE_SAILOR_PAPER -> R.style.Theme_Ladybird_SailorPaper
+        MODE_VELVET -> R.style.Theme_Ladybird_Velvet
+        MODE_NEU_PAPER -> R.style.Theme_Ladybird_NeuPaper
         else -> R.style.Theme_Ladybird
     }
 
@@ -195,6 +207,8 @@ object ThemeHelper {
         MODE_AMOLED -> R.style.Theme_Ladybird_Amoled_Sheet
         MODE_SAILOR_DARK -> R.style.Theme_Ladybird_SailorDark_Sheet
         MODE_SAILOR_PAPER -> R.style.Theme_Ladybird_SailorPaper_Sheet
+        MODE_VELVET -> R.style.Theme_Ladybird_Velvet_Sheet
+        MODE_NEU_PAPER -> R.style.Theme_Ladybird_NeuPaper_Sheet
         else -> R.style.Theme_Ladybird_Sheet
     }
 
@@ -225,6 +239,72 @@ object ThemeHelper {
         val onAccent: Int,
         val accentDim: Int,
         val ripple: Int,
+        // 0.6 Neumorphism (Velvet / Paper): градиенты фона и карточки, две мягкие тени, hairline/edge/live.
+        val bgHi: Int = bg,
+        val bgLo: Int = bg,
+        val cardHi: Int = surface,
+        val cardLo: Int = surface,
+        val shadowHi: Int = 0,
+        val shadowLo: Int = 0,
+        val edge: Int = 0,
+        val hairline: Int = line,
+        val live: Int = accent,
+        val isNeumorph: Boolean = false,
+        val dark: Boolean = false,
+    )
+
+    // 0.6 «Бархат» (Neumorphism Dark, Bordeaux/Velvet): вино + золото, мягкий объём.
+    private val VELVET_PALETTE = Palette(
+        bg = 0xFF1B0D11.toInt(),
+        surface = 0xFF2C151C.toInt(),
+        sheet = 0xFF2C151C.toInt(),
+        field = 0xFF190B10.toInt(),
+        line = 0xFF9A757C.toInt(),
+        text = 0xFFFFF1EA.toInt(),
+        dim = 0xFFD0B3AE.toInt(),
+        accent = 0xFFFFC66D.toInt(),
+        accentSoft = 0x29FFC66D,
+        onAccent = 0xFF1A0D10.toInt(),
+        accentDim = 0xFFFFC66D.toInt(),
+        ripple = 0x33FFC66D,
+        bgHi = 0xFF221016.toInt(),
+        bgLo = 0xFF150A0E.toInt(),
+        cardHi = 0xFF2C151C.toInt(),
+        cardLo = 0xFF1C0E13.toInt(),
+        shadowHi = 0xFF3D222B.toInt(),
+        shadowLo = 0xFF0A0507.toInt(),
+        edge = 0xFFC7984B.toInt(),
+        hairline = 0xFF9A757C.toInt(),
+        live = 0xFFFF8C7A.toInt(),
+        isNeumorph = true,
+        dark = true,
+    )
+
+    // 0.6 Neumorphism Light (Paper): бумага + зелёный акцент, мягкие тени.
+    private val NEU_PAPER_PALETTE = Palette(
+        bg = 0xFFECEBE1.toInt(),
+        surface = 0xFFF3F2EA.toInt(),
+        sheet = 0xFFF3F2EA.toInt(),
+        field = 0xFFE4E2D5.toInt(),
+        line = 0xFF6F8272.toInt(),
+        text = 0xFF132016.toInt(),
+        dim = 0xFF4A5E50.toInt(),
+        accent = 0xFF2F5A14.toInt(),
+        accentSoft = 0x292F5A14,
+        onAccent = Color.WHITE,
+        accentDim = 0xFF3F6B1B.toInt(),
+        ripple = 0x14000000,
+        bgHi = 0xFFECEBE1.toInt(),
+        bgLo = 0xFFF2F0E4.toInt(),
+        cardHi = 0xFFF3F2EA.toInt(),
+        cardLo = 0xFFE8E7DC.toInt(),
+        shadowHi = 0xFFFFFFFF.toInt(),
+        shadowLo = 0xFFC7C6B7.toInt(),
+        edge = 0xFF5F8F2A.toInt(),
+        hairline = 0xFF6F8272.toInt(),
+        live = 0xFFB53A30.toInt(),
+        isNeumorph = true,
+        dark = false,
     )
 
     private val LIGHT_PALETTE = Palette(

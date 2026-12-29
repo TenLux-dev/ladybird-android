@@ -1144,4 +1144,9 @@
 <string name="tray_palette_pick_hint">Pick an action in the palette first</string>
 <string name="tray_palette_title">Tray buttons</string>
 <string name="tray_settings_button">Customize tray buttons</string>
+    <!-- 0.6: Neumorphism themes — Velvet (dark) and Paper (light) -->
+    <string name="settings_theme_velvet">Velvet</string>
+    <string name="settings_theme_velvet_sub">Neumorphism · dark: wine and gold</string>
+    <string name="settings_theme_neu_paper">Paper (Neumorphism)</string>
+    <string name="settings_theme_neu_paper_sub">Light neumorphism: paper and soft shadows</string>
 </resources>

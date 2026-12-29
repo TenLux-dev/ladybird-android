@@ -13,7 +13,7 @@ android {
         applicationId = "tech.tenlux.ladybird"
         minSdk = 30
         targetSdk = 35
-        versionCode = 79
+        versionCode = 81
         versionName = "0.6.0"
         versionName = "0.6.0"
 

@@ -189,6 +189,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
         background = when (mode) {
             ThemeHelper.MODE_SAILOR_DARK -> SailorDotsDrawable(palette.background, 0x1AFFFFFF, resource.displayMetrics.density)
             ThemeHelper.MODE_SAILOR_PAPER -> SailorPaperDrawable(palette.background, 0x0A785A42, resource.displayMetrics.density)
+            ThemeHelper.MODE_VELVET, ThemeHelper.MODE_NEU_PAPER -> NeumorphSkin.backdrop(ThemeHelper.palette(context))
             else -> null
         }
         if (background == null) setBackgroundColor(palette.background)
@@ -196,6 +197,11 @@ class StartPageView(context: Context) : LinearLayout(context) {
 
     private fun buildSearchField() {
         searchField = LayoutInflater.from(context).inflate(R.layout.start_search_field, null) as EditText
+        if (palette.isNeumorph) {
+            searchField.background = NeumorphSkin.inset(resource.displayMetrics.density, ThemeHelper.palette(context), 16f)
+            // иконка лупы — в цвет muted темы (в тёмном Бархате/светлой Бумаге)
+            searchField.compoundDrawablesRelative.forEach { it?.mutate()?.setTint(palette.dim) }
+        }
         searchField.setOnEditorActionListener { textView, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
                 submitSearch(textView.text.toString())
@@ -579,7 +585,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
                 overScrollMode = View.OVER_SCROLL_NEVER
                 clipToPadding = false
                 setPadding(dp(10), dp(2), dp(10), dp(58))
-                setBackgroundColor(palette.background)
+                if (palette.isNeumorph) setBackgroundColor(Color.TRANSPARENT) else setBackgroundColor(palette.background)
                 isVerticalScrollBarEnabled = false
             }
             return PageVH(recycler)
@@ -902,7 +908,9 @@ class StartPageView(context: Context) : LinearLayout(context) {
                         val size = dp(48)
                         val tile = FrameLayout(context).apply {
                             layoutParams = LinearLayout.LayoutParams(size, size)
-                            background = GradientDrawable().apply {
+                            background = if (palette.isNeumorph)
+                                NeumorphSkin.card(resource.displayMetrics.density, ThemeHelper.palette(context), 15f, null, small = true)
+                            else GradientDrawable().apply {
                                 cornerRadius = dp(15).toFloat()
                                 setColor(palette.surface)
                                 setStroke(dp(1), palette.line)
@@ -1122,7 +1130,12 @@ class StartPageView(context: Context) : LinearLayout(context) {
         return dp((base * fontScaleK()).roundToInt())
     }
 
-    private fun cardBackground(color: Int, radiusDp: Int, stroke: Int = palette.line): GradientDrawable {
+    private fun cardBackground(color: Int, radiusDp: Int, stroke: Int = palette.line): android.graphics.drawable.Drawable {
+        // 0.6 Neumorphism: мягкая карточка (две тени + градиент); явный stroke (edit-mode accent) остаётся рамкой.
+        if (palette.isNeumorph) {
+            val explicit = if (stroke != palette.line) stroke else null
+            return NeumorphSkin.card(resource.displayMetrics.density, ThemeHelper.palette(context), radiusDp.toFloat(), explicit)
+        }
         return GradientDrawable().apply {
             cornerRadius = dp(radiusDp).toFloat()
             setColor(color)
@@ -1151,6 +1164,17 @@ class StartPageView(context: Context) : LinearLayout(context) {
         val accent = pal.accent
         val accentDim = pal.accentDim
         val accentSoft = pal.accentSoft
+        // 0.6 Neumorphism (Velvet / Paper)
+        val bgHi = pal.bgHi
+        val bgLo = pal.bgLo
+        val cardHi = pal.cardHi
+        val cardLo = pal.cardLo
+        val shadowHi = pal.shadowHi
+        val shadowLo = pal.shadowLo
+        val edge = pal.edge
+        val hairline = pal.hairline
+        val live = pal.live
+        val isNeumorph = pal.isNeumorph
     }
 
     private companion object {

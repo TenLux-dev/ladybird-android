@@ -776,6 +776,8 @@ class SettingsActivity : Activity() {
         ThemeHelper.MODE_AMOLED -> getString(R.string.settings_theme_amoled)
         ThemeHelper.MODE_SAILOR_DARK -> getString(R.string.settings_theme_sailor_dark)
         ThemeHelper.MODE_SAILOR_PAPER -> getString(R.string.settings_theme_sailor_paper)
+        ThemeHelper.MODE_VELVET -> getString(R.string.settings_theme_velvet)
+        ThemeHelper.MODE_NEU_PAPER -> getString(R.string.settings_theme_neu_paper)
         else -> getString(R.string.settings_theme_system)
     }
 
@@ -821,6 +823,18 @@ class SettingsActivity : Activity() {
                     iconRes = R.drawable.ic_article,
                     checked = mode == ThemeHelper.MODE_SAILOR_PAPER,
                 ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_velvet),
+                    subtitle = getString(R.string.settings_theme_velvet_sub),
+                    iconRes = R.drawable.ic_palette,
+                    checked = mode == ThemeHelper.MODE_VELVET,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.settings_theme_neu_paper),
+                    subtitle = getString(R.string.settings_theme_neu_paper_sub),
+                    iconRes = R.drawable.ic_article,
+                    checked = mode == ThemeHelper.MODE_NEU_PAPER,
+                ),
             ),
         ) { index ->
             val chosen = when (index) {
@@ -829,6 +843,8 @@ class SettingsActivity : Activity() {
                 3 -> ThemeHelper.MODE_AMOLED
                 4 -> ThemeHelper.MODE_SAILOR_DARK
                 5 -> ThemeHelper.MODE_SAILOR_PAPER
+                6 -> ThemeHelper.MODE_VELVET
+                7 -> ThemeHelper.MODE_NEU_PAPER
                 else -> ThemeHelper.MODE_SYSTEM
             }
             // Акцент глобальный: выбор темы его не сбрасывает (смена темы меняет только палитру;

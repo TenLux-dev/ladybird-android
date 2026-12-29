@@ -234,4 +234,123 @@
         <item name="android:textColorSecondary">?attr/lucent_dim</item>
         <item name="android:windowLightStatusBar">true</item>
     </style>
+
+
+    <!-- 0.6 «Бархат» (Neumorphism Dark, Bordeaux/Velvet): вино + золото. -->
+    <style name="Theme.Ladybird.Velvet" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="lucent_bg">@color/lucent_velvet_bg</item>
+        <item name="lucent_surface">@color/lucent_velvet_surface</item>
+        <item name="lucent_sheet">@color/lucent_velvet_sheet</item>
+        <item name="lucent_field">@color/lucent_velvet_field</item>
+        <item name="lucent_line">@color/lucent_velvet_line</item>
+        <item name="lucent_text">@color/lucent_velvet_text</item>
+        <item name="lucent_dim">@color/lucent_velvet_dim</item>
+        <item name="lucent_accent">@color/lucent_velvet_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_velvet_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_velvet_accent</item>
+        <item name="lucent_on_accent">@color/lucent_velvet_on_accent</item>
+        <item name="lucent_ripple">#33FFC66D</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorPrimaryVariant">?attr/lucent_accent</item>
+        <item name="colorOnPrimary">?attr/lucent_on_accent</item>
+        <item name="colorSecondary">?attr/lucent_accent</item>
+        <item name="colorSecondaryVariant">?attr/lucent_accent</item>
+        <item name="colorOnSecondary">?attr/lucent_on_accent</item>
+        <item name="colorSurface">?attr/lucent_surface</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="android:colorBackground">?attr/lucent_bg</item>
+        <item name="android:windowBackground">?attr/lucent_bg</item>
+        <item name="android:statusBarColor">?attr/lucent_bg</item>
+        <item name="android:navigationBarColor">?attr/lucent_bg</item>
+        <item name="android:editTextBackground">@null</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <!-- 0.6 Neumorphism Light (Paper). -->
+    <style name="Theme.Ladybird.NeuPaper" parent="Theme.MaterialComponents.Light.NoActionBar">
+        <item name="lucent_bg">@color/lucent_neupaper_bg</item>
+        <item name="lucent_surface">@color/lucent_neupaper_surface</item>
+        <item name="lucent_sheet">@color/lucent_neupaper_sheet</item>
+        <item name="lucent_field">@color/lucent_neupaper_field</item>
+        <item name="lucent_line">@color/lucent_neupaper_line</item>
+        <item name="lucent_text">@color/lucent_neupaper_text</item>
+        <item name="lucent_dim">@color/lucent_neupaper_dim</item>
+        <item name="lucent_accent">@color/lucent_neupaper_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_neupaper_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_neupaper_accent</item>
+        <item name="lucent_on_accent">@color/lucent_neupaper_on_accent</item>
+        <item name="lucent_ripple">#14000000</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorPrimaryVariant">?attr/lucent_accent_dim</item>
+        <item name="colorOnPrimary">?attr/lucent_on_accent</item>
+        <item name="colorSecondary">?attr/lucent_accent</item>
+        <item name="colorSecondaryVariant">?attr/lucent_accent_dim</item>
+        <item name="colorOnSecondary">?attr/lucent_on_accent</item>
+        <item name="colorSurface">?attr/lucent_surface</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="android:colorBackground">?attr/lucent_bg</item>
+        <item name="android:windowBackground">?attr/lucent_bg</item>
+        <item name="android:statusBarColor">?attr/lucent_bg</item>
+        <item name="android:navigationBarColor">?attr/lucent_bg</item>
+        <item name="android:editTextBackground">@null</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+
+    <!-- «Бархат» шторка: тёмная винная поверхность. -->
+    <style name="Theme.Ladybird.Velvet.Sheet" parent="Theme.MaterialComponents.Dialog.Alert">
+        <item name="lucent_bg">@color/lucent_velvet_bg</item>
+        <item name="lucent_surface">@color/lucent_velvet_surface</item>
+        <item name="lucent_sheet">@color/lucent_velvet_sheet</item>
+        <item name="lucent_field">@color/lucent_velvet_field</item>
+        <item name="lucent_line">@color/lucent_velvet_line</item>
+        <item name="lucent_text">@color/lucent_velvet_text</item>
+        <item name="lucent_dim">@color/lucent_velvet_dim</item>
+        <item name="lucent_accent">@color/lucent_velvet_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_velvet_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_velvet_accent</item>
+        <item name="lucent_on_accent">@color/lucent_velvet_on_accent</item>
+        <item name="lucent_ripple">#33FFC66D</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimAmount">0.6</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="colorSurface">?attr/lucent_sheet</item>
+        <item name="android:textColorPrimary">?attr/lucent_text</item>
+        <item name="android:textColorSecondary">?attr/lucent_dim</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- Neumorphism Light шторка: светлая бумага. -->
+    <style name="Theme.Ladybird.NeuPaper.Sheet" parent="Theme.MaterialComponents.Light.Dialog.Alert">
+        <item name="lucent_bg">@color/lucent_neupaper_bg</item>
+        <item name="lucent_surface">@color/lucent_neupaper_surface</item>
+        <item name="lucent_sheet">@color/lucent_neupaper_sheet</item>
+        <item name="lucent_field">@color/lucent_neupaper_field</item>
+        <item name="lucent_line">@color/lucent_neupaper_line</item>
+        <item name="lucent_text">@color/lucent_neupaper_text</item>
+        <item name="lucent_dim">@color/lucent_neupaper_dim</item>
+        <item name="lucent_accent">@color/lucent_neupaper_accent</item>
+        <item name="lucent_accent_dim">@color/lucent_neupaper_accent</item>
+        <item name="lucent_accent_soft">@color/lucent_neupaper_accent</item>
+        <item name="lucent_on_accent">@color/lucent_neupaper_on_accent</item>
+        <item name="lucent_ripple">#14000000</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimAmount">0.4</item>
+        <item name="colorPrimary">?attr/lucent_accent</item>
+        <item name="colorOnSurface">?attr/lucent_text</item>
+        <item name="colorSurface">?attr/lucent_sheet</item>
+        <item name="android:textColorPrimary">?attr/lucent_text</item>
+        <item name="android:textColorSecondary">?attr/lucent_dim</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
 </resources>
