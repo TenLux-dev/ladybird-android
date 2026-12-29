@@ -29,6 +29,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -852,7 +853,23 @@ class PasswordsActivity : Activity() {
         maxContentHeightFraction: Float = 0.38f,
     ): Dialog {
         val dialog = Dialog(this, ThemeHelper.sheetThemeRes(this))
-        val root = LinearLayout(this).apply {
+        // PASSFIX (29.12.2026): «Сохранить»/«Отмена» пропадали при выезде клавиатуры.
+        //
+        // Раньше окно диалога было фиксированной высоты (root + 20dp) с gravity=BOTTOM и
+        // SOFT_INPUT_ADJUST_PAN; при фокусе в поле старый фокус-пан ставил gravity=TOP, а клавиатура
+        // всё равно перекрывала нижний ряд кнопок (особенно в «Новой записи» с 5 полями).
+        //
+        // Теперь окно диалога — полноэкранное и прозрачное (карточка по-прежнему одна, снизу,
+        // скруглённая, с затемнением 0.6). Высоту доступной области задаёт IME-инсет:
+        // OnApplyWindowInsetsListener на контейнере ставит padding = 10dp + max(systemBars, IME).
+        // Карточка прижата к низу этого контейнера, поэтому её нижний ряд кнопок ВСЕГДА выше
+        // клавиатуры, а ScrollView (см. onMeasure ниже) сжимается под остаток высоты и
+        // прокручивает поля; заголовок остаётся на месте. Без клавиатуры всё как раньше
+        // (padding = 10dp + системные бары, высота содержимого ограничена maxContentHeightFraction).
+        val container = FrameLayout(this).apply {
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+        }
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(20).toFloat()
@@ -861,26 +878,15 @@ class PasswordsActivity : Activity() {
             }
             setPadding(dp(18), dp(14), dp(18), dp(8))
         }
-        root.addView(
-            TextView(this).apply {
-                text = title
-                setTextColor(palette.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-                setPadding(0, dp(2), 0, dp(8))
-            },
-        )
-        // Содержимое скроллится, если не влезает: длинные детали и «Новая запись» с пятью
-        // полями не должны вылезать за экран или прятать кнопки. Высота ограничена долей экрана,
-        // чтобы при открытой клавиатуре карточка оставалась видимой целиком.
-        val scroll = object : ScrollView(this@PasswordsActivity) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val limit = (resources.displayMetrics.heightPixels * maxContentHeightFraction).toInt()
-                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
-            }
+        val titleView = TextView(this).apply {
+            text = title
+            setTextColor(palette.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setPadding(0, dp(2), 0, dp(8))
         }
-        scroll.addView(content, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(titleView)
+        // Кнопки строим до ScrollView: их measuredHeight нужен в onMeasure скролла.
         val buttons = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
@@ -901,41 +907,67 @@ class PasswordsActivity : Activity() {
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
-        root.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        dialog.setContentView(root)
-        // Фокус в поле ввода поднимает карточку к верху: клавиатура не перекрывает поля/кнопки
-        // (тот же приём, что в LucentDialogs.colorPicker).
-        fun bindFocusPan(view: View) {
-            if (view is EditText) {
-                view.setOnFocusChangeListener { _, hasFocus ->
-                    if (hasFocus)
-                        dialog.window?.setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
-                }
-            } else if (view is ViewGroup) {
-                for (index in 0 until view.childCount)
-                    bindFocusPan(view.getChildAt(index))
+        // Содержимое скроллится, если не влезает. Предел высоты — min(доля экрана,
+        // доступная высота над клавиатурой минус заголовок/кнопки/паддинги карточки):
+        // так карточка целиком помещается в видимую область, а поля прокручиваются.
+        val scroll = object : ScrollView(this@PasswordsActivity) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val screenH = resources.displayMetrics.heightPixels
+                val fractionLimit = (screenH * maxContentHeightFraction).toInt()
+                val available = if (container.height > 0)
+                    container.height - container.paddingTop - container.paddingBottom
+                else
+                    screenH - dp(20)
+                val fixed = titleView.measuredHeight + buttons.measuredHeight +
+                    card.paddingTop + card.paddingBottom + dp(2)
+                val dynamicLimit = (available - fixed).coerceAtLeast(dp(64))
+                val limit = minOf(fractionLimit, dynamicLimit)
+                super.onMeasure(widthMeasureSpec, View.MeasureSpec.makeMeasureSpec(limit, View.MeasureSpec.AT_MOST))
             }
         }
-        bindFocusPan(content)
+        scroll.addView(content, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        card.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        container.addView(
+            card,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            ),
+        )
+        dialog.setContentView(container)
         // Только кнопки/Back/блокировка: случайный тап по затемнению не должен терять введённое.
         dialog.setCanceledOnTouchOutside(false)
         dialog.window?.let { window ->
             // Снаружи карточки окно прозрачное (видно затемнённый список), сама карточка непрозрачная.
             window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            val metrics = resources.displayMetrics
-            val widthLimit = metrics.widthPixels - dp(20)
-            root.measure(
-                View.MeasureSpec.makeMeasureSpec(widthLimit, View.MeasureSpec.AT_MOST),
-                View.MeasureSpec.makeMeasureSpec(metrics.heightPixels, View.MeasureSpec.AT_MOST),
-            )
-            val desiredHeight = root.measuredHeight + dp(20)
-            val heightLimit = (metrics.heightPixels * 0.92f).toInt()
-            val layoutHeight = if (root.measuredHeight <= dp(32)) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(desiredHeight, heightLimit)
-            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, layoutHeight)
-            window.setGravity(Gravity.BOTTOM)
+            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             window.setDimAmount(0.6f)
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN or WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
-            window.decorView.setPadding(dp(10), dp(10), dp(10), dp(10))
+            // Окно не ресайзит и не панорамирует себя само: доступную область считаем по
+            // IME-инсету (ниже), поэтому кнопки не уезжают за клавиатуру и не зависят от
+            // размера/позиции окна. Фокус в поле клавиатуру по-прежнему открывает штатно.
+            window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED,
+            )
+            window.setDecorFitsSystemWindows(false)
+            container.setOnApplyWindowInsetsListener { v, insets ->
+                // Объединение типов даёт max по каждой стороне: снизу — max(nav bar, IME).
+                val bars = insets.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.ime())
+                val left = dp(10) + bars.left
+                val top = dp(10) + bars.top
+                val right = dp(10) + bars.right
+                val bottom = dp(10) + bars.bottom
+                if (v.paddingLeft != left || v.paddingTop != top || v.paddingRight != right || v.paddingBottom != bottom) {
+                    v.setPadding(left, top, right, bottom)
+                    // Пересчитать высоту скролла под новую доступную область (карточка — заново).
+                    v.requestLayout()
+                }
+                insets
+            }
+            container.post { container.requestApplyInsets() }
         }
         return dialog
     }
