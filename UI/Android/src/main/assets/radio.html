@@ -31,7 +31,7 @@ body.pip h1, body.pip .sub, body.pip #rows { display: none !important; }
 /* В PiP окно 16:9 показывает центральную полосу портретного layout (WebView не пересчитывается): мини-плеер в центре, крупно. */
 body.pip #bar { position: fixed; left: 0; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; justify-content: center; padding: 6px 10px; border-top: none; background: #0B0B10; height: 210px; }
 body.pip #now { font-size: 27px; height: 36px; line-height: 36px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body.pip #st { font-size: 15px; height: 20px; line-height: 20px; text-align: center; margin-bottom: 6px; }
+body.pip #st { display: none !important; }
 body.pip #ctl { gap: 8px; }
 body.pip #ctl button { height: 66px; font-size: 30px; padding: 0; }
 </style></head><body>
