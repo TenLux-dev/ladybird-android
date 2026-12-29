@@ -80,6 +80,7 @@ var th = /[?&]theme=([a-z]+)/.exec(location.search); if (th && (th[1] === 'velve
 var a = document.getElementById('a');
 var m = /[?&]i=(\d+)/.exec(location.search);
 var cur = m ? parseInt(m[1], 10) : -1;
+var lastIdx = -1; // последняя игравшая станция (для виджета/возобновления)
 var evs = [];
 function post(o){ try { fetch('/log',{method:'POST',body:JSON.stringify(o)}); } catch(e){} }
 function show(m){ evs.push(m); document.getElementById('st').textContent = evs.slice(-1)[0]; }
@@ -103,7 +104,7 @@ function meta(i){
 }
 function play(i){
   if (i < 0 || i >= S.length) return;
-  cur = i; refresh(); meta(i); post({ev:'select', i:i, name:S[i].name});
+  cur = i; lastIdx = i; refresh(); meta(i); post({ev:'select', i:i, name:S[i].name});
   a.src = S[i].url; a.load();
   var p = a.play();
   if (p && p.then) p.then(function(){ post({ev:'play_ok', i:i}); }).catch(function(e){ show('play rej '+e); post({ev:'play_reject', i:i, err:''+e}); refresh(); });
@@ -141,6 +142,7 @@ window.__radioPip = function(a){
   if (a === 'play') { if (a === 'play' && cur >= 0 && audioEl().paused) play(cur); else if (cur < 0) play(0); }
   else if (a === 'pause') { audioEl().pause(); }
   else if (a === 'toggle') { toggle(); }
+  else if (a === 'resume') { play(cur >= 0 ? cur : (lastIdx >= 0 ? lastIdx : 0)); }
   else if (a === 'stop') { stop(); }
   else if (a === 'next') { next(); }
   else if (a === 'prev') { prev(); }
@@ -164,6 +166,9 @@ fetch('/radio_presets.json').then(function(r){ return r.json(); }).then(function
   var rects = [];
   for (var j=0;j<S.length;j++){ var q=document.getElementById('b'+j).getBoundingClientRect(); rects.push({i:j, x:Math.round(q.left+q.width/2), y:Math.round(q.top+q.height/2)}); }
   post({ev:'loaded', n:S.length, i:cur, iw:window.innerWidth, ih:window.innerHeight, dpr:window.devicePixelRatio||1, rects:rects});
+  // Виджет 2×1: ?autoplay=<i> — попытка запустить станцию сразу после загрузки (кнопка play на виджете).
+  var ap = /[?&]autoplay=(-?\d+)/.exec(location.search);
+  if (ap) { var ai = parseInt(ap[1], 10); if (!(ai >= 0 && ai < S.length)) ai = 0; setTimeout(function(){ play(ai); }, 500); }
 }).catch(function(e){ show('stations load error'); post({ev:'load_error', err:''+e}); });
 </script>
 </body></html>
