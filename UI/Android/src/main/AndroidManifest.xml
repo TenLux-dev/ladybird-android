@@ -104,6 +104,13 @@
                 android:value="minimal" />
         </activity>
 
+        <!-- 0.5.10: экран отчёта о падении (открывается из LBA при старте после краша; exported=false). -->
+        <activity
+            android:name=".CrashReportActivity"
+            android:exported="false"
+            android:label="@string/crash_screen_title"
+            android:theme="@style/Theme_Ladybird"
+            android:configChanges="mcc|mnc|locale|keyboard|keyboardHidden|navigation|orientation|screenLayout|uiMode|screenSize|smallestScreenSize|density|layoutDirection|fontScale" />
         <activity
             android:name=".DiagnosticsActivity"
             android:exported="false"

@@ -11,15 +11,21 @@ import java.util.Locale
  * Отчёты о сбоях в файле: logcat быстро прокручивается, а файл остаётся.
  * Пишем и Java-исключения (UncaughtExceptionHandler), и нативные падения
  * (обработчики сигналов в CrashLog.cpp).
+ *
+ * 0.5.10: рядом с crashlog.txt пишем «стадию» запуска (crash-stage.txt) — последнюю точку,
+ * до которой дошёл процесс. Её видно в crash-report и в «Настройки → Диагностика»,
+ * а StartupGuard сверяет время падения с прошлой попыткой запуска.
  */
 object CrashLog {
     private var crashFile: File? = null
+    private var stageFile: File? = null
     private var previousHandler: Thread.UncaughtExceptionHandler? = null
 
     fun install(context: Context) {
         val dir = context.getExternalFilesDir(null) ?: context.filesDir
         val file = File(dir, "crashlog.txt")
         crashFile = file
+        stageFile = File(dir, "crash-stage.txt")
 
         // Нативный обработчик: путь тот же, что у Java-части.
         installNativeCrashHandler(file.absolutePath)
@@ -28,8 +34,30 @@ object CrashLog {
             return
         previousHandler = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            append("Java-исключение в потоке ${thread.name}:\n" + Log.getStackTraceString(throwable))
+            append(
+                "stage=" + currentStage() +
+                    "\nJava-исключение в потоке ${thread.name}:\n" + Log.getStackTraceString(throwable)
+            )
             previousHandler?.uncaughtException(thread, throwable)
+        }
+    }
+
+    /** 0.5.10: запомнить текущую стадию запуска (onCreate → compositor-start → tabs-restored → resumed → idle). */
+    fun stage(name: String) {
+        val file = stageFile ?: return
+        try {
+            file.writeText(System.currentTimeMillis().toString() + " " + name + "\n")
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Последняя записанная стадия или пустая строка, если стадий ещё не было. */
+    fun currentStage(): String {
+        val file = stageFile ?: return ""
+        return try {
+            if (!file.exists()) "" else file.readText().trim().substringAfter(' ', "")
+        } catch (_: Exception) {
+            ""
         }
     }
 

@@ -247,6 +247,19 @@ class LadybirdActivity : AppCompatActivity() {
     // v186: сквозной rid для evaluateJavascript-запросов режима чтения.
     private var nextReaderRid = 1
 
+    // 0.5.10: crash-report + safe mode. StartupGuard.beginAttempt() в onCreate решает, показывать
+    // ли оффер safe mode (2 падения подряд / safe-mode-test.flag); maybeShowStartupUi() затем
+    // показывает отчёт о падении/подсказку safe mode. Поля — зеркало флагов 0.5.10 LBA.
+    private var startupGuardOffer = false
+    private var startupGuardExitSince = 0L
+    private var startupOfferShown = false
+    private var startupOfferShowing = false
+    private var startupReportLaunched = false
+    private var startupHintShown = false
+    private var startupCrashCollectDone = false
+    private var startupFallbackElapsed = false
+    private var startupSuccessScheduled = false
+
     private val view: WebView
         get() = tabs[activeIndex].webView
             ?: error("у активной вкладки нет WebView")
@@ -734,8 +747,30 @@ class LadybirdActivity : AppCompatActivity() {
         switcher.elevation = dp(24).toFloat()
         switcher.visibility = View.GONE
         tabSwitcher = switcher
-        // Отчёт о сбое прошлого запуска показываем после первого кадра.
-        binding.root.post { showPreviousCrashReport() }
+        // 0.5.10: защита от crash-loop. beginAttempt сверяет прошлую попытку с crashlog.txt и
+        // системной историей выходов: два падения подряд → оффер «Запустить без GPU» (safe mode).
+        val startupState = StartupGuard.beginAttempt(this)
+        startupGuardOffer = startupState.offer
+        startupGuardExitSince = startupState.exitEvidenceSince
+        CrashLog.stage("onCreate")
+        // История падений (ApplicationExitInfo) — в фоне; затем на UI показываем отчёт/оффер.
+        Thread({
+            try {
+                CrashReports.collect(applicationContext)
+            } catch (_: Throwable) {
+            }
+            runOnUiThread {
+                startupCrashCollectDone = true
+                maybeShowStartupUi()
+            }
+        }, "crash-reports").start()
+        // Страховка: даже если сбор истории завис, через 1.5 с показываем startup UI.
+        binding.root.postDelayed({
+            startupFallbackElapsed = true
+            maybeShowStartupUi()
+        }, 1500L)
+        // 0.5.10: тестовые триггеры (crash-loop-test.flag / crash-test-java.flag / crash-test-native.flag).
+        binding.root.postDelayed({ maybeRunCrashTestFlags() }, 1600L)
         // 116: на Transsion (Tecno/Infinix/itel) один раз при первом запуске после первого
         // кадра показываем шторку «фоновая работа» — автозапуск + батарея, иначе вкладки
         // умирают в фоне (Hiber/LMK). Флаг bg_prompt_shown_v1 — показываем один раз.
@@ -745,6 +780,7 @@ class LadybirdActivity : AppCompatActivity() {
             maybeShowBgPrompt()
         }, 600L)
         maybeRunVulkanSwapchainTest()
+        CrashLog.stage("compositor-start")
         maybeOfferPresentSurface()
         maybeOfferWebGpuLayer()
         maybeRunHardwareBufferShareTest()
@@ -753,8 +789,6 @@ class LadybirdActivity : AppCompatActivity() {
         // Watchdog: раз в 5 секунд смотрим, не зависла ли загрузка активной вкладки.
         watchdogHandler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
 
-        // Разбор прошлых падений — в фоне: система отдаёт историю через binder, на main это лишние мс.
-        Thread({ CrashReports.collect(applicationContext) }, "crash-reports").start()
         // Обновления проверяем в фоне, не чаще раза в 6 часов (если нет Google Play — это наш канал).
         // В сборке для IzzyOnDroid обновлениями занимается F-Droid, свой апдейтер там выключен.
         if (!BuildConfig.IZZY_BUILD) {
@@ -929,6 +963,7 @@ class LadybirdActivity : AppCompatActivity() {
             // Сессии нет или файл битый — обычная стартовая вкладка, без краша.
             bindTab(TabState(newTabWebView()), "", isFirst = true)
         }
+        CrashLog.stage("tabs-restored")
         updateTabsButton()
         startTabDiscardTimer()
         // onCreate тоже сохраняет снимок (стартовая вкладка / восстановленная сессия).
@@ -3547,6 +3582,23 @@ class LadybirdActivity : AppCompatActivity() {
     override fun onResume() {
         ThemeHelper.applySystemBars(this)
         super.onResume()
+        // 0.5.10: успешный запуск — если 9 с после onResume процесс жив, попытка засчитана
+        // (StartupGuard.markSuccess сбрасывает pending/streak). До этого падение = ещё один streak.
+        if (!startupSuccessScheduled && ::binding.isInitialized) {
+            startupSuccessScheduled = true
+            CrashLog.stage("resumed")
+            binding.root.postDelayed({
+                if (!isFinishing && !isDestroyed) {
+                    StartupGuard.markSuccess(this)
+                    CrashLog.stage("idle")
+                }
+            }, 9000L)
+        }
+        // 0.5.10: onResume после сбора истории падений — второй шанс показать startup UI
+        // (оффер safe mode / отчёт / подсказка), если он ещё не был показан.
+        if (startupCrashCollectDone && ::binding.isInitialized) {
+            binding.root.postDelayed({ maybeShowStartupUi() }, 700L)
+        }
         registerBackCallbackIfNeeded()
         scheduleBottomBarIdleHide()
         // 0.5.10: трей и палитра перечитываются при каждом возврате (настройки/тема/слоты).
@@ -6457,27 +6509,147 @@ class LadybirdActivity : AppCompatActivity() {
      * заново в том же процессе, поэтому предлагаем перезапуск: вкладки вернутся
      * из сохранённой сессии.
      */
-    /** Отчёт о сбое прошлого запуска: предлагаем отправить или удалить. */
-    private fun showPreviousCrashReport() {
-        val report = CrashLog.takeReport()
-        if (report.isEmpty())
+    // ------------------------------------------------------------------
+    // 0.5.10: crash-report + safe mode (порт CrashReport/CrashReportActivity/StartupGuard).
+    // ------------------------------------------------------------------
+
+    /**
+     * 0.5.10: показ стартового UI. Вызывается после сбора истории падений (startupCrashCollectDone)
+     * или по таймауту 1.5 с (startupFallbackElapsed), а также из onResume/после закрытия оффера.
+     * Порядок: оффер safe mode (2 падения подряд) → экран отчёта о падении → подсказка safe mode.
+     */
+    private fun maybeShowStartupUi() {
+        if (!::binding.isInitialized || isFinishing || isDestroyed)
             return
+        if (!(startupFallbackElapsed || startupCrashCollectDone) || startupOfferShowing)
+            return
+        if (!startupOfferShown && startupGuardOffer) {
+            startupOfferShown = true
+            showSafeModeOffer()
+            return
+        }
+        if (!startupCrashCollectDone)
+            return
+        if (!startupReportLaunched) {
+            val pending = runCatching { CrashReport.takePending(this, startupGuardExitSince) }.getOrNull()
+            if (pending != null) {
+                startupReportLaunched = true
+                android.util.Log.i(
+                    "LadybirdCrash",
+                    "5A: show crash report fromCrashLog=${pending.fromCrashLog} exit=${pending.exitName}",
+                )
+                try {
+                    startActivity(CrashReportActivity.intent(this, pending.text))
+                    return
+                } catch (_: Throwable) {
+                    return
+                }
+            }
+        }
+        if (startupHintShown || !StartupGuard.consumeSafeHint(this))
+            return
+        startupHintShown = true
+        showSafeModeHint()
+    }
+
+    /** 0.5.10: «Limes не запустился два раза подряд» — запустить без GPU (safe mode) или обычно. */
+    private fun showSafeModeOffer() {
+        startupOfferShowing = true
+        val testFlag = java.io.File(getExternalFilesDir(null), "safe-mode-test.flag")
         LucentDialogs.sheet(
             this,
-            getString(R.string.crash_report_title),
+            getString(R.string.safe_mode_offer_title),
             listOf(
-                LucentDialogs.Item(getString(R.string.crash_report_share), subtitle = getString(R.string.crash_report_subtitle), iconRes = R.drawable.ic_share, accent = true),
-                LucentDialogs.Item(getString(R.string.crash_report_delete), iconRes = R.drawable.ic_delete),
+                LucentDialogs.Item(
+                    getString(R.string.safe_mode_offer_start),
+                    subtitle = getString(R.string.safe_mode_offer_start_sub),
+                    iconRes = R.drawable.ic_shield,
+                    accent = true,
+                ),
+                LucentDialogs.Item(
+                    getString(R.string.safe_mode_offer_normal),
+                    iconRes = R.drawable.ic_reload,
+                ),
             ),
+            onDismiss = {
+                // Тап мимо: оффер закрыт, но запуск продолжается — решаем, что показать дальше.
+                startupOfferShowing = false
+                if (::binding.isInitialized) binding.root.post { maybeShowStartupUi() }
+            },
+            body = getString(R.string.safe_mode_offer_body),
+        ) { index ->
+            startupOfferShowing = false
+            if (testFlag.exists()) testFlag.delete()
+            if (index == 0) {
+                android.util.Log.i("LadybirdCrash", "5A: safe mode chosen -> gpu-compositor-off.flag, restart")
+                StartupGuard.enterSafeMode(this)
+                restartCurrentProcess(this)
+            } else {
+                android.util.Log.i("LadybirdCrash", "5A: normal start chosen")
+                if (::binding.isInitialized) binding.root.post { maybeShowStartupUi() }
+            }
+        }
+    }
+
+    /** 0.5.10: одноразовая подсказка после входа в safe mode; «Открыть настройки» → SettingsActivity. */
+    private fun showSafeModeHint() {
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.safe_mode_hint_title),
+            listOf(
+                LucentDialogs.Item(getString(R.string.safe_mode_hint_open_settings), iconRes = R.drawable.ic_settings, accent = true),
+                LucentDialogs.Item(getString(R.string.safe_mode_hint_ok), iconRes = R.drawable.ic_close),
+            ),
+            body = getString(R.string.safe_mode_hint_body),
         ) { index ->
             if (index == 0) {
-                val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(android.content.Intent.EXTRA_SUBJECT, getString(R.string.crash_report_title))
-                    putExtra(android.content.Intent.EXTRA_TEXT, report)
-                }
-                startActivity(android.content.Intent.createChooser(intent, getString(R.string.crash_report_share)))
+                startActivity(android.content.Intent(this, SettingsActivity::class.java))
             }
+        }
+    }
+
+    /**
+     * 0.5.10: тестовые триггеры крашей (файлы во внешнем files dir). В обычной работе файлов нет.
+     *  - crash-loop-test.flag: два запуска подряд падают SIGSEGV, на третьем флаг снимается →
+     *    проверка StartupGuard (2 падения → оффер safe mode);
+     *  - crash-test-java.flag: RuntimeException с URL в тексте → проверка crashlog/редакции;
+     *  - crash-test-native.flag: SIGSEGV.
+     */
+    private fun maybeRunCrashTestFlags() {
+        val dir = getExternalFilesDir(null) ?: return
+        val loopFlag = java.io.File(dir, "crash-loop-test.flag")
+        if (loopFlag.exists()) {
+            val prefs = getSharedPreferences("crash_test", MODE_PRIVATE)
+            val attempt = prefs.getInt("crash_loop_attempt", 0) + 1
+            prefs.edit().putInt("crash_loop_attempt", attempt).apply()
+            android.util.Log.i("LadybirdCrash", "5A TEST: crash-loop-test attempt=$attempt")
+            if (attempt <= 2) {
+                binding.root.postDelayed({
+                    android.util.Log.i("LadybirdCrash", "5A TEST: crash-loop-test -> SIGSEGV (attempt $attempt)")
+                    android.system.Os.kill(android.system.Os.getpid(), 11)
+                }, 700L)
+                return
+            }
+            loopFlag.delete()
+            prefs.edit().putInt("crash_loop_attempt", 0).apply()
+            android.util.Log.i("LadybirdCrash", "5A TEST: crash-loop-test finished (2 emulated crashes), flag removed")
+        }
+        val javaFlag = java.io.File(dir, "crash-test-java.flag")
+        if (javaFlag.exists()) {
+            javaFlag.delete()
+            android.util.Log.i("LadybirdCrash", "5A TEST: crash-test-java -> RuntimeException")
+            binding.root.postDelayed({
+                throw RuntimeException("Limes crash test (java) at https://example.com/secret-page?token=abc123")
+            }, 900L)
+            return
+        }
+        val nativeFlag = java.io.File(dir, "crash-test-native.flag")
+        if (nativeFlag.exists()) {
+            nativeFlag.delete()
+            android.util.Log.i("LadybirdCrash", "5A TEST: crash-test-native -> SIGSEGV")
+            binding.root.postDelayed({
+                android.system.Os.kill(android.system.Os.getpid(), 11)
+            }, 900L)
         }
     }
 

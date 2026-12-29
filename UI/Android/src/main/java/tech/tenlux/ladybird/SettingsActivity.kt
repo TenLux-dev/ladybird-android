@@ -423,6 +423,8 @@ class SettingsActivity : Activity() {
                     if (off.exists()) {
                         off.delete()
                         java.io.File(dir, "gpu-compositor-failed.flag").delete()
+                        // 0.5.10: GPU снова включён из дев-шторки — safe mode больше не активен.
+                        StartupGuard.clearSafeMode(this)
                     } else {
                         off.createNewFile()
                     }
@@ -441,6 +443,8 @@ class SettingsActivity : Activity() {
                     java.io.File(dir, "gpu-compositor-off.flag").delete()
                     java.io.File(dir, "gpu-compositor-failed.flag").delete()
                     java.io.File(dir, "gpu-compositor-on.flag").delete()
+                    // 0.5.10: сброс GPU-флагов выводит и из safe mode.
+                    StartupGuard.clearSafeMode(this)
                     toastRestartHint()
                     showDeveloperSheet()
                 }
@@ -557,6 +561,9 @@ class SettingsActivity : Activity() {
             java.io.File(dir, "gpu-compositor-off.flag").delete()
             java.io.File(dir, "gpu-compositor-on.flag").delete()
             java.io.File(dir, "gpu-compositor-failed.flag").delete()
+            // 0.5.10: выход из safe mode — сбрасываем его состояние (иначе «Safe mode: yes» в отчётах
+            // и одноразовая подсказка остались бы висеть после включения GPU обратно).
+            StartupGuard.clearSafeMode(this)
         }
         // Сессия уже сохранена в LadybirdActivity.onPause, пока открыт экран настроек.
         LadybirdActivity.restartCurrentProcess(this)

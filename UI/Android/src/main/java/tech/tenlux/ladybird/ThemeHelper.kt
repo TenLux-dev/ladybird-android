@@ -85,6 +85,9 @@ object ThemeHelper {
      * диалоги-шторки получают правильные значения атрибутов. AMOLED — тоже тёмная (night YES).
      */
     fun wrap(base: Context): Context {
+        // 0.5.10: один раз за процесс пишем GL/Vulkan renderer в gpu-renderer.txt (rv2off G57-гейт).
+        // GpuGate не перетирает значение, уже записанное нашим C++-гейтом (см. GpuGate.kt).
+        GpuGate.writeRenderer(base)
         val mode = mode(base)
         if (mode == MODE_SYSTEM)
             return base

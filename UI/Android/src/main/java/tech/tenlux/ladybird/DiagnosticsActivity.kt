@@ -103,36 +103,10 @@ class DiagnosticsActivity : Activity() {
         }
 
     private fun loadReport() {
-        val builder = StringBuilder()
-        builder.appendLine("${getString(R.string.app_name)} ${versionName()}")
-        builder.appendLine("package: $packageName")
-        builder.appendLine("device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
-        builder.appendLine("abi: ${Build.SUPPORTED_ABIS.joinToString()}")
-        builder.appendLine()
-
-        val crashLogFile = CrashLog.file()
-        if (crashLogFile != null && crashLogFile.exists()) {
-            // Наш собственный лог падений (Java-исключения и сигналы) — первым в списке.
-            val own = runCatching { crashLogFile.readText().take(128 * 1024) }.getOrNull()
-            if (!own.isNullOrBlank()) {
-                builder.appendLine("=== crashlog.txt ===")
-                builder.appendLine(own.take(4000))
-                builder.appendLine()
-            }
-        }
-        val reports = CrashReports.recent(this, limit = 5)
-        if (reports.isEmpty()) {
-            builder.appendLine(getString(R.string.diagnostics_no_reports))
-        } else {
-            builder.appendLine(getString(R.string.diagnostics_reports_count, reports.size))
-            builder.appendLine()
-            reports.forEach { (name, text) ->
-                builder.appendLine("=== $name ===")
-                builder.appendLine(text.take(4000))
-                builder.appendLine()
-            }
-        }
-        reportBody = builder.toString()
+        // 0.5.10: тот же отчёт, что на экране «Limes остановился»: шапка с версией/устройством,
+        // GPU-композитор, safe mode, последняя стадия запуска, crashlog.txt и системные exit-отчёты;
+        // адреса страниц вырезаны (CrashReport.redact).
+        reportBody = CrashReport.buildFull(this)
         reportText.text = reportBody
     }
 

@@ -3,7 +3,6 @@ package tech.tenlux.ladybird
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
-import android.os.Build
 import android.util.Log
 import java.io.File
 
@@ -13,6 +12,9 @@ import java.io.File
  * Свой crash-репортер не поднимаем: системный ApplicationExitInfo уже содержит причину падения и
  * native-трейс для REASON_CRASH_NATIVE. Пишем короткую сводку в logcat и сохраняем трейс в
  * filesDir/crash-reports — оттуда его можно приложить к багрепорту.
+ *
+ * 0.5.10: latestCrashTimestamp() — самый свежий краш не раньше sinceTs; по нему StartupGuard
+ * понимает, что прошлая попытка запуска закончилась падением, а не штатным выходом.
  */
 object CrashReports {
     private const val TAG = "LadybirdCrash"
@@ -21,7 +23,7 @@ object CrashReports {
 
     /** Последние сохранённые отчёты: имя файла → текст. */
     fun recent(context: Context, limit: Int = 5): List<Pair<String, String>> {
-        val dir = java.io.File(context.filesDir, "crash-reports")
+        val dir = File(context.filesDir, "crash-reports")
         if (!dir.isDirectory)
             return emptyList()
         return dir.listFiles()
@@ -38,8 +40,6 @@ object CrashReports {
     }
 
     fun collect(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
-            return
         try {
             val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val infos = manager.getHistoricalProcessExitReasons(context.packageName, 0, MAX_REPORTS_SAVED)
@@ -73,6 +73,18 @@ object CrashReports {
             prefs.edit().putStringSet("reportedCrashes", reported).apply()
         } catch (error: Exception) {
             Log.w(TAG, "не удалось прочитать историю завершений: $error")
+        }
+    }
+
+    /** 0.5.10: timestamp самого свежего падения процесса не раньше [sinceTs] (или null). */
+    fun latestCrashTimestamp(context: Context, sinceTs: Long): Long? {
+        return try {
+            val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val infos = manager.getHistoricalProcessExitReasons(context.packageName, 0, MAX_REPORTS_SAVED)
+            infos.filter { isCrash(it.reason) && it.timestamp >= sinceTs }
+                .maxOfOrNull { it.timestamp }
+        } catch (_: Exception) {
+            null
         }
     }
 
