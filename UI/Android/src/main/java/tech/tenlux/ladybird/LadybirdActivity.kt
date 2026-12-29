@@ -315,7 +315,9 @@ class LadybirdActivity : AppCompatActivity() {
                 radioTab.webView?.evaluateJavascript("(function(){ try { window.__radioPipMode && window.__radioPipMode(true); } catch(e) {} return 'ok'; })()", 900L) { r ->
                     android.util.Log.i("LadybirdPiP", "radioPipMode(true) eval ok=${r.ok} err=${r.error}")
                 }
-                radioTab.webView?.freezeForPiP()
+                // Для «Эфира» НЕ замораживаем полноэкранный layout (в отличие от видео): WebView пересчитывается
+                // на размер PiP-окна, и страница сама показывает компактный мини-плеер (body.pip / @media max-height),
+                // заполняя всё окно. freezeForPiP skipped for radio.
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(android.util.Rational(16, 9))
                     .setActions(radioPipActions())
