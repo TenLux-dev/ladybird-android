@@ -53,7 +53,10 @@ class RadioActivity : AppCompatActivity() {
             val i = Intent(this, LadybirdActivity::class.java).apply {
                 this.action = Intent.ACTION_VIEW
                 data = Uri.parse(url)
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                // Reuse the existing LadybirdActivity when the radio is opened from the start-page widget
+                // inside the browser: CLEAR_TOP delivers ACTION_VIEW to the existing instance instead of
+                // stacking a second LadybirdActivity (which left a blank WebView / duplicated the task).
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             startActivity(i)
         } catch (t: Throwable) {
