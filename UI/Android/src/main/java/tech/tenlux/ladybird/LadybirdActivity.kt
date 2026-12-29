@@ -2841,6 +2841,8 @@ class LadybirdActivity : AppCompatActivity() {
     fun openRadioFromStartPage() {
         runOnUiThread {
             try {
+                // The radio page is served by RadioAssetServer(8141); RadioActivity starts it normally — start it here too.
+                RadioAssetServer.start(this)
                 val idx = tabs.indexOfFirst { it.lastCommittedUrl.startsWith(RADIO_PAGE_URL_PREFIX) }
                 if (idx >= 0) {
                     switchToTab(idx)
