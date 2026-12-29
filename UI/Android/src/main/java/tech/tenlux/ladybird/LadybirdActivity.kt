@@ -312,7 +312,7 @@ class LadybirdActivity : AppCompatActivity() {
             try {
                 // Страница переключается в компактный мини-плеер ДО входа в PiP: в PiP WebView заморожен
                 // на полноэкранном layout, а evaluateJavascript из PiP может не дойти до движка.
-                radioTab.webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode(true); true", 900L) { r ->
+                radioTab.webView?.evaluateJavascript("(function(){ try { window.__radioPipMode && window.__radioPipMode(true); } catch(e) {} return 'ok'; })()", 900L) { r ->
                     android.util.Log.i("LadybirdPiP", "radioPipMode(true) eval ok=${r.ok} err=${r.error}")
                 }
                 radioTab.webView?.freezeForPiP()
@@ -351,7 +351,7 @@ class LadybirdActivity : AppCompatActivity() {
         // размера окна не срабатывает) -> radio.html включает компактный мини-плеер (body.pip).
         if (tabs.getOrNull(activeIndex)?.lastCommittedUrl?.startsWith(RADIO_PAGE_URL_PREFIX) == true) {
             try {
-                webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode($isInPictureInPicture); true", 900L) { r ->
+                webView?.evaluateJavascript("(function(){ try { window.__radioPipMode && window.__radioPipMode($isInPictureInPicture); } catch(e) {} return 'ok'; })()", 900L) { r ->
                     android.util.Log.i("LadybirdPiP", "radioPipMode($isInPictureInPicture) eval ok=${r.ok} err=${r.error}")
                 }
             } catch (_: Throwable) {
@@ -473,7 +473,7 @@ class LadybirdActivity : AppCompatActivity() {
         val safe = action.filter { it.isLetterOrDigit() }
         android.util.Log.i("LadybirdPiP", "radioPiP action=$safe")
         try {
-            wv.evaluateJavascript("window.__radioPip && window.__radioPip('$safe'); true", 800L) { }
+            wv.evaluateJavascript("(function(){ window.__radioPip && window.__radioPip('$safe'); return 'ok'; })()", 800L) { }
         } catch (t: Throwable) {
             android.util.Log.w("LadybirdPiP", "radioPiP js: ${t.message}")
         }
@@ -504,7 +504,7 @@ class LadybirdActivity : AppCompatActivity() {
         // onPictureInPictureModeChanged не дошёл до движка.
         if (tabs.getOrNull(activeIndex)?.lastCommittedUrl?.startsWith(RADIO_PAGE_URL_PREFIX) == true) {
             try {
-                tabs.getOrNull(activeIndex)?.webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode(false); true", 900L) { r ->
+                tabs.getOrNull(activeIndex)?.webView?.evaluateJavascript("(function(){ try { window.__radioPipMode && window.__radioPipMode(false); } catch(e) {} return 'ok'; })()", 900L) { r ->
                     android.util.Log.i("LadybirdPiP", "radioPipMode(false) eval ok=${r.ok} err=${r.error}")
                 }
             } catch (_: Throwable) {

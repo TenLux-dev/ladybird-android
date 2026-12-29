@@ -106,6 +106,8 @@ try {
     navigator.mediaSession.setActionHandler('previoustrack', prev);
   }
 } catch(e){}
+// Нативный слой сообщает о входе/выходе из PiP (evaluateJavascript) -> компактный мини-плеер (body.pip).
+window.__radioPipMode = function(on){ try { document.body.classList.toggle('pip', !!on); } catch(e){} post({ev:'pip_mode', on:!!on}); };
 // PiP-действия из нативных кнопок окна (broadcast -> evaluateJavascript): play / pause / stop / next / prev.
 window.__radioPip = function(a){
   a = String(a || '');
