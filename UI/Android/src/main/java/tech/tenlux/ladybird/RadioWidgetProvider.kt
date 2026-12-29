@@ -80,6 +80,9 @@ class RadioWidgetProvider : AppWidgetProvider() {
 
     companion object {
         private const val TAG = "RadioWidget"
+        // Пока страница «Эфира» жива (tick каждые 2 c), через 7 c перерисовываем виджет: если тики
+        // прекратились (страницу выгрузили/ушли с неё, процесс жив), виджет сам станет idle/«нажмите».
+        private val ANDROID_HANDLER = android.os.Handler(android.os.Looper.getMainLooper())
         const val EXTRA_WIDGET_ACTION = "widget_action"
         const val ACTION_CONTROL = "tech.tenlux.ladybird.action.RADIO_WIDGET_CONTROL"
         const val EXTRA_CONTROL = "control"
@@ -97,6 +100,10 @@ class RadioWidgetProvider : AppWidgetProvider() {
                 if (ids == null || ids.isEmpty()) return
                 val rv = buildViews(ctx)
                 for (id in ids) mgr.updateAppWidget(id, rv)
+                if (RadioWidgetState.snapshot(ctx).live) {
+                    ANDROID_HANDLER.removeCallbacksAndMessages(null)
+                    ANDROID_HANDLER.postDelayed({ updateAll(ctx) }, 7000L)
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "updateAll: ${t.message}")
             }
