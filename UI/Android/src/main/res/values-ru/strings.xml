@@ -1133,4 +1133,23 @@
 <string name="tray_palette_pick_hint">Сначала выберите действие в палитре</string>
 <string name="tray_palette_title">Кнопки трея</string>
 <string name="tray_settings_button">Настроить кнопки трея</string>
+    <!-- 0.6: компактные настройки (8 групп-аккордеонов + поиск) -->
+    <string name="settings_group_frequent">Часто используемые</string>
+    <string name="settings_group_appearance">Вид</string>
+    <string name="settings_group_tabs_reading">Вкладки и чтение</string>
+    <string name="settings_group_privacy">Приватность и безопасность</string>
+    <string name="settings_group_data">Данные</string>
+    <string name="settings_group_browser">Браузер</string>
+    <string name="settings_group_about">О браузере</string>
+    <string name="settings_group_developer">Для разработчиков</string>
+    <string name="settings_group_state_expanded">развёрнута</string>
+    <string name="settings_group_state_collapsed">свёрнута</string>
+    <string name="settings_search_hint">Поиск в настройках…</string>
+    <string name="settings_search_empty">Ничего не найдено</string>
+    <string name="settings_search_empty_body">Попробуйте другое слово или синоним: «тёмная», «dns», «пароль»</string>
+    <string name="settings_search_clear">Очистить поиск</string>
+    <string name="settings_radio">Эфир</string>
+    <string name="settings_about_engine">О движке</string>
+    <string name="settings_summary_on">вкл</string>
+    <string name="settings_summary_off">выкл</string>
 </resources>

@@ -20,6 +20,8 @@ object BrowserPrefs {
     private const val KEY_DESKTOP_MODE = "desktop_mode"
     // 0.5.10: метаданные групп вкладок (цвет 0..7 и свёрнутость) — JSON в browser_prefs.
     private const val KEY_TAB_GROUP_META = "tab_group_meta"
+    // 0.6: зеркало свёрнутых групп компактных настроек (Settings.json движок может перезаписать).
+    private const val KEY_SETTINGS_COLLAPSED_GROUPS = "settings_collapsed_groups"
 
     // 0.3.1: «Выгружать неактивные вкладки» — через сколько минут скрытости освобождать WebView.
     // 0 — никогда (выключено). Значение читается LadybirdActivity на каждом тике таймера и при
@@ -264,5 +266,22 @@ object BrowserPrefs {
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit().putString(KEY_TAB_GROUP_META, json.toString()).apply()
+    }
+
+    // ------------------------------------------------------------------
+    // 0.6: зеркало `settingsCollapsedGroups` из Settings.json. Движок переписывает Settings.json
+    // своим serialize_json() и незнакомый ключ теряет — тогда берём состояние отсюда и
+    // возвращаем ключ в Settings.json (см. SettingsActivity.loadCollapsedGroups).
+    // null — зеркала ещё нет (первый запуск / чистая установка).
+    // ------------------------------------------------------------------
+    fun settingsCollapsedGroups(context: Context): Set<String>? {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_SETTINGS_COLLAPSED_GROUPS)) return null
+        return prefs.getStringSet(KEY_SETTINGS_COLLAPSED_GROUPS, null)?.toSet() ?: emptySet()
+    }
+
+    fun setSettingsCollapsedGroups(context: Context, groups: Set<String>) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_SETTINGS_COLLAPSED_GROUPS, HashSet(groups)).apply()
     }
 }

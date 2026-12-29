@@ -45,6 +45,9 @@ object EngineSettings {
     // Top-level, а не внутри dnsSettings: движок перезаписывает объект dnsSettings из DNSSettings при каждом
     // persist_settings() и потерял бы незнакомое поле.
     private const val KEY_DNS_FALLBACK = "dnsFallbackToSystem"
+    // 0.6: свёрнутые группы компактных настроек (top-level, как dnsFallbackToSystem: движок
+    // перезаписывает dnsSettings при каждом persist, а незнакомый top-level ключ просто игнорирует).
+    private const val KEY_SETTINGS_COLLAPSED_GROUPS = "settingsCollapsedGroups"
 
     private fun settingsFile(context: Context): File =
         File(context.getExternalFilesDir(null)!!, "config/Ladybird/Settings.json")
@@ -315,5 +318,31 @@ object EngineSettings {
 
     fun setDnsFallbackEnabled(context: Context, enabled: Boolean) {
         mutate(context) { root -> root.put(KEY_DNS_FALLBACK, enabled) }
+    }
+
+    // ------------------------------------------------------------------
+    // 0.6: компактные настройки — свёрнутые группы. Новый top-level ключ Settings.json
+    // `settingsCollapsedGroups: ["appearance", ...]`. Отсутствие ключа = дефолт вызывающего.
+    // ВАЖНО: движок пересобирает Settings.json из своего serialize_json() и незнакомый ключ теряет,
+    // поэтому SettingsActivity держит ещё и зеркало в BrowserPrefs (SharedPreferences) и
+    // восстанавливает ключ, если он пропал.
+    // ------------------------------------------------------------------
+    /** Свёрнутые группы из Settings.json; null — ключа нет (старый файл / движок перезаписал). */
+    fun settingsCollapsedGroups(context: Context): Set<String>? {
+        val arr = read(context).optJSONArray(KEY_SETTINGS_COLLAPSED_GROUPS) ?: return null
+        val result = LinkedHashSet<String>()
+        for (i in 0 until arr.length()) {
+            val name = arr.optString(i)
+            if (name.isNotEmpty()) result.add(name)
+        }
+        return result
+    }
+
+    fun setSettingsCollapsedGroups(context: Context, groups: Set<String>) {
+        mutate(context) { root ->
+            val arr = org.json.JSONArray()
+            for (name in groups.sorted()) arr.put(name)
+            root.put(KEY_SETTINGS_COLLAPSED_GROUPS, arr)
+        }
     }
 }

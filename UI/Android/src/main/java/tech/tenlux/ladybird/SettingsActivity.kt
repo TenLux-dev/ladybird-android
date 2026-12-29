@@ -13,9 +13,17 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.ViewGroup
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -31,6 +39,14 @@ class SettingsActivity : Activity() {
     // 0.2.6: дев-режим — 5 тапов по версии открывают тумблеры WebGL/GPU.
     private var versionTaps = 0
     private var lastVersionTapAt = 0L
+    // 0.6: компактные настройки — 8 групп-аккордеонов + поиск (вариант B).
+    private var compactMode = false
+    // Скрытый дев-вход ×5: после него внизу появляется группа «Для разработчиков».
+    private var devUnlocked = false
+    private var query = ""
+    private lateinit var searchBox: EditText
+    private lateinit var searchClear: ImageButton
+    private val collapsedGroups = mutableSetOf<String>()
 
     private val colorBg by lazy { ThemeHelper.palette(this).bg }
     private val colorCard by lazy { ThemeHelper.palette(this).sheet }
@@ -52,6 +68,8 @@ class SettingsActivity : Activity() {
         window.statusBarColor = colorBg
         window.navigationBarColor = colorBg
         visitStore = VisitStore(this)
+        compactMode = isCompactSettingsEnabled()
+        if (compactMode) collapsedGroups.addAll(loadCollapsedGroups())
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -59,6 +77,7 @@ class SettingsActivity : Activity() {
         }
 
         root.addView(buildTopBar())
+        if (compactMode) root.addView(buildSearchBar())
 
         body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -99,6 +118,64 @@ class SettingsActivity : Activity() {
         return bar
     }
 
+    /**
+     * 0.6: флаг A/B-отката компактных настроек. По умолчанию ON; файл settings_compact-off.flag в
+     * каталоге флагов (devFlagsDir) возвращает старый плоский список (7 секций / 34 строки) без поиска.
+     */
+    private fun isCompactSettingsEnabled(): Boolean =
+        !java.io.File(devFlagsDir(), "settings_compact-off.flag").exists()
+
+    /** 0.6: строка поиска по настройкам. Живёт вне body, поэтому перестройка списка не сбивает фокус. */
+    private fun buildSearchBar(): android.view.View {
+        val wrap = FrameLayout(this).apply { setPadding(dp(16), dp(2), dp(16), dp(4)) }
+        searchBox = EditText(this).apply {
+            hint = getString(R.string.settings_search_hint)
+            setHintTextColor(colorDim)
+            setTextColor(colorText)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            setPadding(dp(16), 0, dp(44), 0)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(ThemeHelper.palette(this@SettingsActivity).field)
+                setStroke(dp(1), colorLine)
+            }
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val text = s?.toString() ?: ""
+                    if (text == query) return
+                    query = text
+                    if (::searchClear.isInitialized) searchClear.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
+                    rebuild()
+                }
+            })
+        }
+        wrap.addView(searchBox, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44)))
+        searchClear = ImageButton(this).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(colorDim)
+            background = null
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            contentDescription = getString(R.string.settings_search_clear)
+            visibility = View.GONE
+            setOnClickListener {
+                // query сбросит afterTextChanged (text "" != query) — он же перестроит список;
+                // если сбросить query здесь заранее, afterTextChanged решит, что ничего не изменилось.
+                searchBox.setText("")
+                visibility = View.GONE
+            }
+        }
+        wrap.addView(
+            searchClear,
+            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL).apply { marginEnd = dp(1) },
+        )
+        return wrap
+    }
+
     // B7-lang: подписка на статусы языковых пакетов, чтобы подпись «Языки» была актуальной.
     private val translateStatusListener: (String, TranslateEngine.Status) -> Unit = { _, _ ->
         runOnUiThread {
@@ -117,285 +194,743 @@ class SettingsActivity : Activity() {
         TranslateEngine.removeListener(translateStatusListener)
     }
 
+    // ==================================================================
+    // 0.6: компактные настройки — 8 групп-аккордеонов + поиск (вариант B).
+    // Флаг отката: settings_compact-off.flag → старый плоский список (rebuildFlat).
+    // Все 34 прежние строки на месте: 30 строк в группах + 4 инфо-строки в диалоге
+    // «О движке» (бренд, движок, пакет, неофициальная сборка); «Эфир» — новая строка-ярлык.
+    // ==================================================================
+
     private fun rebuild() {
         body.removeAllViews()
+        if (!compactMode) {
+            rebuildFlat()
+            return
+        }
+        rebuildCompact()
+    }
 
+    /** Откат (settings_compact-off.flag): прежний плоский список — 7 секций / 34 строки. */
+    private fun rebuildFlat() {
         body.addView(section(getString(R.string.settings_section_search)))
-        body.addView(
-            row(
-                title = getString(R.string.settings_search_engine),
-                subtitle = SearchEngine.active(this).title,
-                iconRes = R.drawable.ic_search,
-            ) { showSearchEngineSheet() }
-        )
+        body.addView(buildRow(RowId.SEARCH_ENGINE))
 
         body.addView(section(getString(R.string.settings_section_view)))
-        body.addView(
-            row(
-                title = getString(R.string.settings_start_page),
-                subtitle = if (BrowserPrefs.isMinimalStartPage(this)) getString(R.string.settings_start_minimal_short) else getString(R.string.settings_start_full_short),
-                iconRes = R.drawable.ic_home,
-            ) { showStartPageSheet() }
-        )
+        for (id in listOf(
+            RowId.START_PAGE, RowId.LANGUAGES, RowId.THEME, RowId.ACCENT,
+            RowId.SITE_VERSION, RowId.GPU_COMPOSITOR, RowId.DISCARD_TABS,
+        )) body.addView(buildRow(id))
 
-        // B7-lang: одна строка «Языки» — язык интерфейса (системный / English / Русский) и
-        // языковые пакеты локального перевода ru ⇄ en на одном экране.
-        body.addView(
-            row(
-                title = getString(R.string.settings_languages),
-                subtitle = languagesSubtitle(),
-                iconRes = R.drawable.ic_translate,
-            ) { startActivity(Intent(this, TranslateActivity::class.java)) }
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_theme),
-                subtitle = themeSubtitle(),
-                iconRes = R.drawable.ic_theme,
-            ) { showThemeSheet() }
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_accent),
-                subtitle = accentSubtitle(),
-                iconRes = R.drawable.ic_palette,
-            ) { showAccentSheet() }
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_site_version),
-                subtitle = if (BrowserPrefs.isDesktopMode(this)) getString(R.string.settings_site_version_full_sub) else getString(R.string.settings_site_version_mobile_sub),
-                iconRes = R.drawable.ic_desktop,
-            ) { showDesktopModeSheet() }
-        )
-        // 0.3.2 (gpu-cpu-149): аппаратное ускорение — пользовательский тумблер GPU-композитора.
-        // По умолчанию включено (Skia Ganesh/Vulkan + zero-copy AHB); тап переключает
-        // gpu-compositor-off.flag и перезапускает браузер, чтобы новый режим применился.
-        body.addView(
-            row(
-                title = getString(R.string.settings_gpu_compositor),
-                subtitle = if (isGpuCompositorEnabled()) getString(R.string.settings_gpu_compositor_on) else getString(R.string.settings_gpu_compositor_off),
-                iconRes = R.drawable.ic_bolt,
-            ) { toggleGpuCompositor() },
-        )
-        // 0.3.1: выгрузка неактивных вкладок — освобождает память, при возврате вкладка перезагрузится.
-        body.addView(
-            row(
-                title = getString(R.string.settings_discard_tabs),
-                subtitle = discardTabsSubtitle(),
-                iconRes = R.drawable.ic_layers,
-            ) { showDiscardTabsSheet() },
-        )
-
-        // v189: настройки читалки — те же глобальные BrowserPrefs, что меняют кнопки A−/A+/тема
-        // в самой читалке. Применяются к новым статьям и при восстановлении после перезапуска.
         body.addView(section(getString(R.string.settings_section_reader)))
-        body.addView(
-            row(
-                title = getString(R.string.settings_reader_font),
-                subtitle = readerFontSubtitle(),
-                iconRes = R.drawable.ic_article,
-            ) { showReaderFontSheet() },
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_reader_theme),
-                subtitle = ReaderMode.themeLabel(this, BrowserPrefs.readerTheme(this)),
-                iconRes = R.drawable.ic_theme,
-            ) { showReaderThemeSheet() },
-        )
+        for (id in listOf(RowId.READER_FONT, RowId.READER_THEME)) body.addView(buildRow(id))
 
         body.addView(section(getString(R.string.settings_section_privacy)))
-        body.addView(
-            row(
-                title = getString(R.string.settings_adblock),
-                subtitle = if (ContentBlocker.isEnabled(this)) getString(R.string.settings_adblock_on) else getString(R.string.settings_adblock_off),
-                iconRes = R.drawable.ic_shield,
-            ) { showAdblockSheet() },
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_extensions),
-                subtitle = getString(R.string.extensions_install_from_file),
-                iconRes = R.drawable.ic_apps,
-            ) { startActivity(Intent(this, ExtensionsActivity::class.java)) },
-        )
-        body.addView(
-            row(
-                title = getString(R.string.site_permissions_title),
-                subtitle = getString(R.string.site_permissions_sub),
-                iconRes = R.drawable.ic_permissions,
-            ) { startActivity(Intent(this, SitePermissionsActivity::class.java)) },
-        )
-        // pw-137 (M1): локальный менеджер паролей — отдельный экран (exported=false, FLAG_SECURE).
-        body.addView(
-            row(
-                title = getString(R.string.settings_passwords),
-                subtitle = getString(R.string.settings_passwords_sub),
-                iconRes = R.drawable.ic_key,
-            ) { startActivity(Intent(this, PasswordsActivity::class.java)) },
-        )
-        // B5: закладки — локальный импорт/экспорт файлом через SAF (без облака).
-        body.addView(
-            row(
-                title = getString(R.string.settings_bookmarks),
-                subtitle = getString(R.string.settings_bookmarks_sub),
-                iconRes = R.drawable.ic_bookmarks,
-            ) { startActivity(Intent(this, BookmarksActivity::class.java)) },
-        )
-        // B8b: источник паролей для автозаполнения веб-форм. По умолчанию — локальное хранилище;
-        // TenVault — только по явному выбору (аренда 60 с с подтверждением в TenVault).
-        body.addView(
-            row(
-                title = getString(R.string.settings_password_source),
-                subtitle = if (PasswordBackendPrefs.isTenVaultEnabled(this)) getString(R.string.settings_password_source_tenvault) else getString(R.string.settings_password_source_local),
-                iconRes = R.drawable.ic_shield_check,
-            ) { showPasswordSourceSheet() },
-        )
+        for (id in listOf(
+            RowId.ADBLOCK, RowId.EXTENSIONS, RowId.SITE_PERMISSIONS, RowId.PASSWORDS, RowId.BOOKMARKS,
+            RowId.PASSWORD_SOURCE, RowId.FORCE_DARK, RowId.GPC, RowId.AUTOPLAY, RowId.SECURE_DNS, RowId.DNS_FALLBACK,
+        )) body.addView(buildRow(id))
 
-        body.addView(
-            row(
-                title = getString(R.string.settings_force_dark),
-                subtitle = if (EngineSettings.isForceDarkEnabled(this)) getString(R.string.settings_force_dark_on) else getString(R.string.settings_force_dark_off),
-                iconRes = R.drawable.ic_dark_mode,
-            ) { toggleForceDark() },
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_gpc),
-                subtitle = if (EngineSettings.isGpcEnabled(this)) getString(R.string.settings_gpc_on) else getString(R.string.settings_gpc_off),
-                iconRes = R.drawable.ic_visibility_off,
-            ) { toggleFeature { EngineSettings.setGpcEnabled(this, !EngineSettings.isGpcEnabled(this)) } },
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_autoplay),
-                subtitle = if (EngineSettings.autoplayPolicy(this) == EngineSettings.AUTOPLAY_ALLOW) getString(R.string.settings_autoplay_on) else getString(R.string.settings_autoplay_off),
-                iconRes = R.drawable.ic_play_circle,
-            ) { toggleFeature {
-                val allow = EngineSettings.autoplayPolicy(this) != EngineSettings.AUTOPLAY_ALLOW
-                EngineSettings.setAutoplayPolicy(this, if (allow) EngineSettings.AUTOPLAY_ALLOW else EngineSettings.AUTOPLAY_BLOCK)
-            } },
-        )
-        // 0.3.1: Secure DNS (DNS over TLS / DNS over HTTPS) + fallback. Оба пишут в Settings.json, применяются после перезапуска.
-        body.addView(
-            row(
-                title = getString(R.string.settings_secure_dns),
-                subtitle = dnsSubtitle(),
-                iconRes = R.drawable.ic_shield_check,
-            ) { showSecureDnsSheet() },
-        )
-        body.addView(
-            row(
-                title = getString(R.string.settings_dns_fallback),
-                subtitle = if (EngineSettings.isDnsFallbackEnabled(this)) getString(R.string.settings_dns_fallback_on) else getString(R.string.settings_dns_fallback_off),
-                iconRes = R.drawable.ic_dns,
-            ) {
-                val enabled = !EngineSettings.isDnsFallbackEnabled(this)
-                EngineSettings.setDnsFallbackEnabled(this, enabled)
-                showDnsRestartPrompt(null)
-            },
-        )
-
-        // 0.3.1: «Загрузки» — число потоков на загрузку (FileDownloader: MaximumConnectionsPerDownload).
         body.addView(section(getString(R.string.settings_section_downloads)))
-        body.addView(
-            row(
-                title = getString(R.string.settings_download_threads),
-                subtitle = downloadThreadsSubtitle(),
-                iconRes = R.drawable.ic_speed,
-            ) { showDownloadThreadsSheet() },
-        )
+        body.addView(buildRow(RowId.DOWNLOAD_THREADS))
 
         body.addView(section(getString(R.string.settings_section_data)))
-        body.addView(
-            row(
-                title = getString(R.string.settings_clear_history),
-                subtitle = getString(R.string.settings_history_count, visitStore.frequent(500).size),
-                iconRes = R.drawable.ic_delete,
-            ) { confirmClearVisits() }
-        )
+        body.addView(buildRow(RowId.CLEAR_HISTORY))
 
         body.addView(section(getString(R.string.settings_section_about)))
-        // Limes: строка бренда; «Движок» и дисклеймер «Неофициальная сборка» ниже остаются как есть.
-        body.addView(row(getString(R.string.app_name), subtitle = getString(R.string.settings_brand_tagline), iconRes = R.drawable.ic_globe))
-        body.addView(row(getString(R.string.settings_version), subtitle = versionName(), iconRes = R.drawable.ic_info) {
-            val now = android.os.SystemClock.elapsedRealtime()
-            if (now - lastVersionTapAt > 3000) versionTaps = 0
-            lastVersionTapAt = now
-            versionTaps++
-            if (versionTaps >= 5) {
-                versionTaps = 0
-                showDeveloperSheet()
+        body.addView(buildRow(RowId.BRAND))
+        body.addView(buildRow(RowId.VERSION))
+        body.addView(buildRow(RowId.PACKAGE))
+        body.addView(buildRow(RowId.ENGINE))
+        body.addView(buildRow(RowId.UNOFFICIAL))
+        body.addView(buildRow(RowId.DEFAULT_BROWSER))
+        body.addView(buildRow(RowId.DIAGNOSTICS))
+        if (LucentDialogs.isTranssion()) body.addView(buildRow(RowId.BG_WORK))
+        if (!BuildConfig.IZZY_BUILD) body.addView(buildRow(RowId.UPDATES))
+        body.addView(buildRow(RowId.FEEDBACK))
+        body.addView(buildRow(RowId.SOURCE_CODE))
+    }
+
+    /** Идентификаторы строк настроек: одна фабрика на строку для обоих видов (компактный и плоский). */
+    private enum class RowId {
+        SEARCH_ENGINE, START_PAGE, LANGUAGES, THEME, ACCENT, SITE_VERSION, GPU_COMPOSITOR, DISCARD_TABS,
+        READER_FONT, READER_THEME,
+        ADBLOCK, EXTENSIONS, SITE_PERMISSIONS, PASSWORDS, BOOKMARKS, PASSWORD_SOURCE, FORCE_DARK, GPC, AUTOPLAY,
+        SECURE_DNS, DNS_FALLBACK,
+        DOWNLOAD_THREADS, CLEAR_HISTORY,
+        BRAND, VERSION, PACKAGE, ENGINE, UNOFFICIAL, ABOUT_ENGINE, DEFAULT_BROWSER, DIAGNOSTICS, BG_WORK,
+        UPDATES, FEEDBACK, SOURCE_CODE, RADIO,
+        DEV_WEBGL, DEV_GPU, DEV_SANDBOX, DEV_GPU_RESET, DEV_SANDBOX_PANEL, DEV_SANDBOX_COUNT,
+    }
+
+    /** Группа компактного экрана: key — для персиста свёрнутости, summary — строка состояния у закрытой. */
+    private data class CompactGroup(
+        val key: String,
+        val title: String,
+        val summary: String = "",
+        val alwaysOpen: Boolean = false,
+        val rows: List<RowId>,
+    )
+
+    /** 0.6: свёрнутые по умолчанию группы (кроме «Часто используемых»). */
+    private fun defaultCollapsedGroups(): Set<String> = setOf(
+        "appearance", "tabs_reading", "privacy", "data", "browser", "about", "developer",
+    )
+
+    /**
+     * Свёрнутые группы: источник правды — новый top-level ключ `settingsCollapsedGroups` в Settings.json
+     * (отсутствие ключа = дефолт). Движок переписывает Settings.json своим serialize_json() и незнакомый
+     * ключ теряет, поэтому держим зеркало в SharedPreferences (BrowserPrefs): если в JSON ключа нет, а
+     * зеркало есть — возвращаем его и сразу восстанавливаем ключ в Settings.json.
+     */
+    private fun loadCollapsedGroups(): Set<String> {
+        val fromJson = EngineSettings.settingsCollapsedGroups(this)
+        val mirror = BrowserPrefs.settingsCollapsedGroups(this)
+        if (fromJson == null && mirror != null) {
+            EngineSettings.setSettingsCollapsedGroups(this, mirror)
+        } else if (fromJson != null && mirror != fromJson) {
+            BrowserPrefs.setSettingsCollapsedGroups(this, fromJson)
+        }
+        return fromJson ?: mirror ?: defaultCollapsedGroups()
+    }
+
+    private fun saveCollapsedGroups() {
+        EngineSettings.setSettingsCollapsedGroups(this, collapsedGroups)
+        BrowserPrefs.setSettingsCollapsedGroups(this, collapsedGroups)
+    }
+
+    /** Группы компактного экрана. «Часто используемые» всегда открыта; условные строки — внутри своих групп. */
+    private fun buildCompactGroups(): List<CompactGroup> {
+        val groups = ArrayList<CompactGroup>()
+        groups.add(
+            CompactGroup(
+                key = "frequent",
+                title = getString(R.string.settings_group_frequent),
+                alwaysOpen = true,
+                rows = listOf(RowId.THEME, RowId.START_PAGE, RowId.SECURE_DNS, RowId.LANGUAGES),
+            )
+        )
+        groups.add(
+            CompactGroup(
+                key = "appearance",
+                title = getString(R.string.settings_group_appearance),
+                summary = "${themeSubtitle()} · ${accentSubtitle()}",
+                rows = listOf(RowId.ACCENT, RowId.SEARCH_ENGINE, RowId.SITE_VERSION, RowId.GPU_COMPOSITOR),
+            )
+        )
+        groups.add(
+            CompactGroup(
+                key = "tabs_reading",
+                title = getString(R.string.settings_group_tabs_reading),
+                summary = "${discardTabsLabel()} · ${readerFontSubtitle()} · ${ReaderMode.themeLabel(this, BrowserPrefs.readerTheme(this))}",
+                rows = listOf(RowId.DISCARD_TABS, RowId.READER_FONT, RowId.READER_THEME),
+            )
+        )
+        groups.add(
+            CompactGroup(
+                key = "privacy",
+                title = getString(R.string.settings_group_privacy),
+                summary = privacySummary(),
+                rows = listOf(
+                    RowId.ADBLOCK, RowId.EXTENSIONS, RowId.SITE_PERMISSIONS, RowId.PASSWORDS, RowId.PASSWORD_SOURCE,
+                    RowId.FORCE_DARK, RowId.GPC, RowId.AUTOPLAY, RowId.DNS_FALLBACK,
+                ),
+            )
+        )
+        groups.add(
+            CompactGroup(
+                key = "data",
+                title = getString(R.string.settings_group_data),
+                summary = dataSummary(),
+                rows = listOf(RowId.BOOKMARKS, RowId.DOWNLOAD_THREADS, RowId.CLEAR_HISTORY),
+            )
+        )
+        val browserRows = ArrayList<RowId>()
+        browserRows.add(RowId.RADIO)
+        browserRows.add(RowId.DEFAULT_BROWSER)
+        browserRows.add(RowId.DIAGNOSTICS)
+        if (LucentDialogs.isTranssion()) browserRows.add(RowId.BG_WORK)
+        if (!BuildConfig.IZZY_BUILD) browserRows.add(RowId.UPDATES)
+        browserRows.add(RowId.FEEDBACK)
+        browserRows.add(RowId.SOURCE_CODE)
+        groups.add(
+            CompactGroup(
+                key = "browser",
+                title = getString(R.string.settings_group_browser),
+                summary = browserSummary(),
+                rows = browserRows,
+            )
+        )
+        groups.add(
+            CompactGroup(
+                key = "about",
+                title = getString(R.string.settings_group_about),
+                summary = "${getString(R.string.settings_version)} ${versionSubtitle()}",
+                rows = listOf(RowId.VERSION, RowId.ABOUT_ENGINE),
+            )
+        )
+        // «Для разработчиков» появляется только после скрытого входа ×5 по «Версия» (шторка ×5 работает как раньше).
+        if (devUnlocked) {
+            groups.add(
+                CompactGroup(
+                    key = "developer",
+                    title = getString(R.string.settings_group_developer),
+                    summary = developerSummary(),
+                    rows = listOf(
+                        RowId.DEV_WEBGL, RowId.DEV_GPU, RowId.DEV_SANDBOX, RowId.DEV_SANDBOX_COUNT,
+                        RowId.DEV_GPU_RESET, RowId.DEV_SANDBOX_PANEL,
+                    ),
+                )
+            )
+        }
+        return groups
+    }
+
+    private fun rebuildCompact() {
+        val q = query.trim().lowercase()
+        val searching = q.isNotEmpty()
+        val tokens = if (searching) q.split(Regex("\\s+")).filter { it.isNotEmpty() } else emptyList()
+        val built = HashMap<RowId, LinearLayout>()
+        fun viewFor(id: RowId): LinearLayout = built.getOrPut(id) { buildRow(id) }
+        fun rowMatches(id: RowId): Boolean {
+            val v = viewFor(id)
+            val hay = ((v.contentDescription?.toString().orEmpty()) + " " + aliasesFor(id)).lowercase()
+            return tokens.all { hay.contains(it) }
+        }
+        fun groupMatches(g: CompactGroup): Boolean {
+            val hay = (g.title + " " + groupAliases(g.key)).lowercase()
+            return tokens.all { hay.contains(it) }
+        }
+
+        var rowsShown = 0
+        var groupsShown = 0
+        for (g in buildCompactGroups()) {
+            val groupHit = searching && groupMatches(g)
+            val shownRows: List<RowId> = when {
+                !searching -> g.rows
+                groupHit -> g.rows
+                else -> g.rows.filter { rowMatches(it) }
             }
-        })
-        body.addView(row(getString(R.string.settings_package), subtitle = packageName, iconRes = R.drawable.ic_apps))
-        body.addView(row(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value), iconRes = R.drawable.ic_memory))
-        // 0.3.5: дисклеймер — неофициальная сборка на движке Ladybird, не связана с Ladybird Browser Initiative.
-        body.addView(row(getString(R.string.settings_unofficial_title), subtitle = getString(R.string.settings_unofficial), iconRes = R.drawable.ic_info))
-        body.addView(
-            row(
-                title = getString(R.string.settings_default_browser),
-                subtitle = if (isDefaultBrowser()) getString(R.string.settings_default_browser_yes) else getString(R.string.settings_default_browser_no),
-                iconRes = R.drawable.ic_check_circle,
-            ) { requestDefaultBrowser() },
+            if (searching && shownRows.isEmpty()) continue
+            val open = searching || g.alwaysOpen || g.key !in collapsedGroups
+            body.addView(groupHeaderView(g, open, searching))
+            val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            for (id in shownRows) {
+                content.addView(viewFor(id))
+                rowsShown++
+            }
+            content.visibility = if (open) View.VISIBLE else View.GONE
+            body.addView(content)
+            groupsShown++
+        }
+        if (searching && groupsShown == 0) body.addView(searchEmptyView())
+        android.util.Log.i(
+            "LadybirdSettings",
+            "compact: groups=$groupsShown rows=$rowsShown query=\"$q\" collapsed=${collapsedGroups.sorted()}",
         )
-        body.addView(
-            row(
-                title = getString(R.string.settings_diagnostics),
-                subtitle = getString(R.string.settings_diagnostics_sub),
-                iconRes = R.drawable.ic_pulse,
-            ) { startActivity(android.content.Intent(this, DiagnosticsActivity::class.java)) },
+    }
+
+    /** Шапка группы-аккордеона: заголовок + шеврон; у закрытой — сводка состояния. «Часто используемые» не сворачивается. */
+    private fun groupHeaderView(g: CompactGroup, open: Boolean, searching: Boolean): LinearLayout {
+        val state = getString(if (open) R.string.settings_group_state_expanded else R.string.settings_group_state_collapsed)
+        val collapsible = !g.alwaysOpen && !searching
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), dp(14), dp(6), dp(6))
+            if (collapsible) {
+                isClickable = true
+                isFocusable = true
+                contentDescription = if (open) "${g.title}, $state" else "${g.title}, ${g.summary}, $state"
+                setOnClickListener {
+                    if (g.key in collapsedGroups) collapsedGroups.remove(g.key) else collapsedGroups.add(g.key)
+                    saveCollapsedGroups()
+                    android.util.Log.i(
+                        "LadybirdSettings",
+                        "group ${g.key} ${if (g.key in collapsedGroups) "collapsed" else "expanded"}",
+                    )
+                    rebuild()
+                }
+            } else {
+                contentDescription = g.title
+            }
+        }
+        val titleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(
+            TextView(this).apply {
+                text = g.title.uppercase()
+                setTextColor(colorDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                letterSpacing = 0.06f
+                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        // 116: на Transsion (Tecno/Infinix/itel) — пункт «Фоновая работа»: та же шторка
-        // (автозапуск + батарея), что и при первом запуске.
-        if (LucentDialogs.isTranssion()) {
-            body.addView(
-                row(
-                    title = getString(R.string.settings_bg_work),
-                    subtitle = getString(R.string.settings_bg_work_sub),
-                    iconRes = R.drawable.ic_battery,
-                ) { LucentDialogs.bgWorkSheet(this) },
+        if (collapsible) {
+            titleRow.addView(
+                ImageView(this).apply {
+                    setImageResource(R.drawable.ic_arrow_down)
+                    setColorFilter(colorDim)
+                    rotation = if (open) 180f else 0f
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(2) },
             )
         }
-        if (!BuildConfig.IZZY_BUILD) {
-            body.addView(
-                row(
-                    title = getString(R.string.settings_updates),
-                    subtitle = getString(R.string.settings_updates_sub, versionName()),
-                    iconRes = R.drawable.ic_refresh,
-                ) { checkForUpdates() }
+        box.addView(titleRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        if (collapsible && !open && g.summary.isNotEmpty()) {
+            box.addView(
+                TextView(this).apply {
+                    text = g.summary
+                    setTextColor(colorDim)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(4), 0, dp(2))
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
-        // 168: «Обратная связь» — шторка с баг-репортом, обсуждениями, ВКонтакте и сайтом.
-        // Каждый пункт открывает ссылку через openUrl() (LadybirdActivity + finish()).
-        body.addView(
-            row(
-                title = getString(R.string.settings_feedback),
-                subtitle = getString(R.string.settings_feedback_sub),
-                iconRes = R.drawable.ic_feedback,
-            ) { showFeedbackSheet() },
+        return box
+    }
+
+    private fun searchEmptyView(): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER
+        setPadding(dp(20), dp(48), dp(20), dp(24))
+        addView(
+            ImageView(this@SettingsActivity).apply {
+                setImageResource(R.drawable.ic_search)
+                setColorFilter(colorDim)
+                alpha = 0.7f
+            },
+            LinearLayout.LayoutParams(dp(44), dp(44)),
         )
-        body.addView(
-            row(
-                title = getString(R.string.settings_source_code),
-                subtitle = "github.com/LadybirdBrowser/ladybird",
-                iconRes = R.drawable.ic_code,
-            ) { openUrl("https://github.com/LadybirdBrowser/ladybird") }
+        addView(
+            TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_search_empty)
+                setTextColor(colorText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, 0)
+            },
         )
+        addView(
+            TextView(this@SettingsActivity).apply {
+                text = getString(R.string.settings_search_empty_body)
+                setTextColor(colorDim)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(6), 0, 0)
+            },
+        )
+    }
+
+    // ---- Сводки состояния закрытых групп (те же подписи, что в строках) ----
+
+    private fun privacySummary(): String {
+        val on = getString(R.string.settings_summary_on)
+        val off = getString(R.string.settings_summary_off)
+        val adblock = "AdBlock: " + (if (ContentBlocker.isEnabled(this)) on else off)
+        val fallback = "fallback: " + (if (EngineSettings.isDnsFallbackEnabled(this)) on else off)
+        return "$adblock · DNS: ${dnsSubtitle()} · $fallback"
+    }
+
+    private fun browserSummary(): String {
+        val def = if (isDefaultBrowser()) getString(R.string.settings_default_browser_yes) else getString(R.string.settings_default_browser_no)
+        return "${SearchEngine.active(this).title} · $def"
+    }
+
+    private fun dataSummary(): String =
+        "${getString(R.string.settings_history_count, visitStore.frequent(500).size)} · ${getString(R.string.settings_download_threads)}: ${downloadThreadsLabel(BrowserPrefs.downloadThreads(this))}"
+
+    private fun developerSummary(): String {
+        val webgl = getString(if (devWebglOff()) R.string.settings_dev_webgl_off else R.string.settings_dev_webgl_on)
+        val gpu = getString(if (isGpuCompositorEnabled()) R.string.settings_dev_gpu_on else R.string.settings_dev_gpu_off)
+        val sandbox = getString(if (devSandboxOn()) R.string.settings_dev_sandbox_on else R.string.settings_dev_sandbox_off)
+        return "$webgl · $gpu · $sandbox"
+    }
+
+    // ---- Поиск по настройкам: алиасы RU/EN (ключ — RowId/группа) ----
+
+    private fun groupAliases(key: String): String = when (key) {
+        "frequent" -> "часто используемые favorites частое избранное"
+        "appearance" -> "вид appearance внешний вид оформление"
+        "tabs_reading" -> "вкладки чтение tabs reading читалка"
+        "privacy" -> "приватность безопасность privacy security"
+        "data" -> "данные data"
+        "browser" -> "браузер browser"
+        "about" -> "о браузере about"
+        "developer" -> "разработчики для разработчиков developer"
+        else -> ""
+    }
+
+    private fun aliasesFor(id: RowId): String = when (id) {
+        RowId.THEME -> "тёмная темная тема темы theme dark light светлая amoled sailor ночь night оформление"
+        RowId.ACCENT -> "акцент accent цвет color palette палитра"
+        RowId.START_PAGE -> "стартовая start home домашняя страница startpage"
+        RowId.SEARCH_ENGINE -> "поиск поисковик search engine google yandex duckduckgo"
+        RowId.LANGUAGES -> "язык языки language languages english русский перевод translate локаль locale"
+        RowId.SITE_VERSION -> "версия сайта site version desktop мобильная full пк ua user agent"
+        RowId.GPU_COMPOSITOR -> "gpu композитор аппаратное ускорение hardware acceleration графика"
+        RowId.DISCARD_TABS -> "выгрузка вкладок скролл scroll память memory discard tabs выгружать"
+        RowId.READER_FONT -> "читалка шрифт reader font"
+        RowId.READER_THEME -> "читалка тема reader theme sepia сепия"
+        RowId.ADBLOCK -> "adblock блокировка рекламы реклама tracker трекеры фильтры filters easylist"
+        RowId.EXTENSIONS -> "расширения расширение extensions"
+        RowId.SITE_PERMISSIONS -> "права сайтов permissions разрешения"
+        RowId.PASSWORDS -> "пароли пароль passwords менеджер vault"
+        RowId.BOOKMARKS -> "закладки закладка bookmarks"
+        RowId.PASSWORD_SOURCE -> "источник паролей пароль tenvault passwords source"
+        RowId.FORCE_DARK -> "тёмная темная dark force dark тема сайтов ночь тёмная тема"
+        RowId.GPC -> "gpc global privacy control приватность"
+        RowId.AUTOPLAY -> "автозапуск autoplay видео звук media"
+        RowId.SECURE_DNS -> "dns днс secure dns doh dot adguard hagezi cloudflare google quad9 сервер"
+        RowId.DNS_FALLBACK -> "dns днс fallback резервный системный kill-switch"
+        RowId.DOWNLOAD_THREADS -> "загрузки потоки download threads скорость speed"
+        RowId.CLEAR_HISTORY -> "очистить историю журнал история history clear"
+        RowId.VERSION -> "версия version о браузере about сборка build"
+        RowId.ABOUT_ENGINE -> "о движке engine ladybird о браузере about пакет package неофициальная сборка"
+        RowId.DEFAULT_BROWSER -> "браузер по умолчанию default browser роль"
+        RowId.DIAGNOSTICS -> "диагностика diagnostics отчёты краши crash"
+        RowId.BG_WORK -> "фоновая работа батарея автозапуск battery background"
+        RowId.UPDATES -> "обновления обновить update"
+        RowId.FEEDBACK -> "обратная связь feedback баг bug vk"
+        RowId.SOURCE_CODE -> "исходный код source code github"
+        RowId.RADIO -> "эфир радио radio ether"
+        RowId.DEV_WEBGL -> "webgl разработчик developer"
+        RowId.DEV_GPU -> "gpu композитор разработчик developer"
+        RowId.DEV_SANDBOX -> "песочница sandbox разработчик developer"
+        RowId.DEV_GPU_RESET -> "gpu сброс reset разработчик developer"
+        RowId.DEV_SANDBOX_PANEL -> "песочница sandbox панель panel разработчик developer"
+        RowId.DEV_SANDBOX_COUNT -> "песочница sandbox подсчёт счётчик count разработчик developer"
+        else -> ""
+    }
+
+    // ---- Фабрика строк: одна на строку, используется и компактным, и плоским видом ----
+
+    private fun buildRow(id: RowId): LinearLayout = when (id) {
+        RowId.SEARCH_ENGINE -> row(
+            title = getString(R.string.settings_search_engine),
+            subtitle = SearchEngine.active(this).title,
+            iconRes = R.drawable.ic_search,
+        ) { showSearchEngineSheet() }
+
+        RowId.START_PAGE -> row(
+            title = getString(R.string.settings_start_page),
+            subtitle = if (BrowserPrefs.isMinimalStartPage(this)) getString(R.string.settings_start_minimal_short) else getString(R.string.settings_start_full_short),
+            iconRes = R.drawable.ic_home,
+        ) { showStartPageSheet() }
+
+        RowId.LANGUAGES -> row(
+            title = getString(R.string.settings_languages),
+            subtitle = languagesSubtitle(),
+            iconRes = R.drawable.ic_translate,
+        ) { startActivity(Intent(this, TranslateActivity::class.java)) }
+
+        RowId.THEME -> row(
+            title = getString(R.string.settings_theme),
+            subtitle = themeSubtitle(),
+            iconRes = R.drawable.ic_theme,
+        ) { showThemeSheet() }
+
+        RowId.ACCENT -> row(
+            title = getString(R.string.settings_accent),
+            subtitle = accentSubtitle(),
+            iconRes = R.drawable.ic_palette,
+        ) { showAccentSheet() }
+
+        RowId.SITE_VERSION -> row(
+            title = getString(R.string.settings_site_version),
+            subtitle = if (BrowserPrefs.isDesktopMode(this)) getString(R.string.settings_site_version_full_sub) else getString(R.string.settings_site_version_mobile_sub),
+            iconRes = R.drawable.ic_desktop,
+        ) { showDesktopModeSheet() }
+
+        RowId.GPU_COMPOSITOR -> row(
+            title = getString(R.string.settings_gpu_compositor),
+            subtitle = if (isGpuCompositorEnabled()) getString(R.string.settings_gpu_compositor_on) else getString(R.string.settings_gpu_compositor_off),
+            iconRes = R.drawable.ic_bolt,
+        ) { toggleGpuCompositor() }
+
+        RowId.DISCARD_TABS -> row(
+            title = getString(R.string.settings_discard_tabs),
+            subtitle = discardTabsSubtitle(),
+            iconRes = R.drawable.ic_layers,
+        ) { showDiscardTabsSheet() }
+
+        RowId.READER_FONT -> row(
+            title = getString(R.string.settings_reader_font),
+            subtitle = readerFontSubtitle(),
+            iconRes = R.drawable.ic_article,
+        ) { showReaderFontSheet() }
+
+        RowId.READER_THEME -> row(
+            title = getString(R.string.settings_reader_theme),
+            subtitle = ReaderMode.themeLabel(this, BrowserPrefs.readerTheme(this)),
+            iconRes = R.drawable.ic_theme,
+        ) { showReaderThemeSheet() }
+
+        RowId.ADBLOCK -> row(
+            title = getString(R.string.settings_adblock),
+            subtitle = if (ContentBlocker.isEnabled(this)) getString(R.string.settings_adblock_on) else getString(R.string.settings_adblock_off),
+            iconRes = R.drawable.ic_shield,
+        ) { showAdblockSheet() }
+
+        RowId.EXTENSIONS -> row(
+            title = getString(R.string.settings_extensions),
+            subtitle = getString(R.string.extensions_install_from_file),
+            iconRes = R.drawable.ic_apps,
+        ) { startActivity(Intent(this, ExtensionsActivity::class.java)) }
+
+        RowId.SITE_PERMISSIONS -> row(
+            title = getString(R.string.site_permissions_title),
+            subtitle = getString(R.string.site_permissions_sub),
+            iconRes = R.drawable.ic_permissions,
+        ) { startActivity(Intent(this, SitePermissionsActivity::class.java)) }
+
+        RowId.PASSWORDS -> row(
+            title = getString(R.string.settings_passwords),
+            subtitle = getString(R.string.settings_passwords_sub),
+            iconRes = R.drawable.ic_key,
+        ) { startActivity(Intent(this, PasswordsActivity::class.java)) }
+
+        RowId.BOOKMARKS -> row(
+            title = getString(R.string.settings_bookmarks),
+            subtitle = getString(R.string.settings_bookmarks_sub),
+            iconRes = R.drawable.ic_bookmarks,
+        ) { startActivity(Intent(this, BookmarksActivity::class.java)) }
+
+        RowId.PASSWORD_SOURCE -> row(
+            title = getString(R.string.settings_password_source),
+            subtitle = if (PasswordBackendPrefs.isTenVaultEnabled(this)) getString(R.string.settings_password_source_tenvault) else getString(R.string.settings_password_source_local),
+            iconRes = R.drawable.ic_shield_check,
+        ) { showPasswordSourceSheet() }
+
+        RowId.FORCE_DARK -> row(
+            title = getString(R.string.settings_force_dark),
+            subtitle = if (EngineSettings.isForceDarkEnabled(this)) getString(R.string.settings_force_dark_on) else getString(R.string.settings_force_dark_off),
+            iconRes = R.drawable.ic_dark_mode,
+        ) { toggleForceDark() }
+
+        RowId.GPC -> row(
+            title = getString(R.string.settings_gpc),
+            subtitle = if (EngineSettings.isGpcEnabled(this)) getString(R.string.settings_gpc_on) else getString(R.string.settings_gpc_off),
+            iconRes = R.drawable.ic_visibility_off,
+        ) { toggleFeature { EngineSettings.setGpcEnabled(this, !EngineSettings.isGpcEnabled(this)) } }
+
+        RowId.AUTOPLAY -> row(
+            title = getString(R.string.settings_autoplay),
+            subtitle = if (EngineSettings.autoplayPolicy(this) == EngineSettings.AUTOPLAY_ALLOW) getString(R.string.settings_autoplay_on) else getString(R.string.settings_autoplay_off),
+            iconRes = R.drawable.ic_play_circle,
+        ) { toggleFeature {
+            val allow = EngineSettings.autoplayPolicy(this) != EngineSettings.AUTOPLAY_ALLOW
+            EngineSettings.setAutoplayPolicy(this, if (allow) EngineSettings.AUTOPLAY_ALLOW else EngineSettings.AUTOPLAY_BLOCK)
+        } }
+
+        RowId.SECURE_DNS -> row(
+            title = getString(R.string.settings_secure_dns),
+            subtitle = dnsSubtitle(),
+            iconRes = R.drawable.ic_shield_check,
+        ) { showSecureDnsSheet() }
+
+        RowId.DNS_FALLBACK -> row(
+            title = getString(R.string.settings_dns_fallback),
+            subtitle = if (EngineSettings.isDnsFallbackEnabled(this)) getString(R.string.settings_dns_fallback_on) else getString(R.string.settings_dns_fallback_off),
+            iconRes = R.drawable.ic_dns,
+        ) {
+            val enabled = !EngineSettings.isDnsFallbackEnabled(this)
+            EngineSettings.setDnsFallbackEnabled(this, enabled)
+            showDnsRestartPrompt(null)
+        }
+
+        RowId.DOWNLOAD_THREADS -> row(
+            title = getString(R.string.settings_download_threads),
+            subtitle = downloadThreadsSubtitle(),
+            iconRes = R.drawable.ic_speed,
+        ) { showDownloadThreadsSheet() }
+
+        RowId.CLEAR_HISTORY -> row(
+            title = getString(R.string.settings_clear_history),
+            subtitle = getString(R.string.settings_history_count, visitStore.frequent(500).size),
+            iconRes = R.drawable.ic_delete,
+        ) { confirmClearVisits() }
+
+        // --- инфо-строки «О браузере»: в компактном виде живут в диалоге «О движке», в плоском — как раньше ---
+        RowId.BRAND -> row(getString(R.string.app_name), subtitle = getString(R.string.settings_brand_tagline), iconRes = R.drawable.ic_globe)
+        RowId.PACKAGE -> row(getString(R.string.settings_package), subtitle = packageName, iconRes = R.drawable.ic_apps)
+        RowId.ENGINE -> row(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value), iconRes = R.drawable.ic_memory)
+        RowId.UNOFFICIAL -> row(getString(R.string.settings_unofficial_title), subtitle = getString(R.string.settings_unofficial), iconRes = R.drawable.ic_info)
+
+        RowId.VERSION -> row(getString(R.string.settings_version), subtitle = versionSubtitle(), iconRes = R.drawable.ic_info) { onVersionTap() }
+        RowId.ABOUT_ENGINE -> row(getString(R.string.settings_about_engine), subtitle = getString(R.string.settings_engine_value), iconRes = R.drawable.ic_memory) { showAboutEngineDialog() }
+
+        RowId.DEFAULT_BROWSER -> row(
+            title = getString(R.string.settings_default_browser),
+            subtitle = if (isDefaultBrowser()) getString(R.string.settings_default_browser_yes) else getString(R.string.settings_default_browser_no),
+            iconRes = R.drawable.ic_check_circle,
+        ) { requestDefaultBrowser() }
+
+        RowId.DIAGNOSTICS -> row(
+            title = getString(R.string.settings_diagnostics),
+            subtitle = getString(R.string.settings_diagnostics_sub),
+            iconRes = R.drawable.ic_pulse,
+        ) { startActivity(android.content.Intent(this, DiagnosticsActivity::class.java)) }
+
+        RowId.BG_WORK -> row(
+            title = getString(R.string.settings_bg_work),
+            subtitle = getString(R.string.settings_bg_work_sub),
+            iconRes = R.drawable.ic_battery,
+        ) { LucentDialogs.bgWorkSheet(this) }
+
+        RowId.UPDATES -> row(
+            title = getString(R.string.settings_updates),
+            subtitle = getString(R.string.settings_updates_sub, versionName()),
+            iconRes = R.drawable.ic_refresh,
+        ) { checkForUpdates() }
+
+        RowId.FEEDBACK -> row(
+            title = getString(R.string.settings_feedback),
+            subtitle = getString(R.string.settings_feedback_sub),
+            iconRes = R.drawable.ic_feedback,
+        ) { showFeedbackSheet() }
+
+        RowId.SOURCE_CODE -> row(
+            title = getString(R.string.settings_source_code),
+            subtitle = "github.com/LadybirdBrowser/ladybird",
+            iconRes = R.drawable.ic_code,
+        ) { openUrl("https://github.com/LadybirdBrowser/ladybird") }
+
+        // 0.6: ярлык «Эфир» — discoverability интернет-радио (RadioActivity) из настроек.
+        RowId.RADIO -> row(
+            title = getString(R.string.settings_radio),
+            subtitle = getString(R.string.radio_subtitle),
+            iconRes = R.drawable.ic_play_circle,
+        ) { startActivity(Intent(this, RadioActivity::class.java)) }
+
+        // --- «Для разработчиков» (только после ×5 по «Версия»): те же флаги, что в шторке ---
+        RowId.DEV_WEBGL -> row(
+            title = getString(if (devWebglOff()) R.string.settings_dev_webgl_off else R.string.settings_dev_webgl_on),
+            subtitle = getString(R.string.settings_dev_restart_hint),
+            iconRes = R.drawable.ic_globe,
+        ) { toggleDevWebgl(); toastRestartHint(); rebuild() }
+
+        RowId.DEV_GPU -> row(
+            title = getString(if (devGpuOff()) R.string.settings_dev_gpu_off else R.string.settings_dev_gpu_on),
+            subtitle = getString(R.string.settings_dev_restart_hint),
+            iconRes = R.drawable.ic_memory,
+        ) { toggleDevGpu(); toastRestartHint(); rebuild() }
+
+        RowId.DEV_SANDBOX -> row(
+            title = getString(if (devSandboxOn()) R.string.settings_dev_sandbox_on else R.string.settings_dev_sandbox_off),
+            subtitle = getString(R.string.settings_dev_restart_hint),
+            iconRes = R.drawable.ic_shield,
+        ) { toggleDevSandbox(); toastRestartHint(); rebuild() }
+
+        RowId.DEV_SANDBOX_COUNT -> row(
+            title = getString(if (devSandboxCountOn()) R.string.settings_dev_sandbox_count_on else R.string.settings_dev_sandbox_count_off),
+            subtitle = getString(R.string.settings_dev_restart_hint),
+            iconRes = R.drawable.ic_shield,
+        ) { toggleDevSandboxCount(); toastRestartHint(); rebuild() }
+
+        RowId.DEV_GPU_RESET -> row(
+            title = getString(R.string.settings_dev_gpu_reset),
+            subtitle = getString(R.string.settings_dev_restart_hint),
+            iconRes = R.drawable.ic_refresh,
+        ) { resetDevGpuFlags(); toastRestartHint(); rebuild() }
+
+        RowId.DEV_SANDBOX_PANEL -> row(
+            title = getString(R.string.settings_dev_sandbox_panel),
+            iconRes = R.drawable.ic_pulse,
+        ) { startActivity(android.content.Intent(this, SandboxActivity::class.java)) }
+    }
+
+    /** Скрытый вход в дев-режим: 5 тапов по «Версия» (как раньше) — открывает шторку и группу «Для разработчиков». */
+    private fun onVersionTap() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastVersionTapAt > 3000) versionTaps = 0
+        lastVersionTapAt = now
+        versionTaps++
+        if (versionTaps >= 5) {
+            versionTaps = 0
+            devUnlocked = true
+            rebuild()
+            showDeveloperSheet()
+        }
+    }
+
+    /** «О движке»: 4 инфо-строки, которые в плоском виде стояли отдельными строками «О браузере». */
+    private fun showAboutEngineDialog() {
+        LucentDialogs.sheet(
+            this,
+            getString(R.string.settings_about_engine),
+            listOf(
+                LucentDialogs.Item(getString(R.string.app_name), subtitle = getString(R.string.settings_brand_tagline), iconRes = R.drawable.ic_globe),
+                LucentDialogs.Item(getString(R.string.settings_engine), subtitle = getString(R.string.settings_engine_value), iconRes = R.drawable.ic_memory),
+                LucentDialogs.Item(getString(R.string.settings_package), subtitle = packageName, iconRes = R.drawable.ic_apps),
+                LucentDialogs.Item(getString(R.string.settings_unofficial_title), subtitle = getString(R.string.settings_unofficial), iconRes = R.drawable.ic_info),
+            ),
+        ) { }
+    }
+
+    // ---- флаги дев-режима (общие для шторки ×5 и аккордеона «Для разработчиков») ----
+
+    private fun devWebglOff(): Boolean = java.io.File(devFlagsDir(), "webgl-off.flag").exists()
+    private fun devGpuOff(): Boolean = java.io.File(devFlagsDir(), "gpu-compositor-off.flag").exists()
+    private fun devSandboxOn(): Boolean = !java.io.File(devFlagsDir(), "sandbox-webcontent-off.flag").exists()
+    private fun devSandboxCountOn(): Boolean = java.io.File(devFlagsDir(), "sandbox-count.flag").exists()
+
+    private fun toggleDevWebgl() {
+        val f = java.io.File(devFlagsDir(), "webgl-off.flag")
+        if (f.exists()) f.delete() else f.createNewFile()
+    }
+
+    private fun toggleDevGpu() {
+        val dir = devFlagsDir()
+        val off = java.io.File(dir, "gpu-compositor-off.flag")
+        if (off.exists()) {
+            off.delete()
+            java.io.File(dir, "gpu-compositor-failed.flag").delete()
+            // 0.5.10: GPU снова включён — safe mode больше не активен.
+            StartupGuard.clearSafeMode(this)
+        } else {
+            off.createNewFile()
+        }
+    }
+
+    private fun toggleDevSandbox() {
+        val dir = devFlagsDir()
+        val off = java.io.File(dir, "sandbox-webcontent-off.flag")
+        if (off.exists()) off.delete() else off.createNewFile()
+        // старый флаг включения больше не нужен
+        java.io.File(dir, "sandbox-webcontent.flag").delete()
+    }
+
+    private fun toggleDevSandboxCount() {
+        val f = java.io.File(devFlagsDir(), "sandbox-count.flag")
+        if (f.exists()) f.delete() else f.createNewFile()
+    }
+
+    private fun resetDevGpuFlags() {
+        val dir = devFlagsDir()
+        java.io.File(dir, "gpu-compositor-off.flag").delete()
+        java.io.File(dir, "gpu-compositor-failed.flag").delete()
+        java.io.File(dir, "gpu-compositor-on.flag").delete()
+        // 0.5.10: сброс GPU-флагов выводит и из safe mode.
+        StartupGuard.clearSafeMode(this)
     }
 
     // 0.2.6: дев-режим (тап «Версия» 5 раз) — тумблеры WebGL и GPU-композитора через флаг-файлы.
     private fun devFlagsDir(): java.io.File = getExternalFilesDir(null) ?: filesDir
 
     private fun showDeveloperSheet() {
-        val dir = devFlagsDir()
-        val webglOff = java.io.File(dir, "webgl-off.flag").exists()
-        val gpuOff = java.io.File(dir, "gpu-compositor-off.flag").exists()
+        val webglOff = devWebglOff()
+        val gpuOff = devGpuOff()
         // 0.2.9: seccomp-фильтр WebContent включён по умолчанию; тумблер пишет off-флаг (выключить).
-        val sandboxOn = !java.io.File(dir, "sandbox-webcontent-off.flag").exists()
+        val sandboxOn = devSandboxOn()
         // 188: подсчёт errno-отказов песочницы (W^X/deny) в общей статистике «Песочницы на виду»; по умолчанию выкл.
-        val sandboxCountOn = java.io.File(dir, "sandbox-count.flag").exists()
+        val sandboxCountOn = devSandboxCountOn()
         LucentDialogs.sheet(
             this,
             getString(R.string.settings_dev_title),
@@ -412,49 +947,13 @@ class SettingsActivity : Activity() {
             ),
         ) { index ->
             when (index) {
-                0 -> {
-                    val f = java.io.File(dir, "webgl-off.flag")
-                    if (f.exists()) f.delete() else f.createNewFile()
-                    toastRestartHint()
-                    showDeveloperSheet()
-                }
-                1 -> {
-                    val off = java.io.File(dir, "gpu-compositor-off.flag")
-                    if (off.exists()) {
-                        off.delete()
-                        java.io.File(dir, "gpu-compositor-failed.flag").delete()
-                        // 0.5.10: GPU снова включён из дев-шторки — safe mode больше не активен.
-                        StartupGuard.clearSafeMode(this)
-                    } else {
-                        off.createNewFile()
-                    }
-                    toastRestartHint()
-                    showDeveloperSheet()
-                }
-                2 -> {
-                    val off = java.io.File(dir, "sandbox-webcontent-off.flag")
-                    if (off.exists()) off.delete() else off.createNewFile()
-                    // старый флаг включения больше не нужен
-                    java.io.File(dir, "sandbox-webcontent.flag").delete()
-                    toastRestartHint()
-                    showDeveloperSheet()
-                }
-                3 -> {
-                    java.io.File(dir, "gpu-compositor-off.flag").delete()
-                    java.io.File(dir, "gpu-compositor-failed.flag").delete()
-                    java.io.File(dir, "gpu-compositor-on.flag").delete()
-                    // 0.5.10: сброс GPU-флагов выводит и из safe mode.
-                    StartupGuard.clearSafeMode(this)
-                    toastRestartHint()
-                    showDeveloperSheet()
-                }
+                // Действия — общие функции (их же зовёт аккордеон «Для разработчиков»): флаги те же.
+                0 -> { toggleDevWebgl(); toastRestartHint(); rebuild(); showDeveloperSheet() }
+                1 -> { toggleDevGpu(); toastRestartHint(); rebuild(); showDeveloperSheet() }
+                2 -> { toggleDevSandbox(); toastRestartHint(); rebuild(); showDeveloperSheet() }
+                3 -> { resetDevGpuFlags(); toastRestartHint(); rebuild(); showDeveloperSheet() }
                 4 -> startActivity(android.content.Intent(this, SandboxActivity::class.java))
-                5 -> {
-                    val f = java.io.File(dir, "sandbox-count.flag")
-                    if (f.exists()) f.delete() else f.createNewFile()
-                    toastRestartHint()
-                    showDeveloperSheet()
-                }
+                5 -> { toggleDevSandboxCount(); toastRestartHint(); rebuild(); showDeveloperSheet() }
             }
         }
     }
@@ -915,16 +1414,16 @@ class SettingsActivity : Activity() {
     // 0.3.1: выгрузка неактивных вкладок — «Выкл / 30 мин / 2 ч / 24 ч» (BrowserPrefs, без рестарта)
     // ------------------------------------------------------------------
 
-    /** Подпись строки: текущий интервал + пояснение, что вкладка перезагрузится при возврате. */
-    private fun discardTabsSubtitle(): String {
-        val label = when (BrowserPrefs.discardInactiveMinutes(this)) {
-            BrowserPrefs.DISCARD_NEVER -> getString(R.string.settings_discard_tabs_off)
-            BrowserPrefs.DISCARD_30_MIN -> getString(R.string.settings_discard_tabs_30m)
-            BrowserPrefs.DISCARD_2_HOURS -> getString(R.string.settings_discard_tabs_2h)
-            else -> getString(R.string.settings_discard_tabs_24h)
-        }
-        return getString(R.string.settings_discard_tabs_sub, label)
+    /** Текущий интервал выгрузки вкладок: «Выкл» / «30 мин» / «2 ч» / «24 ч». */
+    private fun discardTabsLabel(): String = when (BrowserPrefs.discardInactiveMinutes(this)) {
+        BrowserPrefs.DISCARD_NEVER -> getString(R.string.settings_discard_tabs_off)
+        BrowserPrefs.DISCARD_30_MIN -> getString(R.string.settings_discard_tabs_30m)
+        BrowserPrefs.DISCARD_2_HOURS -> getString(R.string.settings_discard_tabs_2h)
+        else -> getString(R.string.settings_discard_tabs_24h)
     }
+
+    /** Подпись строки: текущий интервал + пояснение, что вкладка перезагрузится при возврате. */
+    private fun discardTabsSubtitle(): String = getString(R.string.settings_discard_tabs_sub, discardTabsLabel())
 
     private fun showDiscardTabsSheet() {
         val current = BrowserPrefs.discardInactiveMinutes(this)
@@ -1397,6 +1896,15 @@ class SettingsActivity : Activity() {
     } catch (error: Exception) {
         "?"
     }
+
+    private fun versionCode(): Long = try {
+        packageManager.getPackageInfo(packageName, 0).longVersionCode
+    } catch (error: Exception) {
+        0L
+    }
+
+    /** Подпись строки «Версия»: 0.6.0 · vc80. */
+    private fun versionSubtitle(): String = "${versionName()} · vc${versionCode()}"
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }

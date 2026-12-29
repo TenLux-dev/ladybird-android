@@ -1144,4 +1144,23 @@
 <string name="tray_palette_pick_hint">Pick an action in the palette first</string>
 <string name="tray_palette_title">Tray buttons</string>
 <string name="tray_settings_button">Customize tray buttons</string>
+    <!-- 0.6: компактные настройки (8 групп-аккордеонов + поиск) -->
+    <string name="settings_group_frequent">Frequently used</string>
+    <string name="settings_group_appearance">Appearance</string>
+    <string name="settings_group_tabs_reading">Tabs &amp; reading</string>
+    <string name="settings_group_privacy">Privacy &amp; security</string>
+    <string name="settings_group_data">Data</string>
+    <string name="settings_group_browser">Browser</string>
+    <string name="settings_group_about">About</string>
+    <string name="settings_group_developer">Developer</string>
+    <string name="settings_group_state_expanded">expanded</string>
+    <string name="settings_group_state_collapsed">collapsed</string>
+    <string name="settings_search_hint">Search settings…</string>
+    <string name="settings_search_empty">Nothing found</string>
+    <string name="settings_search_empty_body">Try another word or a synonym: “dark”, “dns”, “password”</string>
+    <string name="settings_search_clear">Clear search</string>
+    <string name="settings_radio">Ether</string>
+    <string name="settings_about_engine">About the engine</string>
+    <string name="settings_summary_on">on</string>
+    <string name="settings_summary_off">off</string>
 </resources>
