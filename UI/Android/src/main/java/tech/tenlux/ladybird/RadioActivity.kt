@@ -19,7 +19,7 @@ class RadioActivity : AppCompatActivity() {
         try {
             val i = Intent(this, LadybirdActivity::class.java).apply {
                 action = Intent.ACTION_VIEW
-                data = Uri.parse(RadioAssetServer.url())
+                data = Uri.parse(RadioAssetServer.url() + "?theme=" + radioTheme())
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
             }
             startActivity(i)
@@ -27,5 +27,12 @@ class RadioActivity : AppCompatActivity() {
             Log.w("RadioPage", "launch: $t")
         }
         finish()
+    }
+
+    /** 0.6: тема приложения → скин «Эфира» (velvet/paper; прочее — прежний тёмный вид). */
+    private fun radioTheme(): String = when (ThemeHelper.mode(this)) {
+        ThemeHelper.MODE_VELVET -> "velvet"
+        ThemeHelper.MODE_NEU_PAPER -> "paper"
+        else -> "default"
     }
 }

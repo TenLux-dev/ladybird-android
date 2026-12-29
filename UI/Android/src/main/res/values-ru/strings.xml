@@ -1152,4 +1152,9 @@
     <string name="settings_about_engine">О движке</string>
     <string name="settings_summary_on">вкл</string>
     <string name="settings_summary_off">выкл</string>
+    <!-- 0.6: темы Neumorphism — «Бархат» (тёмная) и «Бумага» (светлая) -->
+    <string name="settings_theme_velvet">Бархат</string>
+    <string name="settings_theme_velvet_sub">Neumorphism · тёмная: вино и золото</string>
+    <string name="settings_theme_neu_paper">Бумага (Neumorphism)</string>
+    <string name="settings_theme_neu_paper_sub">Светлый неоморфизм: бумага и мягкие тени</string>
 </resources>

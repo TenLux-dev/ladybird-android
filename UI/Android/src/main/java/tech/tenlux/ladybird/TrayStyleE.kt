@@ -35,6 +35,7 @@ object TrayStyleE {
 
     private const val MODE_LIGHT = "light"
     private const val MODE_AMOLED = "amoled"
+    private const val MODE_VELVET = "velvet"
 
     private fun channelLuminance(c: Int): Double {
         val d = c / 255.0
@@ -84,7 +85,17 @@ object TrayStyleE {
         val handleBg: Int
         val handleBorder: Int
         when (mode) {
-            MODE_LIGHT, ThemeHelper.MODE_SAILOR_PAPER -> {
+            ThemeHelper.MODE_VELVET -> {
+                // «Бархат»: винные плитки, золотой акцент.
+                pill = 0xFF2C151C.toInt()
+                pillBorder = 0xFF3D222B.toInt()
+                activeFill = 0xFF3D222B.toInt()
+                activeLine = 0xFFC7984B.toInt()
+                inactive = 0xFFD0B3AE.toInt()
+                handleBg = 0xFF2C151C.toInt()
+                handleBorder = 0xFFC7984B.toInt()
+            }
+            MODE_LIGHT, ThemeHelper.MODE_SAILOR_PAPER, ThemeHelper.MODE_NEU_PAPER -> {
                 pill = 0xFFF4F6FA.toInt()
                 pillBorder = 0xFFE8EDF5.toInt()
                 activeFill = 0xFFDCE3EE.toInt()

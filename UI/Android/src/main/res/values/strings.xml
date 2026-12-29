@@ -1163,4 +1163,9 @@
     <string name="settings_about_engine">About the engine</string>
     <string name="settings_summary_on">on</string>
     <string name="settings_summary_off">off</string>
+    <!-- 0.6: Neumorphism themes — Velvet (dark) and Paper (light) -->
+    <string name="settings_theme_velvet">Velvet</string>
+    <string name="settings_theme_velvet_sub">Neumorphism · dark: wine and gold</string>
+    <string name="settings_theme_neu_paper">Paper (Neumorphism)</string>
+    <string name="settings_theme_neu_paper_sub">Light neumorphism: paper and soft shadows</string>
 </resources>
