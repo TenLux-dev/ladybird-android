@@ -1160,7 +1160,7 @@
     <!-- 0.6 «Эфир»: домашний виджет 2×1 -->
     <string name="radio_widget_label">Эфир — виджет</string>
     <string name="radio_widget_desc">Эфир — интернет-радио: текущая станция, play/pause, следующая/предыдущая.</string>
-    <string name="radio_widget_idle">Нажмите, чтобы слушать</string>
+    <string name="radio_widget_idle">Слушать радио</string>
     <string name="radio_widget_playing">Играет</string>
     <string name="radio_widget_paused">Пауза</string>
     <string name="radio_widget_loading">Подключение…</string>

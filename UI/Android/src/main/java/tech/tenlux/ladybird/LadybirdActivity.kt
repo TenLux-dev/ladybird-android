@@ -481,6 +481,59 @@ class LadybirdActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // «Эфир»: автоплей с виджета/холодного старта (?autoplay=<i>) — движок блокирует audio.play()
+    // без пользовательского жеста (NotAllowedError). Поэтому после загрузки страницы шлём в WebView
+    // синтетический тап в область шапки (не кнопка): document click -> play(cur)/play(0), и для движка
+    // это обычный touch = user activation. Повторяем, пока не заиграет (до 6 попыток).
+    // ------------------------------------------------------------------
+    private var radioAutoplayGeneration = 0
+
+    private fun maybeScheduleRadioAutoplayTap(url: String) {
+        if (!url.contains("autoplay=")) return
+        radioAutoplayGeneration += 1
+        val gen = radioAutoplayGeneration
+        val handler = android.os.Handler(android.os.Looper.getMainLooper())
+        var attempts = 0
+        val run = object : Runnable {
+            override fun run() {
+                if (gen != radioAutoplayGeneration || isFinishing || isDestroyed) return
+                if (attempts >= 6) return
+                if (RadioWidgetState.snapshot(this@LadybirdActivity).playing) return
+                val wv = tabs.getOrNull(activeIndex)?.webView
+                if (wv != null && wv.width > 0 && wv.height > 0 && RadioWidgetState.isLive(this@LadybirdActivity)) {
+                    radioSimulateStartTap(wv, attempts)
+                }
+                attempts += 1
+                handler.postDelayed(this, 1300L)
+            }
+        }
+        handler.postDelayed(run, 3200L)
+    }
+
+    private fun radioSimulateStartTap(wv: WebView, attempt: Int) {
+        try {
+            // Тап в шапку страницы (h1/sub): не кнопка, document click -> play(cur)/play(0).
+            val x = wv.width / 2f
+            val y = kotlin.math.min(wv.height * 0.06f, 34f * resources.displayMetrics.density)
+            val downTime = android.os.SystemClock.uptimeMillis()
+            val down = android.view.MotionEvent.obtain(downTime, downTime, android.view.MotionEvent.ACTION_DOWN, x, y, 0)
+            wv.dispatchTouchEvent(down)
+            down.recycle()
+            wv.postDelayed({
+                try {
+                    val up = android.view.MotionEvent.obtain(downTime, android.os.SystemClock.uptimeMillis(), android.view.MotionEvent.ACTION_UP, x, y, 0)
+                    wv.dispatchTouchEvent(up)
+                    up.recycle()
+                } catch (_: Throwable) {
+                }
+            }, 70L)
+            android.util.Log.i("RadioWidget", "auto-tap attempt=$attempt at ${x.toInt()},${y.toInt()}")
+        } catch (t: Throwable) {
+            android.util.Log.w("RadioWidget", "auto-tap: ${t.message}")
+        }
+    }
+
     private fun hideChromeForPiP() {
         // v194: в PiP меню браузера не нужно — прячем вместе с нижней панелью.
         browserDrawer?.close(immediate = true)
@@ -1052,6 +1105,7 @@ class LadybirdActivity : AppCompatActivity() {
         val startUrl = if (openUrlInNewTab) "" else intent.dataString ?: ""
         if (startUrl.isNotEmpty()) {
             bindTab(TabState(newTabWebView()), startUrl, isFirst = true)
+            maybeScheduleRadioAutoplayTap(startUrl)
         } else if (!restoreSession()) {
             // Сессии нет или файл битый — обычная стартовая вкладка, без краша.
             bindTab(TabState(newTabWebView()), "", isFirst = true)
@@ -3670,6 +3724,7 @@ class LadybirdActivity : AppCompatActivity() {
             openNewTab(url)
         else
             navigateToUserInput(url)
+        maybeScheduleRadioAutoplayTap(url)
     }
 
     override fun onResume() {
