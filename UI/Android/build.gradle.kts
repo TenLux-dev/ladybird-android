@@ -13,7 +13,8 @@ android {
         applicationId = "tech.tenlux.ladybird"
         minSdk = 30
         targetSdk = 35
-        versionCode = 78
+        versionCode = 79
+        versionName = "0.6.0"
         versionName = "0.6.0"
 
         // Манифест обновлений: прод по умолчанию; для тестов можно переопределить
