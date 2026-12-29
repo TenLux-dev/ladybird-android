@@ -989,27 +989,6 @@ fn replay_clip_experiment(which: u8) -> bool {
     if which == 0 { flags.0 } else { flags.1 }
 }
 
-/// Experiment `inline-clip-local.flag`: recorded inline clip bounds are device-space; the painter expects local-space
-/// clip rectangles (Skia applies the current matrix to them). Map the device rect back through the inverse matrix.
-fn inline_clip_local_bounds<Painter: ReplayPainter + ?Sized>(canvas: &ReplayCanvas<'_, Painter>, device_bounds: FloatRect) -> FloatRect {
-    // 0.5.8 final: fix is permanent (always map recorded device-space inline clip bounds to painter local space).
-    if device_bounds.x.is_nan()
-        || device_bounds.y.is_nan()
-    {
-        return device_bounds;
-    }
-    let matrix = canvas.matrix();
-    let Some(inverse) = matrix.extract_2d_affine().inverse() else {
-        return device_bounds;
-    };
-    let local = inverse.map_rect(device_bounds);
-    if local.x.is_finite() && local.y.is_finite() && local.width.is_finite() && local.height.is_finite() {
-        local
-    } else {
-        device_bounds
-    }
-}
-
 /// Plays the drawing commands of a run or nested stream inside their inline clips and transforms.
 pub fn replay_records<'t, Painter: ReplayPainter + ?Sized>(
     records: &'t [u8],
@@ -1029,6 +1008,13 @@ pub fn replay_records<'t, Painter: ReplayPainter + ?Sized>(
                 return;
             }
         }
+        // NB: Inline clip bounds are recorded in the same coordinates as the command geometry (the list's
+        // device/root pixels), and `ReplayCanvas::push_clip` projects `clip.rect` through the current canvas
+        // matrix into the target's pixels itself. Push the recorded bounds unchanged. The 0.5.8
+        // "inline-clip-local" fix mapped them through inverse(canvas.matrix()); with the translated/scaled
+        // replay matrix of a tile that displaced the clip (e.g. by the tile origin), so every partially
+        // selected text fragment lost its glyphs while its highlight background (a fill_rect without an
+        // inline clip) was still painted - the "blocks without letters" selection bug.
         if !replay_clip_experiment(0) {
             for clip in inline_clips_of(header, payload) {
                 match clip.kind {
@@ -1037,11 +1023,11 @@ pub fn replay_records<'t, Painter: ReplayPainter + ?Sized>(
                             span_bytes(payload, clip.path_data),
                             clip.path_winding_rule,
                             clip.mode,
-                            inline_clip_local_bounds(canvas, clip.clip_rect_or_path_device_bounds),
+                            clip.clip_rect_or_path_device_bounds,
                         );
                     }
                     InlineClipKind::Rect | InlineClipKind::RoundedRect => canvas.push_clip(&ReplayClip {
-                        rect: inline_clip_local_bounds(canvas, clip.clip_rect_or_path_device_bounds),
+                        rect: clip.clip_rect_or_path_device_bounds,
                         corner_radii: clip.corner_radii,
                         mode: clip.mode,
                         anti_aliased: true,
