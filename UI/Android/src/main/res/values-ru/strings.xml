@@ -1168,4 +1168,8 @@
     <string name="radio_widget_loading">Подключение…</string>
     <string name="radio_widget_tap">Нажмите, чтобы открыть «Эфир»</string>
     <string name="radio_widget_blocked">Откройте «Эфир» и нажмите ▶</string>
+    <!-- 0.6: «Эфир» как модуль стартовой -->
+    <string name="start_radio_live">В эфире</string>
+    <string name="start_radio_tap">Нажмите, чтобы слушать</string>
+    <string name="start_radio_hint">Интернет-радио</string>
 </resources>

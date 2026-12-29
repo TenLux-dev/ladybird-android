@@ -7,6 +7,7 @@
 package tech.tenlux.ladybird
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -178,6 +179,101 @@ class StartPageView(context: Context) : LinearLayout(context) {
     /** onPause активити: дописать отложенное сохранение заметки. */
     fun onPause() {
         flushSave()
+        mainHandler.removeCallbacks(radioTicker)
+    }
+
+    // ------------------------------------------------------------------
+    // 0.6 «Эфир» как модуль стартовой: живые привязки + тикер (только пока стартовая видима)
+    // ------------------------------------------------------------------
+
+    private class RadioBinding(val root: View, val update: () -> Unit)
+    private val radioBindings = ArrayList<RadioBinding>()
+    private val radioTicker = object : Runnable {
+        override fun run() {
+            if (!isAttachedToWindow) return
+            if (visibility == View.VISIBLE && windowVisibility == View.VISIBLE) updateRadioBindings()
+            mainHandler.postDelayed(this, 800L)
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        mainHandler.removeCallbacks(radioTicker)
+        mainHandler.postDelayed(radioTicker, 350L)
+    }
+
+    override fun onDetachedFromWindow() {
+        mainHandler.removeCallbacks(radioTicker)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == View.VISIBLE && isAttachedToWindow) {
+            mainHandler.removeCallbacks(radioTicker)
+            mainHandler.postDelayed(radioTicker, 120L)
+        }
+    }
+
+    private fun registerRadio(root: View, update: () -> Unit) {
+        radioBindings.add(RadioBinding(root, update))
+        try {
+            update()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun unregisterRadio(root: View) {
+        radioBindings.removeAll { it.root === root }
+    }
+
+    private fun updateRadioBindings() {
+        if (radioBindings.isEmpty()) return
+        for (b in ArrayList(radioBindings)) {
+            if (b.root.isAttachedToWindow) {
+                try {
+                    b.update()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    /**
+     * Управление «Эфиром» из карточки стартовой — тот же маршрут, что у домашнего виджета:
+     *  - радио живо (страница тикает — вкладка/PiP/фон): in-app broadcast -> приёмник LadybirdActivity ->
+     *    evaluateJavascript -> window.__radioPip(action); Activity/задача не поднимаются, стартовая остаётся;
+     *  - иначе холодный старт: RadioActivity с widget_action (автоплей последней станции).
+     */
+    private fun radioControl(action: String) {
+        try {
+            if (RadioWidgetState.isLive(context)) {
+                context.sendBroadcast(
+                    Intent(RadioWidgetProvider.ACTION_ROUTE).setPackage(context.packageName)
+                        .putExtra(RadioWidgetProvider.EXTRA_ROUTE_ACTION, action)
+                )
+            } else {
+                context.startActivity(
+                    Intent(context, RadioActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        putExtra(RadioWidgetProvider.EXTRA_WIDGET_ACTION, action)
+                    }
+                )
+            }
+            mainHandler.postDelayed({ updateRadioBindings() }, 300L)
+            mainHandler.postDelayed({ updateRadioBindings() }, 1000L)
+        } catch (t: Throwable) {
+            android.util.Log.w("StartRadio", "control $action: ${t.message}")
+        }
+    }
+
+    /** Тап по карточке/заголовку — открыть «Эфир» (как тап по телу домашнего виджета). */
+    private fun radioOpen() {
+        try {
+            context.startActivity(Intent(context, RadioActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
+        } catch (t: Throwable) {
+            android.util.Log.w("StartRadio", "open: ${t.message}")
+        }
     }
 
     // ------------------------------------------------------------------
@@ -474,7 +570,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
 
     private fun showCatalog(page: Int) {
         val options = ArrayList<Triple<String, String, String>>()
-        for (type in listOf(StartWidgets.CLOCK, StartWidgets.NOTE, StartWidgets.TOP_SITES)) {
+        for (type in listOf(StartWidgets.RADIO, StartWidgets.CLOCK, StartWidgets.NOTE, StartWidgets.TOP_SITES)) {
             if (privateMode && type in StartWidgets.PERSONAL) continue
             for (span in StartWidgets.allowedSpans(type)) {
                 if (privateMode && type in StartWidgets.PERSONAL) continue
@@ -721,6 +817,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
 
             fun bind(row: Row) {
                 stopClock()
+                unregisterRadio(root)
                 root.removeAllViews()
                 root.setPadding(0, 0, 0, 0)
                 root.background = null
@@ -758,6 +855,7 @@ class StartPageView(context: Context) : LinearLayout(context) {
                     StartWidgets.TOP_SITES -> bindTopSites(item)
                     StartWidgets.CLOCK -> bindClock(item)
                     StartWidgets.NOTE -> bindNote(item)
+                    StartWidgets.RADIO -> bindRadio(item)
                 }
             }
 
@@ -826,6 +924,256 @@ class StartPageView(context: Context) : LinearLayout(context) {
                     if (!editMode) setEditMode(true)
                     showCatalog(page)
                 }
+            }
+
+            // ----- «Эфир»: мини-плеер интернет-радио (2×1 основной / 2×2 / 1×1) -----
+
+            private fun bindRadio(item: StartItem) {
+                val ctx = context
+                val mode = ThemeHelper.mode(ctx)
+                val velvet = mode == ThemeHelper.MODE_VELVET
+                val paper = mode == ThemeHelper.MODE_NEU_PAPER
+                val compact = item.span == StartWidgets.SPAN_1X1
+                val tall = item.span == StartWidgets.SPAN_2X2
+
+                // Палитра «канала» и кнопок по скину (Бархат: вино+золото; Бумага: бумага+лайм; прочие — акцент темы).
+                val tileHi = if (velvet) 0xFF2E7A4C.toInt() else if (paper) 0xFF2F7A46.toInt() else palette.accentDim
+                val tileLo = if (velvet) 0xFF143823.toInt() else if (paper) 0xFF174A2A.toInt() else palette.field
+                val ringCol = if (velvet) 0xFFFFC66D.toInt() else if (paper) 0xFFB7F26A.toInt() else ThemeHelper.palette(ctx).onAccent
+                val eqCol = if (velvet) 0xFFFFC66D.toInt() else if (paper) 0xFF3F6B1B.toInt() else palette.accent
+                val playHi = if (velvet) 0xFFFFD98A.toInt() else if (paper) 0xFFB9F36C.toInt() else palette.accent
+                val playLo = if (velvet) 0xFFF3B45A.toInt() else if (paper) 0xFF74D62C.toInt() else palette.accentDim
+                val onPlay = if (velvet) 0xFF1A0D10.toInt() else if (paper) 0xFF132016.toInt() else ThemeHelper.palette(ctx).onAccent
+                val liveCol = if (velvet) 0xFFFF8C7A.toInt() else if (paper) 0xFFB53A30.toInt() else palette.accent
+                val liveText = if (velvet) 0xFFFFC66D.toInt() else if (paper) 0xFF2F5A14.toInt() else palette.accentDim
+                val roundBg = if (velvet) 0xFF2C151C.toInt() else if (paper) 0xFFF3F2EA.toInt() else palette.surface
+                val roundLine = if (velvet) 0xFF3D222B.toInt() else if (paper) 0xFFC7C6B7.toInt() else palette.line
+
+                fun roundBtn(sizeDp: Int, glyph: Int, iconRes: Int, desc: Int, solid: Boolean): android.widget.ImageButton {
+                    val b = android.widget.ImageButton(ctx)
+                    val sz = dp(sizeDp)
+                    b.layoutParams = LinearLayout.LayoutParams(sz, sz)
+                    b.setPadding(sz / 5, sz / 5, sz / 5, sz / 5)
+                    b.scaleType = ImageView.ScaleType.FIT_CENTER
+                    b.setImageResource(iconRes)
+                    b.setColorFilter(glyph)
+                    b.background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        if (solid) {
+                            colors = intArrayOf(playHi, playLo)
+                            gradientType = GradientDrawable.LINEAR_GRADIENT
+                            orientation = GradientDrawable.Orientation.TOP_BOTTOM
+                            setStroke(dp(1), if (velvet) 0xFFC7984B.toInt() else if (paper) 0xFF5F8F2A.toInt() else glyph)
+                        } else {
+                            setColor(roundBg)
+                            setStroke(dp(1), roundLine)
+                        }
+                    }
+                    b.contentDescription = ctx.getString(desc)
+                    b.isClickable = true
+                    b.isFocusable = true
+                    return b
+                }
+
+                val tileSize = when {
+                    tall -> 56
+                    compact -> 34
+                    else -> 48
+                }
+                val tile = RadioTileArtView(ctx, tileHi, tileLo, ringCol).apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(tileSize), dp(tileSize))
+                }
+
+                val liveRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val liveDot = TextView(ctx).apply {
+                    text = "●"
+                    setTextColor(liveCol)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 6.5f else 8f)
+                    includeFontPadding = false
+                }
+                val liveLabel = TextView(ctx).apply {
+                    text = ctx.getString(R.string.start_radio_live).uppercase(Locale.getDefault())
+                    setTextColor(liveText)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (compact) 8f else 9.5f)
+                    letterSpacing = 0.08f
+                    typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                    maxLines = 1
+                    includeFontPadding = false
+                    setPadding(dp(3), 0, 0, 0)
+                }
+                liveRow.addView(liveDot)
+                liveRow.addView(liveLabel)
+
+                val titleView = TextView(ctx).apply {
+                    setTextColor(palette.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (tall) 20f else if (compact) 11.5f else 15.5f)
+                    typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                    maxLines = if (compact) 2 else 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    includeFontPadding = false
+                }
+                val subView = TextView(ctx).apply {
+                    setTextColor(palette.dim)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, if (tall) 12.5f else if (compact) 9f else 11f)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    includeFontPadding = false
+                    setPadding(0, dp(if (compact) 1 else 2), 0, 0)
+                }
+                val textCol = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                if (!tall) textCol.addView(liveRow)
+                textCol.addView(titleView)
+                textCol.addView(subView)
+
+                val eq = RadioEqView(ctx, eqCol).apply {
+                    layoutParams = if (tall) LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22))
+                    else LinearLayout.LayoutParams(dp(24), dp(22))
+                }
+                val eqHolder = if (tall) LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setPadding(dp(2), dp(4), dp(2), dp(2))
+                }.also { it.addView(eq) } else null
+
+                val playBtn = roundBtn(if (tall) 56 else if (compact) 34 else 44, onPlay, R.drawable.ic_play, R.string.radio_play, solid = true)
+                val prevBtn = roundBtn(44, if (velvet || paper) palette.text else palette.accentDim, R.drawable.ic_radio_prev, R.string.radio_prev, solid = false)
+                val nextBtn = roundBtn(44, if (velvet || paper) palette.text else palette.accentDim, R.drawable.ic_radio_next, R.string.radio_next, solid = false)
+
+                if (tall) {
+                    val col = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        setPadding(dp(14), dp(10), dp(14), dp(10))
+                    }
+                    val head = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    val brand = TextView(ctx).apply {
+                        text = ctx.getString(R.string.radio_app_name).uppercase(Locale.getDefault())
+                        setTextColor(liveText)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f)
+                        letterSpacing = 0.12f
+                        typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        includeFontPadding = false
+                    }
+                    head.addView(brand)
+                    head.addView(liveRow)
+                    col.addView(head)
+                    val mainRow = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(8), 0, dp(4))
+                    }
+                    mainRow.addView(tile)
+                    (textCol.layoutParams as LinearLayout.LayoutParams).setMargins(dp(12), 0, 0, 0)
+                    mainRow.addView(textCol)
+                    col.addView(mainRow)
+                    col.addView(eqHolder)
+                    val ctl = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER
+                        setPadding(0, dp(8), 0, 0)
+                    }
+                    ctl.addView(prevBtn)
+                    (playBtn.layoutParams as LinearLayout.LayoutParams).setMargins(dp(24), 0, dp(24), 0)
+                    ctl.addView(playBtn)
+                    ctl.addView(nextBtn)
+                    col.addView(ctl)
+                    root.addView(col)
+                } else if (compact) {
+                    val row = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                    }
+                    row.addView(tile)
+                    (textCol.layoutParams as LinearLayout.LayoutParams).setMargins(dp(7), 0, 0, 0)
+                    row.addView(textCol)
+                    (playBtn.layoutParams as LinearLayout.LayoutParams).setMargins(dp(3), 0, 0, 0)
+                    row.addView(playBtn)
+                    root.addView(row)
+                } else {
+                    // 2×1 (основной): [обложка 48] [В ЭФИРЕ / станция / жанр·битрейт] [эквалайзер] [play 44]
+                    val row = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                        setPadding(dp(12), dp(8), dp(12), dp(8))
+                    }
+                    row.addView(tile)
+                    (textCol.layoutParams as LinearLayout.LayoutParams).setMargins(dp(10), 0, 0, 0)
+                    row.addView(textCol)
+                    (eq.layoutParams as LinearLayout.LayoutParams).setMargins(dp(4), 0, dp(7), 0)
+                    row.addView(eq)
+                    row.addView(playBtn)
+                    root.addView(row)
+                }
+
+                root.isClickable = true
+                root.isFocusable = true
+                root.setOnClickListener { radioOpen() }
+                root.contentDescription = ctx.getString(R.string.radio_widget_desc)
+                playBtn.setOnClickListener {
+                    val s = RadioWidgetState.snapshot(ctx)
+                    radioControl(
+                        when {
+                            s.live && s.playing -> "pause"
+                            s.live && s.cur >= 0 -> "toggle"
+                            else -> "resume"
+                        }
+                    )
+                }
+                prevBtn.setOnClickListener {
+                    if (RadioWidgetState.isLive(ctx)) radioControl("prev") else radioOpen()
+                }
+                nextBtn.setOnClickListener {
+                    if (RadioWidgetState.isLive(ctx)) radioControl("next") else radioOpen()
+                }
+
+                fun refreshRadio() {
+                    val s = RadioWidgetState.snapshot(ctx)
+                    val live = s.live
+                    val idx = if (live) s.cur else RadioWidgetState.lastIndex(ctx)
+                    val stName = when {
+                        live && s.name.isNotBlank() -> s.name
+                        idx >= 0 -> RadioWidgetState.stationName(ctx, idx)
+                        else -> ""
+                    }
+                    val meta = if (idx >= 0) RadioWidgetState.stationMeta(ctx, idx) else ""
+                    val playingNow = live && s.playing
+                    titleView.text = stName.ifBlank { ctx.getString(R.string.radio_widget_idle) }
+                    subView.text = when {
+                        live && s.playing -> meta.ifBlank { ctx.getString(R.string.radio_widget_playing) }
+                        live && s.status == "loading" -> ctx.getString(R.string.radio_widget_loading)
+                        live && s.status == "blocked" -> ctx.getString(R.string.radio_widget_blocked)
+                        live && s.status == "error" -> ctx.getString(R.string.radio_state_error)
+                        live && idx >= 0 -> ctx.getString(R.string.radio_widget_paused)
+                        live -> ctx.getString(R.string.radio_state_idle)
+                        idx >= 0 -> ctx.getString(R.string.start_radio_tap)
+                        else -> ctx.getString(R.string.start_radio_hint)
+                    }
+                    liveRow.visibility = if (live) View.VISIBLE else View.GONE
+                    playBtn.setImageResource(if (playingNow) R.drawable.ic_pause else R.drawable.ic_play)
+                    playBtn.contentDescription = ctx.getString(if (playingNow) R.string.radio_pause else R.string.radio_play)
+                    eq.visibility = if (live) View.VISIBLE else View.GONE
+                    if (live && playingNow) {
+                        eq.phase = (eq.phase + 1) % 9
+                        eq.invalidate()
+                    }
+                    tile.alpha = if (live) 1f else 0.82f
+                }
+                registerRadio(root) { refreshRadio() }
             }
 
             // ----- виджеты (обычный режим) -----
