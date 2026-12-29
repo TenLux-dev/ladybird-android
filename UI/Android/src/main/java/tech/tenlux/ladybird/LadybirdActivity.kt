@@ -342,6 +342,14 @@ class LadybirdActivity : AppCompatActivity() {
         android.util.Log.i("LadybirdPiP", "onPictureInPictureModeChanged: isInPiP=$isInPictureInPicture")
         // В PiP страница остаётся видимой и в фокусе: движок должен продолжать отдавать кадры (и звук).
         val webView = tabs.getOrNull(activeIndex)?.webView
+        // «Эфир»: сообщаем странице о PiP (WebView в PiP держит полноэкранный layout, поэтому CSS-медиазапрос
+        // размера окна не срабатывает) -> radio.html включает компактный мини-плеер (body.pip).
+        if (tabs.getOrNull(activeIndex)?.lastCommittedUrl?.startsWith(RADIO_PAGE_URL_PREFIX) == true) {
+            try {
+                webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode($isInPictureInPicture); true", 900L) { }
+            } catch (_: Throwable) {
+            }
+        }
         if (isInPictureInPicture) {
             webView?.setSystemVisibility(true)
             webView?.setSystemFocus(true)
