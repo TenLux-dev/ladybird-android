@@ -745,6 +745,9 @@ class LadybirdActivity : AppCompatActivity() {
         setTheme(ThemeHelper.themeRes(this))
         appliedThemeRevision = ThemeHelper.revision(this)
         super.onCreate(savedInstanceState)
+        // 0.6: radio page is served on loopback:8141; start the asset server early so restored radio tabs
+        // and the start-page widget (open/tap) load it successfully without going through RadioActivity.
+        try { RadioAssetServer.start(applicationContext) } catch (_: Throwable) {}
         s_lastInstance = java.lang.ref.WeakReference(this)
         // PiP «Эфир»: приём действий play/pause/stop из PiP-окна.
         if (!radioPipReceiverRegistered) {
