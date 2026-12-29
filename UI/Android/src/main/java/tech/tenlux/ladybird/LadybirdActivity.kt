@@ -310,6 +310,11 @@ class LadybirdActivity : AppCompatActivity() {
         val radioTab = tabs.getOrNull(activeIndex)
         if (radioTab != null && radioTab.lastCommittedUrl.startsWith(RADIO_PAGE_URL_PREFIX)) {
             try {
+                // Страница переключается в компактный мини-плеер ДО входа в PiP: в PiP WebView заморожен
+                // на полноэкранном layout, а evaluateJavascript из PiP может не дойти до движка.
+                radioTab.webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode(true); true", 900L) { r ->
+                    android.util.Log.i("LadybirdPiP", "radioPipMode(true) eval ok=${r.ok} err=${r.error}")
+                }
                 radioTab.webView?.freezeForPiP()
                 val params = PictureInPictureParams.Builder()
                     .setAspectRatio(android.util.Rational(16, 9))
@@ -346,7 +351,9 @@ class LadybirdActivity : AppCompatActivity() {
         // размера окна не срабатывает) -> radio.html включает компактный мини-плеер (body.pip).
         if (tabs.getOrNull(activeIndex)?.lastCommittedUrl?.startsWith(RADIO_PAGE_URL_PREFIX) == true) {
             try {
-                webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode($isInPictureInPicture); true", 900L) { }
+                webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode($isInPictureInPicture); true", 900L) { r ->
+                    android.util.Log.i("LadybirdPiP", "radioPipMode($isInPictureInPicture) eval ok=${r.ok} err=${r.error}")
+                }
             } catch (_: Throwable) {
             }
         }
@@ -493,6 +500,16 @@ class LadybirdActivity : AppCompatActivity() {
         binding.urlPill.visibility = View.VISIBLE
         syncTrayHandleVisibility()
         updateTrayLayout()
+        // Выход из PiP: возвращаем странице обычный вид (список станций) — на случай, если вызов из
+        // onPictureInPictureModeChanged не дошёл до движка.
+        if (tabs.getOrNull(activeIndex)?.lastCommittedUrl?.startsWith(RADIO_PAGE_URL_PREFIX) == true) {
+            try {
+                tabs.getOrNull(activeIndex)?.webView?.evaluateJavascript("window.__radioPipMode && window.__radioPipMode(false); true", 900L) { r ->
+                    android.util.Log.i("LadybirdPiP", "radioPipMode(false) eval ok=${r.ok} err=${r.error}")
+                }
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     // ------------------------------------------------------------------
