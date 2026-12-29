@@ -2855,6 +2855,9 @@ class LadybirdActivity : AppCompatActivity() {
                         ThemeHelper.MODE_NEU_PAPER -> "paper"
                         else -> "default"
                     }
+                    // openNewTab() does not hide the start-page overlay itself — hide it first so the
+                    // radio tab is actually visible when opened from the start-page widget.
+                    tabs.getOrNull(activeIndex)?.let { cur -> if (cur.atStartPage) hideStartPage(cur) }
                     openNewTab(RadioAssetServer.url() + "?theme=" + theme)
                 }
             } catch (t: Throwable) {
