@@ -110,7 +110,11 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             enabled: true,
-            threshold: 100,
+            // rebuild/opt vc75: 100 -> 40. On tenlux.tech the first screen had a ~150 ms JIT tiering/compilation
+            // stall (gfxinfo p99 150 ms, 6 janky frames, 6 deadline misses in the first 3.2 s on vc74); with 40 the
+            // warm-up compiles earlier and the first screen is smooth (p99 12-23 ms, 2-4 janky, 2-4 deadline).
+            // Measured via the existing threshold=40 runtime option before changing the default (see REPLAY-OPT.md).
+            threshold: 40,
             warmup: 8,
             sync: false,
             compile_threads: 0,
