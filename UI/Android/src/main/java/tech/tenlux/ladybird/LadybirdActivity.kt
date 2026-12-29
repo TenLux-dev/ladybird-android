@@ -2846,7 +2846,9 @@ class LadybirdActivity : AppCompatActivity() {
             try {
                 // The radio page is served by RadioAssetServer(8141); RadioActivity starts it normally — start it here too.
                 RadioAssetServer.start(this)
-                val idx = tabs.indexOfFirst { it.lastCommittedUrl.startsWith(RADIO_PAGE_URL_PREFIX) }
+                // A radio tab whose Back went to the start page has atStartPage=true and lastCommittedUrl still radio.html:
+                // do not switch to it (it would just show the start page again) — open a fresh radio tab instead.
+                val idx = tabs.indexOfFirst { it.lastCommittedUrl.startsWith(RADIO_PAGE_URL_PREFIX) && !it.atStartPage }
                 if (idx >= 0) {
                     switchToTab(idx)
                 } else {
