@@ -349,6 +349,18 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme_Ladybird"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density" />
+        <!-- 0.6 «Эфир»: домашний виджет 2×1 (радио: станция + play/pause/next/prev; тап — открыть «Эфир»). -->
+        <receiver
+            android:name=".RadioWidgetProvider"
+            android:exported="false"
+            android:label="@string/radio_widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/radio_widget_info" />
+        </receiver>
     </application>
 
 </manifest>

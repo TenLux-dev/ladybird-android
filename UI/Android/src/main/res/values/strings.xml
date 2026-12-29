@@ -1168,4 +1168,13 @@
     <string name="settings_theme_velvet_sub">Neumorphism · dark: wine and gold</string>
     <string name="settings_theme_neu_paper">Paper (Neumorphism)</string>
     <string name="settings_theme_neu_paper_sub">Light neumorphism: paper and soft shadows</string>
+    <!-- 0.6 «Эфир»: домашний виджет 2×1 -->
+    <string name="radio_widget_label">Ether widget</string>
+    <string name="radio_widget_desc">Ether internet radio: current station, play/pause, next/previous.</string>
+    <string name="radio_widget_idle">Tap to listen</string>
+    <string name="radio_widget_playing">Playing</string>
+    <string name="radio_widget_paused">Paused</string>
+    <string name="radio_widget_loading">Connecting…</string>
+    <string name="radio_widget_tap">Tap to open Ether</string>
+    <string name="radio_widget_blocked">Open Ether and tap ▶</string>
 </resources>

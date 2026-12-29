@@ -74,6 +74,7 @@ object RadioAssetServer {
                     off += n
                 }
                 Log.i(TAG, String(body, 0, off))
+                try { RadioWidgetState.onPageEvent(app, String(body, 0, off)) } catch (_: Throwable) {}
                 respond(socket, 204, "text/plain", ByteArray(0))
                 return
             }

@@ -1157,4 +1157,13 @@
     <string name="settings_theme_velvet_sub">Neumorphism · тёмная: вино и золото</string>
     <string name="settings_theme_neu_paper">Бумага (Neumorphism)</string>
     <string name="settings_theme_neu_paper_sub">Светлый неоморфизм: бумага и мягкие тени</string>
+    <!-- 0.6 «Эфир»: домашний виджет 2×1 -->
+    <string name="radio_widget_label">Эфир — виджет</string>
+    <string name="radio_widget_desc">Эфир — интернет-радио: текущая станция, play/pause, следующая/предыдущая.</string>
+    <string name="radio_widget_idle">Нажмите, чтобы слушать</string>
+    <string name="radio_widget_playing">Играет</string>
+    <string name="radio_widget_paused">Пауза</string>
+    <string name="radio_widget_loading">Подключение…</string>
+    <string name="radio_widget_tap">Нажмите, чтобы открыть «Эфир»</string>
+    <string name="radio_widget_blocked">Откройте «Эфир» и нажмите ▶</string>
 </resources>
