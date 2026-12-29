@@ -14,10 +14,39 @@ h1{font-size:24px;margin:2px 0 0;font-weight:700}
 #ctl button{flex:1;height:44px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#F2F0FA;font-size:18px;padding:0}
 #play{background:#C9B6FF;color:#1B1530;font-weight:bold}
 
+/* 0.6 плейлист: шапка с кнопкой «Плейлист», шторка со списком/добавлением/удалением. */
+.head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 0}
+.head h1{margin:0}
+#plopen{flex:none;height:34px;padding:0 12px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#C9B6FF;font-size:13px;font-weight:bold}
+#plsheet{position:fixed;left:0;right:0;top:0;bottom:0;background:rgba(0,0,0,.55);display:none;z-index:30}
+#plsheet.open{display:block}
+#plcard{position:absolute;left:0;right:0;bottom:0;max-height:86vh;overflow:auto;background:#12121A;border-top:1px solid #2A2A3A;border-radius:16px 16px 0 0;padding:10px 12px 18px;box-sizing:border-box}
+.plhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px}
+.plhead .title{font-size:17px;font-weight:bold}
+#plclose{height:34px;padding:0 12px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#F2F0FA;font-size:13px}
+.plsec{font-size:11px;letter-spacing:.06em;color:#9A98B0;margin:12px 0 4px;text-transform:uppercase}
+.plempty{font-size:12px;color:#9A98B0;padding:6px 2px}
+.pitem{display:flex;align-items:center;gap:6px;margin:4px 0}
+.pitem .row{flex:1;margin:0;min-width:0}
+.pdel{flex:none;width:40px;height:44px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#F2F0FA;font-size:15px;padding:0}
+.pbadge{font-size:10px;color:#9A98B0;border:1px solid #2A2A3A;border-radius:6px;padding:1px 5px;margin-left:4px;font-weight:normal;white-space:nowrap}
+.pladd{display:flex;gap:6px;margin:10px 0 2px}
+.pladd button{flex:1;height:42px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#F2F0FA;font-size:13px;padding:0 6px}
+.pladd #pladdurl{color:#C9B6FF;border-color:#C9B6FF}
+#plrestore{height:38px;width:100%;margin-top:8px;border-radius:10px;border:1px dashed #2A2A3A;background:transparent;color:#9A98B0;font-size:12px}
+#plform{display:none;margin:10px 0 2px;padding:10px;border:1px solid #2A2A3A;border-radius:12px;background:#0E0E15}
+#plform .lbl{font-size:11px;color:#9A98B0;margin:6px 0 2px}
+#plname,#plurl{display:block;width:100%;box-sizing:border-box;height:40px;border-radius:8px;border:1px solid #2A2A3A;background:#0B0B10;color:#F2F0FA;padding:0 10px;font-size:14px}
+#plhint{font-size:11px;color:#9A98B0;margin:6px 0 2px;line-height:1.35}
+#plerr{font-size:12px;color:#FF8A8A;margin:4px 0 0;min-height:0}
+#plform .fbtns{display:flex;gap:6px;margin-top:8px}
+#plform .fbtns button{flex:1;height:40px;border-radius:10px;border:1px solid #2A2A3A;background:#1A1A24;color:#F2F0FA;font-size:14px}
+#plsave{background:#C9B6FF;color:#1B1530;border:none;font-weight:bold}
+
 /* PiP-окно «Эфира»: компактный мини-плеер (ширина/высота окна маленькие) — прячем список и шапку, оставляем статус+кнопки. */
 @media (max-height: 280px) {
   body { padding: 4px 6px 6px; }
-  h1, .sub, #rows { display: none !important; }
+  h1, .sub, #rows, .head, #plsheet { display: none !important; }
   #bar { position: fixed; left: 0; right: 0; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; padding: 4px 6px; border-top: none; background: #0B0B10; }
   #now { font-size: 13px; height: 18px; text-align: center; }
   #st { display: none; }
@@ -27,7 +56,7 @@ h1{font-size:24px;margin:2px 0 0;font-weight:700}
 
 /* Режим PiP (включает нативный слой через window.__radioPipMode): компактный мини-плеер — прячем шапку и список, оставляем "сейчас играет" + кнопки. */
 body.pip { padding: 0 !important; overflow: hidden !important; }
-body.pip h1, body.pip .sub, body.pip #rows { display: none !important; }
+body.pip h1, body.pip .sub, body.pip #rows, body.pip .head, body.pip #plsheet { display: none !important; }
 /* В PiP окно 16:9 показывает центральную полосу портретного layout (WebView не пересчитывается): мини-плеер в центре, крупно. */
 body.pip #bar { position: fixed; left: 0; right: 0; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; justify-content: center; padding: 6px 10px; border-top: none; background: #0B0B10; height: 210px; }
 body.pip #now { font-size: 27px; height: 36px; line-height: 36px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -47,6 +76,13 @@ body.t-velvet #st{color:#D0B3AE}
 body.t-velvet #ctl button{background:linear-gradient(180deg,#2C151C,#1C0E13);border-color:rgba(199,152,75,.36);color:#FFF1EA}
 body.t-velvet #play{background:linear-gradient(180deg,#FFD98A,#F3B45A);border:none;color:#1A0D10}
 body.t-velvet.pip #bar,body.t-velvet #bar{background:linear-gradient(180deg,#221016,#150A0E)}
+body.t-velvet #plopen,body.t-velvet .pdel,body.t-velvet .pladd button,body.t-velvet #plclose{background:linear-gradient(180deg,#2C151C,#1C0E13);border-color:rgba(199,152,75,.36);color:#FFF1EA}
+body.t-velvet #pladdurl{color:#FFC66D;border-color:rgba(199,152,75,.6)}
+body.t-velvet #plcard{background:linear-gradient(180deg,#221016 0%,#150A0E 100%);border-top:1px solid rgba(199,152,75,.36)}
+body.t-velvet .plsec,body.t-velvet .plempty,body.t-velvet #plhint,body.t-velvet .plhead .title{color:#D0B3AE}
+body.t-velvet #plname,body.t-velvet #plurl{background:#150A0E;border-color:rgba(199,152,75,.36);color:#FFF1EA}
+body.t-velvet #plform{background:#1A0D12;border-color:rgba(199,152,75,.36)}
+body.t-velvet #plsave{background:linear-gradient(180deg,#FFD98A,#F3B45A);color:#1A0D10;border:none}
 body.t-paper{min-height:100vh;box-sizing:border-box;background:linear-gradient(180deg,#ECEBE1 0%,#F2F0E4 100%);color:#132016}
 body.t-paper .sub{color:#4A5E50}
 body.t-paper h1{color:#132016}
@@ -59,8 +95,15 @@ body.t-paper #ctl button{background:linear-gradient(180deg,#F3F2EA,#E8E7DC);bord
 body.t-paper #play{background:linear-gradient(180deg,#4A7D22,#3F6B1B);border:none;color:#FFFFFF}
 body.t-paper.pip #bar,body.t-paper #bar{background:linear-gradient(180deg,#ECEBE1,#E4E2D5)}
 body.t-paper #now,body.t-paper #st{text-shadow:none}
+body.t-paper #plopen,body.t-paper .pdel,body.t-paper .pladd button,body.t-paper #plclose{background:linear-gradient(180deg,#F3F2EA,#E8E7DC);border-color:rgba(111,130,114,.3);color:#132016}
+body.t-paper #pladdurl{color:#2F5A14;border-color:#5F8F2A}
+body.t-paper #plcard{background:linear-gradient(180deg,#ECEBE1,#F2F0E4);border-top:1px solid rgba(111,130,114,.35);color:#132016}
+body.t-paper .plsec,body.t-paper .plempty,body.t-paper #plhint,body.t-paper .plhead .title{color:#4A5E50}
+body.t-paper #plname,body.t-paper #plurl{background:#F7F6EE;border-color:rgba(111,130,114,.35);color:#132016}
+body.t-paper #plform{background:#E9E8DC;border-color:rgba(111,130,114,.35)}
+body.t-paper #plsave{background:linear-gradient(180deg,#4A7D22,#3F6B1B);color:#FFFFFF;border:none}
 </style></head><body>
-<h1>Эфир</h1>
+<div class="head"><h1>Эфир</h1><button id="plopen" aria-label="Плейлист">☰ Плейлист</button></div>
 <div class="sub">Интернет-радио</div>
 <div id="rows"></div>
 <div id="bar">
@@ -73,17 +116,42 @@ body.t-paper #now,body.t-paper #st{text-shadow:none}
     <button id="next" aria-label="Следующая">⏭</button>
   </div>
 </div>
+<div id="plsheet" aria-hidden="true">
+  <div id="plcard">
+    <div class="plhead"><div class="title">Плейлист</div><button id="plclose">Готово</button></div>
+    <div class="pladd">
+      <button id="pladdurl">＋ Ссылка на радио</button>
+      <button id="pladdlocal">＋ Локальные треки</button>
+    </div>
+    <div id="plform">
+      <div class="lbl">Имя станции</div>
+      <input id="plname" type="text" placeholder="Например, Моя станция" autocomplete="off">
+      <div class="lbl">URL потока</div>
+      <input id="plurl" type="text" placeholder="https://example.com/stream.mp3" autocomplete="off" inputmode="url">
+      <div id="plhint">Нужна прямая ссылка на аудиопоток (MP3/AAC/OGG): обычно адрес заканчивается на .mp3, .aac или /stream — не ссылка на страницу плеера.</div>
+      <div id="plerr"></div>
+      <div class="fbtns"><button id="plcancel">Отмена</button><button id="plsave">Сохранить и играть</button></div>
+    </div>
+    <div id="pllist"></div>
+    <button id="plrestore">↺ Вернуть стандартные станции</button>
+  </div>
+</div>
 <audio id="a" preload="auto"></audio>
 <script>
 var S = [];
+var cur = -1;
+var curId = null;
+var lastIdx = -1; // последняя игравшая станция (для виджета/возобновления)
+var evs = [];
+var loadedPosted = false;
+var sheetOpen = false;
 var th = /[?&]theme=([a-z]+)/.exec(location.search); if (th && (th[1] === 'velvet' || th[1] === 'paper')) document.body.classList.add('t-' + th[1]);
 var a = document.getElementById('a');
 var m = /[?&]i=(\d+)/.exec(location.search);
-var cur = m ? parseInt(m[1], 10) : -1;
-var lastIdx = -1; // последняя игравшая станция (для виджета/возобновления)
-var evs = [];
+if (m) cur = parseInt(m[1], 10);
 function post(o){ try { fetch('/log',{method:'POST',body:JSON.stringify(o)}); } catch(e){} }
 function show(m){ evs.push(m); document.getElementById('st').textContent = evs.slice(-1)[0]; }
+function curName(){ return (cur >= 0 && S[cur]) ? S[cur].name : ''; }
 function stateText(){
   if (cur < 0) return 'Готово — выберите станцию';
   if (a.error) return 'Ошибка потока — нажмите ▶';
@@ -100,11 +168,16 @@ function refresh(){
   for (var i=0;i<S.length;i++){ var b=document.getElementById('b'+i); if (b) b.className = 'row' + (i===cur?' on':''); }
 }
 function meta(i){
-  try { if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({title: S[i].name, artist: 'Эфир', album: 'Интернет-радио'}); } catch(e){}
+  try {
+    if (navigator.mediaSession && window.MediaMetadata) {
+      var k = S[i] && S[i].kind;
+      navigator.mediaSession.metadata = new MediaMetadata({title: S[i].name, artist: k === 'local' ? 'Локальный трек' : 'Эфир', album: k === 'local' ? 'Плейлист «Эфира»' : 'Интернет-радио'});
+    }
+  } catch(e){}
 }
 function play(i){
   if (i < 0 || i >= S.length) return;
-  cur = i; lastIdx = i; refresh(); meta(i); post({ev:'select', i:i, name:S[i].name});
+  cur = i; lastIdx = i; curId = S[i].id || null; refresh(); meta(i); post({ev:'select', i:i, name:S[i].name, kind:S[i].kind || 'builtin'});
   a.src = S[i].url; a.load();
   var p = a.play();
   if (p && p.then) p.then(function(){ post({ev:'play_ok', i:i}); }).catch(function(e){ show('play rej '+e); post({ev:'play_reject', i:i, err:''+e}); refresh(); });
@@ -112,19 +185,24 @@ function play(i){
   setTimeout(refresh, 400);
 }
 function toggle(){ if (cur < 0) { play(0); return; } if (a.paused) play(cur); else a.pause(); }
-function stop(){ a.pause(); try { a.removeAttribute('src'); a.load(); } catch(e){} cur = -1; refresh(); post({ev:'stop'}); }
+function stop(){ a.pause(); try { a.removeAttribute('src'); a.load(); } catch(e){} cur = -1; curId = null; refresh(); post({ev:'stop'}); }
 function next(){ if (!S.length) return; play((cur < 0 ? 0 : (cur + 1) % S.length)); }
 function prev(){ if (!S.length) return; play((cur <= 0 ? S.length - 1 : cur - 1)); }
 document.getElementById('play').addEventListener('click', function(e){ e.stopPropagation(); toggle(); });
 document.getElementById('stop').addEventListener('click', function(e){ e.stopPropagation(); stop(); });
 document.getElementById('next').addEventListener('click', function(e){ e.stopPropagation(); next(); });
 document.getElementById('prev').addEventListener('click', function(e){ e.stopPropagation(); prev(); });
-document.addEventListener('click', function(e){ var t=e.target||{}; if (t.tagName === 'BUTTON') return; if (cur < 0) { play(0); } else if (a.paused) { play(cur); } });
-a.addEventListener('playing', function(){ show('Играет'); post({ev:'playing', i:cur, t:Math.round(a.currentTime*10)/10}); refresh(); });
-a.addEventListener('pause', function(){ post({ev:'pause_ev', i:cur}); refresh(); });
-a.addEventListener('waiting', function(){ show('Подключение…'); post({ev:'waiting', i:cur}); refresh(); });
+document.addEventListener('click', function(e){
+  var t=e.target||{};
+  if (t.tagName === 'BUTTON') return;
+  var p=t; while (p && p !== document.body) { if (p.id === 'plsheet') return; p = p.parentNode; }
+  if (cur < 0) { play(0); } else if (a.paused) { play(cur); }
+});
+a.addEventListener('playing', function(){ show('Играет'); post({ev:'playing', i:cur, t:Math.round(a.currentTime*10)/10, name:curName()}); refresh(); });
+a.addEventListener('pause', function(){ post({ev:'pause_ev', i:cur, name:curName()}); refresh(); });
+a.addEventListener('waiting', function(){ show('Подключение…'); post({ev:'waiting', i:cur, name:curName()}); refresh(); });
 a.addEventListener('stalled', function(){ post({ev:'stalled', i:cur}); });
-a.addEventListener('error', function(){ post({ev:'error', i:cur, code:a.error&&a.error.code, msg:a.error&&a.error.message}); refresh(); });
+a.addEventListener('error', function(){ post({ev:'error', i:cur, code:a.error&&a.error.code, msg:a.error&&a.error.message, name:curName()}); refresh(); });
 try {
   if (navigator.mediaSession) {
     navigator.mediaSession.setActionHandler('play', function(){ if (cur >= 0) play(cur); });
@@ -149,26 +227,152 @@ window.__radioPip = function(a){
   post({ev:'pip_action', action:a});
 };
 function audioEl(){ return document.getElementById('a'); }
-setInterval(function(){ post({ev:'tick', i:cur, t:Math.round(a.currentTime*10)/10, rs:a.readyState, paused:a.paused, iw:innerWidth, ih:innerHeight, dpr:devicePixelRatio}); }, 2000);
-fetch('/radio_presets.json').then(function(r){ return r.json(); }).then(function(o){
-  S = o.stations || [];
+
+// ------------------------------------------------------------------
+// 0.6 Плейлист: список с Android-стороны (RadioAssetServer /playlist.json), добавление
+// URL-станций и локальных треков (SAF-пикер через /pick-local), удаление любых элементов,
+// «Вернуть стандартные». Очередь next/prev = S (встроенные видимые + URL + локальные).
+// ------------------------------------------------------------------
+function esc(s){ s = String(s == null ? '' : s); return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+function rebuildRows(){
   var box = document.getElementById('rows');
+  box.innerHTML = '';
   for (var i=0;i<S.length;i++) {
     (function(i){
       var b = document.createElement('button');
-      b.id = 'b' + i; b.className = 'row'; b.textContent = S[i].name;
+      b.id = 'b' + i; b.className = 'row' + (i===cur?' on':'');
+      b.textContent = S[i].name;
       b.addEventListener('click', function(e){ e.stopPropagation(); play(i); });
       box.appendChild(b);
     })(i);
   }
-  if (cur >= S.length) cur = -1;
-  refresh();
-  var rects = [];
-  for (var j=0;j<S.length;j++){ var q=document.getElementById('b'+j).getBoundingClientRect(); rects.push({i:j, x:Math.round(q.left+q.width/2), y:Math.round(q.top+q.height/2)}); }
-  post({ev:'loaded', n:S.length, i:cur, iw:window.innerWidth, ih:window.innerHeight, dpr:window.devicePixelRatio||1, rects:rects});
-  // Виджет 2×1: ?autoplay=<i> — попытка запустить станцию сразу после загрузки (кнопка play на виджете).
-  var ap = /[?&]autoplay=(-?\d+)/.exec(location.search);
-  if (ap) { var ai = parseInt(ap[1], 10); if (!(ai >= 0 && ai < S.length)) ai = 0; setTimeout(function(){ play(ai); }, 500); }
-}).catch(function(e){ show('stations load error'); post({ev:'load_error', err:''+e}); });
+}
+function loadPlaylist(cb){
+  fetch('/playlist.json').then(function(r){ return r.json(); }).then(function(o){
+    var items = (o && o.items) || [];
+    var oldCurId = curId;
+    S = items;
+    if (oldCurId) {
+      var ni = -1;
+      for (var i=0;i<S.length;i++) { if (S[i].id === oldCurId) { ni = i; break; } }
+      if (ni >= 0) { cur = ni; }
+      else {
+        // текущий элемент удалён из плейлиста — останавливаемся
+        cur = -1; curId = null;
+        if (!a.paused) { try { a.pause(); } catch(e){} }
+        try { a.removeAttribute('src'); a.load(); } catch(e){}
+        post({ev:'stop'});
+      }
+    } else if (cur >= S.length) cur = -1;
+    rebuildRows();
+    refresh();
+    if (sheetOpen) renderSheet();
+    if (!loadedPosted) {
+      loadedPosted = true;
+      var rects = [];
+      for (var j=0;j<S.length;j++){ var q=document.getElementById('b'+j).getBoundingClientRect(); rects.push({i:j, x:Math.round(q.left+q.width/2), y:Math.round(q.top+q.height/2)}); }
+      post({ev:'loaded', n:S.length, i:cur, iw:window.innerWidth, ih:window.innerHeight, dpr:window.devicePixelRatio||1, rects:rects});
+      var ap = /[?&]autoplay=(-?\d+)/.exec(location.search);
+      if (ap) { var ai = parseInt(ap[1], 10); if (!(ai >= 0 && ai < S.length)) ai = 0; if (S.length) setTimeout(function(){ play(ai); }, 500); }
+    }
+    if (cb) cb();
+  }).catch(function(e){ show('playlist load error'); post({ev:'load_error', err:''+e}); });
+}
+function renderSheet(){
+  var station = [], local = [];
+  for (var i=0;i<S.length;i++){ if (S[i].kind === 'local') local.push(i); else station.push(i); }
+  var h = '';
+  h += '<div class="plsec">Станции (' + station.length + ')</div>';
+  if (!station.length) h += '<div class="plempty">Станций нет — добавьте ссылку на радио или верните стандартные.</div>';
+  for (var k=0;k<station.length;k++){
+    var i = station[k], it = S[i];
+    h += '<div class="pitem"><button class="row' + (i===cur?' on':'') + '" data-pi="' + i + '">' + esc(it.name) + (it.kind==='url' ? ' <span class="pbadge">URL</span>' : '') + '</button>' +
+         '<button class="pdel" data-del="' + esc(it.id) + '" aria-label="Удалить">✕</button></div>';
+  }
+  h += '<div class="plsec">Локальные треки (' + local.length + ')</div>';
+  if (!local.length) h += '<div class="plempty">Локальных треков нет — нажмите «＋ Локальные треки».</div>';
+  for (var k2=0;k2<local.length;k2++){
+    var j = local[k2], l = S[j];
+    h += '<div class="pitem"><button class="row' + (j===cur?' on':'') + '" data-pi="' + j + '">' + esc(l.name) + ' <span class="pbadge">локальный</span></button>' +
+         '<button class="pdel" data-del="' + esc(l.id) + '" aria-label="Удалить">✕</button></div>';
+  }
+  document.getElementById('pllist').innerHTML = h;
+}
+function openSheet(){
+  sheetOpen = true;
+  document.getElementById('plsheet').classList.add('open');
+  document.getElementById('plsheet').setAttribute('aria-hidden', 'false');
+  document.getElementById('plform').style.display = 'none';
+  document.getElementById('plerr').textContent = '';
+  renderSheet();
+  loadPlaylist(function(){ renderSheet(); });
+}
+function closeSheet(){
+  sheetOpen = false;
+  document.getElementById('plsheet').classList.remove('open');
+  document.getElementById('plsheet').setAttribute('aria-hidden', 'true');
+}
+function removeItem(id){
+  fetch('/playlist/remove',{method:'POST',body:JSON.stringify({id:id})}).then(function(r){ return r.json(); }).then(function(o){
+    loadPlaylist(function(){ renderSheet(); });
+    show(o && o.ok ? 'Удалено из плейлиста' : 'Не удалось удалить');
+  }).catch(function(e){ show('Ошибка удаления'); });
+}
+function setPlErr(t){ document.getElementById('plerr').textContent = t || ''; }
+function submitAddUrl(){
+  var name = document.getElementById('plname').value || '';
+  var url = (document.getElementById('plurl').value || '').replace(/^\s+|\s+$/g, '');
+  if (!/^https?:\/\/[^\s]+$/i.test(url)) { setPlErr('URL должен начинаться с http:// или https:// и не содержать пробелов'); return; }
+  setPlErr('');
+  fetch('/playlist/add-url',{method:'POST',body:JSON.stringify({name:name,url:url})}).then(function(r){ return r.json(); }).then(function(o){
+    if (o && o.ok) {
+      document.getElementById('plform').style.display = 'none';
+      document.getElementById('plname').value = '';
+      document.getElementById('plurl').value = '';
+      loadPlaylist(function(){ renderSheet(); });
+      show('Станция добавлена');
+    } else {
+      setPlErr((o && o.error) ? o.error : 'Не удалось добавить станцию');
+    }
+  }).catch(function(e){ setPlErr('Ошибка сети: ' + e); });
+}
+document.getElementById('plopen').addEventListener('click', function(e){ e.stopPropagation(); openSheet(); });
+document.getElementById('plclose').addEventListener('click', function(e){ e.stopPropagation(); closeSheet(); });
+document.getElementById('plsheet').addEventListener('click', function(e){ if (e.target === document.getElementById('plsheet')) closeSheet(); });
+document.getElementById('pladdurl').addEventListener('click', function(e){ e.stopPropagation();
+  var f = document.getElementById('plform');
+  f.style.display = (f.style.display === 'block') ? 'none' : 'block';
+  setPlErr('');
+  if (f.style.display === 'block') { try { document.getElementById('plname').focus(); } catch(_){} }
+});
+document.getElementById('plcancel').addEventListener('click', function(e){ e.stopPropagation(); document.getElementById('plform').style.display = 'none'; setPlErr(''); });
+document.getElementById('plsave').addEventListener('click', function(e){ e.stopPropagation(); submitAddUrl(); });
+document.getElementById('pladdlocal').addEventListener('click', function(e){ e.stopPropagation();
+  fetch('/pick-local',{method:'POST'}).then(function(r){ return r.json(); }).then(function(o){
+    show(o && o.ok ? 'Выберите аудиофайлы в открывшемся окне…' : 'Не удалось открыть выбор файлов');
+  }).catch(function(e){ show('Не удалось открыть выбор файлов'); });
+});
+document.getElementById('plrestore').addEventListener('click', function(e){ e.stopPropagation();
+  fetch('/playlist/restore-builtin',{method:'POST'}).then(function(r){ return r.json(); }).then(function(o){
+    loadPlaylist(function(){ renderSheet(); });
+    show('Стандартные станции возвращены');
+  }).catch(function(e){ show('Ошибка'); });
+});
+document.getElementById('pllist').addEventListener('click', function(e){
+  var t = e.target || {};
+  while (t && t.tagName !== 'BUTTON') t = t.parentNode;
+  if (!t || t.tagName !== 'BUTTON') return;
+  e.stopPropagation();
+  var del = t.getAttribute('data-del');
+  if (del) { removeItem(del); return; }
+  var pi = t.getAttribute('data-pi');
+  if (pi !== null && pi !== undefined && pi !== '') { play(parseInt(pi, 10)); closeSheet(); }
+});
+// Нативный слой сообщает, что плейлист изменился (после выбора локальных треков в SAF-пикере).
+window.__radioPlaylistChanged = function(){ loadPlaylist(function(){ if (sheetOpen) renderSheet(); }); show('Плейлист обновлён'); };
+window.addEventListener('focus', function(){ loadPlaylist(function(){ if (sheetOpen) renderSheet(); }); });
+
+setInterval(function(){ post({ev:'tick', i:cur, t:Math.round(a.currentTime*10)/10, rs:a.readyState, paused:a.paused, name:curName(), iw:innerWidth, ih:innerHeight, dpr:devicePixelRatio}); }, 2000);
+loadPlaylist();
 </script>
 </body></html>

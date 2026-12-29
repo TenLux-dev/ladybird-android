@@ -94,8 +94,9 @@ object RadioWidgetState {
                 "playing" -> {
                     val i = o.optInt("i", cur)
                     if (i >= 0) {
+                        val evName = o.optString("name", "")
                         cur = i
-                        name = stationName(ctx, i)
+                        name = if (evName.isNotBlank()) evName else if (name.isNotBlank()) name else stationName(ctx, i)
                         playing = true
                         status = "playing"
                         changed = true
@@ -158,8 +159,9 @@ object RadioWidgetState {
                         }
                         if (cur != i || playing != newPlaying || status != newStatus || name.isEmpty()) {
                             val stationChanged = cur != i
+                            val evName = o.optString("name", "")
                             cur = i
-                            if (name.isEmpty() || stationChanged) name = stationName(ctx, i)
+                            if (name.isEmpty() || stationChanged) name = if (evName.isNotBlank()) evName else stationName(ctx, i)
                             playing = newPlaying
                             status = newStatus
                             changed = true

@@ -313,6 +313,10 @@ class LadybirdActivity : AppCompatActivity() {
         super.onUserLeaveHint()
         if (isFinishing || isDestroyed || isInPictureInPictureMode)
             return
+        if (suppressRadioPipOnce) {
+            suppressRadioPipOnce = false
+            return
+        }
         // Сворачиваемся в PiP только если реально играет звук страницы: пустой
         // PiP-окошко без видео — бессмысленная трата экрана.
         val audio = getSystemService(AUDIO_SERVICE) as? AudioManager
@@ -547,6 +551,49 @@ class LadybirdActivity : AppCompatActivity() {
         }
     }
 
+    // ------------------------------------------------------------------
+    // 0.6 «Эфир»: плейлист — выбор локальных треков (SAF) и уведомление страницы
+    // ------------------------------------------------------------------
+    private fun openRadioLocalPicker() {
+        try {
+            val l = radioLocalPicker
+            if (l == null) {
+                android.util.Log.w("RadioPage", "radioLocalPicker not registered")
+                return
+            }
+            suppressRadioPipOnce = true
+            l.launch(arrayOf("audio/*"))
+            android.util.Log.i("RadioPage", "local picker opened")
+        } catch (t: Throwable) {
+            android.util.Log.w("RadioPage", "local picker: ${t.message}")
+        }
+    }
+
+    private fun onRadioLocalPickerResult(uris: List<android.net.Uri>) {
+        if (uris.isEmpty()) {
+            android.util.Log.i("RadioPage", "local picker cancelled")
+            return
+        }
+        val res = try {
+            RadioPlaylistStore.addLocalFiles(this, uris)
+        } catch (t: Throwable) {
+            "ошибка: ${t.message}"
+        }
+        android.util.Log.i("RadioPage", "local picker result: $res")
+        notifyRadioPlaylistChanged()
+    }
+
+    private fun notifyRadioPlaylistChanged() {
+        try {
+            val wv = tabs.getOrNull(activeIndex)?.webView ?: return
+            wv.evaluateJavascript("(function(){ window.__radioPlaylistChanged && window.__radioPlaylistChanged(); return 'ok'; })()", 900L) { r ->
+                android.util.Log.i("RadioPage", "playlistChanged eval ok=${r.ok} err=${r.error}")
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("RadioPage", "playlistChanged: ${t.message}")
+        }
+    }
+
     private fun hideChromeForPiP() {
         // v194: в PiP меню браузера не нужно — прячем вместе с нижней панелью.
         browserDrawer?.close(immediate = true)
@@ -735,6 +782,9 @@ class LadybirdActivity : AppCompatActivity() {
         }
         filePickerMultiple = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
             finishFilePicker(uris)
+        }
+        radioLocalPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            onRadioLocalPickerResult(uris)
         }
 
         // Системное разрешение под запрос сайта: получили — разрешаем сайту, отказали — блокируем.
@@ -2207,6 +2257,10 @@ class LadybirdActivity : AppCompatActivity() {
     // Выбор файлов для <input type=file>: запомнили вкладку, которую просил движок.
     private var pendingFilePickerTab: WebView? = null
     private lateinit var filePickerSingle: ActivityResultLauncher<Array<String>>
+    // 0.6 «Эфир»: выбор локальных аудиотреков для плейлиста (SAF, несколько файлов).
+    private var radioLocalPicker: ActivityResultLauncher<Array<String>>? = null
+    // Подавить вход в PiP, пока открывается наш SAF-пикер локальных треков (иначе onUserLeaveHint уводит радио в PiP).
+    private var suppressRadioPipOnce = false
     private lateinit var filePickerMultiple: ActivityResultLauncher<Array<String>>
 
     // Запрос разрешения от сайта, ожидающий ответа пользователя.
@@ -3825,6 +3879,7 @@ class LadybirdActivity : AppCompatActivity() {
     override fun onResume() {
         ThemeHelper.applySystemBars(this)
         super.onResume()
+        suppressRadioPipOnce = false
         // 0.5.10: успешный запуск — если 9 с после onResume процесс жив, попытка засчитана
         // (StartupGuard.markSuccess сбрасывает pending/streak). До этого падение = ещё один streak.
         if (!startupSuccessScheduled && ::binding.isInitialized) {
@@ -8483,6 +8538,20 @@ class LadybirdActivity : AppCompatActivity() {
     private const val RADIO_PIP_ACTION = "tech.tenlux.ladybird.RADIO_PIP"
     private const val RADIO_PIP_EXTRA = "radio_pip_action"
     private const val RADIO_PAGE_URL_PREFIX = "http://127.0.0.1:8141/"
+
+        /** 0.6 «Эфир»: открыть системный выбор локальных аудиотреков (вызывается из RadioAssetServer /pick-local). */
+        fun requestRadioLocalPickerFromRadio(): Boolean {
+            val activity = s_lastInstance?.get() ?: return false
+            if (activity.isFinishing || activity.isDestroyed) return false
+            activity.runOnUiThread {
+                try {
+                    activity.openRadioLocalPicker()
+                } catch (t: Throwable) {
+                    android.util.Log.w("RadioPage", "requestRadioLocalPicker: ${t.message}")
+                }
+            }
+            return true
+        }
     // 0.6 (tabs2): как часто опрашиваем вкладки об играющем звуке, пока открыт свитчер.
     private const val MEDIA_PROBE_INTERVAL_MS = 1200L
     private const val MEDIA_PROBE_TIMEOUT_MS = 700L

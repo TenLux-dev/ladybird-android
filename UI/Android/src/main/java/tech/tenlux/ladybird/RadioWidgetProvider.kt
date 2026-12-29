@@ -126,7 +126,7 @@ class RadioWidgetProvider : AppWidgetProvider() {
             val s = RadioWidgetState.snapshot(ctx)
             val rv = RemoteViews(ctx.packageName, R.layout.radio_widget)
             val idle = ctx.getString(R.string.radio_widget_idle)
-            val station = if (s.name.isNotBlank() && s.live) s.name else if (s.cur >= 0) RadioWidgetState.stationName(ctx, s.cur).ifBlank { idle } else idle
+            val station = if (s.name.isNotBlank()) s.name else if (s.cur >= 0) RadioWidgetState.stationName(ctx, s.cur).ifBlank { idle } else idle
             val status = when {
                 s.live && s.playing -> ctx.getString(R.string.radio_widget_playing)
                 s.live && s.status == "loading" -> ctx.getString(R.string.radio_widget_loading)
